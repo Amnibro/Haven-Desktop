@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Haven - Welcome</title>
+  <script type="module" crossorigin src="./assets/main-CwnsSmpS.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/index-BRx1hbGG.js">
+  <link rel="stylesheet" crossorigin href="./assets/index-YqmjEZGI.css">
+</head>
+<body>
+  <div hidden><button id="btn-min" type="button"></button><button id="btn-close" type="button"></button></div>
+  <section class="page active" id="page-choose">
+    <div class="logo-area">
+      <div class="hex-logo">⬡</div>
+      <h1><span data-i18n="welcome.heading">Welcome to</span> <span class="brand">Haven</span></h1>
+      <p class="tagline" data-i18n="welcome.tagline">Your private, self-hosted communication hub - now on your desktop.</p>
+    </div>
+
+    <div class="cards">
+      <button class="card" id="card-host">
+        <span class="card-icon">🖥️</span>
+        <span class="card-title" data-i18n="welcome.host.title">Host My Server</span>
+        <span class="card-desc" data-i18n="welcome.host.description">Run your own Haven server and connect to it.</span>
+      </button>
+
+      <button class="card" id="card-join">
+        <span class="card-icon">🔗</span>
+        <span class="card-title" data-i18n="welcome.join.title">Join a Server</span>
+        <span class="card-desc" data-i18n="welcome.join.description">Connect to an existing Haven server.</span>
+      </button>
+    </div>
+
+    <div class="welcome-options">
+      <label class="remember">
+        <input type="checkbox" id="chk-remember"> <span data-i18n="welcome.rememberChoice">Remember my choice</span>
+      </label>
+      <label class="language-picker">
+        <span data-i18n="language.label">Language</span>
+        <select id="language-select"></select>
+      </label>
+    </div>
+  </section>
+
+  <section class="page" id="page-host">
+    <button class="back-btn" id="host-back">← <span data-i18n="welcome.back">Back</span></button>
+    <h2 data-i18n="welcome.serverSetup">Server Setup</h2>
+
+    <div id="host-detect" class="info-box">
+      <div class="spinner" id="host-spinner"></div>
+      <span id="host-detect-text" data-i18n="welcome.searchingServer">Searching for a local Haven server...</span>
+    </div>
+
+    <div id="host-found" class="host-block" style="display:none">
+      <p class="found-text">✅ <span data-i18n="welcome.serverFound">Found Haven server at:</span></p>
+      <code id="host-path" class="path-display"></code>
+      <p class="version-text" id="host-version"></p>
+      <button class="btn primary" id="btn-start-server" data-i18n="welcome.startServer">Start Server</button>
+    </div>
+
+    <div id="host-missing" class="host-block" style="display:none">
+      <p class="missing-text">❌ <span data-i18n="welcome.serverNotDetected">No Haven server detected automatically.</span></p>
+      <div class="host-actions">
+        <button class="btn secondary" id="btn-browse-server" data-i18n="welcome.browseServer">Browse for server directory...</button>
+        <button class="btn secondary" id="btn-setup-new" data-i18n="welcome.freshSetup">Start Fresh Server Setup</button>
+      </div>
+    </div>
+
+    <div id="host-starting" class="host-block" style="display:none">
+      <div class="spinner"></div>
+      <p data-i18n="welcome.startingServer">Starting server...</p>
+      <pre class="log-box" id="host-log"></pre>
+    </div>
+
+    <div id="host-error" class="host-block" style="display:none">
+      <p class="error-text" id="host-error-msg"></p>
+      <button class="btn secondary" id="btn-retry" data-i18n="welcome.tryAgain">Try Again</button>
+    </div>
+  </section>
+
+  <section class="page" id="page-join">
+    <button class="back-btn" id="join-back">← <span data-i18n="welcome.back">Back</span></button>
+    <h2 data-i18n="welcome.joinServer">Join a Server</h2>
+
+    <div class="join-form">
+      <label for="server-url" data-i18n="welcome.serverAddress">Server Address</label>
+      <div class="input-row">
+        <input type="text" id="server-url" placeholder="https://haven.example.com" spellcheck="false" autocomplete="off">
+      </div>
+      <p class="hint" data-i18n="welcome.serverAddressHint">Enter the URL or IP address of the Haven server you'd like to join.</p>
+      <button class="btn primary" id="btn-connect" data-i18n="welcome.connect" disabled>Connect</button>
+      <p class="error-text" id="join-error" style="display:none"></p>
+
+      <div id="join-recent-section" class="recent-section" hidden>
+        <div class="recent-title" data-i18n="serverPicker.recent">Recent Servers</div>
+        <div id="join-recent-list" class="recent-servers-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+  (() => {
+    const inv = window.__TAURI__?.core?.invoke;
+    const ev = window.__TAURI__?.event;
+    if (typeof inv !== 'function') return;
+    let msgs = {};
+    const fmt = (k, p) => {
+      let s = msgs[k] || k;
+      if (p) for (const [a, b] of Object.entries(p)) s = s.replaceAll('{' + a + '}', String(b));
+      return s;
+    };
+    const applyI18n = (st) => {
+      if (!st || !st.messages) return;
+      msgs = st.messages;
+      document.documentElement.lang = st.locale || 'en';
+      document.querySelectorAll('[data-i18n]').forEach((el) => { const v = msgs[el.getAttribute('data-i18n')]; if (v) el.textContent = v; });
+      document.querySelectorAll('[data-i18n-title]').forEach((el) => { const v = msgs[el.getAttribute('data-i18n-title')]; if (v) el.title = v; });
+    };
+    inv('i18n_get_state').then(applyI18n).catch(() => {});
+    if (ev?.listen) ev.listen('i18n:changed', (e) => applyI18n(e?.payload)).catch(() => {});
+    window.addEventListener('languagechange', () => { inv('i18n_refresh_automatic').catch(() => {}); });
+    const renderBanner = (st) => {
+      let b = document.getElementById('haven-update-banner');
+      if (!st || !st.status || st.status === 'idle' || st.status === 'up-to-date') { if (b) b.remove(); return; }
+      if (!b) {
+        b = document.createElement('div');
+        b.id = 'haven-update-banner';
+        b.style.cssText = 'position:fixed;bottom:14px;right:14px;z-index:9999;background:#1a1b26;color:#e8e6f2;border:1px solid #3b3d54;border-radius:10px;padding:10px 14px;display:flex;align-items:center;gap:10px;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,0.45)';
+        document.body.appendChild(b);
+      }
+      b.innerHTML = '';
+      const sp = document.createElement('span');
+      const v = st.version || '';
+      sp.textContent = st.status === 'available' ? fmt('update.available', { version: v }) : st.status === 'downloading' ? fmt('update.downloading', { percent: st.percent || 0 }) : st.status === 'ready' ? fmt('update.ready', { version: v }) : (st.errorKey ? fmt(st.errorKey, { error: st.error || '' }) : (st.error || ''));
+      b.appendChild(sp);
+      if (st.status === 'available') {
+        const bt = document.createElement('button');
+        bt.className = 'btn primary';
+        bt.textContent = fmt('update.download');
+        bt.onclick = () => inv('update_download').catch(() => {});
+        b.appendChild(bt);
+      } else if (st.status === 'ready') {
+        const bt = document.createElement('button');
+        bt.className = 'btn primary';
+        bt.textContent = fmt('update.restart');
+        bt.onclick = () => inv('update_install').catch(() => {});
+        b.appendChild(bt);
+      }
+      const x = document.createElement('button');
+      x.className = 'btn secondary';
+      x.textContent = '×';
+      x.onclick = () => b.remove();
+      b.appendChild(x);
+    };
+    if (ev?.listen) ev.listen('update:status', (e) => renderBanner(e?.payload)).catch(() => {});
+    const patchHaven = () => {
+      if (!window.haven) return false;
+      if (window.haven.server) window.haven.server.browseFile = () => inv('server_browse_file');
+      window.haven.update = {
+        download: () => inv('update_download'),
+        install: () => inv('update_install'),
+        check: () => inv('update_check'),
+        onStatus: (cb) => ev?.listen ? ev.listen('update:status', (e) => cb(e?.payload)) : Promise.resolve(() => {}),
+      };
+      const chk = async (raw) => {
+        const u = String(raw || '').trim();
+        await inv('server_check_begin', { url: u }).catch(() => {});
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const r = await fetch(u.replace(/\/+$/, '') + '/api/health', { cache: 'no-store' });
+            if (r.ok) return { ok: true };
+          } catch {}
+          const trusted = await inv('server_check_wait_for_trust').catch(() => false);
+          if (!trusted) break;
+        }
+        return { ok: false };
+      };
+      if (!window.haven.servers) window.haven.servers = {};
+      window.haven.servers.check = chk;
+      if (window.haven.server) window.haven.server.check = chk;
+      return true;
+    };
+    const runPatch = () => { if (patchHaven()) clearInterval(tmr); };
+    const tmr = setInterval(runPatch, 10);
+    window.addEventListener('DOMContentLoaded', runPatch, { once: true });
+    runPatch();
+    setTimeout(() => clearInterval(tmr), 4000);
+    const list = document.getElementById('join-recent-list');
+    if (list) {
+      const addRemove = () => {
+        list.querySelectorAll('.recent-server-item').forEach((row) => {
+          if (row.querySelector('.haven-rm-btn')) return;
+          const u = row.dataset.url || row.querySelector('.recent-server-url')?.textContent?.trim();
+          if (!u) return;
+          const rm = document.createElement('button');
+          rm.type = 'button';
+          rm.className = 'haven-rm-btn';
+          rm.textContent = '×';
+          rm.title = fmt('serverPicker.removeHistory');
+          rm.style.cssText = 'margin-left:auto;background:none;border:none;color:#9a96b0;cursor:pointer;font-size:16px;padding:0 6px';
+          rm.onclick = async (e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            await inv('server_history_remove', { url: u }).catch(() => {});
+            row.remove();
+          };
+          row.appendChild(rm);
+        });
+      };
+      new MutationObserver(addRemove).observe(list, { childList: true, subtree: true });
+    }
+  })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Loading Haven…</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #0d0d1a;
+      color: #e8e6f2;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      display: grid;
+      place-items: center;
+    }
+    .wrap { text-align: center; }
+    .logo-img { width: 64px; height: 64px; margin: 0 auto 12px; display: block; border-radius: 16px; animation: pulse 1.6s ease-in-out infinite; }
+    .hex {
+      font-size: 48px;
+      color: #8b6ce7;
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+    h1 {
+      margin: 12px 0 6px;
+      font-size: 22px;
+      font-weight: 650;
+      letter-spacing: 0.02em;
+    }
+    p {
+      margin: 0;
+      color: #9a96b0;
+      font-size: 13px;
+    }
+    .spin { width: 22px; height: 22px; margin: 14px auto 0; border: 2px solid rgba(139,108,231,0.28); border-top-color: #8b6ce7; border-radius: 50%; animation: sp 0.9s linear infinite; }
+    @keyframes sp { to { transform: rotate(360deg); } }
+    @keyframes pulse {
+      0%, 100% { opacity: 0.65; transform: scale(0.96); }
+      50% { opacity: 1; transform: scale(1.04); }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <img class="logo-img" src="./splash-icon.png" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='block'" />
+    <div class="hex" style="display:none" aria-hidden="true">⬡</div>
+    <h1 data-i18n="splash.loading">Loading Haven…</h1>
+    <p data-i18n="splash.connecting">Connecting to your server</p>
+    <div class="spin" id="sp" aria-hidden="true"></div>
+  </div>
+  <script>
+  (() => {
+    const applyColors = (c) => {
+      if (!c) return;
+      if (c.bg) { document.documentElement.style.background = c.bg; document.body.style.background = c.bg; }
+      if (c.text) document.body.style.color = c.text;
+      if (c.accent) { const h = document.querySelector('.hex'); if (h) h.style.color = c.accent; const sp = document.getElementById('sp'); if (sp) sp.style.borderTopColor = c.accent; }
+      if (c.muted) { const p = document.querySelector('p'); if (p) p.style.color = c.muted; }
+    };
+    const applyI18n = (s) => {
+      const m = s && s.messages;
+      if (!m) return;
+      document.documentElement.lang = s.locale || 'en';
+      if (m['splash.windowTitle'] || m['splash.loading']) document.title = m['splash.windowTitle'] || m['splash.loading'];
+      document.querySelectorAll('[data-i18n]').forEach((el) => { const v = m[el.getAttribute('data-i18n')]; if (v) el.textContent = v; });
+    };
+    try { applyColors(JSON.parse(localStorage.getItem('haven-desktop-colors') || 'null')); } catch {}
+    const inv = window.__TAURI__?.core?.invoke;
+    const ev = window.__TAURI__?.event;
+    if (typeof inv === 'function') {
+      inv('theme_get_colors').then(applyColors).catch(() => {});
+      inv('i18n_get_state').then(applyI18n).catch(() => {});
+    }
+    if (ev && typeof ev.listen === 'function') ev.listen('i18n:changed', (e) => applyI18n(e && e.payload)).catch(() => {});
+  })();
+  </script>
+</body>
+</html>
