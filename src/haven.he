@@ -1,0 +1,4280 @@
+use cef
+use desk
+use crypto.x509
+use base64
+use os
+use json
+K_BOOL := 1
+K_INT := 2
+K_NUM := 3
+K_STR := 4
+K_ARR := 5
+K_OBJ := 6
+VERSION := "3.0.0"
+UFEEDURL := "https://github.com/Amnibro/Haven-Desktop/releases/latest/download/latest.json"
+UPUB := "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENEOTVDMzkwMzRERTZGREYKUldUZmI5NDBrTU9Welc1VEVLc3lSZjg4RjQ2ank1NVlXZFVYWGpCTDMzUHNEZHFKa2srZmtyVWYK"
+UEVERY := 21600000
+HEX := "0123456789ABCDEF"
+SWITCHES := "--no-first-run\n--no-default-browser-check\n--disable-extensions\n--allow-file-access-from-files\n--autoplay-policy=no-user-gesture-required\n--gtk-version=3\n--disable-backgrounding-occluded-windows\n--js-flags=--max-old-space-size=512\n--disable-gpu-memory-buffer-video-frames\n--image-decode-ct=3\n--force-gpu-mem-available-mb=256\n--disable-logging"
+DEFAULTS := "{\"userPrefs\":{\"mode\":null,\"serverUrl\":null,\"serverPath\":null,\"skipWelcome\":false,\"audioInput\":null,\"audioOutput\":null},\"windowBounds\":{\"width\":1200,\"height\":800},\"desktopShortcuts\":{\"mute\":\"CommandOrControl+Shift+M\",\"deafen\":\"CommandOrControl+Shift+D\",\"ptt\":\"\",\"ptm\":\"\"},\"startOnLogin\":false,\"startHidden\":false,\"minimizeToTray\":false,\"forceSDR\":false,\"hideMenuBar\":false,\"disableGpuVsync\":false,\"unlimitFrameRate\":false,\"flashTaskbar\":true,\"linuxVaapiBypass\":false,\"linuxForceX11\":false,\"videoEncoderPreference\":\"hardware\",\"screenShareAudioMode\":\"window\",\"backgroundServerConnections\":true,\"voiceOverlay\":{\"enabled\":false,\"onlySpeaking\":false,\"showMessages\":true,\"scale\":1.0,\"opacity\":1.0,\"x\":null,\"y\":null},\"serverHistory\":[],\"serverListRemoved\":[],\"serverListOrder\":[],\"appActivityServers\":[],\"language\":\"auto\"}"
+ALLOWED := "|userPrefs|windowBounds|audioInputDevice|audioOutputDevice|lastServer|pushToTalk|pushToTalkKey|noiseGate|noiseThreshold|desktopShortcuts|startOnLogin|startHidden|minimizeToTray|forceSDR|disableGpuVsync|unlimitFrameRate|flashTaskbar|linuxVaapiBypass|linuxForceX11|videoEncoderPreference|screenShareAudioMode|backgroundServerConnections|voiceOverlay|"
+LOCALES := "[{\"code\":\"en\",\"name\":\"English\",\"direction\":\"ltr\"},{\"code\":\"pt-BR\",\"name\":\"Português (Brasil)\",\"direction\":\"ltr\"}]"
+var SD json::Doc = json::Doc{}
+var SR int = -1
+var BD json::Doc = json::Doc{}
+var BR int = -1
+var KD json::Doc = json::Doc{}
+var KR int = -1
+var ACTIVE byte[>..] = []
+var PRIMARY byte[>..] = []
+var PEND_LOAD byte[>..] = []
+var PEND_ACT byte[>..] = []
+var MSG_LOC byte[>..] = []
+var MSG byte[>..] = []
+var MD json::Doc = json::Doc{}
+var MR int = -1
+var NC json::Doc = json::Doc{}
+var NR int = -1
+var NTAG int = 0
+var NCH byte[>..][>..] = []
+var NID_MAP int[>..] = []
+var NTAG_MAP int[>..] = []
+var NURL_MAP byte[>..][>..] = []
+var TRAY bool = false
+var HAD_UNREAD bool = false
+var UNREAD_CNT int = 0
+var QUITTING bool = false
+var FOCUSED bool = true
+var PEND_MENU bool = false
+var QK byte[>..] = []
+var RH byte[>..] = []
+var RD byte[>..] = []
+var HOLDF uint[>..] = []
+var HOLDI int[>..] = []
+var HOLDK int[>..] = []
+var HOLDV byte[>..][>..] = []
+var CHK int = -1
+var CHD byte[>..] = []
+var CBK int = -1
+var CBT byte[>..] = []
+var CBY byte[>..] = []
+var CBM byte[>..] = []
+var CBD byte[>..] = []
+var CBN byte[>..] = []
+var CBP byte[>..] = []
+var CQ byte[>..] = []
+var KDOWN byte[>..] = []
+var IH_OK bool = false
+var IH_IDS byte[>..] = []
+var XGRAB_ON bool = false
+var SRV int = -1
+var SUP bool = false
+var SPORT int = 0
+var SGEN int = 0
+var SURL byte[>..] = []
+var SDIR byte[>..] = []
+var SWAIT byte[>..] = []
+var S_MANUAL bool = false
+var S_HTTPS bool = false
+var S_BOOT_HOST bool = false
+var S_LAST_START int = 0
+var S_CRASHES int = 0
+var ASUP byte[>..] = []
+var AAPP byte[>..] = []
+var SHK int = -1
+var SHW bool = false
+var SPIDS int[>..] = []
+var SNAMES byte[>..] = []
+var SH_CODECS byte[>..] = []
+var SH_CAP_ID int = 0
+var SH_ENC_KEYS byte[>..][>..] = []
+var CAP_VIEW int = -1
+var VA_DONE bool = false
+var VA_OK bool = false
+var VA_STAT byte[>..] = []
+var AP byte[>..] = []
+var ALAST byte[>..] = []
+var AORG byte[>..] = []
+var AORD int = 0
+var AASK bool = false
+var AK int = -1
+var AK_VIEW int = -1
+var ALIVE int[>..] = []
+var ARDY int[>..] = []
+var APID int[>..] = []
+var AAT int[>..] = []
+var ASL int[>..] = []
+var ABUF byte[>..][>..] = []
+var ACID byte[>..][>..] = []
+var ANAME byte[>..][>..] = []
+var AACT byte[>..][>..] = []
+var UFOUND byte[>..] = []
+var UURL byte[>..] = []
+var USIG byte[>..] = []
+var UFEED byte[>..] = []
+var UERR byte[>..] = []
+var UWAIT int[>..] = []
+var UREADY bool = false
+var UDISMISS bool = false
+var UDL bool = false
+var UASK bool = false
+var UAFTER bool = false
+var UMODE int = 0
+var UPCT int = -1
+var VURL byte[>..][>..] = []
+var VREADY int[>..] = []
+var V_SIGN_IN int[>..] = []
+var V_SIGN_UNTIL int[>..] = []
+var V_SIGN_PROV byte[>..][>..] = []
+var V_CRASH_N int[>..] = []
+var V_CRASH_AT int[>..] = []
+var V_UNRESP uint[>..] = []
+var V_MEDIA_OK byte[>..][>..] = []
+var MCLAIM int[>..] = []
+var AWATCH byte[>..][>..] = []
+var VACT int = 0
+var OV_URL byte[>..][>..] = []
+var OV_JSON byte[>..][>..] = []
+var OV_IN int[>..] = []
+var CM_LINK byte[>..] = []
+var CM_SRC byte[>..] = []
+var CM_MEDIA int = 0
+var CM_MFLAGS int = 0
+var CM_WORD byte[>..] = []
+var CM_SUG byte[>..][>..] = []
+var CM_X int = 0
+var CM_Y int = 0
+var JSD_CB uint[>..] = []
+var JSD_KIND int[>..] = []
+var F2_MODE int = 0
+var F2_URL byte[>..] = []
+var F2_BUF byte[>..] = []
+var AV_QUEUE byte[>..][>..] = []
+var SC_URL byte[>..] = []
+var SC_HOSTS byte[>..][>..] = []
+var SC_TIMES int[>..] = []
+var SC_WAIT int[>..] = []
+var SC_TRUSTED bool = false
+var SC_PROBES int = 0
+var X11_FAILED bool = false
+var ARM_X11_PEND bool = false
+var MEM_RELOAD_AT int = 0
+var SAFE_GFX int = 0
+var USER_DATA byte[>..] = []
+var SRV_LOC byte[>..] = []
+var DEV_MODE bool = false
+ADEF := "{\"playing\":null,\"listening\":null}"
+AGEN := "|java|javaw|python|python3|pythonw|node|electron|wine|wine64|wine-preloader|wine64-preloader|wineserver|bash|sh|cmd|powershell|pwsh|dotnet|mono|steam|proton|bwrap|flatpak|systemd|"
+AREADY := "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\",\"nonce\":null,\"data\":{\"v\":1,\"config\":{\"cdn_host\":\"cdn.discordapp.com\",\"api_endpoint\":\"//discord.com/api\",\"environment\":\"production\"},\"user\":{\"id\":\"0\",\"username\":\"haven\",\"discriminator\":\"0\",\"global_name\":\"Haven\",\"avatar\":null,\"bot\":false,\"flags\":0,\"premium_type\":0}}}"
+DAY := 86400000
+KEYN := "plus plus\nspace space\ntab Tab\ncapslock Caps_Lock\nnumlock Num_Lock\nscrolllock Scroll_Lock\nbackspace BackSpace\ndelete Delete\ndel Delete\ninsert Insert\nins Insert\nreturn Return\nenter Return\nup Up\ndown Down\nleft Left\nright Right\narrowup Up\narrowdown Down\narrowleft Left\narrowright Right\nhome Home\nend End\npageup Page_Up\npagedown Page_Down\nescape Escape\nesc Escape\nprintscreen Print\npause Pause\nnumdec KP_Decimal\nnumadd KP_Add\nnumsub KP_Subtract\nnummult KP_Multiply\nnumdiv KP_Divide\nvolumeup XF86AudioRaiseVolume\nvolumedown XF86AudioLowerVolume\nvolumemute XF86AudioMute\naudiovolumeup XF86AudioRaiseVolume\naudiovolumedown XF86AudioLowerVolume\naudiovolumemute XF86AudioMute\nmediaplaypause XF86AudioPlay\nmediaplay XF86AudioPlay\nmediastop XF86AudioStop\nmediatracknext XF86AudioNext\nmedianexttrack XF86AudioNext\nmediatrackprevious XF86AudioPrev\nmediaprevioustrack XF86AudioPrev\n- minus\n= equal\n, comma\n. period\n/ slash\n; semicolon\n' apostrophe\n[ bracketleft\n] bracketright\n\\ backslash\n` grave\nminus minus\nequal equal\ncomma comma\nperiod period\nslash slash\nsemicolon semicolon\nquote apostrophe\nbracketleft bracketleft\nbracketright bracketright\nbackslash backslash\nbackquote grave"
+MODS := "|commandorcontrol|cmdorctrl|control|ctrl|alt|option|altgr|shift|meta|cmd|command|super|"
+TKEYS := "|space|tab|enter|return|backspace|plus|num0|num1|num2|num3|num4|num5|num6|num7|num8|num9|numdec|numadd|numsub|nummult|numdiv|"
+IMGT := "image/png image/png\nimage/jpeg image/jpeg\nimage/jpg image/jpeg\nimage/webp image/webp\nimage/bmp image/bmp\nimage/x-bmp image/bmp\nimage/gif image/gif\nimage/svg+xml image/svg+xml\nimage/x-png image/png"
+URIC := "wl-paste\n--type\ntext/uri-list|wl-paste\n--type\nx-special/nautilus-clipboard|wl-paste\n--type\nx-special/gnome-copied-files|xclip\n-selection\nclipboard\n-t\ntext/uri-list\n-o|xclip\n-selection\nclipboard\n-t\nx-special/nautilus-clipboard\n-o|xclip\n-selection\nclipboard\n-t\nx-special/gnome-copied-files\n-o|wl-paste\n--no-newline|xclip\n-selection\nclipboard\n-o"
+XTARGETS := "xclip\n-selection\nclipboard\n-t\nTARGETS\n-o"
+MIMES := "application/zip zip\napplication/x-tar tar\napplication/gzip gz tgz\napplication/x-7z-compressed 7z\napplication/vnd.rar rar\napplication/x-bzip2 bz2\napplication/x-xz xz\nimage/png png\nimage/jpeg jpg jpeg\nimage/gif gif\nimage/webp webp\nimage/svg+xml svg\nimage/x-icon ico\nimage/bmp bmp\napplication/pdf pdf\ntext/plain txt log md\napplication/json json\naudio/mpeg mp3\naudio/wav wav\naudio/ogg ogg oga\naudio/webm weba\naudio/flac flac\nvideo/mp4 mp4 m4v\nvideo/webm webm\nvideo/quicktime mov\nvideo/x-matroska mkv"
+var QA byte[>..] = []
+var QC int = 0
+var DECL byte[>..] = []
+var WK byte[>..] = []
+var WU byte[>..] = []
+var WF int[>..] = []
+var WCB uint[>..] = []
+var BX int = 0
+var BY int = 0
+var BW int = 1200
+var BH int = 800
+var BPOS bool = false
+var BMAX bool = false
+var BDIRTY bool = false
+var TBG int = -1
+var TFG int = -1
+REMOTE := "|i18n_get_state|i18n_set_language|i18n_server_state|i18n_refresh_automatic|server_check_health|server_check_begin|server_check_question_pending|server_check_wait_for_trust|app_version|nav_back_to_welcome|nav_switch_server|nav_change_primary_server|nav_page_ready|window_minimize|window_maximize|window_close|window_enter_fullscreen|window_leave_fullscreen|notify|dismiss_notification|notification_badge|get_server_badges|report_known_server_urls|server_history_get|server_history_add|server_history_remove|server_history_update_name|server_list_get|server_list_set_order|desktop_get_prefs|desktop_set_start_on_login|desktop_set_start_hidden|desktop_set_minimize_to_tray|desktop_set_flash_taskbar|desktop_set_force_sdr|desktop_set_hide_menu_bar|desktop_set_disable_gpu_vsync|desktop_set_unlimit_frame_rate|desktop_set_linux_vaapi_bypass|desktop_set_linux_force_x11|video_get_encoder_config|voice_overlay_enabled|voice_overlay_report|shortcuts_get|shortcuts_register|music_media_keys|server_mute_get_all|server_mute_set|app_activity_status|app_activity_enable|app_activity_disable|clipboard_write_text|clipboard_write_image|save_image|audio_is_supported|audio_stop_capture|share_picker_open|dialog_alert|dialog_confirm|dialog_prompt|theme_colors|update_state|update_download|update_install|update_dismiss|ping|"
+ACTIVE_ONLY := "|window_minimize|window_maximize|window_close|window_enter_fullscreen|window_leave_fullscreen|nav_back_to_welcome|nav_switch_server|nav_change_primary_server|desktop_set_start_on_login|desktop_set_start_hidden|desktop_set_minimize_to_tray|desktop_set_flash_taskbar|desktop_set_force_sdr|desktop_set_hide_menu_bar|desktop_set_disable_gpu_vsync|desktop_set_unlimit_frame_rate|desktop_set_linux_vaapi_bypass|desktop_set_linux_force_x11|shortcuts_register|theme_colors|i18n_set_language|i18n_server_state|update_download|update_install|update_dismiss|app_activity_enable|clipboard_write_text|clipboard_write_image|save_image|dialog_alert|dialog_confirm|dialog_prompt|get_server_badges|server_history_get|server_history_add|server_history_remove|server_list_get|server_list_set_order|server_mute_get_all|share_picker_open|server_check_begin|server_check_question_pending|server_check_wait_for_trust|server_check_health|"
+WELCOME_ONLY := "|server_detect|server_start|server_stop|server_status|server_browse|server_browse_file|"
+PORTAL := "http://connectivitycheck.gstatic.com/generate_204"
+var LD json::Doc = json::Doc{}
+var LH int = -1
+var LRM int = -1
+var LO int = -1
+var LBEFORE byte[>..] = []
+var LV byte[>..] = []
+var LAP bool = false
+var LSV bool = false
+var PV byte[>..] = []
+var PKEY byte[>..] = []
+var PK byte[>..] = []
+var PU byte[>..] = []
+var PN byte[>..] = []
+var PO byte[>..] = []
+var PI byte[>..] = []
+var PC byte[>..] = []
+var GB byte[>..] = []
+var GD byte[>..] = []
+var GASK byte[>..] = []
+var GIDK byte[>..] = []
+var GF uint = 0
+var GTXT byte[>..] = []
+var GREQ byte[>..] = []
+var GLOC bool = false
+var GQ_F uint[>..] = []
+var GQ_T byte[>..][>..] = []
+var GQ_R byte[>..][>..] = []
+var GQ_L int[>..] = []
+var PROB int = 0
+var RHOST byte[>..] = []
+var RHREF byte[>..] = []
+var PGEN int = 0
+var QUIET bool = true
+var RETRYING bool = false
+var WURL byte[>..] = []
+var FURL byte[>..] = []
+var FQ bool = false
+var FN int = 0
+var FGEN int = 0
+var PENDING byte[>..] = []
+var LOADING bool = false
+var NAVU byte[>..] = []
+var LGEN int = 0
+var LSTART int = 0
+var OGEN int = 0
+var OKIND int = 0
+var OASK byte[>..] = []
+var OURL byte[>..] = []
+var NF uint = 0
+var NID int = 0
+var PURP int[>..] = []
+var PTAG int[>..] = []
+var PSEQ int = 0
+var HF uint = 0
+var HID int = 0
+var HURL byte[>..] = []
+var HALT byte[>..] = []
+var HGEN int = 0
+var NETT int = 0
+var START byte[>..] = []
+DESKTOP_IDS := "haven-desktop.desktop Haven.desktop com.haven.desktop.desktop"
+THEMES := "abyss 040810 1a5aff|amni 0a0a0a 00ff9d|amni-ai 0a0a0a ffb74d|amni-calc 0a0a0a ff6b35|amni-core 0a0a0a ef5350|amni-crypt 0a0a0a 2979ff|amni-explore 0a0a0a 00b4ff|amni-haven 0a0a0a 7c5cfc|amni-light f4f4f4 00875a|bloodborne 0a0000 cc0020|braid 0b0d12 00ff9d|braid-light f7f7f8 00875a|chapel 0e0c18 8a5cf0|crt 080808 ffb000|cyberpunk 0a0a12 ff2d6f|darksouls 0c0a08 c8a84e|discord 313338 5865f2|dracula 1a1b26 bd93f9|eldenring 08080e d4a832|fallout 0a0e08 14fe17|ffx 080e1a 40a8e0|gospel f5f0e8 8b2032|halo 0d1a0d d4a020|haven 191b28 7c5cfc|holo 000000 33b5e5|ice 0a1520 00d4ff|lotr 1a1510 d4a844|matrix 0a0a0a 00ff41|midnightpurple 0d0a1a 8a5cf6|minecraft 1a1a1a 55bb55|nord 2e3440 88c0d0|scripture 1a1610 c8a84c|tron 0c141f 6fecff|win95 bfbfbf 000080|zelda 0a120a 44bb44"
+home_path(rest const byte[:]) byte[>..]:
+	s byte[>..] ~= []
+	if !env("HOME", s) || s.len == 0 { s.append("/tmp") }
+	s.append(rest)
+	s
+xdg(name const byte[:], fallback const byte[:]) byte[>..]:
+	s byte[>..] ~= []
+	if env(name, s) && s.len > 0 { return s }
+	home_path(fallback)
+cef_dir() byte[>..]:
+	s byte[>..] ~= []
+	if env("HAVEN_CEF_DIR", s) && s.len > 0 { return s }
+	d := cef::exe_dir()
+	if file_exists(str(d, "/resources.pak")[..]) { return d }
+	d.append("/cef")
+	if file_exists(d[..]) { return d }
+	home_path("/.cache/hc/cef-152-linux64")
+slurp(p const byte[:]) byte[>..]:
+	b byte[>..] ~= []
+	read_file(p, b)
+	b
+read_res(name const byte[:]) byte[>..]: slurp(str(cef::exe_dir(), "/res/", name)[..])
+dist_url(page const byte[:]) byte[>..]: str("file://", cef::exe_dir(), "/res/dist/", page)
+jstr(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	json::format_string(o, s)
+	o
+bt(b bool) const byte[:]: if b { "true" } else { "false" }
+shq(s const byte[:]) byte[>..]: str("'", replace(s, "'", "'\\''"), "'")
+spawn(cmd const byte[:]): run_command(str("setsid -f ", cmd, " >/dev/null 2>&1 </dev/null")[..]);
+open_ext(u const byte[:]): spawn(str("xdg-open ", shq(u))[..]);
+dir_of(p const byte[:]) const byte[:]:
+	k ~= 0
+	for c, i in p { if c == '/' { k = i } }
+	p[..k]
+make_dirs(p const byte[:]):
+	for c, i in p { if c == '/' && i > 0 { make_dir(p[..i]) } }
+	make_dir(p);
+pct(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c in s:
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c == '~' { o.push(c) } else { o.push('%' as! byte); o.push(HEX[(c as int) >> 4]); o.push(HEX[(c as int) & 15]) }
+	o
+auth_span(u const byte[:]) int, int:
+	i := find(u, "://", 0)
+	if i <= 0 { return -1, -1 }
+	j ~= i + 3
+	while j < u.len && u[j] != '/' && u[j] != '?' && u[j] != '#':
+		j += 1
+	return i + 3, j
+origin_of(u const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	a, b := auth_span(u)
+	if a < 0 { return o }
+	h ~= a
+	for c, i in u[a..b] { if c == '@' { h = a + i + 1 } }
+	sch := lower(u[..a - 3])
+	host := lower(u[h..b])
+	n ~= host.len
+	if sch[..] == "https" && ends_with(host[..], ":443") { n -= 4 } else if sch[..] == "http" && ends_with(host[..], ":80") { n -= 3 }
+	if n == 0 { return o }
+	o.append(sch[..])
+	o.append("://")
+	o.append(host[..n])
+	o
+path_of(u const byte[:]) const byte[:]:
+	a, b := auth_span(u)
+	if a < 0 { return "" }
+	e ~= b
+	while e < u.len && u[e] != '?' && u[e] != '#':
+		e += 1
+	u[b..e]
+norm_url(input const byte[:]) byte[>..]:
+	v byte[>..] ~= []
+	r byte[>..] ~= []
+	t := trim(input)
+	if t.len == 0 { return r }
+	lt := lower(t)
+	if !starts_with(lt[..], "http://") && !starts_with(lt[..], "https://") { v.append("https://") }
+	v.append(t)
+	o := origin_of(v[..])
+	if o.len == 0 { return r }
+	p := path_of(v[..])
+	n ~= p.len
+	while n > 0 && p[n - 1] == '/':
+		n -= 1
+	lp := lower(p[..n])
+	if ends_with(lp[..], "/app") || ends_with(lp[..], "/app.html"):
+		k ~= 0
+		for c, i in p[..n] { if c == '/' { k = i } }
+		n = k
+		while n > 0 && p[n - 1] == '/':
+			n -= 1
+	r.append(o[..])
+	r.append(p[..n])
+	r
+web_scheme(u const byte[:]) bool:
+	l := lower(trim(u))
+	starts_with(l[..], "http://") || starts_with(l[..], "https://")
+web_addr(raw const byte[:]) bool: web_scheme(raw) && origin_of(trim(raw)).len > 0
+valid_host(u const byte[:]) bool:
+	a, b := auth_span(u)
+	if a < 0 { return false }
+	s := lower(u[a..b])
+	if s.len > 0 && s[0] == '[' { return true }
+	k := find(s[..], ":", 0)
+	h := if k < 0 { s[..] } else { s[..k] }
+	if h.len == 0 || h == "http" || h == "https" { return false }
+	h == "localhost" || find(h, ".", 0) >= 0 || k >= 0
+host_port(u const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	a, b := auth_span(u)
+	if a < 0 { return o }
+	h ~= a
+	for c, i in u[a..b] { if c == '@' { h = a + i + 1 } }
+	s := lower(u[h..b])
+	if s.len == 0 { return o }
+	k ~= -1
+	for c, i in s[..] { if c == ':' { k = i } else if c == ']' { k = -1 } }
+	o.append(s[..])
+	if k < 0 { o.append(if starts_with(lower(u[..a])[..], "https") { ":443" } else { ":80" }) }
+	o
+host_only(u const byte[:]) byte[>..]:
+	t := host_port(u)
+	k ~= t.len
+	for c, i in t[..] { if c == ':' { k = i } }
+	str(t[..k])
+ulen(c byte) int: if (c as int) < 128 { 1 } else if (c as int) >= 240 { 4 } else if (c as int) >= 224 { 3 } else if (c as int) >= 192 { 2 } else { 1 }
+ucp(s const byte[:], i int, l int) int:
+	c := s[i] as int
+	if l == 1 { return if c < 128 { c } else { 65533 } }
+	v ~= c & (if l == 2 { 31 } else if l == 3 { 15 } else { 7 })
+	for k 1..l:
+		b := s[i + k] as int
+		if (b & 192) != 128 { return 65533 }
+		v = (v << 6) | (b & 63)
+	v
+inv(c int) bool: c < 32 || c >= 127 && c <= 159 || c == 173 || c == 1564 || c == 6158 || c >= 8203 && c <= 8207 || c >= 8232 && c <= 8238 || c >= 8288 && c <= 8292 || c >= 8294 && c <= 8303 || c == 65279 || c >= 65529 && c <= 65531
+wsp(c int) bool: c == 32 || c == 160 || c == 5760 || c >= 8192 && c <= 8202 || c == 8239 || c == 8287 || c == 12288 || inv(c)
+nchars(s const byte[:]) int:
+	n ~= 0
+	for c in s { if ((c as int) & 192) != 128 { n += 1 } }
+	n
+take_chars(s const byte[:], n int) const byte[:]:
+	k ~= 0
+	for c, i in s:
+		if ((c as int) & 192) != 128:
+			if k == n { return s[..i] }
+			k += 1
+	s
+safe_text(v const byte[:], mx int) byte[>..]:
+	o byte[>..] ~= []
+	sp ~= false
+	i ~= 0
+	while i < v.len:
+		l ~= ulen(v[i])
+		if i + l > v.len { l = 1 }
+		c := ucp(v, i, l)
+		if wsp(c):
+			sp = o.len > 0
+		else:
+			if sp { o.push(' ' as byte) }
+			sp = false
+			o.append(if c == 65533 { "�" } else { v[i..i + l] })
+		i += l
+	if nchars(o[..]) <= mx { return o }
+	str(take_chars(o[..], mx - 3), "...")
+clean_name(raw const byte[:]) byte[>..]: str(take_chars(trim(raw), 100))
+display_name(name const byte[:], url const byte[:]) byte[>..]:
+	t := trim(name)
+	if t.len > 0 && t != url && norm_url(t)[..] != url { return safe_text(t, 80) }
+	a, b := auth_span(url)
+	safe_text(if a < 0 { url } else { url[a..b] }, 80)
+nav_action(u const byte[:]) const byte[:]:
+	k := find(u, "/__haven_nav__/", 0)
+	s := if k >= 0 { u[k + 15..] } else if ends_with(origin_of(u)[..], "://haven.invalid") { path_of(u) } else { "" }
+	e ~= 0
+	while e < s.len && s[e] != '?' && s[e] != '#':
+		e += 1
+	if s.len > 0 && s[0] == '/' { s[1..e] } else { s[..e] }
+store_path() byte[>..]: if USER_DATA.len > 0 { str(USER_DATA, "/haven-desktop.json") } else { str(xdg("XDG_DATA_HOME", "/.local/share"), "/com.haven.desktop/haven-desktop.json") }
+jcopy(dst json::Doc&, src json::Doc&, n int) int:
+	k := json::kind(src, n)
+	if k == K_OBJ || k == K_ARR:
+		o := if k == K_OBJ { json::new_obj(dst) } else { json::new_arr(dst) }
+		c ~= src.nodes[n].first
+		while c >= 0:
+			v := jcopy(dst, src, c)
+			if k == K_OBJ { json::put_member(dst, o, json::name_of(src, c), v) } else { json::push_element(dst, o, v) }
+			c = src.nodes[c].next
+		return o
+	if k == K_STR { return json::new_str(dst, json::text_of(src, n)) }
+	if k == K_INT { return json::new_int(dst, src.nodes[n].whole) }
+	if k == K_BOOL { return json::new_bool(dst, src.nodes[n].whole == 1) }
+	if k == K_NUM:
+		m := json::new_num(dst, src.nodes[n].num)
+		dst.nodes[m].whole = src.nodes[n].whole
+		return m
+	json::new_null(dst)
+graft(dst json::Doc&, dn int, src json::Doc&, sn int):
+	c ~= src.nodes[sn].first
+	while c >= 0:
+		m := json::member(dst, dn, json::name_of(src, c))
+		if m < 0 { json::put_member(dst, dn, json::name_of(src, c), jcopy(dst, src, c)) } else if json::kind(dst, m) == K_OBJ && json::kind(src, c) == K_OBJ { graft(dst, m, src, c) }
+		c = src.nodes[c].next
+load_store():
+	t byte[>..] ~= []
+	if !read_file(store_path()[..], t) { t.clear() }
+	r, _ := json::parse(t[..], SD)
+	SR = r
+	if SR < 0 || json::kind(SD, SR) != K_OBJ:
+		e, _ := json::parse("{}", SD)
+		SR = e
+	dd json::Doc ~= json::Doc{}
+	dr, _ := json::parse(DEFAULTS, dd)
+	graft(SD, SR, dd, dr);
+save_store():
+	out byte[>..] ~= []
+	json::format_node(out, SD, SR)
+	p := store_path()
+	make_dirs(dir_of(p[..]))
+	write_file_atomic(p[..], out[..])
+	r, _ := json::parse(out[..], SD)
+	SR = r;
+sget(key const byte[:]) int: json::member(SD, SR, key)
+sbool(key const byte[:]) bool:
+	v, _ := json::as_bool(SD, sget(key))
+	v
+jsv(d json::Doc&, n int) const byte[:]:
+	s, _ := json::as_string(d, n)
+	s
+sstr(n int) const byte[:]: jsv(SD, n)
+now_ms() int: time_ns() / 1000000
+lset(x json::Doc&, o int, k const byte[:], v int): json::put_member(x, o, k, v);
+ldel(x json::Doc&, o int, k const byte[:]): json::drop_member(x, o, k);
+sput(key const byte[:], n int):
+	json::put_member(SD, SR, key, n)
+	save_store();
+sfmt(d json::Doc&, n int) byte[>..]:
+	o byte[>..] ~= []
+	if n < 0 { o.append("null") } else { json::format_node(o, d, n) }
+	o
+sobj(key const byte[:]) int:
+	p := sget(key)
+	if json::kind(SD, p) == K_OBJ { return p }
+	json::put_member(SD, SR, key, json::new_obj(SD))
+lfmt() byte[>..]: str(sfmt(LD, LH), sfmt(LD, LRM), sfmt(LD, LO))
+lfind(u const byte[:]) int:
+	c ~= LD.nodes[LH].first
+	while c >= 0:
+		if jsv(LD, json::member(LD, c, "url")) == u { return c }
+		c = LD.nodes[c].next
+	-1
+lhas(a int, u const byte[:]) bool:
+	c ~= LD.nodes[a].first
+	while c >= 0:
+		if jsv(LD, c) == u { return true }
+		c = LD.nodes[c].next
+	false
+lread():
+	r, _ := json::parse("[[],[],[]]", LD)
+	LH = LD.nodes[r].first
+	LRM = LD.nodes[LH].next
+	LO = LD.nodes[LRM].next
+	a := sget("serverListRemoved")
+	c ~= if json::kind(SD, a) == K_ARR { SD.nodes[a].first } else { -1 }
+	while c >= 0:
+		u := norm_url(sstr(c))
+		if u.len > 0 && valid_host(u[..]) && !lhas(LRM, u[..]) { json::push_element(LD, LRM, json::new_str(LD, u[..])) }
+		c = SD.nodes[c].next
+	h := sget("serverHistory")
+	c = if json::kind(SD, h) == K_ARR { SD.nodes[h].first } else { -1 }
+	while c >= 0:
+		u := norm_url(sstr(json::member(SD, c, "url")))
+		if json::kind(SD, c) == K_OBJ && u.len > 0 && valid_host(u[..]) && lfind(u[..]) < 0 && !lhas(LRM, u[..]):
+			e := jcopy(LD, SD, c)
+			nm := trim(sstr(json::member(SD, c, "name")))
+			lset(LD, e, "name", json::new_str(LD, if nm.len > 0 { nm } else { u[..] }))
+			l, lok := json::as_f64(SD, json::member(SD, c, "lastConnected"))
+			lset(LD, e, "lastConnected", json::new_int(LD, if lok && l >= 0.0 { l as int } else { 0 }))
+			lset(LD, e, "url", json::new_str(LD, u[..]))
+			json::push_element(LD, LH, e)
+		c = SD.nodes[c].next
+	o := sget("serverListOrder")
+	c = if json::kind(SD, o) == K_ARR { SD.nodes[o].first } else { -1 }
+	while c >= 0:
+		u := norm_url(sstr(c))
+		if u.len > 0 && valid_host(u[..]) && !lhas(LRM, u[..]) && !lhas(LO, u[..]) { json::push_element(LD, LO, json::new_str(LD, u[..])) }
+		c = SD.nodes[c].next
+	set_to(LBEFORE, lfmt()[..]);
+snap_push(): cef::set_snap(str("{\"i18n\":", i18n_state(), ",\"serverList\":", lview(), ",\"serverHistory\":", sfmt(LD, LH), "}")[..]);
+sync_snap():
+	lread()
+	snap_push();
+lsave() bool:
+	if lfmt()[..] == LBEFORE[..] { return false }
+	json::put_member(SD, SR, "serverHistory", jcopy(SD, LD, LH))
+	json::put_member(SD, SR, "serverListRemoved", jcopy(SD, LD, LRM))
+	json::put_member(SD, SR, "serverListOrder", jcopy(SD, LD, LO))
+	save_store()
+	set_to(LBEFORE, lfmt()[..])
+	snap_push()
+	emit_all("server-list:changed", "null")
+	true
+ldrop(a int, u const byte[:]):
+	p ~= -1
+	c ~= LD.nodes[a].first
+	while c >= 0:
+		nx := LD.nodes[c].next
+		if jsv(LD, c) == u || jsv(LD, json::member(LD, c, "url")) == u:
+			if p < 0 { LD.nodes[a].first = nx } else { LD.nodes[p].next = nx }
+			LD.nodes[a].count -= 1
+		else:
+			p = c
+		c = nx
+lcap(keep const byte[:]):
+	while json::count(LD, LH) > 100:
+		m ~= -1
+		mv ~= 0
+		c ~= LD.nodes[LH].first
+		while c >= 0:
+			v, _ := json::as_f64(LD, json::member(LD, c, "lastConnected"))
+			if jsv(LD, json::member(LD, c, "url")) != keep && (m < 0 || (v as int) < mv) { m = c; mv = v as int }
+			c = LD.nodes[c].next
+		if m < 0 { return }
+		u := str(jsv(LD, json::member(LD, m, "url")))
+		ldrop(LH, u[..])
+		ldrop(LO, u[..])
+lnew(u const byte[:], nm const byte[:], l int) int:
+	n := json::new_obj(LD)
+	lset(LD, n, "url", json::new_str(LD, u))
+	lset(LD, n, "name", json::new_str(LD, nm))
+	lset(LD, n, "lastConnected", json::new_int(LD, l))
+	n
+ladd(raw const byte[:], raw_name const byte[:], user bool) const byte[:]:
+	u := norm_url(raw)
+	if u.len == 0 || !valid_host(u[..]) { return "invalid" }
+	if lhas(LRM, u[..]):
+		if !user { return "refused" }
+		ldrop(LRM, u[..])
+	nm := clean_name(raw_name)
+	e := lfind(u[..])
+	if e >= 0:
+		cn, _ := json::as_bool(LD, json::member(LD, e, "customName"))
+		old := str(trim(jsv(LD, json::member(LD, e, "name"))))
+		if nm.len > 0 && !cn && (old.len == 0 || old[..] == u[..]) { lset(LD, e, "name", json::new_str(LD, nm[..])) }
+		return "exists"
+	n := lnew(u[..], if nm.len > 0 { nm[..] } else { u[..] }, 0)
+	if user && nm.len > 0 && nm[..] != "Haven" && norm_url(nm[..])[..] != u[..]:
+		lset(LD, n, "customName", json::new_bool(LD, true))
+		lset(LD, n, "editedAt", json::new_int(LD, now_ms()))
+	json::push_element(LD, LH, n)
+	lcap(u[..])
+	"added"
+lremove(raw const byte[:]) bool:
+	u := norm_url(raw)
+	if u.len == 0 { return false }
+	had := lfind(u[..]) >= 0
+	ldrop(LH, u[..])
+	ldrop(LO, u[..])
+	ldrop(LRM, u[..])
+	json::push_element(LD, LRM, json::new_str(LD, u[..]))
+	while json::count(LD, LRM) > 200:
+		LD.nodes[LRM].first = LD.nodes[LD.nodes[LRM].first].next
+		LD.nodes[LRM].count -= 1
+	had
+lmark(raw const byte[:]):
+	u := norm_url(raw)
+	if u.len == 0 || !valid_host(u[..]) { return }
+	ldrop(LRM, u[..])
+	e := lfind(u[..])
+	if e >= 0 { lset(LD, e, "lastConnected", json::new_int(LD, now_ms())) } else { json::push_element(LD, LH, lnew(u[..], u[..], now_ms())) }
+	lcap(u[..]);
+cflag(d json::Doc&, o int) int:
+	v, ok := json::as_bool(d, json::member(d, o, "custom"))
+	if !ok { -1 } else if v { 1 } else { 0 }
+upd(x json::Doc&, e int, nm const byte[:], d json::Doc&, o int) bool:
+	before := sfmt(x, e)
+	cn, _ := json::as_bool(x, json::member(x, e, "customName"))
+	cf := cflag(d, o)
+	if cf < 0 && cn { return false }
+	lset(x, e, "name", json::new_str(x, nm))
+	if cf >= 0:
+		if cf == 1 { lset(x, e, "customName", json::new_bool(x, true)) } else { ldel(x, e, "customName") }
+		ea, eok := json::as_f64(d, json::member(d, o, "editedAt"))
+		lset(x, e, "editedAt", json::new_int(x, if eok && ea > 0.0 { ea as int } else { now_ms() }))
+		if json::member(d, o, "icon") >= 0:
+			s := trim(jsv(d, json::member(d, o, "icon")))
+			ls := lower(s)
+			if s.len > 0 && s.len <= 2048 && (starts_with(ls[..], "http://") || starts_with(ls[..], "https://")):
+				lset(x, e, "icon", json::new_str(x, s))
+				lset(x, e, "customIcon", json::new_bool(x, true))
+			else:
+				ldel(x, e, "icon")
+				ldel(x, e, "customIcon")
+	sfmt(x, e)[..] != before[..]
+lrename(raw const byte[:], raw_name const byte[:], d json::Doc&, o int) bool:
+	u := norm_url(raw)
+	nm := clean_name(raw_name)
+	e := lfind(u[..])
+	if e < 0 || nm.len == 0 { return false }
+	upd(LD, e, nm[..], d, o)
+lordered() byte[>..]:
+	o byte[>..] ~= []
+	c ~= LD.nodes[LO].first
+	while c >= 0:
+		u := jsv(LD, c)
+		if lfind(u) >= 0 && !has_line(o[..], u) { o.append(u); o.push('\n' as byte) }
+		c = LD.nodes[c].next
+	c = LD.nodes[LH].first
+	while c >= 0:
+		u := jsv(LD, json::member(LD, c, "url"))
+		if !has_line(o[..], u) { o.append(u); o.push('\n' as byte) }
+		c = LD.nodes[c].next
+	o
+lview() byte[>..]:
+	ol := lordered()
+	o byte[>..] ~= []
+	q byte[>..] ~= []
+	for u in split(ol[..], '\n' as byte):
+		if u.len > 0:
+			if o.len > 0 { o.push(',' as byte); q.push(',' as byte) }
+			o.append(sfmt(LD, lfind(u))[..])
+			q.append(jstr(u)[..])
+	str("{\"servers\":[", o, "],\"removed\":", sfmt(LD, LRM), ",\"order\":[", q, "],\"hasOrder\":", bt(json::count(LD, LO) > 0), "}")
+lorder(d json::Doc&, raw int):
+	want byte[>..] ~= []
+	c ~= if json::kind(d, raw) == K_ARR { d.nodes[raw].first } else { -1 }
+	while c >= 0:
+		u := norm_url(jsv(d, c))
+		if u.len > 0 && valid_host(u[..]) && lfind(u[..]) >= 0 && !has_line(want[..], u[..]) { want.append(u[..]); want.push('\n' as byte) }
+		c = d.nodes[c].next
+	base byte[>..] ~= []
+	c = LD.nodes[LO].first
+	while c >= 0:
+		u := jsv(LD, c)
+		if !has_line(base[..], u) { base.append(u); base.push('\n' as byte) }
+		c = LD.nodes[c].next
+	ol := lordered()
+	for u in split(ol[..], '\n' as byte) { if u.len > 0 && !has_line(base[..], u) { base.append(u); base.push('\n' as byte) } }
+	wl := split(want[..], '\n' as byte)
+	wi ~= 0
+	out byte[>..] ~= []
+	n ~= 0
+	for u in split(base[..], '\n' as byte):
+		if u.len > 0 && n < 200:
+			hit := has_line(want[..], u) && wi < wl.len
+			out.append(if hit { wl[wi] } else { u })
+			out.push('\n' as byte)
+			if hit { wi += 1 }
+			n += 1
+	LD.nodes[LO].first = -1
+	LD.nodes[LO].count = 0
+	for u in split(out[..], '\n' as byte) { if u.len > 0 { json::push_element(LD, LO, json::new_str(LD, u)) } }
+ign(v const byte[:]) int:
+	set_to(PV, v)
+	0
+ask_p(kd const byte[:], url const byte[:], name const byte[:], old const byte[:], icon const byte[:], change const byte[:]) int:
+	set_to(PK, kd)
+	set_to(PU, url)
+	set_to(PN, name)
+	set_to(PO, old)
+	set_to(PI, icon)
+	set_to(PC, change)
+	set_to(PKEY, str("[", jstr(kd), ",", jstr(url), ",", jstr(name), ",", jstr(icon), ",", jstr(change), "]")[..])
+	2
+lplan(kd const byte[:], raw const byte[:], name const byte[:], d json::Doc&, o int, user bool, req const byte[:]) int:
+	u := norm_url(raw)
+	e := lfind(u[..])
+	ui, _ := json::as_bool(d, json::member(d, o, "userInitiated"))
+	if kd == "add":
+		if u.len == 0 || !valid_host(u[..]) { return ign("\"invalid\"") }
+		if e >= 0 { return ign("\"exists\"") }
+		if !ui { return ign("\"refused\"") }
+		return ask_p(if lhas(LRM, u[..]) { "addBack" } else { "add" }, u[..], display_name(name, u[..])[..], "", "", "")
+	if kd == "remove":
+		if e >= 0 && user { return ask_p("remove", u[..], display_name(jsv(LD, json::member(LD, e, "name")), u[..])[..], "", "", "") }
+		return ign("null")
+	if kd == "rename":
+		if e < 0 { return ign("false") }
+		if cflag(d, o) < 0 { return if req.len > 0 && u[..] == req { 1 } else { ign("false") } }
+		if !user { return ign("false") }
+		nm := clean_name(name)
+		t json::Doc ~= json::Doc{}
+		te := jcopy(t, LD, e)
+		if nm.len == 0 || !upd(t, te, nm[..], d, o) { return ign("false") }
+		on := str(jsv(LD, json::member(LD, e, "name")))
+		nn := str(jsv(t, json::member(t, te, "name")))
+		oi := str(jsv(LD, json::member(LD, e, "icon")))
+		ni := str(jsv(t, json::member(t, te, "icon")))
+		if on[..] == nn[..] && oi[..] == ni[..] { return ign("false") }
+		return ask_p("rename", u[..], display_name(nn[..], u[..])[..], display_name(on[..], u[..])[..], if ni[..] != oi[..] { ni[..] } else { "" }, if ni[..] == oi[..] { "" } else if ni.len == 0 { "removed" } else { "set" })
+	if kd == "open":
+		if !web_addr(raw) { return ign("false") }
+		if e >= 0 || ACTIVE[..] == u[..] || view_slot(u[..]) >= 0 { return 1 }
+		return ask_p("open", u[..], "", "", "", "")
+	ign("null")
+gate_ask(req const byte[:]) bool:
+	e := lfind(req)
+	who := display_name(if e >= 0 { jsv(LD, json::member(LD, e, "name")) } else { "" }, req)
+	url := safe_text(PU[..], 200)
+	k := str(PK)
+	msg := if k[..] == "open" { tv("serverList.gate.open", "url", url[..], "", "", "", "") } else if k[..] != "rename" { tv(str("serverList.gate.", k)[..], "name", PN[..], "url", url[..], "", "") } else if PN[..] != PO[..] { tv("serverList.gate.rename", "oldName", PO[..], "name", PN[..], "url", url[..]) } else { tv("serverList.gate.changeIcon", "name", PN[..], "url", url[..], "", "") }
+	cf := tr(if k[..] == "open" { "serverList.gate.confirmOpen" } else if k[..] == "remove" { "serverList.gate.confirmRemove" } else if k[..] == "rename" { "serverList.gate.confirmChange" } else { "serverList.gate.confirmAdd" })
+	ic := if PC[..] == "set" { str(tv("serverList.gate.iconSet", "icon", safe_text(PI[..], 200)[..], "", "", "", ""), "\n\n") } else if PC[..] == "removed" { str(tr("serverList.gate.iconRemoved"), "\n\n") } else { str("") }
+	body := str(msg, "\n\n", ic, tv("serverList.gate.askedBy", "name", who[..], "url", safe_text(req, 200)[..], "", ""), "\n\n", tr("serverList.gate.explain"))
+	desk::ask(tr("serverList.gate.title"), body[..], "", "", "", cf, tr("dialog.cancel"), tv("serverList.gate.block", "name", who[..], "", "", "", "")[..], c_callback(gate_answer), 0)
+lgate(req const byte[:], fresh bool) const byte[:]:
+	id := str(req, " ", PKEY)
+	if has_line(GB[..], req) { return "blocked" }
+	if fresh { drop_line(GD, id[..]) }
+	if has_line(GD[..], id[..]) { return "declined" }
+	if GASK.len > 0 { return "queue" }
+	set_to(GASK, req)
+	set_to(GIDK, id[..])
+	if !gate_ask(req) { GASK.clear(); return "declined" }
+	""
+gate_answer(tag uint, resp i32) i32:
+	r := resp as int
+	if r == 3 { GB.append(GASK[..]); GB.push('\n' as byte) }
+	if r != 1 { GD.append(GIDK[..]); GD.push('\n' as byte) }
+	GASK.clear()
+	f := GF
+	GF = 0 as uint
+	tx := str(GTXT)
+	rq := str(GREQ)
+	list_cmd(f, tx[..], GLOC, rq[..], if r == 1 { 1 } else if r == 3 { 3 } else { 2 })
+	cef::rel(f)
+	if GQ_F.len > 0:
+		qf := GQ_F[0]
+		qt := str(GQ_T[0])
+		qr := str(GQ_R[0])
+		ql := GQ_L[0]
+		for i 1..GQ_F.len:
+			GQ_F[i - 1] = GQ_F[i]; GQ_T[i - 1] = str(GQ_T[i]); GQ_R[i - 1] = str(GQ_R[i]); GQ_L[i - 1] = GQ_L[i]
+		GQ_F.pop(); GQ_T.pop(); GQ_R.pop(); GQ_L.pop()
+		list_cmd(qf, qt[..], ql != 0, qr[..], 0)
+		cef::rel(qf)
+	0 as i32
+lres(ap bool, v const byte[:], sv bool) int:
+	LAP = ap
+	set_to(LV, v)
+	LSV = sv
+	0
+list_eval(frame uint, text const byte[:], d json::Doc&, a int, kd const byte[:], u const byte[:], loc bool, req const byte[:], stage int) int:
+	nm := sarg(d, a, "name")
+	o := json::member(d, a, "opts")
+	ac := json::member(d, a, "action")
+	user, _ := json::as_bool(d, json::member(d, ac, "user"))
+	fresh, _ := json::as_bool(d, json::member(d, ac, "fresh"))
+	if kd == "open" && !web_scheme(u) { return lres(false, "null", false) }
+	if stage == 3 { return lres(false, "\"blocked\"", false) }
+	if stage == 2 { return lres(false, "\"declined\"", false) }
+	lread()
+	if !loc:
+		p := lplan(kd, u, nm, d, o, user, req)
+		if p == 0 { return lres(false, str(PV)[..], false) }
+		if p == 2 && stage == 0:
+			g := lgate(req, fresh)
+			if g == "queue":
+				if GQ_F.len >= 4 { return lres(false, "\"busy\"", false) }
+				cef::keep(frame)
+				GQ_F.push(frame); GQ_T.push(str(text)); GQ_R.push(str(req)); GQ_L.push(if loc { 1 } else { 0 })
+				return 1
+			if g.len > 0 { return lres(false, jstr(g)[..], false) }
+			cef::keep(frame)
+			GF = frame
+			set_to(GTXT, text)
+			set_to(GREQ, req)
+			GLOC = loc
+			return 1
+	ui, _ := json::as_bool(d, json::member(d, o, "userInitiated"))
+	v := if kd == "add" { jstr(ladd(u, nm, ui)) } else if kd == "remove" { str(bt(lremove(u))) } else if kd == "rename" { str(bt(lrename(u, nm, d, o))) } else { str("null") }
+	lres(true, v[..], lsave())
+view_init():
+	n := if cef::view_slots() > 9 { cef::view_slots() } else { 9 }
+	while VURL.len < n:
+		VURL.push(str("")); VREADY.push(0); V_SIGN_IN.push(0); V_SIGN_UNTIL.push(0); V_SIGN_PROV.push(str(""))
+		V_CRASH_N.push(0); V_CRASH_AT.push(0); V_UNRESP.push(0 as uint); V_MEDIA_OK.push(str("")); MCLAIM.push(0); AWATCH.push(str(""))
+any_media_claim() bool:
+	for m in MCLAIM { if m != 0 { return true } }
+	false
+any_awatch() bool:
+	for w in AWATCH { if w.len > 0 { return true } }
+	false
+view_clear_slot(s int):
+	view_init()
+	if s < 0 || s >= VURL.len { return }
+	VURL[s].clear(); VREADY[s] = 0; V_SIGN_IN[s] = 0; V_SIGN_UNTIL[s] = 0; V_SIGN_PROV[s].clear()
+	V_CRASH_N[s] = 0; V_CRASH_AT[s] = 0; V_MEDIA_OK[s].clear()
+	if V_UNRESP[s] != 0 { cef::rel(V_UNRESP[s]); V_UNRESP[s] = 0 as uint }
+	if MCLAIM[s] != 0 { MCLAIM[s] = 0; if !any_media_claim() { keys_apply("") } }
+	if AWATCH[s].len > 0 { AWATCH[s].clear(); if !any_awatch() { astop() } }
+	if s == CAP_VIEW { CAP_VIEW = -1; desk::pa_stop() };
+view_slot(u const byte[:]) int:
+	view_init()
+	for v, i in VURL { if v[..] == u && cef::view_valid(i) { return i } }
+	-1
+view_drop(u const byte[:]):
+	s := view_slot(u)
+	if s >= 0 && s != VACT:
+		cef::view_close(s)
+		view_clear_slot(s)
+	for x, i in OV_URL { if x[..] == u { OV_IN[i] = 0; OV_JSON[i].clear() } }
+	ov_pick_push();
+close_extra_views():
+	view_init()
+	for i cef::view_slots():
+		if i != VACT && cef::view_valid(i) { cef::view_close(i); view_clear_slot(i) };
+sbool_def(k const byte[:], def bool) bool:
+	v, ok := json::as_bool(SD, sget(k))
+	if ok { v } else { def }
+is_http_twin(u const byte[:]) bool:
+	if !starts_with(lower(u)[..], "http://") { return false }
+	h := cert_host(u)
+	if h.len == 0 { return false }
+	if starts_with(lower(ACTIVE[..])[..], "https://") && cert_host(ACTIVE[..])[..] == h[..] { return true }
+	a := sget("serverHistory")
+	c ~= if json::kind(SD, a) == K_ARR { SD.nodes[a].first } else { -1 }
+	while c >= 0:
+		ou := norm_url(sstr(json::member(SD, c, "url")))
+		if starts_with(lower(ou[..])[..], "https://") && cert_host(ou[..])[..] == h[..] { return true }
+		c = SD.nodes[c].next
+	false
+preload_views(tag uint) i32:
+	if (tag as int) != OGEN || QUITTING || ACTIVE.len == 0 || !sbool_def("backgroundServerConnections", true) { return 0 as i32 }
+	view_init()
+	a := sget("serverHistory")
+	c ~= if json::kind(SD, a) == K_ARR { SD.nodes[a].first } else { -1 }
+	while c >= 0 && cef::view_count() < 9:
+		u := norm_url(sstr(json::member(SD, c, "url")))
+		if u.len > 0 && u[..] != ACTIVE[..] && !is_http_twin(u[..]) && view_slot(u[..]) < 0:
+			sync_snap()
+			s := cef::view_add(str(u, "/app")[..], false)
+			view_init()
+			if s >= 0 && s < VURL.len { set_to(VURL[s], u[..]); VREADY[s] = 0 }
+		c = SD.nodes[c].next
+	0 as i32
+forget(raw const byte[:]):
+	n := norm_url(raw)
+	if n.len == 0 { return }
+	view_drop(n[..])
+	if PRIMARY[..] == n[..] && ACTIVE[..] != n[..] { PRIMARY.clear() }
+	if KR >= 0 { json::drop_member(KD, KR, n[..]) }
+	if BR >= 0 { json::drop_member(BD, BR, n[..]) }
+	unread()
+	p := sget("userPrefs")
+	if norm_url(sstr(json::member(SD, p, "serverUrl")))[..] == n[..] { json::put_member(SD, p, "serverUrl", json::new_null(SD)); save_store() };
+list_cmd(frame uint, text const byte[:], loc bool, req const byte[:], stage int):
+	d json::Doc ~= json::Doc{}
+	root, _ := json::parse(text, d)
+	id, _ := json::as_i64(d, json::member(d, root, "id"))
+	cmd := str(jsv(d, json::member(d, root, "cmd")))
+	a := json::member(d, root, "args")
+	nav := starts_with(cmd[..], "nav_")
+	kd := if cmd[..] == "server_history_add" { "add" } else if cmd[..] == "server_history_remove" { "remove" } else if cmd[..] == "server_history_update_name" { "rename" } else { "open" }
+	u := str(sarg(d, a, if nav { "serverUrl" } else { "url" }))
+	if list_eval(frame, text, d, a, kd, u[..], loc, req, stage) == 1 { return }
+	if kd == "add":
+		reply(frame, id, true, if LV[..] == "\"denied\"" { "\"refused\"" } else { LV[..] })
+	else if kd == "remove":
+		if LAP { forget(u[..]) }
+		lread()
+		reply(frame, id, true, sfmt(LD, LH)[..])
+	else if kd == "rename":
+		reply(frame, id, true, bt(LAP && LSV))
+	else if LAP:
+		nav_defer(frame, id)
+		ok := if cmd[..] == "nav_switch_server" { nav_open(2, u[..]) } else { change_primary(u[..]) }
+		if !ok { nav_done(false, "\"invalid server URL\"") }
+	else:
+		reply(frame, id, true, "null")
+	if PEND_LOAD.len > 0 || PEND_ACT.len > 0 || PEND_MENU { run_pending(0) };
+ofmt(key const byte[:]) byte[>..]: if json::kind(SD, sget(key)) == K_OBJ { sfmt(SD, sget(key)) } else { str("{}") }
+mnode(s const byte[:]) int: if s.len == 0 { json::new_null(SD) } else { json::new_str(SD, s) }
+mute_set(raw const byte[:], mode const byte[:], req const byte[:]) bool:
+	key := if web_scheme(raw) { origin_of(trim(raw)) } else { str("") }
+	if key.len == 0 { return false }
+	own := req.len > 0 && origin_of(req)[..] == key[..]
+	b1 := ofmt("serverMutes")
+	b2 := ofmt("serverMutesPending")
+	m := sobj("serverMutes")
+	p := sobj("serverMutesPending")
+	asked := if mode == "all" || mode == "mentions" { mode } else { "" }
+	hn := if own { json::member(SD, p, key[..]) } else { -1 }
+	hx := hn >= 0
+	hv := str(jsv(SD, hn))
+	if own { ldel(SD, p, key[..]) } else { lset(SD, p, key[..], mnode(asked)) }
+	nx := if hx { hv[..] } else { asked }
+	if nx.len == 0 { ldel(SD, m, key[..]) } else { lset(SD, m, key[..], json::new_str(SD, nx)) }
+	if ofmt("serverMutes")[..] != b1[..] || ofmt("serverMutesPending")[..] != b2[..] { save_store() }
+	if !own || hx && hv[..] != asked { emit_all("server-mute:changed", str("{\"url\":", jstr(key[..]), ",\"mode\":", if nx.len == 0 { str("null") } else { jstr(nx) }, "}")[..]) }
+	true
+pgo(purpose int, tag int, u const byte[:], http bool, secs int):
+	if PURP.len == 0 { PURP.resize(16, 0); PTAG.resize(16, 0) }
+	s := PSEQ % 16
+	PSEQ += 1
+	PURP[s] = purpose
+	PTAG[s] = tag
+	t := host_port(u)
+	if t.len == 0 { probed(s as uint, 0 as i32); return }
+	if !desk::probe(t[..], host_only(u)[..], http, if purpose == 7 { c_callback(tls_seen) } else { 0 as uint }, s, secs, c_callback(probed)) { probed(s as uint, 1 as i32) };
+probed(slot uint, res i32) i32:
+	s := slot as int
+	r := res as int
+	p := PURP[s]
+	t := PTAG[s]
+	if p == 1 && t == OGEN { up_done(r) } else if p == 2 && t == OGEN { reach_done(r) } else if p == 3 { watch_done(t, r) } else if p == 4 && t == FGEN { fail_res(r) } else if p == 5 || p == 6 { health_done(p, t, r) } else if p == 7 && t == 99 { sc_probe_done() }
+	0 as i32
+trusted(u const byte[:], embeds bool) bool:
+	o := origin_of(u)
+	if o.len == 0 { return false }
+	if ACTIVE.len > 0 && origin_of(ACTIVE[..])[..] == o[..] { return true }
+	for v, i in VURL { if v.len > 0 && cef::view_valid(i) && origin_of(v[..])[..] == o[..] { return true } }
+	if embeds:
+		for e in ["https://w.soundcloud.com", "https://open.spotify.com", "https://www.youtube.com", "https://www.youtube-nocookie.com", "https://challenges.cloudflare.com"] { if o[..] == e { return true } }
+	a := sget("serverHistory")
+	c ~= if json::kind(SD, a) == K_ARR { SD.nodes[a].first } else { -1 }
+	while c >= 0:
+		if origin_of(sstr(json::member(SD, c, "url")))[..] == o[..] { return true }
+		c = SD.nodes[c].next
+	false
+set_to(b byte[>..]&, v const byte[:]):
+	t byte[>..] ~= []
+	t.append(v)
+	b.clear()
+	b.append(t[..]);
+nav_open(kind int, server const byte[:]) bool:
+	n := norm_url(server)
+	if n.len == 0 { return false }
+	OGEN += 1
+	OKIND = kind
+	set_to(OASK, n[..])
+	set_to(OURL, n[..])
+	if kind == 2:
+		ex := view_slot(n[..])
+		if ex >= 0:
+			set_to(ACTIVE, n[..])
+			VACT = ex
+			cef::view_activate(ex)
+			lread(); lmark(n[..]); lsave()
+			emit("server-badge-update", badges()[..])
+			emit_view(ex, "i18n:became-active", "null")
+			if ov_enabled() && !desk::ov_is_open() { ov_apply_cfg(); desk::ov_open() }
+			ov_pick_push()
+			PEND_MENU = true
+			nav_done(true, "null")
+			schedule()
+			return true
+	if kind == 1 && starts_with(n[..], "http://") { pgo(1, OGEN, n[..], true, 3) } else { open_step() }
+	true
+open_step():
+	if OKIND == 1:
+		p := sget("userPrefs")
+		if OURL[..] != OASK[..] && norm_url(sstr(json::member(SD, p, "serverUrl")))[..] == OASK[..]:
+			json::put_member(SD, p, "serverUrl", json::new_str(SD, OURL[..]))
+			save_store()
+		if PRIMARY.len == 0 { set_to(PRIMARY, OURL[..]) }
+	set_to(ACTIVE, OURL[..])
+	lread()
+	lmark(OURL[..])
+	lsave()
+	if ov_enabled() && !desk::ov_is_open() { ov_apply_cfg(); desk::ov_open(); ov_pick_push() }
+	pgo(2, OGEN, OURL[..], false, 3);
+up_done(r int):
+	if r == 2:
+		u := norm_url(str("https://", OASK[7..])[..])
+		set_to(OURL, if u.len > 0 { u[..] } else { OASK[..] })
+	open_step();
+reach_done(r int):
+	view_init()
+	drop ~= -1
+	if r >= 1:
+		keep_bg := OKIND == 2 && sbool_def("backgroundServerConnections", true) && cef::view_count() < 9 && VURL[VACT].len > 0 && VURL[VACT][..] != OURL[..]
+		fresh := keep_bg || VURL[VACT].len == 0 || VURL[VACT][..] != OURL[..]
+		if fresh:
+			old := VACT
+			sync_snap()
+			s := cef::view_add(str(OURL, "/app")[..], true)
+			view_init()
+			if s >= 0 && s < VURL.len:
+				set_to(VURL[s], OURL[..])
+				VREADY[s] = 0
+				VACT = s
+				if !keep_bg && old != s { drop = old }
+			else:
+				set_to(VURL[VACT], OURL[..])
+				set_to(PEND_LOAD, str(OURL, "/app")[..])
+		else:
+			set_to(VURL[VACT], OURL[..])
+			set_to(PEND_LOAD, str(OURL, "/app")[..])
+		if OKIND == 1 { desk::later(4000, c_callback(preload_views), OGEN) }
+	else:
+		show_problem(str(OURL)[..], offline_problem(), "", "")
+	if OKIND == 1 { emit("nav:app-opened", jstr(OURL[..])[..]) }
+	PEND_MENU = true
+	nav_done(true, "null")
+	if drop >= 0 && drop != VACT && cef::view_valid(drop) { cef::view_close(drop); view_clear_slot(drop) }
+	schedule();
+nav_defer(frame uint, id int):
+	nav_done(true, "null")
+	cef::keep(frame)
+	NF = frame
+	NID = id;
+nav_done(ok bool, v const byte[:]):
+	if NF == 0 { return }
+	f := NF
+	NF = 0 as uint
+	reply(f, NID, ok, v)
+	cef::rel(f);
+reopen(u const byte[:]): nav_open(1, u);
+reswitch(u const byte[:]): nav_open(2, u);
+change_primary(server const byte[:]) bool:
+	n := norm_url(server)
+	if n.len == 0 { return false }
+	close_extra_views()
+	set_to(PRIMARY, n[..])
+	BR = -1
+	KR = -1
+	unread()
+	p := sobj("userPrefs")
+	hosting := sstr(json::member(SD, p, "mode")) == "host" && sstr(json::member(SD, p, "serverPath")).len > 0
+	if !hosting { json::put_member(SD, p, "serverUrl", json::new_str(SD, n[..])) }
+	if !hosting { json::put_member(SD, p, "mode", json::new_str(SD, "join")) }
+	save_store()
+	nav_open(1, n[..])
+reset_to_welcome(clear_prefs bool):
+	OGEN += 1
+	PGEN += 1
+	PROB = 0
+	PENDING.clear()
+	ACTIVE.clear()
+	PRIMARY.clear()
+	BR = -1
+	KR = -1
+	unread()
+	srv_stop()
+	close_extra_views()
+	view_clear_slot(VACT)
+	desk::ov_close()
+	desk::ov_clear_avatars()
+	OV_URL.clear(); OV_JSON.clear(); OV_IN.clear()
+	if clear_prefs:
+		p := sobj("userPrefs")
+		json::put_member(SD, p, "skipWelcome", json::new_bool(SD, false))
+		json::put_member(SD, p, "mode", json::new_null(SD))
+		json::put_member(SD, p, "serverUrl", json::new_null(SD))
+		save_store()
+	set_to(PEND_LOAD, dist_url("index.html")[..]);
+back_to_welcome(): reset_to_welcome(false);
+asset_path(u const byte[:]) bool:
+	p := if starts_with(u, "file://") { u[7..] } else { path_of(u) }
+	contains(p, "connection-error.html") || contains(p, "splash.html")
+is_asset(u const byte[:]) bool: starts_with(u, "data:") || starts_with(u, "about:blank") || starts_with(u, dist_url("")[..]) || asset_path(u)
+nav_url() byte[>..]: if NAVU.len > 0 { str(NAVU) } else { cef::cur_url() }
+on_error_page() bool: contains(nav_url()[..], "connection-error.html")
+captive() bool: desk::connectivity() == 3
+offline_problem() int: if captive() { 4 } else { 2 }
+show_problem(u const byte[:], p int, host const byte[:], href const byte[:]):
+	ch := PROB != p || p == 5 && (RHOST[..] != host || RHREF[..] != href)
+	PROB = p
+	set_to(RHOST, host)
+	set_to(RHREF, href)
+	eu := str(dist_url("connection-error.html?url="), pct(u))
+	if !ch && nav_url()[..] == eu[..] { return }
+	PGEN += 1
+	PENDING.clear()
+	set_to(PEND_LOAD, eu[..])
+	schedule()
+	if p == 2 { set_to(WURL, u); desk::later(4000, c_callback(watch_tick), PGEN) };
+watch_tick(tag uint) i32:
+	t := tag as int
+	if t != PGEN || PROB != 2 || ACTIVE[..] != WURL[..] { return 0 as i32 }
+	if desk::online() && !captive() { pgo(3, t, WURL[..], false, 2) } else { desk::later(4000, c_callback(watch_tick), t) }
+	0 as i32
+watch_done(t int, r int):
+	if t != PGEN || PROB != 2 || ACTIVE[..] != WURL[..] { return }
+	if r >= 1 { reopen(str(WURL)[..]) } else { desk::later(4000, c_callback(watch_tick), t) };
+net_fail(u const byte[:], quiet bool):
+	q := quiet && QUIET
+	if quiet { QUIET = false }
+	if !q && RETRYING { return }
+	RETRYING = q
+	FGEN += 1
+	set_to(FURL, u)
+	FQ = q
+	FN = if q { 4 } else { 1 }
+	fail_try(FGEN as uint);
+fail_try(tag uint) i32:
+	if (tag as int) != FGEN { return 0 as i32 }
+	if captive() { fail_res(0) } else { pgo(4, FGEN, FURL[..], false, 2) }
+	0 as i32
+fail_res(r int):
+	if r >= 1 { fail_end(true); return }
+	FN -= 1
+	if FN > 0 { desk::later(2000, c_callback(fail_try), FGEN) } else { fail_end(false) };
+fail_end(back bool):
+	RETRYING = false
+	u := str(FURL)
+	if back && FQ { reopen(u[..]) } else if back { show_problem(u[..], 1, "", "") } else { show_problem(u[..], offline_problem(), "", "") };
+redirected(t const byte[:]):
+	a := str(ACTIVE)
+	if captive() { show_problem(a[..], 4, "", "") } else { show_problem(a[..], 5, host_only(t)[..], t) };
+untrusted(u const byte[:]):
+	x := if ACTIVE.len > 0 { str(ACTIVE) } else { str(u) }
+	show_problem(x[..], 3, "", "");
+sign_in():
+	if PROB == 5 && RHREF.len > 0 { open_ext(RHREF[..]) } else if PROB == 4 { open_ext(PORTAL) };
+arm_load(u const byte[:]):
+	set_to(PENDING, u)
+	LOADING = true
+	LGEN += 1
+	LSTART = now_ms()
+	desk::later(15000, c_callback(watch_load), LGEN);
+watch_load(tag uint) i32:
+	if (tag as int) != LGEN || PENDING.len == 0 || is_asset(nav_url()[..]) { return 0 as i32 }
+	if !(QK.len > 0 || LOADING) || now_ms() - LSTART >= 90000:
+		x := if ACTIVE.len > 0 { str(ACTIVE) } else { str(PENDING) }
+		PENDING.clear()
+		net_fail(x[..], false)
+		return 0 as i32
+	desk::later(2000, c_callback(watch_load), LGEN)
+	0 as i32
+net_changed(a uint, b uint, c uint):
+	NETT += 1
+	desk::later(1500, c_callback(net_tick), NETT);
+net_tick(tag uint) i32:
+	if (tag as int) != NETT || !desk::online() || captive() || ACTIVE.len == 0 { return 0 as i32 }
+	if !on_error_page() { recheck() } else if PROB != 0 && PROB != 3 { reopen(str(ACTIVE)[..]) }
+	0 as i32
+health(frame uint, id int, raw const byte[:]):
+	health_reply(false, str(HURL)[..])
+	t := trim(raw)
+	l := lower(t)
+	hs := starts_with(l[..], "https://")
+	hp := starts_with(l[..], "http://")
+	hu := if hs || hp { str(t) } else { str("https://", t) }
+	ha := if hs { str("http://", t[8..]) } else if hp { str("https://", t[7..]) } else { str("http://", t) }
+	set_to(HURL, hu[..])
+	set_to(HALT, ha[..])
+	cef::keep(frame)
+	HF = frame
+	HID = id
+	HGEN += 1
+	pgo(5, HGEN, HURL[..], false, 4);
+health_reply(ok bool, u const byte[:]):
+	if HF == 0 { return }
+	f := HF
+	HF = 0 as uint
+	reply(f, HID, true, str("{\"reachable\":", bt(ok), ",\"url\":", jstr(u), "}")[..])
+	cef::rel(f);
+health_done(p int, t int, r int):
+	if t != HGEN { return }
+	if r >= 1 { health_reply(true, str(if p == 5 { HURL[..] } else { HALT[..] })[..]) } else if p == 5 { pgo(6, HGEN, HALT[..], false, 3) } else { health_reply(false, str(HURL)[..]) };
+other_server() byte[>..]:
+	o byte[>..] ~= []
+	if PRIMARY.len > 0 && PRIMARY[..] != ACTIVE[..] { o.append(PRIMARY[..]); return o }
+	su := norm_url(sstr(json::member(SD, sget("userPrefs"), "serverUrl")))
+	if su.len > 0 && su[..] != ACTIVE[..] { return su }
+	a := sget("serverHistory")
+	c ~= if json::kind(SD, a) == K_ARR { SD.nodes[a].first } else { -1 }
+	while c >= 0:
+		u := norm_url(sstr(json::member(SD, c, "url")))
+		if u.len > 0 && u[..] != ACTIVE[..] { set_to(o, u[..]) }
+		c = SD.nodes[c].next
+	o
+bdoc():
+	if BR < 0:
+		r, _ := json::parse("{}", BD)
+		BR = r;
+kdoc():
+	if KR < 0:
+		r, _ := json::parse("{}", KD)
+		KR = r;
+known_badge_url(u const byte[:]) bool:
+	if u.len == 0 { return false }
+	if ACTIVE[..] == u || PRIMARY[..] == u { return true }
+	ka := if KR >= 0 && ACTIVE.len > 0 { json::member(KD, KR, ACTIVE[..]) } else { -1 }
+	if ka >= 0 && json::kind(KD, ka) == K_ARR && json::count(KD, ka) > 0:
+		e ~= KD.nodes[ka].first
+		while e >= 0:
+			x, _ := json::as_string(KD, e)
+			if x == u { return true }
+			e = KD.nodes[e].next
+		return false
+	a := sget("serverHistory")
+	c ~= if json::kind(SD, a) == K_ARR { SD.nodes[a].first } else { -1 }
+	while c >= 0:
+		if norm_url(sstr(json::member(SD, c, "url")))[..] == u { return true }
+		c = SD.nodes[c].next
+	false
+badges() byte[>..]:
+	bdoc()
+	o byte[>..] ~= []
+	o.append("{\"badges\":{")
+	c ~= BD.nodes[BR].first
+	fb ~= true
+	while c >= 0:
+		k := json::name_of(BD, c)
+		b, _ := json::as_bool(BD, c)
+		if known_badge_url(k):
+			if !fb { o.push(',' as! byte) }
+			fb = false
+			o.append(jstr(k)[..])
+			o.push(':' as! byte)
+			o.append(bt(b))
+		c = BD.nodes[c].next
+	o.append("},\"names\":{")
+	a := sget("serverHistory")
+	c = if json::kind(SD, a) == K_ARR { SD.nodes[a].first } else { -1 }
+	while c >= 0:
+		u := sstr(json::member(SD, c, "url"))
+		nm := sstr(json::member(SD, c, "name"))
+		if o[o.len - 1] != '{' { o.push(',' as! byte) }
+		o.append(jstr(u)[..])
+		o.push(':' as! byte)
+		o.append(jstr(if nm.len > 0 { nm } else { u })[..])
+		c = SD.nodes[c].next
+	o.append("}}")
+	o
+emit(ev const byte[:], payload const byte[:]): cef::eval(str("window.__havenShim&&window.__havenShim.emit(", jstr(ev), ",", payload, ")")[..]);
+emit_all(ev const byte[:], payload const byte[:]): cef::eval_all(str("window.__havenShim&&window.__havenShim.emit(", jstr(ev), ",", payload, ")")[..]);
+emit_view(slot int, ev const byte[:], payload const byte[:]): cef::view_eval(slot, str("window.__havenShim&&window.__havenShim.emit(", jstr(ev), ",", payload, ")")[..]);
+norm_locale(v const byte[:]) const byte[:]:
+	c := lower(replace(trim(v), "_", "-"))
+	if c[..] == "pt" || starts_with(c[..], "pt-") { return "pt-BR" }
+	if c[..] == "en" || starts_with(c[..], "en-") { return "en" }
+	""
+sys_locale() const byte[:]:
+	for name in ["LANG", "LC_ALL"]:
+		s byte[>..] ~= []
+		if env(name, s):
+			k := find(s[..], ".", 0)
+			l := norm_locale(if k >= 0 { s[..k] } else { s[..] })
+			if l.len > 0 { return l }
+	"en"
+resolve(pref const byte[:]) const byte[:]:
+	if pref == "auto" || pref == "system":
+		return if SRV_LOC.len > 0 { norm_locale(SRV_LOC[..]) } else { sys_locale() }
+	l := norm_locale(pref)
+	if l.len > 0 { l } else { "en" }
+lang_pref() byte[>..]:
+	s := sstr(sget("language"))
+	o byte[>..] ~= []
+	o.append(if s.len > 0 { s } else { "auto" })
+	o
+messages(loc const byte[:]) const byte[:]:
+	if MSG.len > 0 && MSG_LOC[..] == loc { return MSG[..] }
+	mr, _ := json::parse("{}", MD)
+	MR = mr
+	for f, i in ["electron-en.json", "own-EN.json", "electron-pt-BR.json", "own-PT_BR.json"]:
+		if i < 2 || loc == "pt-BR":
+			td json::Doc ~= json::Doc{}
+			tx := read_res(str("i18n/", f)[..])
+			tr, _ := json::parse(tx[..], td)
+			c ~= if json::kind(td, tr) == K_OBJ { td.nodes[tr].first } else { -1 }
+			while c >= 0:
+				json::put_member(MD, MR, json::name_of(td, c), jcopy(MD, td, c))
+				c = td.nodes[c].next
+	MSG.clear()
+	json::format_node(MSG, MD, MR)
+	set_to(MSG_LOC, loc)
+	MSG[..]
+tr(k const byte[:]) const byte[:]:
+	messages(resolve(lang_pref()[..]))
+	s, ok := json::as_string(MD, json::member(MD, MR, k))
+	if ok { s } else { k }
+i18n_state() byte[>..]:
+	p := lang_pref()
+	l := resolve(p[..])
+	str("{\"preference\":", jstr(p[..]), ",\"locale\":", jstr(l), ",\"systemLocale\":", jstr(sys_locale()), ",\"isPreferenceStored\":", bt(sbool("languagePreferenceSet")), ",\"direction\":\"ltr\",\"supportedLocales\":", LOCALES, ",\"messages\":", messages(l), "}")
+set_language(pref const byte[:]) byte[>..]:
+	v byte[>..] ~= []
+	v.append(if pref == "system" { "auto" } else { pref })
+	if v[..] != "auto" && v[..] != "en" && v[..] != "pt-BR" { return i18n_state() }
+	if v[..] != "auto" { SRV_LOC.clear() }
+	json::put_member(SD, SR, "language", json::new_str(SD, v[..]))
+	sput("languagePreferenceSet", json::new_bool(SD, true))
+	cef::set_spellcheck(resolve(v[..]))
+	sync_snap()
+	s := i18n_state()
+	emit_all("i18n:changed", s[..])
+	ov_apply_cfg()
+	tray_refresh_badge()
+	PEND_MENU = true
+	s
+i18n_from_server(loc const byte[:]):
+	if lang_pref()[..] != "auto" { return }
+	nl := norm_locale(loc)
+	if nl.len == 0 || nl == SRV_LOC[..] { return }
+	set_to(SRV_LOC, nl)
+	cef::set_spellcheck(nl)
+	sync_snap()
+	emit_all("i18n:changed", i18n_state()[..])
+	ov_apply_cfg()
+	tray_refresh_badge()
+	PEND_MENU = true;
+desk_key(s const byte[:]) const byte[:]: if s == "start_on_login" { "startOnLogin" } else if s == "start_hidden" { "startHidden" } else if s == "minimize_to_tray" { "minimizeToTray" } else if s == "force_sdr" { "forceSDR" } else if s == "hide_menu_bar" { "hideMenuBar" } else if s == "disable_gpu_vsync" { "disableGpuVsync" } else if s == "unlimit_frame_rate" { "unlimitFrameRate" } else if s == "flash_taskbar" { "flashTaskbar" } else if s == "linux_vaapi_bypass" { "linuxVaapiBypass" } else if s == "linux_force_x11" { "linuxForceX11" } else { "" }
+enc_pref() byte[>..]:
+	s := sstr(sget("videoEncoderPreference"))
+	if s == "auto" || s == "hardware" || s == "h264" || s == "vp8" || s == "vp9" || s == "av1" || s == "h265" { str(s) } else { str("hardware") }
+audio_mode_pref() byte[>..]:
+	s := sstr(sget("screenShareAudioMode"))
+	if s == "window" || s == "system" || s == "none" { str(s) } else { str("window") }
+desk_prefs() byte[>..]: str("{\"startOnLogin\":", bt(sbool("startOnLogin")), ",\"startHidden\":", bt(sbool("startHidden")), ",\"minimizeToTray\":", bt(sbool("minimizeToTray")), ",\"forceSDR\":", bt(sbool("forceSDR")), ",\"hideMenuBar\":", bt(sbool("hideMenuBar")), ",\"disableGpuVsync\":", bt(sbool("disableGpuVsync")), ",\"unlimitFrameRate\":", bt(sbool("unlimitFrameRate")), ",\"flashTaskbar\":", bt(flash()), ",\"linuxVaapiBypass\":", bt(sbool("linuxVaapiBypass")), ",\"linuxForceX11\":", bt(sbool("linuxForceX11")), ",\"videoEncoderPreference\":", jstr(enc_pref()[..]), ",\"screenShareAudioMode\":", jstr(audio_mode_pref()[..]), ",\"language\":", i18n_state(), "}")
+autostart(only bool):
+	f := str(xdg("XDG_CONFIG_HOME", "/.config"), "/autostart/haven-desktop.desktop")
+	on := sbool("startOnLogin")
+	if !on { if !only { delete_file(f[..]) }; return }
+	exe byte[>..] ~= []
+	if !env("APPIMAGE", exe) || exe.len == 0 { set_to(exe, desk::which("haven-desktop")[..]) }
+	if exe.len == 0 { set_to(exe, cef::exe_path()) }
+	hid := if sbool("startHidden") { " --hidden" } else { "" }
+	t := str("[Desktop Entry]\nType=Application\nName=Haven\nComment=Start Haven when you log in\nExec=\"", exe, "\"", hid, "\nIcon=haven-desktop\nTerminal=false\nX-GNOME-Autostart-enabled=true\nX-KDE-autostart-after=panel\n")
+	o byte[>..] ~= []
+	if only && read_file(f[..], o) && o[..] == t[..] { return }
+	make_dirs(dir_of(f[..]))
+	write_file_atomic(f[..], t[..]);
+integrate():
+	if file_exists("/.flatpak-info") { return }
+	ai byte[>..] ~= []
+	has_ai := env("APPIMAGE", ai) && ai.len > 0
+	if !has_ai && !(file_exists(str(cef::exe_dir(), "/bundle")[..]) && desk::writable(cef::exe_dir()[..])) { return }
+	data_dir := xdg("XDG_DATA_HOME", "/.local/share")
+	ic_dst := str(data_dir, "/icons/haven-desktop.png")
+	ic_src := slurp(str(cef::exe_dir(), "/res/dist/icon.png")[..])
+	if ic_src.len > 0:
+		ic_cur byte[>..] ~= []
+		if !read_file(ic_dst[..], ic_cur) || ic_cur[..] != ic_src[..]:
+			make_dirs(dir_of(ic_dst[..]))
+			write_file_atomic(ic_dst[..], ic_src[..])
+	exe := if has_ai { str(ai) } else { str(cef::exe_path()) }
+	f := str(data_dir, "/applications/haven-desktop.desktop")
+	t := str("[Desktop Entry]\nType=Application\nName=Haven\nComment=Haven Desktop — private self-hosted chat\nComment[pt_BR]=Haven Desktop — chat privado auto-hospedado\nExec=\"", exe, "\" %U\nIcon=haven-desktop\nTerminal=false\nCategories=Network;Chat;InstantMessaging;\nStartupWMClass=com.haven.desktop\n")
+	o byte[>..] ~= []
+	if read_file(f[..], o) && o[..] == t[..] { return }
+	make_dirs(dir_of(f[..]))
+	write_file_atomic(f[..], t[..])
+	if desk::which("update-desktop-database").len > 0 { spawn(str("update-desktop-database ", shq(dir_of(f[..])))[..]) };
+srv_name_for(u const byte[:]) byte[>..]:
+	a := sget("serverHistory")
+	c ~= if json::kind(SD, a) == K_ARR { SD.nodes[a].first } else { -1 }
+	while c >= 0:
+		if norm_url(sstr(json::member(SD, c, "url")))[..] == u:
+			return display_name(sstr(json::member(SD, c, "name")), u)
+		c = SD.nodes[c].next
+	display_name("", u)
+note_sent(tag uint, nid i32) i32:
+	t := tag as int
+	for x, i in NTAG_MAP { if x == t { NID_MAP[i] = nid as int } }
+	0 as i32
+note_closed(nid uint, rsn i32) i32:
+	id := nid as int
+	i ~= 0
+	while i < NID_MAP.len:
+		if NID_MAP[i] == id:
+			l := NID_MAP.len - 1
+			NCH[i] = str(NCH[l]); NID_MAP[i] = NID_MAP[l]; NTAG_MAP[i] = NTAG_MAP[l]; NURL_MAP[i] = str(NURL_MAP[l])
+			NCH.pop(); NID_MAP.pop(); NTAG_MAP.pop(); NURL_MAP.pop()
+		else:
+			i += 1
+	if NID_MAP.len == 0 { desk::urgent(cef::handle(), false) }
+	0 as i32
+note_click(tag int) i32:
+	show_window(false)
+	c, ok := json::as_string(NC, json::member(NC, NR, str(tag)[..]))
+	tu byte[>..] ~= []
+	for x, i in NTAG_MAP { if x == tag { set_to(tu, NURL_MAP[i][..]) } }
+	if tu.len > 0 && tu[..] != ACTIVE[..]:
+		s := view_slot(tu[..])
+		if s < 0 { return 0 as i32 }
+		set_to(ACTIVE, tu[..])
+		VACT = s
+		cef::view_activate(s)
+		lread(); lmark(tu[..]); lsave()
+		emit("server-badge-update", badges()[..])
+		emit_view(s, "i18n:became-active", "null")
+		ov_pick_push()
+		PEND_MENU = true
+		schedule()
+		if ok && c.len > 0 { emit_view(s, "notification-clicked", jstr(c)[..]) }
+		return 0 as i32
+	if ok && c.len > 0 { emit("notification-clicked", jstr(c)[..]) }
+	0 as i32
+dismiss_note(req const byte[:], ch const byte[:]):
+	if ch.len == 0 { return }
+	k := str(req, "|", ch)
+	i ~= 0
+	while i < NCH.len:
+		if NCH[i][..] == k[..]:
+			id := NID_MAP[i]
+			l := NCH.len - 1
+			NCH[i] = str(NCH[l]); NID_MAP[i] = NID_MAP[l]; NTAG_MAP[i] = NTAG_MAP[l]; NURL_MAP[i] = str(NURL_MAP[l])
+			NCH.pop(); NID_MAP.pop(); NTAG_MAP.pop(); NURL_MAP.pop()
+			if id > 0 { desk::close_toast(id) }
+		else:
+			i += 1
+	if NID_MAP.len == 0 { desk::urgent(cef::handle(), false) };
+notify(d json::Doc&, o int, req const byte[:]):
+	if flash() && !FOCUSED { desk::urgent(cef::handle(), true) }
+	rt := sarg(d, o, "title")
+	bt0 := if rt.len > 0 { take_chars(rt, 200) } else { "Haven" }
+	tl := if req.len > 0 && req != ACTIVE[..] { str(srv_name_for(req), " · ", bt0) } else { str(bt0) }
+	ch := sarg(d, o, "channelCode")
+	s, _ := json::as_bool(d, json::member(d, o, "silent"))
+	if NR < 0 { r, _ := json::parse("{}", NC); NR = r }
+	NTAG += 1
+	json::put_member(NC, NR, str(NTAG)[..], json::new_str(NC, ch))
+	if json::count(NC, NR) > 200 { json::drop_member(NC, NR, json::name_of(NC, NC.nodes[NR].first)) }
+	rep ~= 0
+	ck := if ch.len > 0 { str(req, "|", ch) } else { str(req, "|#", NTAG) }
+	fi ~= -1
+	if ch.len > 0 { for x, i in NCH { if x[..] == ck[..] { fi = i } } }
+	if fi >= 0:
+		rep = NID_MAP[fi]
+		NTAG_MAP[fi] = NTAG
+	else:
+		if NCH.len >= 200:
+			for i 1..NCH.len { NCH[i - 1] = str(NCH[i]); NID_MAP[i - 1] = NID_MAP[i]; NTAG_MAP[i - 1] = NTAG_MAP[i]; NURL_MAP[i - 1] = str(NURL_MAP[i]) }
+			NCH.pop(); NID_MAP.pop(); NTAG_MAP.pop(); NURL_MAP.pop()
+		NCH.push(str(ck)); NID_MAP.push(0); NTAG_MAP.push(NTAG); NURL_MAP.push(str(req))
+	if desk::toast2(str(cef::exe_dir(), "/res/dist/icon.png")[..], tl[..], sarg(d, o, "body"), s, rep, NTAG, c_callback(note_click)) { return }
+	spawn(str("notify-send -a Haven -i ", shq(str(cef::exe_dir(), "/res/dist/icon.png")[..]), if s { " -h boolean:suppress-sound:true" } else { "" }, " -- ", shq(tl[..]), " ", shq(sarg(d, o, "body")))[..]);
+clip_put(data const byte[:], mime const byte[:]):
+	f := str(xdg("XDG_RUNTIME_DIR", "/.cache"), "/haven-clip-", time_ns())
+	write_file_atomic(f[..], data)
+	spawn(str("sh -c ", shq(str("{ wl-copy", if mime.len > 0 { str(" --type ", mime) } else { str("") }, " < ", shq(f[..]), " || xclip -selection clipboard", if mime.len > 0 { str(" -t ", mime) } else { str("") }, " -i ", shq(f[..]), "; }; rm -f ", shq(f[..]))[..]))[..]);
+hold(frame uint, id int, kind int, s const byte[:]) int:
+	cef::keep(frame)
+	k ~= 0
+	while k < HOLDF.len && HOLDF[k] != 0 { k += 1 }
+	if k == HOLDF.len:
+		HOLDF.push(0 as uint)
+		HOLDI.push(0)
+		HOLDK.push(0)
+		HOLDV.push(str(""))
+	HOLDF[k] = frame
+	HOLDI[k] = id
+	HOLDK[k] = kind
+	HOLDV[k] = str(s)
+	k
+answer(k int, ok bool, v const byte[:]):
+	if k < 0 || k >= HOLDF.len || HOLDF[k] == 0 { return }
+	f := HOLDF[k]
+	HOLDF[k] = 0 as uint
+	reply(f, HOLDI[k], ok, v)
+	cef::rel(f);
+dlg_answer(k uint, r i32) i32:
+	i := k as int
+	y := (r as int) == 1
+	it := desk::input_text()
+	o := if i >= HOLDK.len { str("null") } else if HOLDK[i] == 1 { str("true") } else if HOLDK[i] == 2 { str(bt(y)) } else if y { jstr(it[..]) } else { str("null") }
+	answer(i, true, o[..])
+	0 as i32
+unb64(p const byte[:], o byte[>..]&) bool:
+	o.clear()
+	q byte[>..] ~= []
+	for c in p[rfind(p, ",") + 1..] { if c > ' ' { q.push(c) } }
+	q.len % 4 == 0 && base64::decode(o, q[..])
+leaf(p const byte[:]) const byte[:]: p[rfind(p, "/") + 1..]
+mime_for(n const byte[:]) byte[>..]:
+	k := rfind(n, ".")
+	x := if k > 0 { lower(n[k + 1..]) } else { str("") }
+	for l in split(MIMES, '\n' as byte):
+		w := split(l, ' ' as byte)
+		for j w.len { if j > 0 && w[j] == x[..] { return str(w[0]) } }
+	str("application/octet-stream")
+payload(p const byte[:], o byte[>..]&) bool:
+	o.clear()
+	n := desk::fsize(p)
+	b byte[>..] ~= []
+	if n < 0 || n > 524288000 || !read_file(p, b):
+		r := if n < 0 { str("Not a file: ", p) } else if n > 524288000 { str("File too large (exceeds 500 MB)") } else { str("could not read ", p) }
+		o.append(r[..])
+		return false
+	x byte[>..] ~= []
+	base64::encode(x, b[..])
+	o.append(str("{\"ok\":true,\"name\":", jstr(if leaf(p).len > 0 { leaf(p) } else { "file" }), ",\"path\":", jstr(p), ",\"size\":", n, ",\"mime\":", jstr(mime_for(leaf(p))[..]), ",\"dataBase64\":\"", x[..], "\"}")[..])
+	true
+payloads(ps const byte[:], o byte[>..]&) int:
+	o.clear()
+	o.push('[' as byte)
+	n ~= 0
+	q byte[>..] ~= []
+	for p in split(ps, '\n' as byte):
+		if p.len > 0 && payload(p, q):
+			if n > 0 { o.push(',' as byte) }
+			o.append(q[..])
+			n += 1
+	o.push(']' as byte)
+	n
+chosen(k uint, r i32) i32:
+	i := k as int
+	CHK = -1
+	p := desk::picked()
+	f := if p.len > 0 { str(p[..find(p[..], "\n", 0)]) } else { str("") }
+	fj := if f.len > 0 { jstr(f[..]) } else { str("null") }
+	if HOLDK[i] == 10 { answer(i, true, fj[..]); return 0 as i32 }
+	o byte[>..] ~= []
+	fx := lower(f[rfind(f[..], ".") + 1..])
+	nb := HOLDK[i] == 4 && f.len > 0 && !img_name(fx[..])
+	w := !nb && (HOLDK[i] == 5 && payloads(p[..], o) >= 0 || f.len > 0 && write_file(f[..], CHD[..]))
+	r := if f.len == 0 { str("{\"ok\":false,\"cancelled\":true}") } else if nb { str("{\"ok\":false,\"reason\":\"not-an-image-name\"}") } else if w { str("{\"ok\":true,\"path\":", jstr(f[..]), "}") } else { jstr(str("could not write ", f[..])[..]) }
+	if HOLDK[i] == 4 { o.append(r[..]) }
+	CHD.clear()
+	answer(i, w || f.len == 0 || nb, o[..])
+	0 as i32
+img_name(e const byte[:]) bool: e == "png" || e == "jpg" || e == "jpeg" || e == "gif" || e == "webp" || e == "avif" || e == "bmp"
+img_ext(b const byte[:]) const byte[:]:
+	if b.len >= 8 && b[0] == 137 as! byte && starts_with(b[1..8], "PNG\r\n") && b[6] == 26 as! byte && b[7] == 10 as! byte { return "png" }
+	if b.len >= 3 && b[0] == 255 as! byte && b[1] == 216 as! byte && b[2] == 255 as! byte { return "jpg" }
+	if b.len >= 6 && (starts_with(b, "GIF87a") || starts_with(b, "GIF89a")) { return "gif" }
+	if b.len >= 12 && starts_with(b, "RIFF") && starts_with(b[8..], "WEBP") { return "webp" }
+	if b.len >= 12 && starts_with(b[4..], "ftyp") && (starts_with(b[8..], "avif") || starts_with(b[8..], "avis")) { return "avif" }
+	if b.len >= 2 && b[0] == 'B' && b[1] == 'M' { return "bmp" }
+	""
+file_path(u const byte[:]) byte[>..]:
+	r := u[7..]
+	if starts_with(r, "/") { return unpct(r) }
+	if starts_with(r, "localhost/") { return unpct(r[9..]) }
+	str("")
+unpct(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		v := if s[i] == '%' && i + 2 < s.len { hexv(s[i + 1..i + 3]) } else { -1 }
+		o.push(if v >= 0 { v as byte } else { s[i] })
+		i += if v >= 0 { 3 } else { 1 }
+	o
+uric(i int) const byte[:]: split(URIC, '|' as byte)[i]
+uris(t const byte[:]) int:
+	n ~= 0
+	for l in split(t, '\n' as byte):
+		u := trim(l)
+		f := starts_with(u, "file://")
+		if f || starts_with(u, "/"):
+			n += 1
+			p := if f { file_path(u) } else { str(u) }
+			if p.len > 0 && !has_line(CBP[..], p[..]) && desk::fsize(p[..]) >= 0 { add_line(CBP, p[..]) }
+	n
+img_pick(wl bool, from int) int:
+	r := split(IMGT, '\n' as byte)
+	for i r.len:
+		w := split(r[i], ' ' as byte)
+		if i >= from && (wl || i < 5 || i == 6) && has_line(CBT[..], w[0]):
+			set_to(CBY, w[0])
+			set_to(CBM, w[1])
+			return i
+	for l in split(CBT[..], '\n' as byte):
+		if wl && starts_with(trim(l), "image/"):
+			set_to(CBY, trim(l))
+			set_to(CBM, "image/png")
+			return 9
+	-1
+clip_start(frame uint, id int, cmd const byte[:], path const byte[:]):
+	t := trim(path)
+	p := if starts_with(t, "file://") { file_path(t) } else { str(t) }
+	w := if cmd == "read_file_for_upload" { desk::canon(p[..]) } else { str("") }
+	if cmd == "read_file_for_upload" && w.len == 0 { reply(frame, id, false, jstr("No such file or directory (os error 2)")[..]); return }
+	CBK = hold(frame, id, if cmd == "clipboard_read_image" { 7 } else if cmd == "clipboard_read_files" { 8 } else { 9 }, w[..])
+	CBT.clear()
+	CBD.clear()
+	CBN.clear()
+	CBP.clear()
+	if HOLDK[CBK] == 7 { clip_go("wl-paste\n--list-types", 1) } else { clip_go(uric(0), 20) };
+clip_go(argv const byte[:], step int): if !desk::run(argv, step, c_callback(clip_ran)) { clip_step(step, false) };
+clip_ran(tag uint, ok i32) i32:
+	clip_step(tag as int, (ok as int) != 0)
+	0 as i32
+clip_x(from int):
+	i := img_pick(false, from)
+	if i < 0 { clip_done() } else { clip_go(str("xclip\n-selection\nclipboard\n-t\n", CBY[..], "\n-o")[..], 10 + i) };
+clip_step(s int, ok bool):
+	o := if ok { desk::out() } else { str("") }
+	if s == 1 || s == 3:
+		set_to(CBT, o[..])
+		if s == 3 { clip_x(0) } else if img_pick(true, 0) >= 0 { clip_go(str("wl-paste\n--type\n", CBY[..])[..], 2) } else { clip_go(XTARGETS, 3) }
+	else if s == 2:
+		set_to(CBD, o[..])
+		if CBD.len == 0 { clip_go(XTARGETS, 3) } else if has_line(CBT[..], "application/x-kde-suggestedfilename") { clip_go("wl-paste\n--type\napplication/x-kde-suggestedfilename", 4) } else { clip_done() }
+	else if s == 4:
+		n := trim(o[..])
+		if find(n, "\n", 0) < 0 { set_to(CBN, n) }
+		clip_done()
+	else if s >= 10 && s < 20:
+		set_to(CBD, o[..])
+		if CBD.len > 0 { clip_done() } else { clip_x(s - 9) }
+	else if s >= 20 && s < 26:
+		n := uris(o[..])
+		if n > 0 && CBP.len > 0 { clip_done() } else if n > 0 || s == 25 { clip_go(uric(6), 26) } else { clip_go(uric(s - 19), s + 1) }
+	else:
+		if !ok && s == 26 { clip_go(uric(7), 27) } else if uris(o[..]) >= 0 { clip_done() };
+clip_done():
+	k := CBK
+	CBK = -1
+	t := HOLDK[k]
+	q byte[>..] ~= []
+	o byte[>..] ~= []
+	if t == 7 && CBD.len > 0 { base64::encode(q, CBD[..]) }
+	n := if t == 8 { payloads(CBP[..], q) } else { 0 }
+	m ~= false
+	for p in split(CBP[..], '\n' as byte):
+		c := desk::canon(p)
+		if t == 9 && p.len > 0 && c[..] == HOLDV[k][..] { m = true }
+	g := t == 7 || t == 8 || m && payload(HOLDV[k][..], o)
+	ri := if CBD.len == 0 { str("{\"ok\":false,\"reason\":\"no-image\"}") } else { str("{\"ok\":true,\"mime\":", jstr(CBM[..]), ",\"filename\":", if CBN.len > 0 { jstr(CBN[..]) } else { str("null") }, ",\"dataUrl\":\"data:", CBM[..], ";base64,", q[..], "\"}") }
+	if t == 7 { o.append(ri[..]) }
+	rf := if CBP.len == 0 { str("{\"ok\":false,\"reason\":\"no-files\"}") } else if n == 0 { str("{\"ok\":false,\"reason\":\"could-not-read\"}") } else { str("{\"ok\":true,\"files\":", q[..], "}") }
+	if t == 8 { o.append(rf[..]) }
+	x := if m { str(o) } else { str("not-on-clipboard") }
+	if t == 9 && !g { set_to(o, jstr(x[..])[..]) }
+	CBD.clear()
+	CBP.clear()
+	answer(k, g, o[..])
+	clip_next();
+keysym(k const byte[:]) byte[>..]:
+	n := lower(k)
+	if n.len == 0 { return n }
+	for l in split(KEYN, '\n' as byte):
+		w := split(l, ' ' as byte)
+		if w[0] == n[..] { return str(w[1]) }
+	c := n[n.len - 1]
+	dg := c >= '0' && c <= '9'
+	if n.len == 1 && (dg || c >= 'a' && c <= 'z') { return str(n) }
+	if n.len == 4 && starts_with(n[..], "key") && c >= 'a' && c <= 'z' { return str(n[3..]) }
+	if dg && n.len == 6 && starts_with(n[..], "digit") { return str(n[5..]) }
+	if dg && (n.len == 4 && starts_with(n[..], "num") || n.len == 7 && starts_with(n[..], "numpad")) { return str("KP_", n[n.len - 1..]) }
+	f, ok := parse_int(if n.len > 1 && n[0] == 'f' { n[1..] } else { "x" })
+	if ok && f >= 1 && f <= 24 { return str("F", f) }
+	str("")
+accel(a const byte[:]) byte[>..], byte[>..], int:
+	p := split(a, '+' as byte)
+	m ~= 0
+	ok ~= p.len > 0
+	for x, i in p:
+		q := lower(trim(x))
+		b := if q[..] == "shift" { 1 } else if contains("|commandorcontrol|cmdorctrl|control|ctrl|", str("|", q, "|")[..]) { 4 } else if q[..] == "alt" || q[..] == "option" { 8 } else if contains("|super|meta|cmd|command|", str("|", q, "|")[..]) { 64 } else { 0 }
+		if i + 1 < p.len { ok = ok && b > 0; m |= b }
+	k := if ok { keysym(trim(p[p.len - 1])) } else { str("") }
+	t := str(if (m & 4) != 0 { "CTRL+" } else { "" }, if (m & 8) != 0 { "ALT+" } else { "" }, if (m & 1) != 0 { "SHIFT+" } else { "" }, if (m & 64) != 0 { "LOGO+" } else { "" }, k)
+	return t, k, m
+types_text(a const byte[:]) bool:
+	k byte[>..] ~= []
+	s ~= true
+	n ~= 0
+	for x in split(a, '+' as byte):
+		q := lower(trim(x))
+		if q.len > 0:
+			if n > 0 && k[..] != "shift" { s = false }
+			set_to(k, q[..])
+			n += 1
+	ch ~= 0
+	for c in k { if ((c as int) & 192) != 128 { ch += 1 } }
+	n > 0 && s && !contains(MODS, str("|", k, "|")[..]) && (ch == 1 || contains(TKEYS, str("|", k, "|")[..]))
+held(k const byte[:]) bool: k == "ptm" || k == "ptt" && sstr(json::member(SD, sget("desktopShortcuts"), "pttMode")) != "toggle"
+keys_apply(pre const byte[:]) byte[>..]:
+	KDOWN.clear()
+	IH_IDS.clear()
+	desk::ih_clear()
+	desk::ih_on(c_callback(on_ih))
+	IH_OK = desk::ih_start_mode(!wayland())
+	sc := sget("desktopShortcuts")
+	l byte[>..] ~= []
+	vk byte[>..] ~= []
+	for k in ["mute", "deafen", "ptt", "ptm"]:
+		x := sstr(json::member(SD, sc, k))
+		id := str(k, "|", x)
+		if x.len > 0 && !(types_text(x) && !held(k)):
+			if IH_OK && desk::ih_bind(id[..], x, held(k)):
+				add_line(IH_IDS, id[..])
+			else if !types_text(x):
+				t, ks, m := accel(x)
+				if ks.len > 0:
+					l.append(str(id, "\t", t, "\t", ks, "\t", m, "\t", tr(str("shortcut.", k)[..]), "\n")[..])
+					add_line(vk, t[..])
+	ms := ["XF86AudioPlay", "XF86AudioNext", "XF86AudioPrev"]
+	mc := any_media_claim()
+	for k, i in ["playpause", "nexttrack", "previoustrack"]:
+		if mc && !has_line(vk[..], ms[i]):
+			if IH_OK && desk::ih_bind(k, if i == 0 { "MediaPlayPause" } else if i == 1 { "MediaTrackNext" } else { "MediaTrackPrevious" }, false):
+				add_line(IH_IDS, k)
+			else:
+				l.append(str(k, "\t", ms[i], "\t", ms[i], "\t0\t", tr(str("shortcut.", k)[..]), "\n")[..])
+	if IH_IDS.len == 0 && IH_OK { desk::ih_stop(); IH_OK = false }
+	md := if l.len > 0 || XGRAB_ON { desk::keys(l[..], c_callback(on_key)) } else { 0 }
+	XGRAB_ON = l.len > 0
+	bad := desk::bad()
+	o byte[>..] ~= []
+	o.append(pre)
+	for k in ["mute", "deafen", "ptt", "ptm"]:
+		x := sstr(json::member(SD, sc, k))
+		_, ks, _ := accel(x)
+		id := str(k, "|", x)
+		ih := has_line(IH_IDS[..], id[..])
+		r := if x.len == 0 || ih { str("{\"ok\":true,\"reason\":\"ok\"}") } else if types_text(x) && !held(k) { str("{\"ok\":false,\"reason\":\"typing-key\",\"accel\":", jstr(x), "}") } else if types_text(x) && held(k) { str("{\"ok\":false,\"reason\":\"uiohook-unavailable\",\"accel\":", jstr(x), "}") } else if ks.len == 0 || md < 0 { str("{\"ok\":false,\"reason\":\"unsupported\",\"accel\":", jstr(x), "}") } else if has_line(bad[..], id[..]) { str("{\"ok\":false,\"reason\":\"conflict\",\"accel\":", jstr(x), "}") } else { str("{\"ok\":true,\"reason\":\"ok\"}") }
+		if !contains(pre, str("\"", k, "\":")[..]) { o.append(str(",", jstr(k), ":", r)[..]) }
+	pm := sstr(json::member(SD, sc, "pttMode"))
+	if pm.len > 0 { o.append(str(",\"pttMode\":{\"ok\":true,\"reason\":\"ok\",\"mode\":", jstr(pm), "}")[..]) }
+	str("{", o[1..], "}")
+node_bin() byte[>..]:
+	w := desk::which("node")
+	if w.len > 0 { return w }
+	for c in ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node", "/bin/node"] { if file_exists(c) { return str(c) } }
+	h := desk::where(0)
+	nv := str(h, "/.nvm/versions/node")
+	b byte[>..] ~= []
+	for n in split(desk::names(nv[..])[..], '\n' as byte):
+		x := str(nv, "/", n, "/bin/node")
+		if n.len > 0 && file_exists(x[..]) && compare(x[..], b[..]) > 0 { set_to(b, x[..]) }
+	if b.len > 0 { return b }
+	for c in ["/.local/share/fnm/current/bin/node", "/.asdf/shims/node"]:
+		x := str(h, c)
+		if file_exists(x[..]) { return x }
+	str("node")
+haven_dir(p const byte[:]) byte[>..]:
+	t byte[>..] ~= []
+	if p.len == 0 || !file_exists(str(p, "/server.js")[..]) || !read_file(str(p, "/package.json")[..], t) { return str("") }
+	q := if t.len >= 3 && t[0] == 239 as! byte && t[1] == 187 as! byte && t[2] == 191 as! byte { 3 } else { 0 }
+	dd json::Doc ~= json::Doc{}
+	r, _ := json::parse(t[q..], dd)
+	if r < 0 || jsv(dd, json::member(dd, r, "name")) != "haven" { return str("") }
+	vv := json::member(dd, r, "version")
+	str("{\"found\":true,\"path\":", jstr(p), ",\"version\":", if json::kind(dd, vv) == K_STR { jstr(jsv(dd, vv)) } else { str("null") }, "}")
+srv_detect() byte[>..]:
+	h := desk::where(0)
+	cf := desk::where(1)
+	dl := desk::where(2)
+	cw := desk::where(3)
+	pc := str(cw[..rfind(cw[..], "/")])
+	l := str(sstr(json::member(SD, sget("userPrefs"), "serverPath")), "\n", pc, "/Haven\n", pc, "/haven\n", h, "/Haven\n", h, "/Desktop/Haven\n", h, "/Documents/Haven\n", cf, "/HavenServer\n", cf, "/Haven\n", cf, "/haven\n", dl, "/Programs/Haven\n", dl, "/Programs/haven\n", dl, "/Programs/HavenServer")
+	for c in split(l[..], '\n' as byte):
+		r := haven_dir(c)
+		if r.len > 0 { return r }
+	str("{\"found\":false,\"path\":null,\"version\":null}")
+srv_state() byte[>..]: str("{\"running\":", bt(SUP), ",\"port\":", if SUP { str(SPORT) } else { str("null") }, ",\"url\":", if SUP { jstr(SURL[..]) } else { str("null") }, "}")
+srv_res(err const byte[:], ek const byte[:]) byte[>..]:
+	if SUP { return str("{\"success\":true,\"port\":", SPORT, ",\"url\":", jstr(SURL[..]), ",\"error\":null,\"errorKey\":null}") }
+	str("{\"success\":false,\"port\":null,\"url\":null,\"error\":", if err.len > 0 { jstr(err) } else { str("null") }, ",\"errorKey\":", if ek.len > 0 { jstr(ek) } else { str("null") }, "}")
+srv_done(): held_all(SWAIT, srv_res("", "")[..]);
+held_all(l byte[>..]&, r const byte[:]):
+	for x in split(l[..], '\n' as byte):
+		k, g := parse_int(x)
+		if g { answer(k, true, r) }
+	l.clear();
+srv_ready(h bool):
+	SGEN += 1
+	SUP = true
+	S_CRASHES = 0
+	set_to(SURL, str(if h { "https" } else { "http" }, "://localhost:", SPORT)[..])
+	json::put_member(SD, sobj("userPrefs"), "serverPath", json::new_str(SD, SDIR[..]))
+	save_store()
+	PEND_MENU = true
+	schedule()
+	srv_done()
+	if S_BOOT_HOST { S_BOOT_HOST = false; nav_open(1, str(SURL)[..]) };
+srv_launch():
+	pt := desk::free_port(3000, 100)
+	if pt < 0:
+		held_all(SWAIT, srv_res("", "server.error.noPort")[..])
+		if S_BOOT_HOST { S_BOOT_HOST = false; set_to(PEND_LOAD, dist_url("index.html")[..]); schedule() }
+		return
+	S_MANUAL = false
+	S_HTTPS = false
+	S_LAST_START = now_ms()
+	SRV = desk::serve(str(node_bin(), "\n--max-old-space-size=512\n--expose-gc\nserver.js")[..], SDIR[..], str("PORT=", pt)[..], c_callback(srv_ev))
+	if SRV < 0:
+		held_all(SWAIT, srv_res(desk::out()[..], "")[..])
+		if S_BOOT_HOST { S_BOOT_HOST = false; set_to(PEND_LOAD, dist_url("index.html")[..]); schedule() }
+		return
+	SPORT = pt
+	SGEN += 1
+	desk::later(15000, c_callback(srv_tick), SGEN);
+srv_start_go(tag uint) i32:
+	if (tag as int) != SGEN || QUITTING || S_MANUAL || SRV >= 0 || SDIR.len == 0 { return 0 as i32 }
+	srv_launch()
+	0 as i32
+srv_restart(tag uint) i32:
+	if (tag as int) != SGEN || QUITTING || S_MANUAL || SDIR.len == 0 { return 0 as i32 }
+	srv_launch()
+	0 as i32
+srv_boot_start(dir const byte[:]):
+	if !file_exists(str(dir, "/server.js")[..]) { set_to(PEND_LOAD, dist_url("index.html")[..]); schedule(); return }
+	set_to(SDIR, dir)
+	S_BOOT_HOST = true
+	S_MANUAL = false
+	SGEN += 1
+	if desk::kill_port_force(3000) { desk::later(500, c_callback(srv_start_go), SGEN) } else { srv_launch() };
+srv_ev(k uint, ev i32) i32:
+	e := ev as int
+	if (k as int) != SRV { return 0 as i32 }
+	l := desk::line()
+	if e > 0 { emit_all("server:log", jstr(str(if e == 2 { "[ERR] " } else { "" }, l, "\n")[..])[..]) }
+	q := lower(l[..])
+	if e == 1 && contains(q[..], "https enabled") { S_HTTPS = true }
+	if e == 1 && (SWAIT.len > 0 || S_BOOT_HOST) && (contains(q[..], "https enabled") || contains(q[..], "listening") || contains(q[..], "running") || contains(q[..], "started")) { srv_ready(S_HTTPS) }
+	if e == 0:
+		code := desk::exit_code()
+		was_up := SUP
+		SRV = -1
+		SUP = false
+		SGEN += 1
+		PEND_MENU = true
+		schedule()
+		if SWAIT.len > 0 { srv_done() }
+		if S_BOOT_HOST { S_BOOT_HOST = false; set_to(PEND_LOAD, dist_url("index.html")[..]); schedule() }
+		if was_up && !S_MANUAL && !QUITTING && SDIR.len > 0 && code != 0:
+			if now_ms() - S_LAST_START < 5000:
+				emit_all("server:log", jstr(str(tr("server.log.crashLoop"), "\n")[..])[..])
+			else:
+				emit_all("server:log", jstr(str(tv("server.log.restarting", "code", str(code)[..], "", "", "", ""), "\n")[..])[..])
+				desk::later(2000, c_callback(srv_restart), SGEN)
+	0 as i32
+srv_tick(tag uint) i32:
+	if (tag as int) == SGEN && (SWAIT.len > 0 || S_BOOT_HOST) { srv_ready(S_HTTPS) }
+	0 as i32
+srv_stop() byte[>..]:
+	S_MANUAL = true
+	S_BOOT_HOST = false
+	desk::halt(SRV)
+	SRV = -1
+	SUP = false
+	SGEN += 1
+	PEND_MENU = true
+	if SWAIT.len > 0 { srv_done() }
+	str("{\"success\":true,\"running\":false,\"port\":null,\"url\":null}")
+srv_start(frame uint, id int, dir const byte[:]) byte[>..]:
+	if SUP || SRV < 0 && !file_exists(str(dir, "/server.js")[..]) { return srv_res("", "server.error.fileNotFound") }
+	SWAIT.append(str(hold(frame, id, 11, ""), "\n")[..])
+	if SRV < 0:
+		set_to(SDIR, dir)
+		S_MANUAL = false
+		SGEN += 1
+		if desk::kill_port_force(3000) { desk::later(500, c_callback(srv_start_go), SGEN) } else { srv_launch() }
+	str("")
+keys_boot(tag uint) i32:
+	keys_apply("")
+	0 as i32
+fire_key_id(id const byte[:], dn bool):
+	b := find(id, "|", 0)
+	k := str(if b >= 0 { id[..b] } else { id })
+	h := held(k[..])
+	w := has_line(KDOWN[..], k[..])
+	if dn && (k[..] == "mute" || k[..] == "deafen"):
+		emit_all(str("voice:", k, "-toggle")[..], "null")
+	else if h && dn != w:
+		if dn { add_line(KDOWN, k[..]) } else { drop_line(KDOWN, k[..]) }
+		emit_all(str("voice:", k, if dn { "-down" } else { "-up" })[..], "null")
+	else if dn && !h && k[..] == "ptt":
+		emit_all("voice:ptt-toggle", "null")
+	else if dn && contains("|playpause|nexttrack|previoustrack|", str("|", k, "|")[..]):
+		for m, i in MCLAIM { if m != 0 && cef::view_valid(i) { emit_view(i, "music:media-key", jstr(k[..])[..]) } };
+on_key(tag uint, p i32) i32:
+	fire_key_id(desk::key_id()[..], (p as int) != 0)
+	0 as i32
+on_ih(idx uint, p i32) i32:
+	fire_key_id(desk::ih_id()[..], (p as int) != 0)
+	0 as i32
+clip_next():
+	if CQ.len == 0 || CBK >= 0 { return }
+	k := find(CQ[..], "\n", 0)
+	l := str(CQ[..k])
+	q := str(CQ[k + 1..])
+	set_to(CQ, q[..])
+	s := find(l[..], " ", 0)
+	f, _ := parse_int(l[..s])
+	dispatch(cef::view_browser(VACT), f as uint, l[s + 1..])
+	cef::rel(f as uint);
+tray_name_dot(bg int, fg int, dot bool) byte[>..]:
+	n := str("haven-tray-", desk::hex6(bg), desk::hex6(fg), if dot { "-dot" } else { "" })
+	f := str(icon_dir(), "/", n, ".svg")
+	if !file_exists(f[..]) { make_dirs(icon_dir()[..]); write_file_atomic(f[..], desk::icon_svg_dot(bg, fg, dot)[..]) }
+	n
+tray_refresh_badge():
+	if !TRAY || TBG < 0 || TFG < 0 { return }
+	tip := if UNREAD_CNT > 0 { str(tr("tray.tooltip"), " (", UNREAD_CNT, ")") } else { str(tr("tray.tooltip")) }
+	desk::tray_icon(icon_dir()[..], tray_name_dot(TBG, TFG, UNREAD_CNT > 0)[..], tip[..]);
+unread():
+	bdoc()
+	n ~= 0
+	c ~= BD.nodes[BR].first
+	while c >= 0:
+		k := json::name_of(BD, c)
+		b, _ := json::as_bool(BD, c)
+		if b && known_badge_url(k) { n += 1 }
+		c = BD.nodes[c].next
+	UNREAD_CNT = n
+	HAD_UNREAD = n > 0
+	if n == 0 { desk::urgent(cef::handle(), false) }
+	desk::unread(DESKTOP_IDS, n)
+	tray_refresh_badge();
+flash() bool:
+	v, ok := json::as_bool(SD, sget("flashTaskbar"))
+	!ok || v
+hexv(s const byte[:]) int:
+	v ~= 0
+	for c in s:
+		d := if c >= '0' && c <= '9' { (c as int) - 48 } else if c >= 'a' && c <= 'f' { (c as int) - 87 } else if c >= 'A' && c <= 'F' { (c as int) - 55 } else { -1 }
+		if d < 0 { return -1 }
+		v = v * 16 + d
+	v
+css(v const byte[:]) int:
+	s := trim(v)
+	if s.len > 0 && s[0] == '#':
+		h := s[1..]
+		if hexv(h) < 0 { return -1 }
+		if h.len == 6 || h.len == 8 { return hexv(h[..6]) }
+		if h.len == 3 || h.len == 4 { return ((hexv(h[..1]) * 17) << 16) | ((hexv(h[1..2]) * 17) << 8) | (hexv(h[2..3]) * 17) }
+		return -1
+	r4 := starts_with(s, "rgba(")
+	if !r4 && !starts_with(s, "rgb(") || !ends_with(s, ")") { return -1 }
+	inner := s[if r4 { 5 } else { 4 }..s.len - 1]
+	o ~= 0
+	k ~= 0
+	for p in split(replace(replace(inner, ",", " ")[..], "/", " ")[..], " "):
+		if p.len > 0 && k < 3:
+			d json::Doc ~= json::Doc{}
+			r, _ := json::parse(p, d)
+			f, ok := json::as_f64(d, r)
+			if r < 0 || !ok { return -1 }
+			c := if f < 0.0 { 0 } else if f > 255.0 { 255 } else { (f + 0.5) as int }
+			o = (o << 8) | c
+			k += 1
+	if k == 3 { o } else { -1 }
+theme_of(t const byte[:]) int, int:
+	key := replace(lower(trim(t))[..], "_", "-")
+	for e in split(THEMES, "|"):
+		p := split(e, " ")
+		if p[0] == key[..] { return hexv(p[1]), hexv(p[2]) }
+	return -1, -1
+lum(c int) f64: (0.2126 * (((c >> 16) & 255) as f64) + 0.7152 * (((c >> 8) & 255) as f64) + 0.0722 * ((c & 255) as f64)) / 255.0
+icon_dir() byte[>..]: str(xdg("XDG_CACHE_HOME", "/.cache"), "/haven-helium/icons")
+tray_name(bg int, fg int) byte[>..]: tray_name_dot(bg, fg, false)
+tbar(b int, f int) int, int:
+	if lum(b) <= 0.72 { return b, f }
+	if lum(f) > 0.72 { return 1645352, 8150268 }
+	return f, 16777215
+apply_theme(bg int, fg int):
+	cef::set_bg(bg)
+	ib, ifg := tbar(bg, fg)
+	if ib == TBG && ifg == TFG { return }
+	TBG = ib
+	TFG = ifg
+	cef::set_icon(desk::icon_rgba(ib, ifg, 256)[..], 256)
+	tray_refresh_badge();
+stored_theme() int, int:
+	t := sget("themeColors")
+	b, ok1 := json::as_u64(SD, json::member(SD, t, "bg"))
+	f, ok2 := json::as_u64(SD, json::member(SD, t, "fg"))
+	if ok1 && ok2 { return b as int, f as int }
+	return 1645352, 8150268
+theme_colors(d json::Doc&, a int):
+	bg ~= -1
+	fg ~= -1
+	tb, tf := theme_of(sarg(d, a, "theme"))
+	if tb >= 0 && tf >= 0 { bg = tb; fg = tf } else { bg = css(sarg(d, a, "bg")); fg = css(sarg(d, a, "accent")) }
+	if bg < 0 || fg < 0 { return }
+	ob, of := stored_theme()
+	if ob != bg || of != fg:
+		o := json::new_obj(SD)
+		json::put_member(SD, o, "bg", json::new_int(SD, bg))
+		json::put_member(SD, o, "fg", json::new_int(SD, fg))
+		sput("themeColors", o)
+	apply_theme(bg, fg);
+wayland_session() bool:
+	s byte[>..] ~= []
+	st byte[>..] ~= []
+	env("WAYLAND_DISPLAY", s) && s.len > 0 || env("XDG_SESSION_TYPE", st) && lower(st[..])[..] == "wayland"
+wayland() bool:
+	if has_arg("--ozone-platform=x11") || sbool("linuxForceX11") && !X11_FAILED { return false }
+	g byte[>..] ~= []
+	if env("GDK_BACKEND", g) && starts_with(lower(g[..])[..], "x11") { return false }
+	st byte[>..] ~= []
+	if env("XDG_SESSION_TYPE", st) && lower(st[..])[..] == "x11" { return false }
+	wayland_session()
+save_bounds():
+	if !BDIRTY { return }
+	BDIRTY = false
+	o := json::new_obj(SD)
+	if BPOS && !wayland() { json::put_member(SD, o, "x", json::new_int(SD, BX)); json::put_member(SD, o, "y", json::new_int(SD, BY)) }
+	json::put_member(SD, o, "width", json::new_int(SD, BW))
+	json::put_member(SD, o, "height", json::new_int(SD, BH))
+	json::put_member(SD, o, "maximized", json::new_bool(SD, BMAX))
+	sput("windowBounds", o);
+flush_bounds(obj uint): save_bounds();
+bounds_changed(obj uint, window uint, rect uint):
+	cef::rel(window)
+	if cef::is_min() { return }
+	BMAX = cef::is_max()
+	w := cef::peek4(rect + 8)
+	h := cef::peek4(rect + 12)
+	if !BMAX && !cef::is_fullscreen() && w >= 800 && h >= 600 { BX = cef::peek4(rect); BY = cef::peek4(rect + 4); BW = w; BH = h; BPOS = true }
+	BDIRTY = true
+	cef::timer(1, 1000, c_callback(flush_bounds));
+activation(obj uint, window uint, active i32):
+	cef::rel(window)
+	FOCUSED = active != 0
+	cef::eval_all(str("window.__havenFocus&&window.__havenFocus(", bt(FOCUSED), ")")[..])
+	if FOCUSED { desk::urgent(cef::handle(), false); cef::focus_view() };
+min_size(obj uint, view uint) uint:
+	cef::rel(view)
+	800 as uint | (600 as uint << 32)
+close_req(obj uint, window uint) i32:
+	cef::rel(window)
+	save_bounds()
+	if TRAY && !QUITTING && sbool("minimizeToTray"):
+		cef::hide()
+		FOCUSED = false
+		cef::eval_all("window.__havenFocus&&window.__havenFocus(false)")
+		return 0 as i32
+	cef::try_close()
+SHNO := "{\"ok\":false,\"audio\":false,\"window\":false}"
+va_ran(tag uint, ok i32) i32:
+	o := if (ok as int) != 0 { desk::out() } else { str("") }
+	VA_DONE = true
+	VA_OK = SAFE_GFX == 0 && contains(o[..], "VAEntrypointEncSlice")
+	set_to(VA_STAT, if SAFE_GFX > 0 { "disabled_software" } else if VA_OK { "available" } else { "unavailable" })
+	0 as i32
+enc_config() byte[>..]: str("{\"platform\":\"linux\",\"preference\":", jstr(enc_pref()[..]), ",\"hardwareAvailable\":", bt(VA_OK), ",\"hardwareStatus\":", jstr(if VA_STAT.len > 0 { VA_STAT[..] } else { "unavailable" }), "}")
+enc_label(k const byte[:]) const byte[:]: if k == "auto" { tr("screenPicker.automaticEncoder") } else if k == "hardware" { tr("screenPicker.hardwareH264") } else if k == "h264" { "H.264" } else if k == "vp8" { "VP8" } else if k == "vp9" { "VP9" } else if k == "av1" { "AV1" } else if k == "h265" { "H.265 / HEVC" } else { k }
+pa_tr(n int, m const byte[:]) byte[>..]:
+	if n == 1 { return str(tr("audio.status.pulseActive")) }
+	if n == 3 { return str(tr("audio.status.pulseStopped")) }
+	if n == 2 && contains(m, "not reachable") { return str(tr("audio.status.pulseUnavailable")) }
+	if n == 2 && m.len > 0 { return tv("audio.status.pulseCreateFailed", "error", m, "", "", "", "") }
+	str(m)
+pa_ev(ev i32, v i32) i32:
+	e := ev as int
+	n := v as int
+	if QUITTING { return 0 as i32 }
+	if e == 1 { held_all(ASUP, bt(n == 1)) }
+	if e == 2 { held_all(AAPP, apps_json()[..]) }
+	if e == 2 && SHW { share_show(n == 1) }
+	if e == 3:
+		pl := str("{\"kind\":\"", if n == 0 { "starting" } else if n == 1 { "started" } else if n == 2 { "failed" } else { "stopped" }, "\",\"message\":", jstr(pa_tr(n, desk::pa_msg()[..])[..]), ",\"code\":", desk::pa_code(), ",\"captureId\":", SH_CAP_ID, "}")
+		if CAP_VIEW >= 0 && cef::view_valid(CAP_VIEW) { emit_view(CAP_VIEW, "audio:capture-status", pl[..]) } else { emit("audio:capture-status", pl[..]) }
+		if n == 2 || n == 3:
+			if CAP_VIEW >= 0 && cef::view_valid(CAP_VIEW) { emit_view(CAP_VIEW, "audio:share-mode", "null") }
+			CAP_VIEW = -1
+	if e == 4 { pcm_out() }
+	0 as i32
+apps_json() byte[>..]:
+	a := desk::pa_apps()
+	o byte[>..] ~= []
+	o.append("[")
+	SPIDS.clear()
+	SNAMES.clear()
+	for l in split(a[..], '\n' as byte):
+		t := find(l, "\t", 0)
+		p, ok := parse_int(if t < 0 { "" } else { l[..t] })
+		nm ~= str(trim(l[t + 1..]))
+		if ok && nm.len == 0 { nm = str(trim(slurp(str("/proc/", p, "/comm")[..])[..])) }
+		if ok && nm.len == 0 { nm = str("PID ", p) }
+		if ok { o.append(str(if SPIDS.len > 0 { "," } else { "" }, "{\"pid\":", p, ",\"name\":", jstr(nm[..]), ",\"icon\":\"\",\"active\":true}")[..]); SPIDS.push(p); SNAMES.append(str(nm, "\n")[..]) }
+	o.append("]")
+	o
+share_show(ok bool):
+	SHW = false
+	w := sstr(json::member(SD, sget("userPrefs"), "shareKind")) == "window"
+	am := audio_mode_pref()
+	sel_no := !ok || am[..] == "none"
+	sel_sys := ok && (am[..] == "system" || am[..] == "window")
+	s byte[>..] ~= str("#\n", if w { "" } else { "*" }, tr("share.screen"), "\n", if w { "*" } else { "" }, tr("share.window"), "\n#", tr("share.sound"), "\n", if sel_no || !sel_sys { "*" } else { "" }, tr("share.noAudio"))
+	if ok:
+		s.append(str("\n", if sel_sys { "*" } else { "" }, tr("screenPicker.systemAudio"))[..])
+		for l in split(SNAMES[..], '\n' as byte) { if l.len > 0 { s.append(str("\n\t", l)[..]) } }
+		if SPIDS.len == 0 { s.append(str("\n~", tr("share.noApps"))[..]) }
+	else:
+		s.append(str("\n~", tr("screenPicker.audioUnavailable"))[..])
+	ep := enc_pref()
+	sel_ep := if ep[..] == "hardware" && !VA_OK { str("auto") } else { str(ep) }
+	SH_ENC_KEYS.clear()
+	s.append(str("\n@", tr("screenPicker.videoEncoder"))[..])
+	for k in ["auto", "hardware", "h264", "vp8", "vp9", "av1", "h265"]:
+		has := k == "auto" || k == "hardware" && (SH_CODECS.len == 0 || contains(SH_CODECS[..], "|h264|")) || k != "hardware" && (SH_CODECS.len == 0 || contains(SH_CODECS[..], str("|", k, "|")[..]))
+		if has:
+			SH_ENC_KEYS.push(str(k))
+			lbl := if k == "hardware" && !VA_OK { str(enc_label(k), " — ", tr("screenPicker.unavailable")) } else { str(enc_label(k)) }
+			s.append(str("\n=", if sel_ep[..] == k { "*" } else { "" }, lbl)[..])
+	s.append(str("\n~", if VA_OK { str(tr("screenPicker.hardwareEncodingAvailable")) } else { tv("screenPicker.hardwareEncodingUnavailable", "status", tr("screenPicker.unavailable"), "", "", "", "") })[..])
+	s.append(str("\n~", tr(if SH_CODECS.len > 0 && contains(SH_CODECS[..], "|h265|") { "screenPicker.h265Available" } else { "screenPicker.h265Unavailable" }))[..])
+	desk::radios(s[..])
+	if !desk::ask("Haven", tr("share.title"), tr(if wayland() { "screenPicker.portalSubtitle" } else { "share.sub" }), "", "", tr("share.continue"), tr("dialog.cancel"), "", c_callback(share_answer), 0) { share_answer(0 as uint, 1 as i32) };
+share_answer(tag uint, resp i32) i32:
+	if SHK < 0 { return 0 as i32 }
+	if (resp as int) != 1 { share_end(SHNO); return 0 as i32 }
+	w := desk::sel(0) == 1
+	a := desk::sel(1)
+	ci := desk::sel_combo()
+	ep := if ci >= 0 && ci < SH_ENC_KEYS.len { str(SH_ENC_KEYS[ci]) } else { enc_pref() }
+	am := if a == 1 { "system" } else if a >= 2 { "window" } else { "none" }
+	if desk::sel(0) >= 0 { json::put_member(SD, sobj("userPrefs"), "shareKind", json::new_str(SD, if w { "window" } else { "screen" })) }
+	if am == "system" || am == "none" { json::put_member(SD, SR, "screenShareAudioMode", json::new_str(SD, am)) }
+	sput("videoEncoderPreference", json::new_str(SD, ep[..]))
+	au := if a == 1 { desk::pa_start_mode(desk::pid(), 1) } else if a >= 2 && a - 2 < SPIDS.len { desk::pa_start_mode(SPIDS[a - 2], 0) } else { false }
+	if au { SH_CAP_ID += 1; CAP_VIEW = VACT } else { CAP_VIEW = -1 }
+	cid := if au { SH_CAP_ID } else { 0 }
+	sm := if au { jstr(am) } else { str("null") }
+	emit_view(VACT, "audio:share-mode", sm[..])
+	share_end(str("{\"ok\":true,\"audio\":", bt(au), ",\"window\":", bt(w), ",\"audioMode\":", jstr(am), ",\"videoEncoderPreference\":", jstr(ep[..]), ",\"captureId\":", cid, "}")[..])
+	0 as i32
+share_end(r const byte[:]):
+	k := SHK
+	SHK = -1
+	SHW = false
+	answer(k, true, r);
+pcm_out():
+	if CAP_VIEW < 0 || !cef::view_valid(CAP_VIEW) { return }
+	b := desk::pcm()
+	ts := now_ms()
+	o byte[>..] ~= []
+	o.append("(()=>{const s=window.__havenShim;if(!s)return;const f=b=>Uint8Array.from(atob(b),c=>c.charCodeAt(0)).buffer;")
+	i ~= 0
+	while i + 1920 <= b.len:
+		x byte[>..] ~= []
+		base64::encode(x, b[i..i + 1920])
+		o.append(str("s.emit('audio:capture-data',{buffer:f('", x, "'),capturedAt:", ts, ",captureId:", SH_CAP_ID, "});")[..])
+		i += 1920
+	o.append("})()")
+	cef::view_eval(CAP_VIEW, o[..]);
+aorg(u const byte[:]) byte[>..]: if web_scheme(u) { origin_of(trim(u)) } else { str("") }
+aallowed() byte[>..]:
+	o byte[>..] ~= []
+	n ~= 0
+	l := sget("appActivityServers")
+	c ~= if json::kind(SD, l) == K_ARR { SD.nodes[l].first } else { -1 }
+	while c >= 0 && n < 200:
+		g := aorg(jsv(SD, c))
+		if g.len > 0 && !contains(str("\n", o)[..], str("\n", g, "\n")[..]):
+			o.append(str(g, "\n")[..])
+			n += 1
+		c = SD.nodes[c].next
+	o
+ahas(g const byte[:]) bool: g.len > 0 && contains(str("\n", aallowed())[..], str("\n", g, "\n")[..])
+aset(l const byte[:], drop const byte[:]):
+	a := json::new_arr(SD)
+	for x in split(l, '\n' as byte):
+		if x.len > 0 && x != drop { json::push_element(SD, a, json::new_str(SD, x)) }
+	sput("appActivityServers", a);
+adir() byte[>..]:
+	s byte[>..] ~= []
+	for k in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]:
+		t byte[>..] ~= []
+		if s.len == 0 && env(k, t) && t.len > 0 { set_to(s, t[..]) }
+	if s.len == 0 { s.append("/tmp") }
+	while s.len > 1 && s[s.len - 1] == '/' { s.resize(s.len - 1, 0) }
+	if file_exists("/.flatpak-info") { s.append("/app/com.discordapp.Discord"); make_dirs(s[..]) }
+	s
+areset():
+	ALIVE.clear()
+	ARDY.clear()
+	APID.clear()
+	AAT.clear()
+	ASL.clear()
+	ABUF.clear()
+	ACID.clear()
+	ANAME.clear()
+	AACT.clear()
+	set_to(ALAST, ADEF);
+awatch(s int, g const byte[:]):
+	view_init()
+	if s < 0 || s >= AWATCH.len { return }
+	set_to(AWATCH[s], g)
+	if AP.len == 0:
+		set_to(AP, desk::ipc_listen(adir()[..])[..])
+		if AP.len > 0 { areset() }
+	adeliver();
+astop():
+	desk::ipc_stop()
+	AP.clear()
+	areset();
+aunwatch(s int):
+	view_init()
+	if s >= 0 && s < AWATCH.len { AWATCH[s].clear() }
+	if !any_awatch() { astop() };
+adeliver():
+	cur := acur()
+	for w, i in AWATCH:
+		if w.len > 0:
+			if cef::view_valid(i) && aorg(cef::view_url(i)[..])[..] == w[..] { emit_view(i, "app-activity:update", cur[..]) } else { AWATCH[i].clear() }
+	if !any_awatch() { astop() };
+acur() byte[>..]:
+	p ~= -1
+	l ~= -1
+	for x, i in ALIVE:
+		if x == 1 && ASL[i] == 0 && (p < 0 || AAT[i] > AAT[p]) { p = i }
+		if x == 1 && ASL[i] == 1 && (l < 0 || AAT[i] > AAT[l]) { l = i }
+	o byte[>..] ~= []
+	o.append("{\"playing\":")
+	if p < 0 { o.append("null") } else { o.append(AACT[p][..]) }
+	o.append(",\"listening\":")
+	if l < 0 { o.append("null") } else { o.append(AACT[l][..]) }
+	o.append("}")
+	o
+apub():
+	c := acur()
+	if c[..] != ALAST[..] { set_to(ALAST, c[..]); adeliver() };
+act_ev(ev i32, s i32) i32:
+	i := s as int
+	e := ev as int
+	if QUITTING { return 0 as i32 }
+	if e == 0:
+		while ALIVE.len <= i { ALIVE.push(0); ARDY.push(0); APID.push(0); AAT.push(0); ASL.push(-1); ABUF.push(str("")); ACID.push(str("")); ANAME.push(str("")); AACT.push(str("")) }
+		ALIVE[i] = 1
+		ARDY[i] = 0
+		APID[i] = 0
+		AAT[i] = 0
+		ASL[i] = -1
+		ABUF[i].clear()
+		ACID[i].clear()
+		ANAME[i].clear()
+		AACT[i].clear()
+	else if e == 1 && i < ALIVE.len && ALIVE[i] == 1:
+		aread(i)
+	else if e == 2:
+		adrop(i)
+	0 as i32
+adrop(i int):
+	desk::ipc_close(i)
+	if i < ALIVE.len && ALIVE[i] == 1 { ALIVE[i] = 0; ABUF[i].clear(); apub() };
+aread(i int):
+	ABUF[i].append(desk::ipc_chunk())
+	ops int[>..] ~= []
+	bs byte[>..][>..] ~= []
+	d json::Doc ~= json::Doc{}
+	p ~= 0
+	bad ~= false
+	go ~= true
+	while go && ABUF[i].len - p >= 8:
+		op := desk::i4(ABUF[i][..], p)
+		n := desk::i4(ABUF[i][..], p + 4)
+		bad = op < 0 || op > 4 || n < 0 || n > 65536
+		go = !bad && ABUF[i].len - p - 8 >= n
+		if go:
+			r, er := json::parse(ABUF[i][p + 8..p + 8 + n], d)
+			bad = r < 0 || er.len > 0
+			go = !bad
+			ops.push(op)
+			bs.push(str(ABUF[i][p + 8..p + 8 + n]))
+			p += 8 + n
+	if bad || ABUF[i].len - p > 65544 { adrop(i); return }
+	rest := str(ABUF[i][p..])
+	set_to(ABUF[i], rest[..])
+	for op, k in ops:
+		if ALIVE[i] == 1 { aop(i, op, bs[k][..]) };
+aop(i int, op int, body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, _ := json::parse(body, d)
+	if op == 3:
+		o byte[>..] ~= []
+		json::format_node(o, d, r)
+		asend(i, 4, o[..])
+	else if op == 2:
+		adrop(i)
+	else if op == 0:
+		id := ahand(d, r, ARDY[i] == 1)
+		if id.len == 0 { adrop(i) } else { ARDY[i] = 1; set_to(ACID[i], id[..]); asend(i, 1, AREADY) }
+	else if op == 1 && ARDY[i] == 1:
+		areq(i, d, r);
+asend(i int, op int, j const byte[:]):
+	f byte[>..] ~= []
+	for x in [op, j.len] { for k 4 { f.push(((x >> (8 * k)) & 255) as! byte) } }
+	f.append(j)
+	if !desk::ipc_send(i, f[..]) { adrop(i) };
+anum(d json::Doc&, n int) real, bool:
+	k := json::kind(d, n)
+	x ~= 0.0
+	ok ~= false
+	if k == K_INT || k == K_NUM { x, ok = json::as_f64(d, n) } else if k == K_STR { x, ok = parse_flt(trim(jsv(d, n))) }
+	return x, ok && x == x && x - x == 0.0
+ahand(d json::Doc&, r int, ready bool) byte[>..]:
+	c := json::member(d, r, "client_id")
+	k := json::kind(d, c)
+	w, _ := json::as_i64(d, c)
+	id := if k == K_STR { str(jsv(d, c)) } else if k == K_INT { str(w) } else { str("") }
+	v := json::member(d, r, "v")
+	x, xo := anum(d, v)
+	ok ~= !ready && id.len > 0 && id.len <= 32 && (v < 0 || json::is_null(d, v) || xo && x == 1.0)
+	for b in id { ok = ok && b >= '0' && b <= '9' }
+	if ok { id } else { str("") }
+ams(d json::Doc&, n int) int:
+	x, ok := anum(d, n)
+	y := if x < 1.0e11 { x * 1000.0 } else { x }
+	if !ok || x <= 0.0 { 0 } else if y >= 9.0e18 { 9000000000000000000 } else { y as int }
+aval(d json::Doc&, n int, m int) byte[>..]: if json::kind(d, n) == K_STR { aclean(jsv(d, n), m) } else { str("") }
+adec(b const byte[:]) int:
+	l := b.len
+	c ~= if l == 1 { b[0] as int } else if l == 2 { (b[0] as int) & 31 } else if l == 3 { (b[0] as int) & 15 } else { (b[0] as int) & 7 }
+	ok ~= l > 1 || (b[0] as int) < 128
+	for x in b[1..] { ok = ok && ((x as int) & 192) == 128; c = (c << 6) | ((x as int) & 63) }
+	lo := if l == 2 { 128 } else if l == 3 { 2048 } else if l == 4 { 65536 } else { 0 }
+	if !ok || c < lo || c > 1114111 || c >= 55296 && c <= 57343 { -1 } else { c }
+aclean(s const byte[:], m int) byte[>..]:
+	o byte[>..] ~= []
+	u ~= 0
+	sp ~= false
+	k ~= 0
+	while k < s.len:
+		n := ulen(s[k])
+		c := if k + n <= s.len { adec(s[k..k + n]) } else { -1 }
+		t := if c >= 0 && c < 128 { if c < 32 || c == 127 { 1 } else if c == 32 { 2 } else { 0 } } else { desk::uni(c) }
+		if t > 0:
+			sp = o.len > 0
+		else:
+			if sp && u + 1 > m { return o }
+			if sp { o.push(' ' as byte); u += 1 }
+			sp = false
+			w := if c >= 65536 { 2 } else { 1 }
+			if u + w > m { return o }
+			o.append(s[k..k + n])
+			u += w
+		k += if c < 0 { 1 } else { n }
+	o
+aprog(raw const byte[:]) byte[>..]:
+	k ~= raw.len
+	while k > 0 && raw[k - 1] != '/' && (raw[k - 1] as int) != 92 { k -= 1 }
+	l := aclean(raw[k..], 60)
+	cut ~= l.len
+	for x in [".exe", ".appimage", ".bin", ".x86_64"]:
+		if cut == l.len && l.len >= x.len && lower(l[l.len - x.len..])[..] == x { cut = l.len - x.len }
+	nm := str(l[..cut])
+	if contains(AGEN, str("|", lower(nm[..]), "|")[..]) { str("") } else { nm }
+aname(i int, d json::Doc&, n int) byte[>..]:
+	x, ok := anum(d, n)
+	id := if ok && x > 0.0 && x <= 2147483647.0 && ((x as int) as real) == x { x as int } else { 0 }
+	if id > 0 && id != APID[i]:
+		APID[i] = id
+		f := if id < 100 || file_exists("/.flatpak-info") { str("") } else { slurp(str("/proc/", id, "/comm")[..]) }
+		set_to(ANAME[i], aprog(trim(f[..]))[..])
+	str(ANAME[i])
+aact(nm const byte[:], de const byte[:], sa int, du int, ap const byte[:]) byte[>..]: str("{\"name\":", jstr(nm), ",\"details\":", jstr(de), ",\"startedAt\":", sa, ",\"duration\":", du, ",\"app\":", jstr(ap), "}")
+amap(d json::Doc&, o int, an const byte[:], now int) int, byte[>..], byte[>..]:
+	if json::kind(d, o) != K_OBJ { return -1, str(""), str("") }
+	a0 := aval(d, json::member(d, o, "name"), 60)
+	ap := if a0.len > 0 { str(a0) } else { aclean(an, 60) }
+	de := aval(d, json::member(d, o, "details"), 120)
+	st := aval(d, json::member(d, o, "state"), 120)
+	ts := json::member(d, o, "timestamps")
+	s := ams(d, json::member(d, ts, "start"))
+	sa := if s > 0 && s <= now && s >= now - 7 * DAY { s } else { now }
+	e := ams(d, json::member(d, ts, "end"))
+	du := if e > sa && e - sa <= DAY { e - sa } else { 0 }
+	tx := aclean(str(de, if de.len > 0 && st.len > 0 { " · " } else { "" }, st)[..], 120)
+	tp, tk := anum(d, json::member(d, o, "type"))
+	if tk && tp == 2.0 && de.len > 0 { return 1, aact(de[..], st[..], sa, du, ap[..]), str(ap) }
+	if ap.len > 0 { return 0, aact(ap[..], tx[..], sa, 0, ap[..]), str(ap) }
+	if de.len > 0 { return 0, aact(de[..], st[..], sa, 0, ""), str("") }
+	if st.len > 0 { return 0, aact(st[..], "", sa, 0, ""), str("") }
+	return -1, str(""), str("")
+areq(i int, d json::Doc&, r int):
+	if jsv(d, json::member(d, r, "cmd")) != "SET_ACTIVITY" { return }
+	g := json::member(d, r, "args")
+	r0 := json::member(d, g, "activity")
+	raw := if json::kind(d, r0) == K_OBJ { r0 } else { -1 }
+	AORD += 1
+	t := AORD
+	nm := if raw >= 0 { aname(i, d, json::member(d, g, "pid")) } else { str("") }
+	sl, ac, ap := amap(d, raw, nm[..], now_ms())
+	dt byte[>..] ~= []
+	if raw < 0:
+		dt.append("null")
+	else:
+		dt.append("{")
+		c ~= d.nodes[raw].first
+		while c >= 0:
+			k := json::key_of(d, c)
+			if k != "name" && k != "application_id" && k != "type":
+				dt.append(str(jstr(k), ":")[..])
+				json::format_node(dt, d, c)
+				dt.append(",")
+			c = d.nodes[c].next
+		tp, tk := anum(d, json::member(d, raw, "type"))
+		ty := if !tk { 0 } else if tp >= 9.0e18 { 9000000000000000000 } else if tp <= -9.0e18 { -9000000000000000000 } else { tp as int }
+		dt.append(str("\"name\":", jstr(ap[..]), ",\"application_id\":", jstr(ACID[i][..]), ",\"type\":", ty, "}")[..])
+	ASL[i] = sl
+	set_to(AACT[i], ac[..])
+	AAT[i] = t
+	apub()
+	if i >= ALIVE.len || ALIVE[i] != 1 { return }
+	nc := json::member(d, r, "nonce")
+	o byte[>..] ~= []
+	o.append("{\"cmd\":\"SET_ACTIVITY\",\"evt\":null,\"nonce\":")
+	if nc < 0 { o.append("null") } else { json::format_node(o, d, nc) }
+	o.append(str(",\"data\":", dt, "}")[..])
+	asend(i, 1, o[..]);
+aask(s int, frame uint, id int, g const byte[:]):
+	AASK = true
+	AK = hold(frame, id, 12, "")
+	AK_VIEW = s
+	set_to(AORG, g)
+	h := g[find(g, "://", 0) + 3..]
+	desk::kind(2)
+	if !desk::ask(tr("appActivity.ask.title"), tv("appActivity.ask.message", "host", h, "", "", "", "")[..], tr("appActivity.ask.detail"), "", "", tr("appActivity.ask.confirm"), tr("dialog.cancel"), "", c_callback(aanswer), 0) { aanswer(0 as uint, 0 as i32) };
+aanswer(t uint, r i32) i32:
+	AASK = false
+	y := (r as int) == 1
+	if y && !ahas(AORG[..]) { aset(str(aallowed(), AORG, "\n")[..], "") }
+	vs := AK_VIEW
+	AK_VIEW = -1
+	st := y && vs >= 0 && cef::view_valid(vs) && aorg(cef::view_url(vs)[..])[..] == AORG[..]
+	if st { awatch(vs, AORG[..]) }
+	k := AK
+	AK = -1
+	answer(k, true, str("{\"enabled\":", bt(st), "}")[..])
+	0 as i32
+load_start(obj uint, browser uint, frame uint, tt i32):
+	s := cef::view_of_browser(browser)
+	if s >= 0 && cef::is_main(frame):
+		view_init()
+		if s < MCLAIM.len && MCLAIM[s] != 0:
+			MCLAIM[s] = 0
+			if !any_media_claim() { keys_apply("") }
+		if s == CAP_VIEW:
+			CAP_VIEW = -1
+			desk::pa_stop()
+		aunwatch(s)
+		if s < VURL.len && VURL[s].len > 0:
+			for u, i in OV_URL { if u[..] == VURL[s][..] { OV_IN[i] = 0; OV_JSON[i].clear() } }
+			ov_pick_push()
+	cef::rel(browser)
+	cef::rel(frame);
+quit_app():
+	QUITTING = true
+	if UDL { cef::fetch_cancel() }
+	desk::ih_stop()
+	desk::ov_close()
+	close_extra_views()
+	srv_stop()
+	desk::pa_stop()
+	astop()
+	if sbool("linuxX11Pending") { ldel(SD, SR, "linuxX11Pending"); save_store() }
+	save_bounds()
+	desk::gfx_done()
+	cef::close();
+hash16(s const byte[:]) byte[>..]:
+	h := crypto::sha256(s)
+	o byte[>..] ~= []
+	for i 8:
+		o.push(HEX[(h[i] >> 4) as int])
+		o.push(HEX[(h[i] & 15) as int])
+	o
+av_file(u const byte[:]) byte[>..]: str(icon_dir(), "/av-", hash16(u), ".img")
+f2_cb(kind i32, a int, b int) i32:
+	k := kind as int
+	if k == 2:
+		if F2_BUF.len + b <= 20971520 { desk::grab(a as uint, b, F2_BUF) }
+	else if k == 0:
+		if F2_MODE == 1 && a == 0 && F2_BUF.len > 0:
+			p := desk::to_png(F2_BUF[..])
+			if p.len > 0 { clip_put(p[..], "image/png") }
+		else if F2_MODE == 2 && a == 0 && F2_BUF.len > 0 && F2_URL.len > 0:
+			fp := av_file(F2_URL[..])
+			make_dirs(dir_of(fp[..]))
+			write_file_atomic(fp[..], F2_BUF[..])
+			desk::ov_set_avatar(F2_URL[..], fp[..])
+		F2_MODE = 0
+		F2_URL.clear()
+		F2_BUF.clear()
+		av_pump()
+	0 as i32
+av_pump():
+	while AV_QUEUE.len > 0 && !cef::fetch2_busy() && F2_MODE == 0:
+		u := str(AV_QUEUE[0])
+		for i 1..AV_QUEUE.len { AV_QUEUE[i - 1] = str(AV_QUEUE[i]) }
+		AV_QUEUE.pop()
+		if !desk::ov_has_avatar(u[..]):
+			fp := av_file(u[..])
+			if file_exists(fp[..]):
+				desk::ov_set_avatar(u[..], fp[..])
+			else:
+				F2_MODE = 2
+				set_to(F2_URL, u[..])
+				F2_BUF.clear()
+				if !cef::fetch2(u[..], c_callback(f2_cb)) { F2_MODE = 0; F2_URL.clear() }
+				return
+ov_obj() int: sobj("voiceOverlay")
+ov_enabled() bool:
+	v, _ := json::as_bool(SD, json::member(SD, sget("voiceOverlay"), "enabled"))
+	v
+ov_only_spk() bool:
+	v, _ := json::as_bool(SD, json::member(SD, sget("voiceOverlay"), "onlySpeaking"))
+	v
+ov_show_msg() bool:
+	v, ok := json::as_bool(SD, json::member(SD, sget("voiceOverlay"), "showMessages"))
+	!ok || v
+ov_scale() f64:
+	v, ok := json::as_f64(SD, json::member(SD, sget("voiceOverlay"), "scale"))
+	if ok && v > 0.0 { v } else { 1.0 }
+ov_opacity() f64:
+	v, ok := json::as_f64(SD, json::member(SD, sget("voiceOverlay"), "opacity"))
+	if ok && v > 0.0 { v } else { 1.0 }
+ov_pos() int, int, bool:
+	o := sget("voiceOverlay")
+	x, hx := json::as_f64(SD, json::member(SD, o, "x"))
+	y, hy := json::as_f64(SD, json::member(SD, o, "y"))
+	if hx && hy && desk::point_visible(x as int + 10, y as int + 10) { return x as int, y as int, true }
+	a int[>..] ~= []
+	k := desk::work_areas(a)
+	if k >= 0 { return a[k * 4] + 24, a[k * 4 + 1] + 24, false }
+	return 24, 24, false
+ov_align_r(x int, y int) bool:
+	a int[>..] ~= []
+	k := desk::work_area_at(x + 170, y + 100, a)
+	if k < 0 { return false }
+	x + 170 > a[k * 4] + a[k * 4 + 2] / 2
+ov_apply_cfg():
+	x, y, hp := ov_pos()
+	desk::ov_labels(tr("voiceOverlay.dragHint"), tr("voiceOverlay.done"), tr("voiceOverlay.idle"))
+	desk::ov_cbs(c_callback(ov_done_cb), c_callback(ov_move_cb))
+	desk::ov_cfg(ov_only_spk(), ov_show_msg(), ov_scale(), ov_opacity(), x, y, hp, ov_align_r(x, y));
+ov_set_enabled(on bool):
+	json::put_member(SD, ov_obj(), "enabled", json::new_bool(SD, on))
+	save_store()
+	ov_apply_cfg()
+	if on && ACTIVE.len > 0 { desk::ov_open(); ov_pick_push() } else if !on { desk::ov_close() }
+	emit_all("voice-overlay:enabled", bt(on))
+	PEND_MENU = true
+	schedule();
+ov_done_cb(v i32) i32:
+	PEND_MENU = true
+	schedule()
+	0 as i32
+ov_move_cb(x i32, y i32) i32:
+	o := ov_obj()
+	json::put_member(SD, o, "x", json::new_int(SD, x as int))
+	json::put_member(SD, o, "y", json::new_int(SD, y as int))
+	save_store()
+	ov_apply_cfg()
+	0 as i32
+any_in_voice() bool:
+	for f in OV_IN { if f != 0 { return true } }
+	false
+ov_pick_push():
+	if !ov_enabled() { return }
+	bi ~= -1
+	for u, i in OV_URL:
+		if OV_IN[i] != 0:
+			if u[..] == ACTIVE[..] { bi = i } else if bi < 0 { bi = i }
+	if bi >= 0 { desk::ov_report(OV_URL[bi][..], OV_JSON[bi][..]) } else { desk::ov_report("", "{\"inVoice\":false}") };
+ov_on_report(req const byte[:], raw const byte[:]):
+	if !ov_enabled() || raw.len == 0 || raw.len > 65536 { return }
+	d json::Doc ~= json::Doc{}
+	r, _ := json::parse(raw, d)
+	if r < 0 || json::kind(d, r) != K_OBJ { return }
+	iv, _ := json::as_bool(d, json::member(d, r, "inVoice"))
+	ro := origin_of(req)
+	ua := json::member(d, r, "users")
+	uc ~= if json::kind(d, ua) == K_ARR { d.nodes[ua].first } else { -1 }
+	while uc >= 0:
+		av := jsv(d, json::member(d, uc, "avatar"))
+		if av.len > 0 && web_scheme(av) && ro.len > 0 && origin_of(av)[..] == ro[..] && !desk::ov_has_avatar(av) && AV_QUEUE.len < 32:
+			dup ~= false
+			for q in AV_QUEUE { if q[..] == av { dup = true } }
+			if !dup { AV_QUEUE.push(str(av)) }
+		uc = d.nodes[uc].next
+	av_pump()
+	fi ~= -1
+	for u, i in OV_URL { if u[..] == req { fi = i } }
+	if fi < 0 { fi = OV_URL.len; OV_URL.push(str(req)); OV_JSON.push(str("")); OV_IN.push(0) }
+	set_to(OV_JSON[fi], raw)
+	OV_IN[fi] = if iv { 1 } else { 0 }
+	ov_pick_push();
+tray_menu():
+	if !TRAY { return }
+	p := lang_pref()
+	desk::menu_begin()
+	desk::item(replace(tr("menu.version"), "{version}", VERSION)[..], -1, false)
+	if SUP || sstr(json::member(SD, sget("userPrefs"), "serverPath")).len > 0:
+		desk::item(str(if SUP { "● " } else { "○ " }, tr(if SUP { "tray.serverRunning" } else { "tray.serverStopped" }))[..], -1, false)
+	desk::sep()
+	desk::middle(desk::item(tr("tray.show"), 1, true))
+	desk::item(tr("tray.moveToMainScreen"), 5, true)
+	desk::check(tr("tray.keepInTray"), 8, sbool("minimizeToTray"))
+	desk::item(tr("menu.checkForUpdates"), 7, true)
+	away := ACTIVE.len > 0 && PRIMARY.len > 0 && ACTIVE[..] != PRIMARY[..]
+	desk::item(tr(if away { "tray.backToServer" } else { "tray.changeServer" }), if away { 3 } else { 2 }, ACTIVE.len > 0)
+	desk::sep()
+	ove := ov_enabled()
+	desk::sub(tr("voiceOverlay.title"))
+	desk::check(tr("voiceOverlay.show"), 20, ove)
+	if wayland_session() && wayland() && !desk::ov_has_layer() { desk::item(tr("voiceOverlay.waylandNote"), -1, false) }
+	desk::sep()
+	if ove { desk::check(tr("voiceOverlay.move"), 21, desk::ov_is_edit()) } else { desk::item(tr("voiceOverlay.move"), 21, false) }
+	desk::sub(tr("voiceOverlay.corner"))
+	desk::item(tr("voiceOverlay.corner.topLeft"), 22, ove)
+	desk::item(tr("voiceOverlay.corner.topRight"), 23, ove)
+	desk::item(tr("voiceOverlay.corner.bottomLeft"), 24, ove)
+	desk::item(tr("voiceOverlay.corner.bottomRight"), 25, ove)
+	desk::sub_end()
+	desk::sep()
+	desk::check(tr("voiceOverlay.onlySpeaking"), 26, ov_only_spk())
+	desk::check(tr("voiceOverlay.showMessages"), 27, ov_show_msg())
+	sc := ov_scale()
+	desk::sub(tr("voiceOverlay.size"))
+	desk::check(tr("voiceOverlay.size.small"), 30, sc <= 0.92)
+	desk::check(tr("voiceOverlay.size.normal"), 31, sc > 0.92 && sc <= 1.1)
+	desk::check(tr("voiceOverlay.size.large"), 32, sc > 1.1 && sc <= 1.3)
+	desk::check(tr("voiceOverlay.size.extraLarge"), 33, sc > 1.3)
+	desk::sub_end()
+	op := ov_opacity()
+	desk::sub(tr("voiceOverlay.opacity"))
+	desk::check("100%", 37, op > 0.92)
+	desk::check("85%", 36, op > 0.77 && op <= 0.92)
+	desk::check("70%", 35, op > 0.6 && op <= 0.77)
+	desk::check("50%", 34, op <= 0.6)
+	desk::sub_end()
+	desk::sub_end()
+	desk::sub(tr("menu.language"))
+	desk::check(tr("language.automatic"), 10, p[..] == "auto")
+	desk::check("English", 11, p[..] == "en")
+	desk::check("Português (Brasil)", 12, p[..] == "pt-BR")
+	desk::sub_end()
+	desk::sep()
+	desk::item(tr("tray.quit"), 4, true)
+	desk::menu_end();
+show_window(main bool):
+	cef::show()
+	a int[>..] ~= []
+	k := desk::work_areas(a)
+	r int[>..] ~= []
+	cef::rect_of(r)
+	if k >= 0 && !wayland() && r.len == 4 && (main || !desk::reachable(r[0], r[1], r[2], r[3])) { cef::center_in(a[k * 4], a[k * 4 + 1], a[k * 4 + 2], a[k * 4 + 3]) };
+on_mon_rm(u uint) i32:
+	if cef::visible() && !wayland():
+		a int[>..] ~= []
+		k := desk::work_areas(a)
+		r int[>..] ~= []
+		cef::rect_of(r)
+		if k >= 0 && r.len == 4 && !desk::reachable(r[0], r[1], r[2], r[3]) { cef::center_in(a[k * 4], a[k * 4 + 1], a[k * 4 + 2], a[k * 4 + 3]) }
+	0 as i32
+mem_tick(u uint) i32:
+	if QUITTING { return 0 as i32 }
+	mx := desk::renderer_rss_max()
+	if mx > 500:
+		for i cef::view_slots():
+			if cef::view_valid(i):
+				cef::view_eval(i, "(()=>{const el=document.getElementById('messages')||document.querySelector('.messages-container');if(el){const items=el.querySelectorAll('.message-item');for(let j=0;j<items.length-200;j++)items[j].remove();}document.querySelectorAll('.link-preview-yt,.link-preview').forEach((n,idx,arr)=>{if(idx<arr.length-20)n.remove();});})()")
+	now := now_ms()
+	if mx > 1536 && now - MEM_RELOAD_AT > 300000 && !any_in_voice() && CAP_VIEW < 0 && SHK < 0 && !FOCUSED:
+		MEM_RELOAD_AT = now
+		cef::reload()
+	1 as i32
+tray_item(w uint, id uint):
+	k := id as int
+	if k >= 1 && k <= 3 || k == 5 { show_window(k == 5) }
+	if k == 2 { set_to(PEND_ACT, "welcome") } else if k == 3 { set_to(PEND_ACT, "primary") } else if k == 4 { set_to(PEND_ACT, "quit") } else if k == 7 { set_to(PEND_ACT, "check") } else if k == 8 { sput("minimizeToTray", json::new_bool(SD, !sbool("minimizeToTray"))); PEND_MENU = true } else if k >= 10 && k <= 12 { set_language(if k == 10 { "auto" } else if k == 11 { "en" } else { "pt-BR" }) } else if k == 20 { ov_set_enabled(!ov_enabled()) } else if k == 21 { desk::ov_edit(!desk::ov_is_edit()); PEND_MENU = true } else if k >= 22 && k <= 25 { desk::ov_snap(k - 22); ov_move_cb(desk::ov_x() as i32, desk::ov_y() as i32) } else if k == 26 { json::put_member(SD, ov_obj(), "onlySpeaking", json::new_bool(SD, !ov_only_spk())); save_store(); ov_apply_cfg(); PEND_MENU = true } else if k == 27 { json::put_member(SD, ov_obj(), "showMessages", json::new_bool(SD, !ov_show_msg())); save_store(); ov_apply_cfg(); PEND_MENU = true } else if k >= 30 && k <= 33 { sc := if k == 30 { 0.85 } else if k == 31 { 1.0 } else if k == 32 { 1.2 } else { 1.4 }; json::put_member(SD, ov_obj(), "scale", json::new_num(SD, sc)); save_store(); ov_apply_cfg(); PEND_MENU = true } else if k >= 34 && k <= 37 { op := if k == 34 { 0.5 } else if k == 35 { 0.7 } else if k == 36 { 0.85 } else { 1.0 }; json::put_member(SD, ov_obj(), "opacity", json::new_num(SD, op)); save_store(); ov_apply_cfg(); PEND_MENU = true }
+	schedule();
+make_tray() bool:
+	b, f := stored_theme()
+	ib, ifg := tbar(b, f)
+	if !desk::tray("haven-desktop", icon_dir()[..], tray_name(ib, ifg)[..], tr("tray.tooltip"), c_callback(tray_item)) { return false }
+	TRAY = true
+	tray_menu()
+	true
+theme_boot(obj uint):
+	b, f := stored_theme()
+	apply_theme(b, f);
+has_arg(x const byte[:]) bool:
+	for i arg_count():
+		a byte[>..] ~= []
+		arg(i, a)
+		if a[..] == x { return true }
+	false
+has_arg_prefix(x const byte[:]) bool:
+	for i arg_count():
+		a byte[>..] ~= []
+		arg(i, a)
+		if starts_with(a[..], x) { return true }
+	false
+arg_val(p const byte[:]) byte[>..]:
+	for i arg_count():
+		a byte[>..] ~= []
+		arg(i, a)
+		if starts_with(a[..], p) { return str(a[p.len..]) }
+	str("")
+sarg(d json::Doc&, a int, k const byte[:]) const byte[:]: jsv(d, json::member(d, a, k))
+reply(frame uint, id int, ok bool, value const byte[:]): cef::frame_js(frame, str("window.__havenShim&&window.__havenShim.settle(", id, if ok { ",true," } else { ",false," }, if value.len > 0 { value } else { "null" }, ")")[..]);
+run_pending(obj uint):
+	if !cef::ready() { cef::after(100, c_callback(run_pending)); return }
+	a := str(PEND_ACT)
+	PEND_ACT.clear()
+	if a[..] == "welcome":
+		reset_to_welcome(true)
+	else if a[..] == "retry" && ACTIVE.len > 0:
+		reopen(str(ACTIVE)[..])
+	else if a[..] == "server":
+		o := other_server()
+		if o.len > 0 { reswitch(o[..]) }
+	else if a[..] == "primary" && PRIMARY.len > 0:
+		old := str(ACTIVE)
+		reswitch(str(PRIMARY)[..])
+		if old.len > 0 && old[..] != PRIMARY[..]:
+			view_drop(old[..])
+			if BR >= 0 { json::drop_member(BD, BR, old[..]) }
+			unread()
+	else if a[..] == "signin":
+		sign_in()
+	else if a[..] == "quit":
+		quit_app()
+	else if a[..] == "check":
+		ucheck(true)
+	u := str(PEND_LOAD)
+	PEND_LOAD.clear()
+	if u.len > 0 { cef::load(u[..]) }
+	if u.len > 0 || PEND_MENU { PEND_MENU = false; tray_menu() };
+schedule(): cef::after(0, c_callback(run_pending));
+dispatch(browser uint, frame uint, text const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(text, d)
+	if root < 0 || err.len > 0 { return }
+	id, _ := json::as_i64(d, json::member(d, root, "id"))
+	cmd, _ := json::as_string(d, json::member(d, root, "cmd"))
+	a := json::member(d, root, "args")
+	view_init()
+	vslot := cef::view_of_browser(browser)
+	own := (vslot >= 0 || cef::ours(browser)) && cef::is_main(frame)
+	act_view := vslot == VACT || vslot < 0 && cef::ours(browser)
+	fu := cef::frame_url(frame)
+	loc := starts_with(fu[..], dist_url("")[..])
+	is_wel := starts_with(fu[..], dist_url("index.html")[..])
+	vexp := if vslot >= 0 && vslot < VURL.len { str(VURL[vslot]) } else { str(ACTIVE) }
+	orig_ok := loc || web_scheme(fu[..]) && vexp.len > 0 && origin_of(fu[..])[..] == origin_of(vexp[..])[..]
+	rq := if loc { str("") } else { norm_url(fu[..]) }
+	req := if !loc && rq.len == 0 { str(vexp) } else { str(rq) }
+	ck := str("|", cmd, "|")
+	v byte[>..] ~= []
+	e byte[>..] ~= []
+	closing ~= false
+	held ~= false
+	if !own || !orig_ok || !loc && !contains(REMOTE, ck[..]) || !loc && !act_view && contains(ACTIVE_ONLY, ck[..]) || !is_wel && contains(WELCOME_ONLY, ck[..]):
+		e.append("not allowed from this page")
+	else if cmd == "ping":
+		json::format_node(v, d, a)
+	else if cmd == "app_version":
+		v.append(jstr(VERSION)[..])
+	else if cmd == "settings_get":
+		k := sarg(d, a, "key")
+		if k == "themeColors" || k.len > 0 && find(k, "|", 0) < 0 && contains(ALLOWED, str("|", k, "|")[..]) { v.append(sfmt(SD, sget(k))[..]) } else { v.append("null") }
+	else if cmd == "settings_set":
+		k := sarg(d, a, "key")
+		ok := k.len > 0 && find(k, "|", 0) < 0 && contains(ALLOWED, str("|", k, "|")[..])
+		if ok:
+			sput(k, jcopy(SD, d, json::member(d, a, "value")))
+			if k == "serverHistory" || k == "language" { sync_snap() }
+		v.append(bt(ok))
+	else if cmd == "server_history_get":
+		lread()
+		if sfmt(SD, sget("serverHistory"))[..] != sfmt(LD, LH)[..] { json::put_member(SD, SR, "serverHistory", jcopy(SD, LD, LH)); save_store() }
+		v.append(sfmt(LD, LH)[..])
+	else if cmd == "server_history_add" || cmd == "server_history_remove" || cmd == "server_history_update_name" || cmd == "nav_switch_server" || cmd == "nav_change_primary_server":
+		held = true
+		list_cmd(frame, text, loc, req[..], 0)
+	else if cmd == "server_list_get":
+		lread()
+		v.append(lview()[..])
+	else if cmd == "server_list_set_order":
+		lread()
+		lorder(d, json::member(d, a, "urls"))
+		v.append(bt(lsave()))
+	else if cmd == "server_mute_get_all":
+		v.append(ofmt("serverMutes")[..])
+	else if cmd == "server_mute_set":
+		v.append(bt(mute_set(sarg(d, a, "url"), sarg(d, a, "mode"), req[..])))
+	else if cmd == "i18n_get_state":
+		v.append(i18n_state()[..])
+	else if cmd == "i18n_set_language":
+		v.append(set_language(sarg(d, a, "preference"))[..])
+	else if cmd == "i18n_server_state":
+		i18n_from_server(sarg(d, a, "locale"))
+		v.append("true")
+	else if cmd == "i18n_refresh_automatic":
+		v.append(i18n_state()[..])
+		if lang_pref()[..] == "auto" { emit_all("i18n:changed", v[..]) }
+	else if cmd == "nav_open_app":
+		held = true
+		nav_defer(frame, id)
+		if !nav_open(1, sarg(d, a, "serverUrl")) { nav_done(false, "\"invalid server URL\"") }
+	else if cmd == "nav_back_to_welcome":
+		back_to_welcome()
+	else if cmd == "nav_page_ready":
+		if vslot >= 0 && vslot < VREADY.len { VREADY[vslot] = 1 }
+		if act_view:
+			PENDING.clear()
+			if !is_asset(nav_url()[..]) { page_ready() }
+	else if cmd == "nav_connection_info":
+		o := other_server()
+		ti := if PROB == 4 { tr("net.captiveTitle") } else if PROB == 5 { tr("net.redirectTitle") } else { "" }
+		ms := if PROB == 4 { str(tr("net.captiveBody")) } else if PROB == 5 { tv("net.redirectBody", "host", RHOST[..], "", "", "", "") } else if PROB == 3 { str(tr("net.untrustedBody")) } else { str("") }
+		ol := if PROB == 4 || PROB == 5 { tr("net.openSignIn") } else { "" }
+		nt := if PROB == 2 { tr("net.autoRetry") } else { "" }
+		v.append(str("{\"url\":", jstr(ACTIVE[..]), ",\"primary\":", jstr(o[..]), ",\"canGoBackServer\":", bt(o.len > 0), ",\"title\":", jstr(ti), ",\"message\":", jstr(ms[..]), ",\"openLabel\":", jstr(ol), ",\"note\":", jstr(nt), "}")[..])
+	else if cmd == "server_check_health":
+		held = true
+		health(frame, id, sarg(d, a, "serverUrl"))
+	else if cmd == "server_check_begin":
+		su := sarg(d, a, "url")
+		u := norm_url(if su.len > 0 { su } else { sarg(d, a, "serverUrl") })
+		sc_begin(u[..])
+		v.append("true")
+	else if cmd == "server_check_question_pending":
+		v.append(bt(QK.len > 0 || SC_PROBES > 0))
+	else if cmd == "server_check_wait_for_trust":
+		if QK.len == 0 && SC_PROBES == 0:
+			v.append(bt(SC_TRUSTED))
+		else:
+			held = true
+			SC_WAIT.push(hold(frame, id, 13, ""))
+	else if cmd == "window_minimize":
+		cef::minimize()
+	else if cmd == "window_maximize":
+		cef::toggle_maximize()
+	else if cmd == "window_close":
+		closing = true
+	else if cmd == "window_enter_fullscreen" || cmd == "window_leave_fullscreen":
+		cef::fullscreen(cmd == "window_enter_fullscreen")
+	else if cmd == "open_external":
+		u := sarg(d, a, "url")
+		if starts_with(u, "http://") || starts_with(u, "https://") { open_ext(u) } else { e.append("only http(s) URLs are allowed") }
+	else if cmd == "notify":
+		notify(d, json::member(d, a, "opts"), req[..])
+		v.append("true")
+	else if cmd == "dismiss_notification":
+		dismiss_note(req[..], sarg(d, a, "channelCode"))
+		v.append("true")
+	else if cmd == "notification_badge":
+		h, _ := json::as_bool(d, json::member(d, a, "hasUnread"))
+		bdoc()
+		bu := if req.len > 0 { req[..] } else { ACTIVE[..] }
+		if bu.len > 0 { json::put_member(BD, BR, bu, json::new_bool(BD, h)) }
+		emit("server-badge-update", badges()[..])
+		unread()
+	else if cmd == "get_server_badges":
+		v.append(badges()[..])
+	else if cmd == "report_known_server_urls":
+		kdoc()
+		l := json::new_arr(KD)
+		c ~= if json::kind(d, json::member(d, a, "urls")) == K_ARR { d.nodes[json::member(d, a, "urls")].first } else { -1 }
+		kn ~= 0
+		while c >= 0 && kn < 500:
+			n := norm_url(jsv(d, c))
+			if n.len > 0 { json::push_element(KD, l, json::new_str(KD, n[..])); kn += 1 }
+			c = d.nodes[c].next
+		ku := if req.len > 0 { req[..] } else { ACTIVE[..] }
+		if ku.len > 0 { json::put_member(KD, KR, ku, l) }
+		unread()
+	else if cmd == "desktop_get_prefs":
+		v.append(desk_prefs()[..])
+	else if starts_with(cmd, "desktop_set_") && desk_key(cmd[12..]).len > 0:
+		k := desk_key(cmd[12..])
+		on, _ := json::as_bool(d, json::member(d, a, "enabled"))
+		if k == "linuxForceX11" { ldel(SD, SR, "linuxX11Pending") }
+		sput(k, json::new_bool(SD, on))
+		if k == "startOnLogin" || k == "startHidden" { autostart(false) }
+		if k == "minimizeToTray" { PEND_MENU = true }
+		if k == "flashTaskbar" && !on { desk::urgent(cef::handle(), false) }
+		v.append(if k == "forceSDR" || k == "disableGpuVsync" || k == "unlimitFrameRate" || k == "linuxVaapiBypass" || k == "linuxForceX11" { "{\"requiresRestart\":true}" } else if k == "flashTaskbar" { "{\"requiresRestart\":false}" } else { "true" })
+	else if cmd == "video_get_encoder_config":
+		v.append(enc_config()[..])
+	else if cmd == "voice_overlay_enabled":
+		v.append(bt(ov_enabled()))
+	else if cmd == "voice_overlay_report":
+		rp := json::member(d, a, "report")
+		ov_on_report(req[..], sfmt(d, rp)[..])
+		v.append("true")
+	else if cmd == "shortcuts_get":
+		v.append(sfmt(SD, sget("desktopShortcuts"))[..])
+	else if cmd == "shortcuts_register":
+		p := sobj("desktopShortcuts")
+		u := json::member(d, a, "updates")
+		pm := sarg(d, u, "pttMode")
+		if pm == "toggle" || pm == "hold" { json::put_member(SD, p, "pttMode", json::new_str(SD, pm)) }
+		r byte[>..] ~= []
+		c ~= if json::kind(d, u) == K_OBJ { d.nodes[u].first } else { -1 }
+		while c >= 0:
+			n := json::name_of(d, c)
+			x := jsv(d, c)
+			if (n == "mute" || n == "deafen" || n == "ptt" || n == "ptm") && json::kind(d, c) == K_STR && x.len <= 50:
+				if types_text(x) && !held(n) { r.append(str(",", jstr(n), ":{\"ok\":false,\"reason\":\"typing-key\",\"accel\":", jstr(x), "}")[..]) } else { json::put_member(SD, p, n, json::new_str(SD, x)) }
+			c = d.nodes[c].next
+		save_store()
+		v.append(keys_apply(r[..])[..])
+		emit_all("shortcuts:changed", "null")
+	else if cmd == "server_detect":
+		v.append(srv_detect()[..])
+	else if cmd == "server_status":
+		v.append(srv_state()[..])
+	else if cmd == "server_stop":
+		v.append(srv_stop()[..])
+	else if cmd == "server_start":
+		r := srv_start(frame, id, sarg(d, a, "dir"))
+		held = r.len == 0
+		v.append(r[..])
+	else if cmd == "server_browse" || cmd == "server_browse_file":
+		fl := cmd == "server_browse_file"
+		ok := CHK < 0
+		k := if ok { hold(frame, id, 10, "") } else { -1 }
+		held = ok
+		if ok { CHK = k }
+		if ok && !desk::choose(if fl { 3 } else { 2 }, tr(if fl { "dialog.selectServerFile" } else { "dialog.selectServerDirectory" }), "", if fl { "js" } else { "" }, c_callback(chosen), k) { chosen(k as uint, 0 as i32) }
+		if !ok { v.append("null") }
+	else if cmd == "music_media_keys":
+		w, _ := json::as_bool(d, json::member(d, a, "wanted"))
+		ms := if vslot >= 0 && vslot < MCLAIM.len { vslot } else { VACT }
+		was := any_media_claim()
+		if ms >= 0 && ms < MCLAIM.len { MCLAIM[ms] = if w { 1 } else { 0 } }
+		if any_media_claim() != was { keys_apply("") }
+		v.append("null")
+	else if cmd == "clipboard_write_text":
+		tx := sarg(d, a, "text")
+		if tx.len == 0:
+			v.append("{\"ok\":false,\"reason\":\"no-text\"}")
+		else:
+			clip_put(tx, "")
+			desk::clip_text(tx)
+			v.append("{\"ok\":true}")
+	else if cmd == "clipboard_write_image":
+		b byte[>..] ~= []
+		pl := sarg(d, a, "payload")
+		ok := pl.len > 0 && unb64(pl, b)
+		p := if ok { desk::to_png(b[..]) } else { str("") }
+		if p.len > 0 { clip_put(p[..], "image/png") }
+		v.append(if pl.len == 0 { "{\"ok\":false,\"reason\":\"no-payload\"}" } else if !ok { "{\"ok\":false,\"reason\":\"invalid-base64\"}" } else if p.len == 0 { "{\"ok\":false,\"reason\":\"invalid-image\"}" } else { "{\"ok\":true}" })
+	else if cmd == "dialog_alert" || cmd == "dialog_confirm" || cmd == "dialog_prompt":
+		held = true
+		cef::show()
+		tl := if !loc && req.len > 0 { tv("dialog.fromServer", "host", host_only(req[..])[..], "", "", "", "") } else { str("Haven") }
+		dm := take_chars(sarg(d, a, "message"), 2000)
+		dv := take_chars(sarg(d, a, "defaultValue"), 500)
+		k := hold(frame, id, if cmd == "dialog_alert" { 1 } else if cmd == "dialog_confirm" { 2 } else { 3 }, dv)
+		ok := if cmd == "dialog_prompt" { desk::ask_input(tl[..], dm, dv, tr("dialog.ok"), tr("dialog.cancel"), c_callback(dlg_answer), k) } else { desk::ask(tl[..], dm, "", "", "", tr("dialog.ok"), if cmd == "dialog_alert" { "" } else { tr("dialog.cancel") }, "", c_callback(dlg_answer), k) }
+		if !ok { dlg_answer(k as uint, 0 as i32) }
+	else if cmd == "save_image" || cmd == "pick_files_for_upload":
+		sv := cmd == "save_image"
+		pl := sarg(d, a, "payload")
+		ok0 := CHK < 0 && (!sv || pl.len > 0 && unb64(pl, CHD) && CHD.len > 0)
+		ix := if sv && ok0 { img_ext(CHD[..]) } else { "" }
+		bad := sv && ok0 && ix.len == 0
+		ok := ok0 && !bad
+		if bad { CHD.clear() }
+		fl := sarg(d, a, "filename")
+		nm byte[>..] ~= []
+		fb := replace(if fl.len > 0 { fl } else { "haven-image.png" }, "\\", "/")
+		for c in leaf(fb[..]) { if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' { nm.push(c) } }
+		if sv && ok:
+			dt := rfind(nm[..], ".")
+			al ~= dt >= 0
+			if dt >= 0 { for c in nm[dt + 1..] { if c == '-' || c == '_' { al = false } } }
+			st := if al { str(nm[..dt]) } else { str(nm[..]) }
+			j ~= 0
+			while j < st.len && st[j] == '.' { j += 1 }
+			if j < st.len { set_to(nm, st[j..]) } else { set_to(nm, "haven-image") }
+			nm.append(".")
+			nm.append(ix)
+		if nm.len == 0 || nm[0] == '.' { set_to(nm, "haven-image.png") }
+		k := if ok { hold(frame, id, if sv { 4 } else { 5 }, "") } else { -1 }
+		held = ok
+		if ok { CHK = k }
+		ex := if sv { str(ix, " png jpg jpeg gif webp avif bmp") } else { str("") }
+		if ok && !desk::choose(if sv { 1 } else { 0 }, if sv { tr("dialog.saveImage") } else { "Open File" }, nm[..], ex[..], c_callback(chosen), k) { chosen(k as uint, 0 as i32) }
+		if bad { v.append("{\"ok\":false,\"reason\":\"not-an-image\"}") } else if !ok && CHK >= 0 { v.append("{\"ok\":false,\"reason\":\"busy\"}") } else if !ok && pl.len == 0 { v.append("{\"ok\":false,\"reason\":\"no-payload\"}") } else if !ok && CHD.len == 0 && unb64(pl, CHD) { v.append("{\"ok\":false,\"reason\":\"empty-image\"}") } else if !ok { v.append("{\"ok\":false,\"reason\":\"invalid-base64\"}") }
+	else if cmd == "clipboard_read_image" || cmd == "clipboard_read_files" || cmd == "read_file_for_upload":
+		held = true
+		if CBK >= 0:
+			cef::keep(frame)
+			CQ.append(str(frame, " ", text, "\n")[..])
+		else:
+			clip_start(frame, id, cmd, sarg(d, a, "path"))
+	else if cmd == "audio_is_supported" || cmd == "audio_get_apps":
+		held = true
+		if cmd == "audio_get_apps" { AAPP.append(str(hold(frame, id, 12, ""), "\n")[..]) } else { ASUP.append(str(hold(frame, id, 12, ""), "\n")[..]) }
+		desk::pa_need(if cmd == "audio_get_apps" { 2 } else { 1 })
+	else if cmd == "audio_start_capture":
+		p, _ := json::as_i64(d, json::member(d, a, "pid"))
+		md := sarg(d, a, "mode")
+		m := if md == "exclude" { 1 } else if md == "system" { 2 } else { 0 }
+		ok := desk::pa_start_mode(p, m)
+		if ok { SH_CAP_ID += 1; CAP_VIEW = VACT }
+		v.append(bt(ok))
+	else if cmd == "audio_stop_capture":
+		cid, hcid := json::as_i64(d, json::member(d, a, "captureId"))
+		if (!hcid || cid == 0 || cid == SH_CAP_ID) && (CAP_VIEW < 0 || vslot == CAP_VIEW || act_view):
+			cv := CAP_VIEW
+			CAP_VIEW = -1
+			desk::pa_stop()
+			if cv >= 0 && cef::view_valid(cv) { emit_view(cv, "audio:share-mode", "null") }
+		v.append("null")
+	else if cmd == "share_picker_open":
+		SH_CODECS.clear()
+		ca := json::member(d, a, "codecs")
+		cc ~= if json::kind(d, ca) == K_ARR { d.nodes[ca].first } else { -1 }
+		while cc >= 0:
+			mt := lower(jsv(d, if json::kind(d, cc) == K_OBJ { json::member(d, cc, "mimeType") } else { cc }))
+			fm := if mt[..] == "video/hevc" { "h265" } else if starts_with(mt[..], "video/") { mt[6..] } else { mt[..] }
+			if fm.len > 0 && !contains(SH_CODECS[..], str("|", fm, "|")[..]):
+				if SH_CODECS.len == 0 { SH_CODECS.push('|' as byte) }
+				SH_CODECS.append(str(fm, "|")[..])
+			cc = d.nodes[cc].next
+		held = SHK < 0
+		if held { SHK = hold(frame, id, 12, ""); SHW = true; desk::pa_need(2) } else { v.append(SHNO) }
+	else if cmd == "theme_colors":
+		theme_colors(d, a)
+	else if cmd == "theme_get_colors":
+		tb, tf := stored_theme()
+		v.append(str("{\"bg\":\"#", desk::hex6(tb), "\",\"fg\":\"#", desk::hex6(tf), "\"}")[..])
+	else if cmd == "get_inject_script":
+		v.append(jstr(read_res("app-bridge.js")[..])[..])
+	else if cmd == "update_check":
+		ucheck(true)
+		v.append("true")
+	else if cmd == "update_state":
+		v.append(str("{\"state\":", ustate(), ",\"labels\":{")[..])
+		for k, i in ["available", "now", "downloading", "downloadingProgress", "downloaded", "restartNow", "failed", "error", "close"]:
+			v.append(str(if i > 0 { "," } else { "" }, jstr(k), ":", jstr(tr(str("update.", k)[..])))[..])
+		v.append("}}")
+	else if cmd == "update_download":
+		held = true
+		UWAIT.push(hold(frame, id, 0, ""))
+		ustart()
+	else if cmd == "app_activity_status" || cmd == "app_activity_enable" || cmd == "app_activity_disable":
+		pg := if loc { str("") } else { aorg(req[..]) }
+		ok := ahas(pg[..])
+		fr, _ := json::as_bool(d, json::member(d, json::member(d, a, "action"), "fresh"))
+		aslot := if vslot >= 0 { vslot } else { VACT }
+		if cmd == "app_activity_disable" && pg.len > 0 { aset(aallowed()[..], pg[..]); aunwatch(aslot) } else if ok { awatch(aslot, pg[..]) }
+		held = cmd == "app_activity_enable" && pg.len > 0 && !ok && fr && !AASK
+		if held { aask(aslot, frame, id, pg[..]) } else if cmd == "app_activity_status" { v.append(str("{\"supported\":", bt(pg.len > 0), ",\"enabled\":", bt(ok), "}")[..]) } else { v.append(str("{\"enabled\":", bt(ok && cmd != "app_activity_disable"), "}")[..]) }
+	else if cmd == "update_install" || cmd == "update_dismiss":
+		if cmd == "update_install" { uinstall() } else { UDISMISS = UFOUND.len > 0 }
+		v.append("null")
+	else:
+		e.append(str(cmd, " is not available in this build yet")[..])
+	if !held { if e.len > 0 { reply(frame, id, false, jstr(e[..])[..]) } else { reply(frame, id, true, v[..]) } }
+	if PEND_LOAD.len > 0 || PEND_ACT.len > 0 || PEND_MENU { run_pending(0) }
+	if closing { cef::close() };
+on_message(obj uint, browser uint, frame uint, source i32, message uint) i32:
+	if cef::msg_name(message)[..] == "haven" { dispatch(browser, frame, cef::msg_text(message)[..]) }
+	cef::rel(browser)
+	cef::rel(frame)
+	cef::rel(message)
+	1
+jsd_ans(k uint, r i32) i32:
+	i := k as int
+	if i < 0 || i >= JSD_CB.len || JSD_CB[i] == 0 { return 0 as i32 }
+	cb := JSD_CB[i]
+	JSD_CB[i] = 0 as uint
+	y := (r as int) == 1
+	it := if JSD_KIND[i] == 2 { desk::input_text() } else { str("") }
+	cef::jsd_cont(cb, y || JSD_KIND[i] == 0, it[..])
+	0 as i32
+jsd_on(obj uint, browser uint, origin uint, dtype i32, msg uint, def uint, cb uint, suppress uint) i32:
+	own := cef::ours(browser)
+	cef::rel(browser)
+	if !own { cef::jsd_cont(cb, false, ""); return 1 as i32 }
+	cef::show()
+	orig := cef::read_str(origin)
+	tl := if web_scheme(orig[..]) { tv("dialog.fromServer", "host", host_only(orig[..])[..], "", "", "", "") } else { str("Haven") }
+	m0 := cef::read_str(msg)
+	d0 := cef::read_str(def)
+	ms := take_chars(m0[..], 2000)
+	dv := take_chars(d0[..], 500)
+	dt := dtype as int
+	k ~= 0
+	while k < JSD_CB.len && JSD_CB[k] != 0 { k += 1 }
+	if k == JSD_CB.len { JSD_CB.push(0 as uint); JSD_KIND.push(0) }
+	JSD_CB[k] = cb
+	JSD_KIND[k] = dt
+	ok := if dt == 2 { desk::ask_input(tl[..], ms, dv, tr("dialog.ok"), tr("dialog.cancel"), c_callback(jsd_ans), k) } else { desk::ask(tl[..], ms, "", "", "", tr("dialog.ok"), if dt == 0 { "" } else { tr("dialog.cancel") }, "", c_callback(jsd_ans), k) }
+	if !ok { jsd_ans(k as uint, 0 as i32) }
+	1 as i32
+jsd_unload(obj uint, browser uint, msg uint, reload i32, cb uint) i32:
+	cef::rel(browser)
+	cef::jsd_cont(cb, true, "")
+	1 as i32
+cm_before(obj uint, browser uint, frame uint, params uint, model uint):
+	cef::mm_clear(model)
+	set_to(CM_LINK, cef::cm_link(params)[..])
+	set_to(CM_SRC, cef::cm_src(params)[..])
+	CM_MEDIA = cef::cm_media(params)
+	CM_MFLAGS = cef::cm_mflags(params)
+	set_to(CM_WORD, cef::cm_spell(params)[..])
+	CM_X = cef::cm_x(params)
+	CM_Y = cef::cm_y(params)
+	ed := cef::cm_edit(params)
+	ef := cef::cm_eflags(params)
+	s0 := cef::cm_sel(params)
+	sel := trim(s0[..])
+	CM_SUG.clear()
+	need_sep ~= false
+	if ed && CM_WORD.len > 0:
+		for sg in split(cef::cm_sug(params)[..], '\n' as byte):
+			if sg.len > 0 && CM_SUG.len < 7:
+				cef::mm_item(model, 26510 + CM_SUG.len, sg)
+				CM_SUG.push(str(sg))
+		if CM_SUG.len > 0 { cef::mm_sep(model) }
+		cef::mm_item(model, 26520, tr("context.addToDictionary"))
+		need_sep = true
+	if CM_LINK.len > 0 && web_scheme(CM_LINK[..]):
+		if need_sep { cef::mm_sep(model) }
+		cef::mm_item(model, 26501, tr("context.copyLink"))
+		need_sep = true
+	if CM_MEDIA == 1 && CM_SRC.len > 0:
+		if need_sep { cef::mm_sep(model) }
+		cef::mm_item(model, 26503, tr("context.saveImage"))
+		cef::mm_item(model, 26504, tr("context.copyImage"))
+		if web_scheme(CM_SRC[..]) { cef::mm_item(model, 26506, tr("context.openImageExternal")) }
+		need_sep = true
+	if CM_MEDIA == 2 || CM_MEDIA == 3:
+		if need_sep { cef::mm_sep(model) }
+		cef::mm_item(model, 26530, tr(if (CM_MFLAGS & 2) != 0 { "context.play" } else { "context.pause" }))
+		if (CM_MFLAGS & 32) != 0 { cef::mm_check(model, 26531, tr("context.mute")); cef::mm_chk(model, 26531, (CM_MFLAGS & 4) != 0) }
+		cef::mm_check(model, 26532, tr("context.loop"))
+		cef::mm_chk(model, 26532, (CM_MFLAGS & 8) != 0)
+		if (CM_MFLAGS & 64) != 0 { cef::mm_check(model, 26533, tr("context.showControls")); cef::mm_chk(model, 26533, (CM_MFLAGS & 128) != 0) }
+		lsrc := lower(CM_SRC[..])
+		if web_scheme(CM_SRC[..]) || starts_with(lsrc[..], "blob:") { cef::mm_item(model, 26534, tr(if CM_MEDIA == 2 { "context.saveVideo" } else { "context.saveAudio" })) }
+		if web_scheme(CM_SRC[..]) { cef::mm_item(model, 26535, tr(if CM_MEDIA == 2 { "context.copyVideoAddress" } else { "context.copyAudioAddress" })) }
+		need_sep = true
+	if ed:
+		if need_sep { cef::mm_sep(model) }
+		cef::mm_item(model, 112, tr("menu.cut")); cef::mm_en(model, 112, (ef & 4) != 0)
+		cef::mm_item(model, 113, tr("menu.copy")); cef::mm_en(model, 113, (ef & 8) != 0)
+		cef::mm_item(model, 114, tr("menu.paste")); cef::mm_en(model, 114, (ef & 16) != 0)
+		cef::mm_sep(model)
+		cef::mm_item(model, 117, tr("menu.selectAll")); cef::mm_en(model, 117, (ef & 64) != 0)
+	else if sel.len > 0:
+		if need_sep { cef::mm_sep(model) }
+		cef::mm_item(model, 113, tr("menu.copy"))
+		cef::mm_sep(model)
+		cef::mm_item(model, 117, tr("menu.selectAll"))
+	cef::rel(browser)
+	cef::rel(frame)
+	cef::rel(params)
+	cef::rel(model);
+cm_copy_img(u const byte[:]):
+	if starts_with(lower(u)[..], "data:"):
+		b byte[>..] ~= []
+		if unb64(u, b):
+			p := desk::to_png(b[..])
+			if p.len > 0 { clip_put(p[..], "image/png") }
+		return
+	if !web_scheme(u) || cef::fetch2_busy() || F2_MODE != 0 { return }
+	F2_MODE = 1
+	set_to(F2_URL, u)
+	F2_BUF.clear()
+	if !cef::fetch2(u, c_callback(f2_cb)) { F2_MODE = 0; F2_URL.clear() };
+cm_cmd(obj uint, browser uint, frame uint, params uint, cid i32, flags i32) i32:
+	id := cid as int
+	done ~= 1
+	if id == 112 { cef::frame_edit(frame, 1) } else if id == 113 { cef::frame_edit(frame, 2) } else if id == 114 { cef::frame_edit(frame, 3) } else if id == 117 { cef::frame_edit(frame, 4) } else if id == 26501 { clip_put(CM_LINK[..], ""); desk::clip_text(CM_LINK[..]) } else if id == 26502 { open_ext(CM_LINK[..]) } else if id == 26503 || id == 26534 { cef::start_download(browser, CM_SRC[..]) } else if id == 26504 { cm_copy_img(CM_SRC[..]) } else if id == 26505 || id == 26535 { clip_put(CM_SRC[..], ""); desk::clip_text(CM_SRC[..]) } else if id == 26506 { open_ext(CM_SRC[..]) } else if id >= 26510 && id < 26517 && id - 26510 < CM_SUG.len { cef::replace_misspelling(browser, CM_SUG[id - 26510][..]) } else if id == 26520 && CM_WORD.len > 0 { cef::add_word(browser, CM_WORD[..]) } else if id >= 26530 && id <= 26533 { zl := cef::zoom_level(browser); act := if id == 26530 { "el.paused?el.play().catch(()=>{}):el.pause()" } else if id == 26531 { "el.muted=!el.muted" } else if id == 26532 { "el.loop=!el.loop" } else { "el.controls=!el.controls" }; cef::frame_js(frame, str("(()=>{const z=Math.pow(1.2,", zl, ");const el=document.elementFromPoint(", CM_X, "/z,", CM_Y, "/z)?.closest('video,audio');if(el){", act, "}})()")[..]) } else { done = 0 }
+	cef::rel(browser)
+	cef::rel(frame)
+	cef::rel(params)
+	done as i32
+var DL_SEEN byte[>..] = []
+dl_before(obj uint, browser uint, item uint, name uint, cb uint) i32:
+	nm := cef::read_str(name)
+	dd := home_path("/Downloads")
+	p := if file_exists(dd[..]) { str(dd, "/", nm) } else { home_path(str("/", nm)[..]) }
+	cef::dl_cont(cb, p[..], true)
+	cef::rel(browser)
+	cef::rel(item)
+	1 as i32
+dl_upd(obj uint, browser uint, item uint, cb uint):
+	if cef::dl_done(item):
+		p := cef::dl_path(item)
+		k := if p.len > 0 { str(p) } else { cef::dl_name(item) }
+		if k.len > 0 && !has_line(DL_SEEN[..], k[..]):
+			add_line(DL_SEEN, k[..])
+			desk::toast(str(cef::exe_dir(), "/res/dist/icon.png")[..], tr("download.saved"), leaf(k[..]), false, 0, 0 as uint)
+	cef::rel(browser)
+	cef::rel(item)
+	cef::rel(cb);
+kb_pre(obj uint, browser uint, ev uint, os_ev uint, is_sc uint) i32:
+	hit ~= 0
+	if ev != 0 && cef::peek4(ev + cef::KEY_TYPE as uint) == 0:
+		fl := cef::peek4(ev + cef::KEY_MODS as uint)
+		if (fl & 8192) != 0 { cef::rel(browser); return 0 as i32 }
+		vk := cef::peek4(ev + cef::KEY_VK as uint)
+		ctrl := (fl & 4) != 0
+		shift := (fl & 2) != 0
+		alt := (fl & 8) != 0
+		if cef::is_view(browser) && ACTIVE.len > 0 && (vk == 166 || vk == 167 || alt && !ctrl && (vk == 37 || vk == 39)):
+			hit = 1
+		else if vk == 122 && !ctrl && !alt:
+			cef::fullscreen(!cef::is_fullscreen())
+			hit = 1
+		else if vk == 123 || ctrl && shift && vk == 73:
+			cef::toggle_devtools(browser)
+			hit = 1
+		else if ctrl && shift && vk == 36 && ACTIVE.len > 0:
+			reset_to_welcome(true)
+			schedule()
+			hit = 1
+		else if ctrl && shift && vk == 82 || ctrl && vk == 116:
+			cef::reload_browser(browser, true)
+			hit = 1
+		else if ctrl && vk == 82 && !alt || vk == 116 && !ctrl && !alt:
+			cef::reload_browser(browser, false)
+			hit = 1
+		else if ctrl && !alt && (vk == 187 || vk == 107):
+			cef::zoom_step(browser, 0.5)
+			hit = 1
+		else if ctrl && !alt && (vk == 189 || vk == 109):
+			cef::zoom_step(browser, -0.5)
+			hit = 1
+		else if ctrl && !alt && (vk == 48 || vk == 96):
+			cef::zoom_reset(browser)
+			hit = 1
+	cef::rel(browser)
+	hit as i32
+unresp_kill(tag uint) i32:
+	s := tag as int
+	view_init()
+	if QUITTING || s < 0 || s >= V_UNRESP.len || V_UNRESP[s] == 0 { return 0 as i32 }
+	cb := V_UNRESP[s]
+	V_UNRESP[s] = 0 as uint
+	cef::unresp_term(cb)
+	0 as i32
+unresp_cb(obj uint, browser uint, cb uint) i32:
+	s := cef::view_of_browser(browser)
+	cef::rel(browser)
+	view_init()
+	if QUITTING || s < 0 || s >= V_UNRESP.len { cef::unresp_wait(cb); return 1 as i32 }
+	if V_UNRESP[s] != 0 { cef::rel(V_UNRESP[s]) }
+	V_UNRESP[s] = cb
+	desk::later(5000, c_callback(unresp_kill), s)
+	1 as i32
+resp_cb(obj uint, browser uint):
+	s := cef::view_of_browser(browser)
+	cef::rel(browser)
+	view_init()
+	if s >= 0 && s < V_UNRESP.len && V_UNRESP[s] != 0 { cb := V_UNRESP[s]; V_UNRESP[s] = 0 as uint; cef::unresp_wait(cb) };
+crash_reload(tag uint) i32:
+	if QUITTING { return 0 as i32 }
+	s := tag as int
+	if s >= 0 && cef::view_valid(s) { cef::reload_browser(cef::view_browser(s), false) } else { cef::reload() }
+	0 as i32
+render_term(obj uint, browser uint, status i32, err_code i32, err_str uint):
+	s := cef::view_of_browser(browser)
+	own := cef::ours(browser)
+	cef::rel(browser)
+	if QUITTING { return }
+	view_init()
+	i := if s >= 0 && s < V_CRASH_N.len { s } else { 0 }
+	if i < V_UNRESP.len && V_UNRESP[i] != 0 { cef::rel(V_UNRESP[i]); V_UNRESP[i] = 0 as uint }
+	now := now_ms()
+	if now - V_CRASH_AT[i] > 60000 { V_CRASH_N[i] = 0 }
+	V_CRASH_AT[i] = now
+	V_CRASH_N[i] += 1
+	if V_CRASH_N[i] <= 5:
+		ds := [1500, 3000, 7000, 12000, 24000]
+		desk::later(ds[V_CRASH_N[i] - 1], c_callback(crash_reload), s)
+	else if own && ACTIVE.len > 0:
+		show_problem(str(ACTIVE)[..], 1, "", "")
+	else if s >= 0 && s != VACT:
+		cef::view_close(s)
+		view_clear_slot(s);
+allow_nav(s int, own bool, cur const byte[:], u const byte[:], redirect bool) bool:
+	a := nav_action(u)
+	if a.len > 0 { if own { set_to(PEND_ACT, a); schedule() }; return false }
+	if starts_with(u, "file://") { return starts_with(u, dist_url("")[..]) }
+	if is_asset(u) || starts_with(u, "about:") || starts_with(u, "devtools:") || starts_with(u, "chrome-error:") { return true }
+	w := web_scheme(u)
+	if !w { return false }
+	view_init()
+	vi := if s >= 0 && s < VURL.len { s } else { VACT }
+	vexp := if vi >= 0 && vi < VURL.len && VURL[vi].len > 0 { str(VURL[vi]) } else { str(ACTIVE) }
+	if starts_with(cur, dist_url("")[..]):
+		if vexp.len > 0 && origin_of(u)[..] == origin_of(vexp[..])[..] { return true }
+		if own { open_ext(u) }
+		return false
+	if V_SIGN_IN[vi] != 0 && now_ms() > V_SIGN_UNTIL[vi] { V_SIGN_IN[vi] = 0; V_SIGN_PROV[vi].clear() }
+	if vexp.len > 0 && origin_of(u)[..] == origin_of(vexp[..])[..]:
+		if starts_with(path_of(u), "/api/auth/oidc/start"):
+			V_SIGN_IN[vi] = 1
+			V_SIGN_UNTIL[vi] = now_ms() + 600000
+			V_SIGN_PROV[vi].clear()
+		else:
+			V_SIGN_IN[vi] = 0
+			V_SIGN_PROV[vi].clear()
+		return true
+	if V_SIGN_IN[vi] != 0:
+		o := origin_of(u)
+		if V_SIGN_PROV[vi].len == 0 && redirect { set_to(V_SIGN_PROV[vi], o[..]); return true }
+		if V_SIGN_PROV[vi].len > 0 && o[..] == V_SIGN_PROV[vi][..] { return true }
+		V_SIGN_IN[vi] = 0
+		V_SIGN_PROV[vi].clear()
+	if redirect && vexp.len > 0 && starts_with(lower(vexp[..])[..], "http://") && starts_with(lower(u)[..], "https://") && host_only(vexp[..])[..] == host_only(u)[..] { return true }
+	if redirect { if own { redirected(u) }; return false }
+	if own { open_ext(u) }
+	false
+before_browse(obj uint, browser uint, frame uint, request uint, gesture i32, redirect i32) i32:
+	u := cef::req_url(request)
+	tt := cef::req_trans(request)
+	s := cef::view_of_browser(browser)
+	mf := cef::is_main(frame)
+	own := cef::ours(browser) && mf
+	vw := (s >= 0 || cef::ours(browser)) && mf
+	rd := (redirect as int) != 0
+	fb := vw && ACTIVE.len > 0 && (tt & 0x1000000) != 0
+	lu := lower(u[..])
+	pop_bad := !vw && mf && !(web_scheme(u[..]) || starts_with(lu[..], "blob:http://") || starts_with(lu[..], "blob:https://") || starts_with(lu[..], "about:"))
+	ok := !fb && !pop_bad && (!vw || allow_nav(s, own, cef::frame_url(frame)[..], u[..], rd))
+	if own && ok { set_to(NAVU, u[..]) }
+	if own && ok && !rd { if is_asset(u[..]) { PENDING.clear() } else if web_scheme(u[..]) { arm_load(u[..]) } }
+	cef::rel(browser)
+	cef::rel(frame)
+	cef::rel(request)
+	if ok { 0 as i32 } else { 1 as i32 }
+pop_ok(vw bool, u const byte[:], owner const byte[:]) i32:
+	t := trim(u)
+	lt := lower(t)
+	bl := starts_with(lt[..], "blob:") && web_scheme(owner) && web_scheme(t[5..])
+	bo := if bl { origin_of(t[5..]) } else { str("") }
+	oo := origin_of(owner)
+	if bo.len > 0 && bo[..] == oo[..] { return 0 as i32 }
+	if !web_scheme(u) { return 1 as i32 }
+	if !vw { open_ext(u); return 1 as i32 }
+	uo := origin_of(u)
+	if uo[..] == oo[..]:
+		lp := lower(path_of(u))
+		if starts_with(lp[..], "/api/auth/sso") { return 0 as i32 }
+		if lp[..] == "/app" || starts_with(lp[..], "/c/") || contains(u, "?channel=") || contains(u, "&channel=") || contains(u, "?message=") || contains(u, "&message="):
+			set_to(PEND_LOAD, u)
+			schedule()
+			return 1 as i32
+		return 0 as i32
+	nu := norm_url(u)
+	lread()
+	if nu.len > 0 && (view_slot(nu[..]) >= 0 || lfind(nu[..]) >= 0):
+		nav_open(2, nu[..])
+		return 1 as i32
+	open_ext(u)
+	1 as i32
+url_from_tab(obj uint, browser uint, frame uint, target uint, disposition i32, gesture i32) i32:
+	r := pop_ok(cef::is_view(browser), cef::read_str(target)[..], cef::frame_url(frame)[..])
+	cef::rel(browser)
+	cef::rel(frame)
+	r
+before_popup(obj uint, browser uint, frame uint, popup_id i32, target uint) i32:
+	r := pop_ok(cef::is_view(browser), cef::read_str(target)[..], cef::frame_url(frame)[..])
+	cef::rel(browser)
+	cef::rel(frame)
+	r
+load_end(obj uint, browser uint, frame uint, status i32):
+	s := cef::view_of_browser(browser)
+	if s >= 0 && cef::is_main(frame):
+		view_init()
+		st := status as int
+		fu := cef::frame_url(frame)
+		if s != VACT && st >= 400 && !is_asset(fu[..]):
+			cef::view_close(s)
+			view_clear_slot(s)
+		else if cef::ours(browser):
+			LOADING = false
+			u := cef::cur_url()
+			set_to(NAVU, u[..])
+			if starts_with(lower(u[..])[..], "https://") && ACTIVE.len > 0 && !is_asset(u[..]) { recheck() }
+	cef::rel(browser)
+	cef::rel(frame);
+load_error(obj uint, browser uint, frame uint, code i32, text uint, failed uint):
+	u := cef::read_str(failed)
+	c := code as int
+	s := cef::view_of_browser(browser)
+	if s >= 0 && cef::is_main(frame):
+		bad := c != -3 && c != -501 && (c > -200 || c < -299) && !is_asset(u[..]) && web_scheme(u[..])
+		if cef::ours(browser):
+			LOADING = false
+			if bad:
+				x := if ACTIVE.len > 0 { str(ACTIVE) } else { str(u) }
+				net_fail(x[..], true)
+		else if bad:
+			cef::view_close(s)
+			view_clear_slot(s)
+	cef::rel(browser)
+	cef::rel(frame);
+media_access(obj uint, browser uint, frame uint, origin uint, perms i32, cb uint) i32:
+	s := cef::view_of_browser(browser)
+	orig := cef::read_str(origin)
+	o := origin_of(orig[..])
+	view_init()
+	vexp := if s >= 0 && s < VURL.len { str(VURL[s]) } else { str("") }
+	own_o := s >= 0 && vexp.len > 0 && o.len > 0 && o[..] == origin_of(vexp[..])[..]
+	act := s == VACT
+	ok := own_o && (act || s < V_MEDIA_OK.len && V_MEDIA_OK[s][..] == o[..])
+	if ok && act && s < V_MEDIA_OK.len { set_to(V_MEDIA_OK[s], o[..]) }
+	cef::rel(browser)
+	cef::rel(frame)
+	cef::cont_val(cb, if ok { (perms as int) & (if act { 15 } else { 3 }) } else { 0 })
+	1
+perm_prompt(obj uint, browser uint, prompt uint, origin uint, perms i32, cb uint) i32:
+	s := cef::view_of_browser(browser)
+	orig := cef::read_str(origin)
+	o := origin_of(orig[..])
+	p := perms as int
+	cef::rel(browser)
+	view_init()
+	vexp := if s >= 0 && s < VURL.len { str(VURL[s]) } else { str("") }
+	own_o := s >= 0 && vexp.len > 0 && o.len > 0 && o[..] == origin_of(vexp[..])[..]
+	act := s == VACT
+	tr_emb := trusted(orig[..], true)
+	bad := p == 0 || (p & ~8687620) != 0
+	bg_ok := (p & ~8650756) == 0 || s >= 0 && s < V_MEDIA_OK.len && V_MEDIA_OK[s][..] == o[..]
+	ok := !bad && (own_o && (act || bg_ok) || tr_emb && p == 262144)
+	cef::cont_val(cb, if ok { 0 } else { 1 })
+	1
+page_ready():
+	QUIET = true
+	PROB = 0;
+cert_host(u const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	a, b := auth_span(u)
+	if a < 0 { return o }
+	h ~= a
+	for c, i in u[a..b] { if c == '@' { h = a + i + 1 } }
+	s := lower(u[h..b])
+	e := find(s[..], "]", 0)
+	o.append(if s.len > 0 && s[0] == '[' { s[1..if e < 0 { s.len } else { e }] } else if count(s[..], ":") == 1 { s[..find(s[..], ":", 0)] } else { s[..] })
+	while o.len > 0 && o[o.len - 1] == '.' { o.pop() }
+	o
+v4s(a int, b int) int: if a == 127 { 2 } else if a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || (a == 169 && b == 254) { 1 } else { 0 }
+v4(h const byte[:]) int:
+	p := split(h, '.' as byte)
+	if p.len != 4 { return -1 }
+	for q in p:
+		v, ok := parse_int(q)
+		if !ok || v < 0 || v > 255 { return -1 }
+	a, _ := parse_int(p[0])
+	b, _ := parse_int(p[1])
+	v4s(a, b)
+host_scope(h const byte[:]) int:
+	if h.len == 0 { return 0 }
+	if h == "localhost" || ends_with(h, ".localhost") || h == "::1" { return 2 }
+	if ends_with(h, ".local") { return 1 }
+	if starts_with(h, "::ffff:") && count(h, ".") == 3 { return host_scope(h[7..]) }
+	if starts_with(h, "::ffff:"):
+		g := split(h[7..], ':' as byte)
+		x, ok := parse_int(g[0], 16)
+		if g.len != 2 || !ok { return 0 }
+		return v4s((x >> 8) & 255, x & 255)
+	if count(h, ":") >= 2:
+		k := find(h, ":", 0)
+		f, ok := parse_int(if k == 0 { "0" } else { h[..k] }, 16)
+		return if ok && ((f & 65472) == 65152 || (f & 65024) == 64512) { 1 } else { 0 }
+	s := v4(h)
+	if s < 0 { 0 } else { s }
+public_name(h const byte[:]) bool:
+	if !contains(h, ".") || contains(h, ":") || v4(h) >= 0 { return false }
+	for s in split(".local\n.lan\n.home\n.home.arpa\n.internal\n.localdomain\n.localhost\n.intranet\n.corp\n.private", '\n' as byte) { if ends_with(h, s) { return false } }
+	true
+sc_prune():
+	now := now_ms()
+	i ~= 0
+	while i < SC_HOSTS.len:
+		if now - SC_TIMES[i] > 120000:
+			for j i + 1..SC_HOSTS.len { SC_HOSTS[j - 1] = str(SC_HOSTS[j]); SC_TIMES[j - 1] = SC_TIMES[j] }
+			SC_HOSTS.pop(); SC_TIMES.pop()
+		else:
+			i += 1
+sc_flush(tag uint) i32:
+	if SC_PROBES == 0 && QK.len == 0 && SC_WAIT.len > 0:
+		for wi in SC_WAIT { answer(wi, true, bt(SC_TRUSTED)) }
+		SC_WAIT.clear()
+	0 as i32
+sc_probe_done():
+	if SC_PROBES > 0 { SC_PROBES -= 1 }
+	if SC_PROBES == 0 { desk::later(50, c_callback(sc_flush), 0) };
+sc_begin(u const byte[:]):
+	set_to(SC_URL, u)
+	SC_TRUSTED = false
+	h := cert_host(u)
+	if h.len > 0:
+		sc_prune()
+		fi ~= -1
+		for x, i in SC_HOSTS { if x[..] == h[..] { fi = i } }
+		if fi >= 0:
+			SC_TIMES[fi] = now_ms()
+		else:
+			if SC_HOSTS.len >= 17:
+				for j 1..SC_HOSTS.len { SC_HOSTS[j - 1] = str(SC_HOSTS[j]); SC_TIMES[j - 1] = SC_TIMES[j] }
+				SC_HOSTS.pop(); SC_TIMES.pop()
+			SC_HOSTS.push(str(h)); SC_TIMES.push(now_ms())
+	if starts_with(lower(u)[..], "https://"):
+		set_to(RH, h[..])
+		SC_PROBES += 1
+		pgo(7, 99, u, false, 7);
+known_hosts() byte[>..]:
+	sc_prune()
+	o byte[>..] ~= []
+	o.push('\n' as byte)
+	u := sget("userPrefs")
+	p, _ := json::as_string(SD, if json::kind(SD, u) == K_OBJ { json::member(SD, u, "serverUrl") } else { -1 })
+	o.append(cert_host(p)[..])
+	o.push('\n' as byte)
+	o.append(cert_host(ACTIVE[..])[..])
+	o.push('\n' as byte)
+	o.append(cert_host(PRIMARY[..])[..])
+	o.push('\n' as byte)
+	for sh in SC_HOSTS { o.append(sh[..]); o.push('\n' as byte) }
+	a := sget("serverHistory")
+	c ~= if json::kind(SD, a) == K_ARR { SD.nodes[a].first } else { -1 }
+	while c >= 0:
+		o.append(cert_host(sstr(json::member(SD, c, "url")))[..])
+		o.push('\n' as byte)
+		c = SD.nodes[c].next
+	o
+has_line(l const byte[:], h const byte[:]) bool: h.len > 0 && find(str("\n", l)[..], str("\n", h, "\n")[..], 0) >= 0
+listed(key const byte[:], h const byte[:]) bool:
+	a := sget(key)
+	c ~= if json::kind(SD, a) == K_ARR { SD.nodes[a].first } else { -1 }
+	while c >= 0:
+		if sstr(c) == h { return true }
+		c = SD.nodes[c].next
+	false
+pins(h const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	t := sget("trustedCertificates")
+	v := if json::kind(SD, t) == K_OBJ { json::member(SD, t, h) } else { -1 }
+	if json::kind(SD, v) == K_STR { o.append(sstr(v)); o.push('\n' as byte) }
+	c ~= if json::kind(SD, v) == K_ARR { SD.nodes[v].first } else { -1 }
+	while c >= 0:
+		if json::kind(SD, c) == K_STR { o.append(sstr(c)); o.push('\n' as byte) }
+		c = SD.nodes[c].next
+	o
+verdict(h const byte[:], fp const byte[:], pin const byte[:]) int:
+	s := host_scope(h)
+	p := pins(h)
+	if s == 2 { 0 } else if has_line(p[..], fp) || has_line(p[..], pin) { 2 } else if p.len > 0 { 3 } else if s == 1 { 1 } else if listed("certTrustGrandfathered", h) { 4 } else { 5 }
+remember(h const byte[:], pin const byte[:]):
+	a := json::new_arr(SD)
+	if pin.len > 0 { json::push_element(SD, a, json::new_str(SD, pin)) }
+	json::put_member(SD, sobj("trustedCertificates"), h, a)
+	g := json::new_arr(SD)
+	l := sget("certTrustGrandfathered")
+	c ~= if json::kind(SD, l) == K_ARR { SD.nodes[l].first } else { -1 }
+	while c >= 0:
+		x := str(sstr(c))
+		if x[..] != h { json::push_element(SD, g, json::new_str(SD, x[..])) }
+		c = SD.nodes[c].next
+	sput("certTrustGrandfathered", g);
+auto_trusted(h const byte[:], fp const byte[:], pin const byte[:]) bool:
+	v := verdict(h, fp, pin)
+	if v == 1 || v == 4 { remember(h, pin) }
+	v == 0 || v == 1 || v == 2 || v == 4
+cert_kind(chosen bool, trusted bool, cap bool, h const byte[:]) int: if trusted { 0 } else if !chosen { if cap { 2 } else { 1 } } else if cap && public_name(h) { 2 } else { 3 }
+cert_migrate():
+	if sbool("certTrustMigrated") { return }
+	g := json::new_arr(SD)
+	seen byte[>..] ~= []
+	for h in split(known_hosts()[..], '\n' as byte):
+		if h.len > 0 && host_scope(h) == 0 && !has_line(seen[..], h):
+			json::push_element(SD, g, json::new_str(SD, h))
+			seen.append(h)
+			seen.push('\n' as byte)
+	json::put_member(SD, SR, "certTrustGrandfathered", g)
+	sput("certTrustMigrated", json::new_bool(SD, true));
+tv(k const byte[:], a const byte[:], av const byte[:], b const byte[:], bv const byte[:], c const byte[:], cv const byte[:]) byte[>..]:
+	t := tr(k)
+	o byte[>..] ~= []
+	i ~= 0
+	while i < t.len:
+		e := if t[i] == '{' { find(t, "}", i) } else { -1 }
+		key := if e > i { t[i + 1..e] } else { "" }
+		hit := key.len > 0 && (key == a || key == b || key == c)
+		if hit:
+			o.append(if key == a { av } else if key == b { bv } else { cv })
+			i = e + 1
+		else:
+			o.push(t[i])
+			i += 1
+	o
+drop_line(b byte[>..]&, h const byte[:]):
+	o byte[>..] ~= []
+	for l in split(b[..], '\n' as byte) { if l.len > 0 && l != h { o.append(l); o.push('\n' as byte) } }
+	b.clear()
+	b.append(o[..]);
+add_line(b byte[>..]&, l const byte[:]):
+	b.append(l)
+	b.push('\n' as byte);
+zpad(n int, w int) byte[>..]:
+	s := str(n)
+	o byte[>..] ~= []
+	for k w - s.len { o.push('0' as byte) }
+	o.append(s[..])
+	o
+bare(u const byte[:]) byte[>..]:
+	k := find(u, "#", 0)
+	str(if k < 0 { u } else { u[..k] })
+cert_parts(d const byte[:]) crypto::Der[>..]:
+	o crypto::Der[>..] ~= []
+	top := crypto::der_at(d, 0, d.len)
+	if top.tag != 0x30 { return o }
+	t, ok := crypto::kids(d, top)
+	if !ok || t.len < 1 || t[0].tag != 0x30 { return o }
+	f, _ := crypto::kids(d, t[0])
+	i := if f.len > 0 && f[0].tag == 0xA0 { 1 } else { 0 }
+	if f.len >= i + 6 { for k 6 { o.push(f[i + k]) } }
+	o
+cert_fp(d const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	h := crypto::sha256(d)
+	x := "0123456789ABCDEF"
+	for b, i in h:
+		if i > 0 { o.push(':' as byte) }
+		o.push(x[(b >> 4) as int])
+		o.push(x[(b & 15) as int])
+	o
+spki_pin(d const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	f := cert_parts(d)
+	if f.len < 6 { return o }
+	h := crypto::sha256(d[f[5].i..f[5].e])
+	o.append("sha256/")
+	base64::encode(o, h[..])
+	o
+fp_lines(f const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < f.len:
+		e := if i + 48 < f.len { i + 48 } else { f.len }
+		n ~= e
+		while n > i && f[n - 1] == ':' { n -= 1 }
+		if i > 0 { o.push('\n' as byte) }
+		o.append(f[i..n])
+		i = e
+	o
+oid_name(d const byte[:], k crypto::Der) byte[>..]:
+	o := d[k.s..k.e]
+	n := split("\n\n\nCN\n\nserialNumber\nC\nL\nST\n\nO\nOU", '\n' as byte)
+	if o.len == 3 && o[0] == 0x55 && o[1] == 4 && (o[2] as int) < n.len && n[o[2] as int].len > 0 { return str(n[o[2] as int]) }
+	if crypto::oid_is(d, k, "2a864886f70d010901") { return str("EMAIL") }
+	if crypto::oid_is(d, k, "0992268993f22c640119") { return str("DC") }
+	r byte[>..] ~= []
+	v ~= 0
+	for b in o:
+		v = v << 7 | (b & 127) as int
+		if (b & 128) == 0:
+			t := if r.len > 0 { -1 } else if v / 40 < 2 { v / 40 } else { 2 }
+			q := if t < 0 { str(".", v) } else { str(t, ".", v - 40 * t) }
+			r.append(q[..])
+			v = 0
+	r
+dn_val(o byte[>..]&, t int, v const byte[:]):
+	s byte[>..] ~= []
+	if t == 0x1e:
+		i ~= 0
+		while i < v.len:
+			c ~= (v[i] as int) << 8 | (if i + 1 < v.len { v[i + 1] as int } else { 0 })
+			i += 2
+			if c >= 0xD800 && c < 0xDC00 && i + 1 < v.len:
+				c2 := (v[i] as int) << 8 | v[i + 1] as int
+				if c2 >= 0xDC00 && c2 < 0xE000 { c = 0x10000 + ((c - 0xD800) << 10) + c2 - 0xDC00; i += 2 }
+			push_utf8(s, if c >= 0xD800 && c < 0xE000 { 0xFFFD } else { c })
+	else:
+		s.append(v)
+	for c in s:
+		if c == ',' || c == '+' || c == '"' || c == '\\' || c == '<' || c == '>' || c == ';' { o.push('\\' as byte) }
+		o.push(c)
+dn_text(d const byte[:], n crypto::Der) byte[>..]:
+	o byte[>..] ~= []
+	rs, _ := crypto::kids(d, n)
+	k ~= rs.len
+	while k > 0:
+		k -= 1
+		if k < rs.len - 1 { o.push(',' as byte) }
+		av, _ := crypto::kids(d, rs[k])
+		j ~= 0
+		for a in av:
+			p, ok := crypto::kids(d, a)
+			if ok && p.len >= 2:
+				if j > 0 { o.push('+' as byte) }
+				j += 1
+				o.append(oid_name(d, p[0])[..])
+				o.push('=' as byte)
+				dn_val(o, p[1].tag, d[p[1].s..p[1].e])
+	o
+asn1_date(d const byte[:], k crypto::Der) byte[>..]:
+	v := d[k.s..k.e]
+	g := k.tag != 0x17
+	yl := if g { 4 } else { 2 }
+	y0 := if v.len >= yl + 4 { crypto::dig(v, 0, yl) } else { -1 }
+	m := if y0 >= 0 { crypto::dig(v, yl, 2) } else { -1 }
+	dd := if m >= 0 { crypto::dig(v, yl + 2, 2) } else { -1 }
+	y := if g { y0 } else if y0 >= 50 { 1900 + y0 } else { 2000 + y0 }
+	if dd < 0 { str("?") } else { str(zpad(y, 4), "-", zpad(m, 2), "-", zpad(dd, 2)) }
+cert_info(d const byte[:]) byte[>..], byte[>..], byte[>..], byte[>..]:
+	f := cert_parts(d)
+	if f.len < 6 { return str(""), str(""), str("?"), str("?") }
+	vt, _ := crypto::kids(d, f[3])
+	a := if vt.len > 0 { asn1_date(d, vt[0]) } else { str("?") }
+	b := if vt.len > 1 { asn1_date(d, vt[1]) } else { str("?") }
+	return dn_text(d, f[4]), dn_text(d, f[2]), a, b
+dn_field(dn const byte[:], key const byte[:]) byte[>..]:
+	p byte[>..] ~= []
+	e ~= false
+	i ~= 0
+	want := lower(key)
+	while i <= dn.len:
+		c := if i < dn.len { dn[i] } else { 0 as byte }
+		if i == dn.len || (!e && c == ','):
+			k := find(p[..], "=", 0)
+			a := if k >= 0 { lower(trim(p[..k])) } else { str("") }
+			v := if k >= 0 { str(trim(p[k + 1..])) } else { str("") }
+			if a[..] == want[..] && v.len > 0 { return v }
+			p.clear()
+		else:
+			if !e && c == '\\' { e = true } else { e = false; p.push(c) }
+		i += 1
+	str("")
+issuer_label(dn const byte[:]) byte[>..]:
+	o := dn_field(dn, "O")
+	c := dn_field(dn, "CN")
+	if o.len > 0 && c.len > 0 && o[..] != c[..] { str(o, " (", c, ")") } else if o.len > 0 { o } else if c.len > 0 { c } else if dn.len == 0 { str("?") } else { str(dn) }
+vpn_name(n const byte[:]) bool:
+	for p in split("tun\ntap\nwg\nppp\nipsec\nvpn\nutun\nnordlynx\nproton\nmullvad\ncscotun\ngpd\nzt", '\n' as byte) { if starts_with(n, p) { return true } }
+	false
+vpn_active() bool:
+	l byte[>..] ~= []
+	if !list_dir("/sys/class/net", l) { return false }
+	for n in split(l[..], '\n' as byte):
+		t := slurp(str("/sys/class/net/", n, "/type")[..])
+		s := slurp(str("/sys/class/net/", n, "/operstate")[..])
+		k := trim(t[..])
+		if n.len > 0 && n != "lo" && trim(s[..]) != "down" && (k == "65534" || k == "512" || vpn_name(n)) { return true }
+	false
+cert_ask(h const byte[:], d const byte[:], ch bool, tag int):
+	pub := public_name(h)
+	vpn := pub && vpn_active()
+	fp := cert_fp(d)
+	fv := str("\n", fp_lines(fp[..]))
+	sj, ij, fr, un := cert_info(d)
+	cn := dn_field(sj[..], "CN")
+	who := if sj.len == 0 { str(h) } else if cn.len > 0 { cn } else { str(sj) }
+	iv := if ij.len == 0 { str("?") } else { str(ij) }
+	il := issuer_label(ij[..])
+	self_s := sj.len > 0 && sj[..] == ij[..]
+	mitm := pub && !self_s
+	head := if mitm { str(tr(if vpn { "cert.vpnTitle" } else { "cert.networkTitle" })) } else { tv(if ch { "cert.changedMessage" } else { "cert.unknownMessage" }, "host", h, "", "", "", "") }
+	vt := if vpn { str("\n\n", tv("cert.vpnTip", "host", h, "", "", "", "")) } else { str("") }
+	kc := if ch { str("\n\n", tr("cert.keyChanged")) } else { str("") }
+	body := if mitm { str(tv("cert.certFor", "host", h, "issuer", il[..], "", ""), vt, kc) } else { str(tr(if ch { "cert.changedDetail" } else { "cert.unknownDetail" }), "\n\n", tv("cert.fingerprint", "value", fv[..], "", "", "", "")) }
+	ps := if ch { pins(h) } else { str("") }
+	prev := trim(ps[..])
+	pf := if prev.len > 0 { str("\n", tv("cert.previousFingerprint", "value", prev, "", "", "", "")) } else { str("") }
+	det := str(tv("cert.issuedTo", "value", who[..], "", "", "", ""), "\n", tv("cert.issuer", "value", iv[..], "", "", "", ""), "\n", tv("cert.valid", "from", fr[..], "to", un[..], "", ""), "\n", tv("cert.fingerprint", "value", fv[..], "", "", "", ""), pf)
+	if !desk::ask(tr("cert.title"), head[..], body[..], tr("cert.details"), det[..], tr(if ch { "cert.trustNew" } else { "cert.trust" }), tr("dialog.cancel"), "", c_callback(cert_answer), tag) { cert_answer(tag as uint, 0 as i32) };
+settle(h const byte[:], d const byte[:], cb uint, nav bool, u const byte[:]):
+	fp := cert_fp(d)
+	pin := spki_pin(d)
+	ok := auto_trusted(h, fp[..], pin[..])
+	ch := !ok && verdict(h, "", "") == 3
+	key := str(h, "|", pin)
+	k := cert_kind(has_line(known_hosts()[..], h), ok, captive(), h)
+	if k == 0 { cef::cont_val(cb, 0); return }
+	if k == 3 && (nav || !has_line(DECL[..], key[..])):
+		WCB.push(cb)
+		WF.push(if nav { 1 } else { 0 })
+		add_line(WK, key[..])
+		add_line(WU, u)
+		if !has_line(QK[..], key[..]):
+			add_line(QK, key[..])
+			add_line(QA, key[..])
+			QC += 1
+			cert_ask(h, d, ch, QC - 1)
+		return
+	cef::cancel(cb)
+	a := if ACTIVE.len > 0 { str(ACTIVE) } else { str(u) }
+	if nav && k == 2 { show_problem(a[..], 4, "", "") } else if nav && k == 1 { show_problem(a[..], 5, h, u) };
+recheck():
+	if !starts_with(lower(ACTIVE[..])[..], "https://") { return }
+	set_to(RH, cert_host(ACTIVE[..])[..])
+	pgo(7, 0, str(ACTIVE)[..], false, 7);
+tls_seen(conn uint, cert uint, errs i32, slot uint) i32:
+	d := desk::cert_der(cert)
+	if d.len == 0 || RH.len == 0 { return 0 as i32 }
+	ok := auto_trusted(RH[..], cert_fp(d[..])[..], spki_pin(d[..])[..])
+	if !ok { set_to(RD, d[..]); desk::later(1, c_callback(recheck_ask), 0) }
+	if ok { 1 as i32 } else { 0 as i32 }
+recheck_ask(tag uint) i32:
+	if RD.len > 0 && RH.len > 0 { settle(str(RH)[..], str(RD)[..], 0 as uint, false, str(ACTIVE)[..]) }
+	0 as i32
+cert_error(obj uint, browser uint, code i32, url uint, ssl uint, cb uint) i32:
+	own := cef::ours(browser)
+	cef::rel(browser)
+	u := cef::read_str(url)
+	h := cert_host(u[..])
+	x := c_call<uint>(cef::vt(ssl, cef::SSL_X509), ssl)
+	cef::rel(ssl)
+	b := if x != 0 { c_call<uint>(cef::vt(x, cef::X509_DER), x) } else { 0 as uint }
+	d := if b != 0 { ffi::bytes(c_call<uint>(cef::vt(b, cef::BIN_RAW), b), c_call<uint>(cef::vt(b, cef::BIN_SIZE), b) as int) } else { str("") }
+	if b != 0 { cef::rel(b) }
+	if x != 0 { cef::rel(x) }
+	p := bare(u[..])
+	q := bare(NAVU[..])
+	nav := own && p[..] == q[..]
+	if d.len == 0 || h.len == 0:
+		cef::cancel(cb)
+		if nav { untrusted(u[..]) }
+		return 1 as i32
+	settle(h[..], d[..], cb, nav, u[..])
+	1 as i32
+cert_answer(tag uint, resp i32) i32:
+	yes := (resp as int) == 1
+	qa := split(QA[..], '\n' as byte)
+	t := tag as int
+	if t >= qa.len { return 0 as i32 }
+	key := str(qa[t])
+	if !has_line(QK[..], key[..]) { return 0 as i32 }
+	drop_line(QK, key[..])
+	s := find(key[..], "|", 0)
+	if yes { remember(key[..s], key[s + 1..]); SC_TRUSTED = true }
+	if yes { drop_line(DECL, key[..]) } else if !has_line(DECL[..], key[..]) { add_line(DECL, key[..]) }
+	wk := split(WK[..], '\n' as byte)
+	wu := split(WU[..], '\n' as byte)
+	go uint[>..] ~= []
+	nc uint[>..] ~= []
+	nf int[>..] ~= []
+	nk byte[>..] ~= []
+	nu byte[>..] ~= []
+	bad byte[>..] ~= []
+	for c, i in WCB:
+		if wk[i] == key[..]:
+			go.push(c)
+			if WF[i] == 1 && yes { LOADING = true }
+			if WF[i] == 1 && !yes { set_to(bad, wu[i]) }
+		else:
+			nc.push(c)
+			nf.push(WF[i])
+			add_line(nk, wk[i])
+			add_line(nu, wu[i])
+	WCB.clear()
+	WF.clear()
+	for c in nc { WCB.push(c) }
+	for f in nf { WF.push(f) }
+	set_to(WK, nk[..])
+	set_to(WU, nu[..])
+	for c in go { if yes { cef::cont_val(c, 0) } else { cef::cancel(c) } }
+	if yes && on_error_page() && ACTIVE.len > 0 { reopen(str(ACTIVE)[..]) } else if yes && !on_error_page() { for c in go { if c == 0 { cef::reload(); break } } }
+	if bad.len > 0 { untrusted(bad[..]) }
+	if QK.len == 0 && SC_PROBES == 0 && SC_WAIT.len > 0:
+		for wk_i in SC_WAIT { answer(wk_i, true, bt(SC_TRUSTED)) }
+		SC_WAIT.clear()
+	0 as i32
+relaunch(obj uint, cmdline uint, cwd uint) i32:
+	args := cef::cmd_args(cmdline)
+	cef::rel(cmdline)
+	for a, i in split(args[..], '\n' as byte):
+		if i > 0 && web_scheme(a):
+			nu := norm_url(a)
+			lread()
+			if nu.len > 0 && (view_slot(nu[..]) >= 0 || lfind(nu[..]) >= 0):
+				nav_open(2, nu[..])
+				break
+			if ACTIVE.len > 0 && origin_of(a)[..] == origin_of(ACTIVE[..])[..]:
+				set_to(PEND_LOAD, a)
+				schedule()
+				break
+	show_window(false)
+	1
+uenv(k const byte[:], d const byte[:]) byte[>..]:
+	s byte[>..] ~= []
+	if env(k, s) && s.len > 0 { s } else { str(d) }
+appimage_path() byte[>..]:
+	s byte[>..] ~= []
+	if env("APPIMAGE", s) && s.len > 0 { s } else { str("") }
+upath() byte[>..]:
+	ap := appimage_path()
+	if ap.len > 0 { str(ap, ".new") } else { str(cef::exe_dir(), "/.update.tar.gz") }
+uroute() const byte[:]:
+	e byte[>..] ~= []
+	ap := appimage_path()
+	if env("FLATPAK_ID", e) && e.len > 0 || file_exists("/.flatpak-info") { "update.unavailable" } else if ap.len > 0 { if desk::writable(dir_of(ap[..])) { "" } else { "update.packageManager" } } else if !file_exists(str(cef::exe_dir(), "/bundle")[..]) { "update.notPackaged" } else if !desk::writable(cef::exe_dir()[..]) { "update.packageManager" } else { "" }
+vpart(v const byte[:]) int[>..]:
+	s := if v.len > 0 && (v[0] == 'v' || v[0] == 'V') { v[1..] } else { v }
+	q := find(s, "+", 0)
+	t := if q >= 0 { s[..q] } else { s }
+	m := find(t, "-", 0)
+	o int[>..] ~= [0, 0, 0, if m >= 0 { 0 } else { 1 }]
+	for x, i in split(if m >= 0 { t[..m] } else { t }, '.' as byte):
+		n ~= 0
+		for c in x { n = if c >= '0' && c <= '9' { n * 10 + (c as int) - 48 } else { n } }
+		if i < 3 { o[i] = n }
+	o
+newer(a const byte[:], b const byte[:]) bool:
+	x := vpart(a)
+	y := vpart(b)
+	for i in 4 { if x[i] != y[i] { return x[i] > y[i] } }
+	false
+ustate() byte[>..]: if UFOUND.len == 0 || UDISMISS { str("null") } else { str("{\"status\":", if UREADY { "\"downloaded\"" } else { "\"available\"" }, ",\"version\":", jstr(UFOUND[..]), "}") }
+ferr(a int) byte[>..]: if a >= 300 { str("the update server answered HTTP ", a) } else { str("could not reach the update server (error ", a, ")") }
+unoop(k uint, r i32) i32: 0 as i32
+unote(k int, m const byte[:]):
+	desk::kind(k)
+	desk::ask(tr("menu.checkForUpdates"), m, "", "", "", tr("dialog.ok"), "", "", c_callback(unoop), 0);
+ucheck(asked bool):
+	r := uroute()
+	if asked && r.len > 0 { unote(0, tr(r)); return }
+	if r.len > 0 { return }
+	if cef::fetching():
+		if UMODE == 1 { UASK = UASK || asked } else if asked { show_window(false) }
+		return
+	UASK = asked
+	UMODE = 1
+	UFEED.clear()
+	if !cef::fetch(uenv("HAVEN_UPDATE_URL", UFEEDURL)[..], c_callback(ufetch)):
+		UMODE = 0
+		if asked { unote(3, tv("update.error", "error", ferr(0)[..], "", "", "", "")[..]) };
+utick(tag uint) i32:
+	if !UDL && !UREADY { ucheck(false) }
+	if tag == 0 as uint { desk::later(UEVERY, c_callback(utick), 1) }
+	tag as i32
+ufetch(kind i32, a int, b int) i32:
+	k := kind as int
+	if k == 2 && UMODE == 1:
+		desk::grab(a as uint, b, UFEED)
+		if UFEED.len > 1048576 { cef::fetch_cancel() }
+	else if k == 2 && UMODE == 2:
+		if UERR.len == 0 && !desk::sink(a as uint, b) { UERR.append("cannot write the update to disk"); cef::fetch_cancel() }
+	else if k == 1 && UMODE == 2 && b > 0:
+		p := (a * 100 + b / 2) / b
+		if p != UPCT { UPCT = p; emit_all("update:download-progress", str("{\"percent\":", p, "}")[..]) }
+	else if k == 0 && UMODE == 1:
+		UMODE = 0
+		ufeed(a)
+	else if k == 0 && UMODE == 2:
+		UMODE = 0
+		ugot(a)
+	0 as i32
+ufeed(a int):
+	e ~= if a != 0 { ferr(a) } else { str("") }
+	d json::Doc ~= json::Doc{}
+	r, _ := json::parse(UFEED[..], d)
+	UFEED.clear()
+	v := jsv(d, json::member(d, r, "version"))
+	pk := if appimage_path().len > 0 { "linux-x86_64" } else { "linux-x86_64-helium" }
+	p := json::member(d, json::member(d, r, "platforms"), pk)
+	u := jsv(d, json::member(d, p, "url"))
+	s := jsv(d, json::member(d, p, "signature"))
+	if e.len == 0 && v.len == 0 { e = str("the update information is damaged") }
+	if e.len == 0 && !newer(v, VERSION):
+		if UASK { unote(0, tv("update.upToDate", "version", VERSION, "", "", "", "")[..]) }
+		return
+	if e.len == 0 && (u.len == 0 || s.len == 0) { e = str("there is no update for this system yet") }
+	if e.len > 0:
+		if UASK { unote(3, tv("update.error", "error", e[..], "", "", "", "")[..]) }
+		return
+	uavail(if v[0] == 'v' { v[1..] } else { v }, u, s, UASK);
+uavail(v const byte[:], u const byte[:], s const byte[:], asked bool):
+	fresh := UFOUND[..] != v
+	if fresh:
+		if UREADY { delete_file(upath()[..]) }
+		set_to(UFOUND, v)
+		set_to(UURL, u)
+		set_to(USIG, s)
+		UREADY = false
+		UDISMISS = false
+	else:
+		UDISMISS = UDISMISS && !asked
+	if fresh || !UREADY && !UDISMISS { emit_all("update:available", str("{\"version\":", jstr(v), "}")[..]) } else if asked && UREADY { emit_all("update:downloaded", "null") }
+	if asked && cef::visible() { show_window(false) } else if asked { desk::ask(tr("menu.checkForUpdates"), tv("update.available", "version", v, "", "", "", "")[..], "", "", "", tr("update.now"), tr("update.later"), "", c_callback(uoffer), 0) };
+uoffer(k uint, r i32) i32:
+	if (r as int) == 1 { UAFTER = true; ustart() }
+	0 as i32
+ustart():
+	if UDL { return }
+	if UREADY || UFOUND.len == 0 { ufinish(if UREADY { "" } else { tr("update.unavailable") }, false); return }
+	if cef::fetching() { ufinish("an update check is still running, try again in a moment", true); return }
+	UERR.clear()
+	UPCT = -1
+	if !desk::sink_open(upath()[..]) { ufinish(str("cannot save the update in ", cef::exe_dir())[..], true); return }
+	UMODE = 2
+	UDL = true
+	if !cef::fetch(UURL[..], c_callback(ufetch)):
+		UMODE = 0
+		UDL = false
+		desk::sink_close()
+		delete_file(upath()[..])
+		ufinish(ferr(0)[..], true);
+ugot(a int):
+	h := desk::sink_close()
+	UDL = false
+	e ~= str(UERR)
+	if e.len == 0 && a != 0 { e = ferr(a) }
+	if e.len == 0 && !desk::mini_ok(uenv("HAVEN_UPDATE_PUBKEY", UPUB)[..], USIG[..], h[..]) { e = str("the download's signature does not match") }
+	if e.len > 0 { delete_file(upath()[..]) } else { UREADY = true; UDISMISS = false }
+	ufinish(e[..], true);
+ufinish(e const byte[:], tell bool):
+	o := if e.len == 0 { str("{\"success\":true}") } else { str("{\"error\":", jstr(e), "}") }
+	for k in UWAIT { answer(k, true, o[..]) }
+	UWAIT.clear()
+	if tell && e.len == 0 { emit_all("update:downloaded", "null") } else if tell { emit_all("update:error", str("{\"message\":", jstr(e), "}")[..]) }
+	go := UAFTER && e.len == 0
+	UAFTER = false
+	if go { uinstall() };
+uinstall():
+	if !UREADY || UFOUND.len == 0 { return }
+	srv_stop()
+	ap := appimage_path()
+	up := upath()
+	e := if ap.len > 0 { if run_command(str("chmod 755 ", shq(up[..]), " && mv -f ", shq(up[..]), " ", shq(ap[..]))[..]) == 0 { str("") } else { str("cannot replace the AppImage") } } else { desk::install(cef::exe_dir()[..], up[..]) }
+	if e.len > 0 { emit_all("update:error", str("{\"message\":", jstr(tv("update.installFailed", "error", e[..], "", "", "", "")[..]), "}")[..]); return }
+	UREADY = false
+	a ~= str(if ap.len > 0 { ap[..] } else { cef::exe_path() }, "\n--after-pid=", desk::pid())
+	for i in arg_count():
+		x byte[>..] ~= []
+		arg(i, x)
+		if i > 0 && !starts_with(x[..], "--after-pid=") { a.push('\n' as byte); a.append(x[..]) }
+	desk::spawn(a[..], "", "", 0)
+	quit_app();
+wait_pid():
+	for i in arg_count():
+		a byte[>..] ~= []
+		arg(i, a)
+		if starts_with(a[..], "--after-pid="):
+			n := str("/proc/", a[12..], "/cmdline")
+			t byte[>..] ~= []
+			k ~= 0
+			while k < 170 && read_file(n[..], t) && t.len > 0:
+				sleep_ms(100)
+				t.clear()
+				k += 1
+is_child() bool:
+	for i arg_count():
+		a byte[>..] ~= []
+		arg(i, a)
+		if starts_with(a[..], "--type=") { return true }
+	false
+glevel(f const byte[:]) int:
+	t byte[>..] ~= []
+	if !read_file(f, t) { return 0 }
+	s := trim(t[..])
+	ok ~= s.len > 0 && s.len <= 3
+	v ~= 0
+	for c in s { ok = ok && c >= '0' && c <= '9'; v = v * 10 + (c as int) - 48 }
+	if !ok || v > 255 { 1 } else if v > 2 { 2 } else { v }
+gfx() byte[>..]:
+	d := xdg("XDG_STATE_HOME", "/.local/state")
+	d.append("/haven-helium")
+	make_dirs(d[..])
+	lf := str(d, "/safe-graphics")
+	if desk::gfx_begin(d[..]) { n := glevel(lf[..]); write_file_atomic(lf[..], str(if n < 2 { n + 1 } else { 2 })[..]) }
+	lv := glevel(lf[..])
+	SAFE_GFX = lv
+	e byte[>..] ~= []
+	g byte[>..] ~= []
+	x byte[>..] ~= []
+	wl := env("WAYLAND_DISPLAY", e) && e.len > 0 && !(env("GDK_BACKEND", g) && starts_with(g[..], "x11"))
+	x11 := env("DISPLAY", x) && x.len > 0
+	if file_exists("/proc/driver/nvidia") && wl || lv > 0 { desk::set_env("__NV_DISABLE_EXPLICIT_SYNC", "1") }
+	s byte[>..] ~= []
+	if lv > 0 { s.append("\n--disable-gpu") }
+	if lv > 1 && wl && x11 { s.append("\n--ozone-platform=x11") }
+	if lv > 0 { write_stderr(str("haven-desktop: safe graphics level ", lv, "\n")[..]) }
+	s
+x11_settle(tag uint) i32:
+	if sbool("linuxX11Pending"):
+		ldel(SD, SR, "linuxX11Pending")
+		save_store()
+	0 as i32
+gfx_settle(tag uint) i32:
+	desk::gfx_done()
+	d := xdg("XDG_STATE_HOME", "/.local/state")
+	d.append("/haven-helium/safe-graphics")
+	if SAFE_GFX > 0 && file_exists(d[..]) { write_file_atomic(d[..], "0") }
+	0 as i32
+switches() byte[>..]:
+	s byte[>..] ~= []
+	s.append(SWITCHES)
+	if file_exists("/.flatpak-info") { s.append("\n--no-sandbox") }
+	ef byte[>..] ~= str("WebRTCPipeWireCapturer,PlatformHEVCEncoderSupport,WebRtcAllowH265Send,WebRtcAV1HWEncode,UseOzonePlatform,WaylandWindowDecorations")
+	if sbool("linuxVaapiBypass") { ef.append(",AcceleratedVideoEncoder,VaapiOnNvidiaGPUs,VaapiIgnoreDriverChecks") }
+	s.append(str("\n--enable-features=", ef)[..])
+	s.append("\n--disable-features=AutofillServerCommunication,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling")
+	if !has_arg_prefix("--ozone-platform="):
+		if sbool("linuxForceX11"):
+			if sbool("linuxX11Pending"):
+				X11_FAILED = true
+				json::put_member(SD, SR, "linuxForceX11", json::new_bool(SD, false))
+				ldel(SD, SR, "linuxX11Pending")
+				save_store()
+				s.append("\n--ozone-platform-hint=auto")
+			else:
+				ARM_X11_PEND = true
+				desk::set_env("GDK_BACKEND", "x11", true)
+				s.append("\n--ozone-platform=x11")
+		else:
+			s.append("\n--ozone-platform-hint=auto")
+	loc := resolve(lang_pref()[..])
+	s.append(if loc == "pt-BR" { "\n--lang=pt-BR\n--accept-lang=pt-BR,pt,en-US,en" } else { "\n--lang=en-US\n--accept-lang=en-US,en" })
+	if sbool("forceSDR") { s.append("\n--force-color-profile=srgb") }
+	if sbool("disableGpuVsync") { s.append("\n--disable-gpu-vsync") }
+	if sbool("unlimitFrameRate") { s.append("\n--disable-frame-rate-limit") }
+	s.append(gfx()[..])
+	s
+dev_boot(obj uint): cef::devtools();
+x11_notice(tag uint) i32:
+	desk::kind(1)
+	desk::ask(tr("linux.x11FailedTitle"), tr("linux.x11FailedMessage"), "", "", "", tr("dialog.ok"), "", "", c_callback(unoop), 0)
+	0 as i32
+start_url() byte[>..]:
+	for i 1..arg_count():
+		s byte[>..] ~= []
+		arg(i, s)
+		if s.len > 0 && s[0] != '-':
+			if web_scheme(s[..]):
+				nu := norm_url(s[..])
+				if nu.len > 0:
+					view_init()
+					set_to(ACTIVE, nu[..])
+					set_to(PRIMARY, nu[..])
+					set_to(VURL[0], nu[..])
+					lread(); lmark(nu[..]); lsave()
+			return s
+	pr := sget("userPrefs")
+	sk, _ := json::as_bool(SD, json::member(SD, pr, "skipWelcome"))
+	md := sstr(json::member(SD, pr, "mode"))
+	sp := sstr(json::member(SD, pr, "serverPath"))
+	if sk && md == "host" && sp.len > 0:
+		set_to(SDIR, sp)
+		S_BOOT_HOST = true
+		return dist_url("splash.html")
+	su := norm_url(sstr(json::member(SD, pr, "serverUrl")))
+	if sk && su.len > 0:
+		set_to(START, su[..])
+		return dist_url("splash.html")
+	dist_url("index.html")
+main() int:
+	child := is_child()
+	sw byte[>..] ~= []
+	if !child:
+		wait_pid()
+		ud := arg_val("--user-data-dir=")
+		if ud.len > 0 { set_to(USER_DATA, ud[..]) }
+		load_store()
+		DEV_MODE = has_arg("--dev")
+		sw.append(switches()[..])
+		cef::set_locale(if resolve(lang_pref()[..]) == "pt-BR" { "pt-BR" } else { "en-US" })
+	shim := read_res("shim.js")
+	web := read_res("app-bridge.js")
+	cef::boot(shim[..], web[..], sw[..])
+	wb := sget("windowBounds")
+	w, _ := json::as_f64(SD, json::member(SD, wb, "width"))
+	h, _ := json::as_f64(SD, json::member(SD, wb, "height"))
+	x, hx := json::as_f64(SD, json::member(SD, wb, "x"))
+	y, hy := json::as_f64(SD, json::member(SD, wb, "y"))
+	mx, _ := json::as_bool(SD, json::member(SD, wb, "maximized"))
+	BW = if w >= 800.0 { w as int } else { 1200 }
+	BH = if h >= 600.0 { h as int } else { 800 }
+	wa int[>..] ~= []
+	wk := desk::work_areas(wa)
+	if wk >= 0:
+		if wa[wk * 4 + 2] >= 800 && BW > wa[wk * 4 + 2] { BW = wa[wk * 4 + 2] }
+		if wa[wk * 4 + 3] >= 600 && BH > wa[wk * 4 + 3] { BH = wa[wk * 4 + 3] }
+	BX = x as int
+	BY = y as int
+	BPOS = hx && hy
+	BMAX = mx
+	cache := if USER_DATA.len > 0 { str(USER_DATA, "/cache") } else { str(xdg("XDG_CACHE_HOME", "/.cache"), "/haven-helium") }
+	make_dirs(cache[..])
+	tb, _ := stored_theme()
+	cef::set_bg(tb)
+	sync_snap()
+	if !cef::start(start_url()[..], "com.haven.desktop", BW, BH, cache[..], cef_dir()[..]):
+		if !cef::notified() { write_stderr("haven: CEF did not start\n"); return 1 }
+		return 0
+	if ARM_X11_PEND:
+		sput("linuxX11Pending", json::new_bool(SD, true))
+		desk::later(5000, c_callback(x11_settle), 0)
+	cef::hook(cef::CLIENT, cef::CL_MESSAGE, c_callback(on_message))
+	cef::hook(cef::CONTEXT, cef::CMH_BEFORE, c_callback(cm_before))
+	cef::hook(cef::CONTEXT, cef::CMH_CMD, c_callback(cm_cmd))
+	cef::hook(cef::DOWNLOAD, cef::DLH_BEFORE, c_callback(dl_before))
+	cef::hook(cef::DOWNLOAD, cef::DLH_UPD, c_callback(dl_upd))
+	cef::hook(cef::KEYBOARD, cef::KBH_PRE, c_callback(kb_pre))
+	cef::hook(cef::JSDIALOG, cef::JSD_ON, c_callback(jsd_on))
+	cef::hook(cef::JSDIALOG, cef::JSD_UNLOAD, c_callback(jsd_unload))
+	cef::hook(cef::REQUEST, cef::RQ_BROWSE, c_callback(before_browse))
+	cef::hook(cef::REQUEST, cef::RQ_TAB, c_callback(url_from_tab))
+	cef::hook(cef::REQUEST, cef::RQ_CERT, c_callback(cert_error))
+	cef::hook(cef::REQUEST, cef::RQ_UNRESP, c_callback(unresp_cb))
+	cef::hook(cef::REQUEST, cef::RQ_RESP, c_callback(resp_cb))
+	cef::hook(cef::REQUEST, cef::RQ_TERM, c_callback(render_term))
+	cef::hook(cef::LIFE, cef::LS_POPUP, c_callback(before_popup))
+	cef::hook(cef::LOAD, cef::LH_ERROR, c_callback(load_error))
+	cef::hook(cef::LOAD, cef::LH_END, c_callback(load_end))
+	cef::hook(cef::LOAD, cef::LH_START, c_callback(load_start))
+	cef::hook(cef::PERMS, cef::PH_MEDIA, c_callback(media_access))
+	cef::hook(cef::PERMS, cef::PH_PROMPT, c_callback(perm_prompt))
+	cef::hook(cef::BPH, cef::BPH_RELAUNCH, c_callback(relaunch))
+	cef::hook(cef::WDEL, cef::WD_CAN_CLOSE, c_callback(close_req))
+	cef::hook(cef::WDEL, cef::WD_ACTIVATION, c_callback(activation))
+	cef::hook(cef::WDEL, cef::WD_BOUNDS, c_callback(bounds_changed))
+	cef::hook(cef::WDEL, cef::VD_MIN, c_callback(min_size))
+	cert_migrate()
+	autostart(true)
+	integrate()
+	desk::toast_cbs(c_callback(note_sent), c_callback(note_closed))
+	make_tray()
+	desk::pa_on(c_callback(pa_ev))
+	desk::ipc_on(c_callback(act_ev))
+	desk::watch_monitors(c_callback(on_mon_rm))
+	if SAFE_GFX > 0 || !desk::vaapi_probe(1, c_callback(va_ran)) { VA_DONE = true; VA_OK = false; set_to(VA_STAT, if SAFE_GFX > 0 { "disabled_software" } else { "unavailable" }) }
+	desk::later(700, c_callback(keys_boot), 0)
+	desk::later(17000, c_callback(gfx_settle), 0)
+	desk::later(30000, c_callback(mem_tick), 0)
+	if uroute().len == 0 { desk::later(7000, c_callback(utick), 0) }
+	if ov_enabled() && (ACTIVE.len > 0 || START.len > 0 || S_BOOT_HOST) { ov_apply_cfg(); desk::ov_open() }
+	if X11_FAILED { desk::later(1500, c_callback(x11_notice), 0) }
+	cef::initial(!(TRAY && has_arg("--hidden")), BX, BY, BPOS && !wayland() && desk::reachable(BX, BY, BW, BH), BMAX)
+	cef::timer(2, 0, c_callback(theme_boot))
+	if DEV_MODE { cef::timer(3, 800, c_callback(dev_boot)) }
+	desk::net_watch(c_callback(net_changed))
+	if S_BOOT_HOST { srv_boot_start(str(SDIR)[..]) } else if START.len > 0 && !nav_open(1, str(START)[..]) { set_to(PEND_LOAD, dist_url("index.html")[..]); schedule() } else if ACTIVE.len > 0 { desk::later(4000, c_callback(preload_views), OGEN) }
+	cef::run()
+	if sbool("linuxX11Pending") { ldel(SD, SR, "linuxX11Pending"); save_store() }
+	desk::gfx_done()
+	QUITTING = true
+	desk::ih_stop()
+	desk::ov_close()
+	srv_stop()
+	astop()
+	desk::pa_quit()
+	0

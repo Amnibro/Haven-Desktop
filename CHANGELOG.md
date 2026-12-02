@@ -1,6 +1,14 @@
-# Haven Desktop (Tauri) Changelog
+# Haven Desktop Changelog
 
-Tracks the Electron app at [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). Each entry names the upstream release it is level with.
+Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). Each entry names the upstream release it is level with. The previous Tauri 2.7.x tree (used for macOS, Windows, and Linux ARM64) is preserved on branch `legacy/tauri-2.7`.
+
+## v3.0.0 (2026-12-02)
+
+Linux x86_64 rebuilt on native Helium + embedded Chromium (CEF), replacing Tauri/WebKitGTK. Level with upstream Haven Desktop 1.9.1.
+
+- **Native Helium + Chromium engine on Linux x86_64.** Drops WebKitGTK entirely, fixing Linux voice, screen share, Wayland/NVIDIA rendering, and multi-gigabyte Rust build caches.
+- **Full Electron 1.9.1 feature parity.** Voice overlay (avatars, drag-to-move, multi-monitor corner snap, click-through/layer-shell), passive XI2 hold-mode PTT/PTM + global shortcuts + media keys, multi-server view pool (up to 9 views with background keep-alive and strict active-view IPC isolation), PipeWire per-app audio routing, VAAPI/H.265 encoder reporting, App Activity / Rich Presence (MPRIS + Discord IPC), self-signed certificate trust with pin replacement and captive-portal/VPN detection, native JS dialogs, spellcheck & media context menus, local server hosting with crash restart and boot auto-host, and English / Português (Brasil) i18n.
+- **Linux x86_64 packages.** Ships `.deb`, `.AppImage`, `.flatpak`, `.tar.gz`, signed APT/Arch/Flatpak/Amni-OS repositories, and AUR `haven-chat-bin`. Direct download links for macOS Universal, Windows x64, and Linux ARM64 remain on 2.7.4 (`legacy/tauri-2.7`) until native Helium ports land for those platforms.
 
 ## v2.7.4-tauri (2026-12-02)
 

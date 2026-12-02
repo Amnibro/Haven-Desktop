@@ -1,0 +1,48 @@
+use base64
+use os
+CEF := "chrome_100_percent.pak chrome_200_percent.pak icudtl.dat resources.pak v8_context_snapshot.bin vk_swiftshader_icd.json libcef.so libEGL.so libGLESv2.so libvk_swiftshader.so libvulkan.so.1 locales"
+q(s const byte[:]) byte[>..]: str("'", replace(s, "'", "'\\''"), "'")
+opt(k const byte[:], d const byte[:]) byte[>..]:
+	for i arg_count():
+		a byte[>..] ~= []
+		arg(i, a)
+		if i > 0 && a.len > k.len && starts_with(a[..], k) && a[k.len] == '=' { return str(a[k.len + 1..]) }
+		if i > 0 && a[..] == k && d == "?" { return str("1") }
+	str(if d == "?" { "" } else { d })
+sh(c const byte[:]) bool:
+	write_stdout(str("+ ", c, "\n")[..])
+	run_command(c) == 0
+main() int:
+	src byte[>..] ~= []
+	if !read_file("src/haven.gold", src) || !file_exists("haven-desktop") { write_stderr("run pack from a built haven-helium-desktop checkout\n"); return 1 }
+	k := find(src[..], "VERSION := \"", 0) + 12
+	ver := src[k..find(src[..], "\"", k)]
+	up := opt("update", "?").len > 0
+	hm byte[>..] ~= []
+	env("HOME", hm)
+	cd byte[>..] ~= []
+	if !env("HAVEN_CEF_DIR", cd) || cd.len == 0 { cd = str(hm, "/.cache/hc/cef-152-linux64") }
+	cef := opt("cef", cd[..])
+	out := opt("out", "dist")
+	base := opt("base", "https://github.com/Amnibro/Haven-Desktop/releases/latest/download")
+	key := opt("key", "")
+	name := str("haven-desktop-", ver, "-linux-x86_64", if up { "-update" } else { "" })
+	st := str(out, "/", name)
+	tgz := str(st, ".tar.gz")
+	ok ~= sh(str("rm -rf ", q(st[..]), " && mkdir -p ", q(st[..]), " && cp -r haven-desktop res ", q(st[..]), "/")[..]) && write_file(str(st, "/bundle")[..], "linux-x86_64-helium\n")
+	if !up { for f in split(CEF, ' ' as byte) { ok = ok && sh(str("cp -rL ", q(str(cef, "/", f)[..]), " ", q(st[..]), "/")[..]) } }
+	ok = ok && sh(str("tar --format=gnu --owner=0 --group=0 --numeric-owner -czf ", q(tgz[..]), " -C ", q(st[..]), " . && rm -rf ", q(st[..]))[..])
+	sig byte[>..] ~= []
+	tk byte[>..] ~= []
+	tauri := ok && env("TAURI_SIGNING_PRIVATE_KEY", tk) && tk.len > 0
+	if tauri { ok = sh(str("npx --yes @tauri-apps/cli signer sign ", q(tgz[..]))[..]) && read_file(str(tgz, ".sig")[..], sig) }
+	if ok && !tauri && key.len > 0:
+		ms := str(tgz, ".minisig")
+		raw byte[>..] ~= []
+		ok = sh(str("minisign -S -s ", q(key[..]), " -m ", q(tgz[..]), " -x ", q(ms[..]), " -t ", q(str("haven-desktop ", ver)[..]))[..]) && read_file(ms[..], raw)
+		if ok { base64::encode(sig, raw[..]); write_file(str(tgz, ".sig")[..], sig[..]); delete_file(ms[..]) }
+	if !ok { write_stderr("pack failed\n"); return 1 }
+	if sig.len == 0 { write_stdout(str(tgz, " is not signed; set TAURI_SIGNING_PRIVATE_KEY or pass key=<minisign secret key>\n")[..]); return 0 }
+	write_file(str(out, "/latest.json")[..], str("{\"version\":\"", ver, "\",\"notes\":\"\",\"platforms\":{\"linux-x86_64-helium\":{\"signature\":\"", trim(sig[..]), "\",\"url\":\"", base, "/", name, ".tar.gz\"}}}\n")[..])
+	write_stdout(str("packed ", tgz, " and ", out, "/latest.json\n")[..])
+	0
