@@ -2,6 +2,14 @@
 
 Tracks the Electron app at [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). Each entry names the upstream release it is level with.
 
+## Unreleased
+
+- **macOS Cloudflare verification and Link Server.** Stop injecting the desktop bridge script into third-party iframes such as Cloudflare Turnstile, send a standard Safari user agent from macOS main and popup webviews, and allow Cloudflare challenge subdomains inside the webview so Link Server verification finishes instead of spinning endlessly.
+- **macOS SSO passkey login.** Add loopback system-browser OIDC handoff (`oidc_start_browser`) so signing in with SSO uses Safari/system passkeys when the server supports desktop handoff, plus an in-page fallback banner to open SSO in the system browser when WebAuthn is unavailable in WKWebView on older servers.
+- **Linux KDE taskbar flash disable.** Explicitly clear window urgency and use low notification urgency when Taskbar flash is disabled so KDE Plasma does not highlight Haven on other virtual desktops.
+- **Unread shows on the tray icon.** When any server has something unread, the tray icon (Linux, the macOS menu bar and the Windows tray) gets a red dot and the tooltip says so; it clears when everything is read. Level with Electron 1.8.4.
+- **Keep in tray from the tray menu.** The tray menu has a "Keep in tray when closed" switch, in step with the same setting in Desktop settings.
+
 ## v2.7.3-tauri (2026-11-24)
 
 Linux ARM64 builds, a signed pacman repository for Arch Linux, and activity from your other apps. Level with Electron 1.8.2.

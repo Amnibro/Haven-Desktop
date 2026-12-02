@@ -25,6 +25,11 @@ const EMBED_ORIGINS: [&str; 5] = [
     "https://www.youtube-nocookie.com",
     "https://challenges.cloudflare.com",
 ];
+#[cfg(target_os = "macos")]
+const MACOS_SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15";
+fn is_cloudflare_embed(url: &Url) -> bool {
+    url.scheme() == "https" && url.host_str().map(|h| h == "challenges.cloudflare.com" || h == "turnstile.cloudflare.com" || h.ends_with(".cloudflare.com") || h.ends_with(".cloudflareinsights.com")).unwrap_or(false)
+}
 
 // Certificates the system trusts load as usual on every platform. The ones it
 // rejects go to `cert_trust`: WebKitGTK's TLS error signal on Linux, WebView2's
@@ -148,7 +153,7 @@ pub fn allow_navigation(app: &AppHandle, url: &Url) -> bool {
         let _ = cfg!(not(target_os = "linux")).then(|| *state.nav_inflight.lock() = Some(std::time::Instant::now()));
         return true;
     }
-    if EMBED_ORIGINS.iter().any(|e| same_origin(url, e)) || (SIGN_IN.load(Ordering::Relaxed) && matches!(url.scheme(), "http" | "https")) {
+    if EMBED_ORIGINS.iter().any(|e| same_origin(url, e)) || is_cloudflare_embed(url) || (SIGN_IN.load(Ordering::Relaxed) && matches!(url.scheme(), "http" | "https")) {
         return true;
     }
     let redirect = state.nav_inflight.lock().map(|t| t.elapsed() < std::time::Duration::from_secs(30)).unwrap_or(false) && matches!(url.scheme(), "http" | "https");
@@ -296,6 +301,8 @@ fn create_main_window(app: &AppHandle, initial: WebviewUrl) -> Result<(), String
         .focused(true);
     #[cfg(windows)]
     let builder = builder.additional_browser_args(BROWSER_ARGS);
+    #[cfg(target_os = "macos")]
+    let builder = builder.user_agent(MACOS_SAFARI_UA);
     #[cfg(target_os = "linux")]
     let builder = builder.on_download(move |_, event| on_download(&download_app, event));
     #[cfg(not(target_os = "linux"))]
@@ -352,6 +359,8 @@ fn open_popup(app: &AppHandle, url: Url) -> NewWindowResponse<tauri::Wry> {
         });
     #[cfg(windows)]
     let builder = builder.additional_browser_args(BROWSER_ARGS);
+    #[cfg(target_os = "macos")]
+    let builder = builder.user_agent(MACOS_SAFARI_UA);
     let _ = builder.build().map(|w| attach_cert_trust(&w));
     NewWindowResponse::Deny
 }
@@ -490,4 +499,16 @@ pub async fn nav_change_primary_server(app: AppHandle, webview: tauri::Webview, 
     }
     state::set_value(&app, "userPrefs", prefs)?;
     open_app_window(&app, &normalized)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cloudflare_challenge_hosts_allowed() {
+        assert!(is_cloudflare_embed(&Url::parse("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b").unwrap()));
+        assert!(is_cloudflare_embed(&Url::parse("https://turnstile.cloudflare.com/v0/api.js").unwrap()));
+        assert!(is_cloudflare_embed(&Url::parse("https://static.cloudflareinsights.com/beacon.min.js").unwrap()));
+        assert!(!is_cloudflare_embed(&Url::parse("http://challenges.cloudflare.com/").unwrap()));
+        assert!(!is_cloudflare_embed(&Url::parse("https://evilcloudflare.com/").unwrap()));
+    }
 }

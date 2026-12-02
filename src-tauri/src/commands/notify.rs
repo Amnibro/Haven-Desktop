@@ -29,7 +29,7 @@ fn open_from_notification(app: &AppHandle, channel_code: Option<&str>) {
 #[tauri::command]
 pub fn notify(app: AppHandle, opts: NotifyOpts) -> Result<bool, String> {
     let flash = state::get_value(&app, "flashTaskbar").ok().and_then(|v| v.as_bool()) != Some(false);
-    let _ = app.get_webview_window("main").filter(|m| flash && !m.is_focused().unwrap_or(true)).map(|m| m.request_user_attention(Some(tauri::UserAttentionType::Informational)));
+    let _ = app.get_webview_window("main").map(|m| if flash { let _ = (!m.is_focused().unwrap_or(true)).then(|| m.request_user_attention(Some(tauri::UserAttentionType::Informational))); } else { let _ = m.request_user_attention(None); });
     let title = opts.title.unwrap_or_else(|| "Haven".into());
     let body = opts.body.unwrap_or_default();
     #[cfg(target_os = "linux")]
@@ -37,6 +37,7 @@ pub fn notify(app: AppHandle, opts: NotifyOpts) -> Result<bool, String> {
         let mut n = notify_rust::Notification::new();
         n.summary(&title).body(&body).auto_icon().action("default", "Open");
         let _ = opts.silent.unwrap_or(false).then(|| n.hint(notify_rust::Hint::SuppressSound(true)));
+        let _ = (!flash).then(|| n.hint(notify_rust::Hint::Urgency(notify_rust::Urgency::Low)));
         let handle = n.show().map_err(|e| e.to_string())?;
         let code = opts.channel_code.clone();
         WAITING.fetch_add(1, Ordering::Relaxed);
@@ -78,8 +79,8 @@ pub fn notification_badge(
     let badges = state.server_badges.lock().clone();
     let payload = json!({ "badges": badges, "names": {} });
     let _ = app.emit("server-badge-update", payload);
-    #[cfg(any(windows, target_os = "macos"))]
     let any = badges.values().any(|v| *v);
+    crate::tray::set_unread(&app, any);
     // Red dot on the taskbar icon while anything is unread (Electron's overlay
     // icon). Tauri only implements set_overlay_icon on Windows.
     #[cfg(windows)]

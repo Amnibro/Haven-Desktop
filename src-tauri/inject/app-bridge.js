@@ -2,6 +2,7 @@
 // Injected before page scripts (withGlobalTauri). Classic JS, not a module.
 (function () {
   'use strict';
+  if (window.top !== window) return;
 
   async function invoke(cmd, args = {}) {
     const core = window.__TAURI__?.core;
@@ -2104,5 +2105,49 @@
     };
   });
 
+  document.addEventListener('click', async (e) => {
+    const btn = e.target?.closest?.('#oidc-login-btn');
+    if (!btn) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const origin = window.location.origin;
+    const cfg = await fetch('/api/public-config').then((r) => r.ok ? r.json() : null).catch(() => null);
+    if (cfg?.oidc_desktop_handoff) {
+      const ok = await invoke('oidc_start_browser', { serverUrl: origin }).catch(() => false);
+      if (ok) return;
+    }
+    window.location.href = '/api/auth/oidc/start';
+  }, true);
+  if (/Macintosh|Mac OS X/i.test(navigator.userAgent || '')) {
+    const creds = navigator.credentials;
+    if (creds && typeof creds.get === 'function') {
+      const origGet = creds.get.bind(creds);
+      creds.get = function (opts) {
+        return origGet(opts).catch((err) => {
+          if (opts?.publicKey && !document.getElementById('haven-sso-browser-bar')) {
+            const bar = document.createElement('div');
+            bar.id = 'haven-sso-browser-bar';
+            bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#1a1a2e;color:#f1f5f9;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;font:13px/1.3 -apple-system,sans-serif;border-bottom:1px solid #334155;';
+            const msg = document.createElement('span');
+            msg.textContent = 'Passkeys require your system browser on macOS.';
+            const act = document.createElement('div');
+            act.style.cssText = 'display:flex;gap:8px;';
+            const openBtn = document.createElement('button');
+            openBtn.textContent = 'Open in Browser';
+            openBtn.style.cssText = 'background:#7c5cfc;color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer;font-weight:600;';
+            openBtn.onclick = () => invoke('open_external', { url: window.location.href }).catch(() => {});
+            const closeBtn = document.createElement('button');
+            closeBtn.textContent = '\u00d7';
+            closeBtn.style.cssText = 'background:transparent;color:#94a3b8;border:0;font-size:18px;cursor:pointer;padding:0 6px;';
+            closeBtn.onclick = () => bar.remove();
+            act.append(openBtn, closeBtn);
+            bar.append(msg, act);
+            (document.body || document.documentElement).appendChild(bar);
+          }
+          throw err;
+        });
+      };
+    }
+  }
   console.log('[Haven Desktop] Tauri app-bridge ready');
 })();

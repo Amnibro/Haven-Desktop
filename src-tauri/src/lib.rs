@@ -9,6 +9,7 @@ mod gfx;
 mod i18n;
 mod lowmem;
 mod nav_fail;
+mod oidc_handoff;
 mod server_list;
 mod server_manager;
 mod state;
@@ -111,6 +112,7 @@ pub fn run() {
             commands::dialog_confirm,
             commands::dialog_prompt,
             commands::get_inject_script,
+            oidc_handoff::oidc_start_browser,
             theme_icon::theme_colors,
         ])
         .setup(|app| {
