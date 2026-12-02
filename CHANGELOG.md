@@ -2,7 +2,9 @@
 
 Tracks the Electron app at [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). Each entry names the upstream release it is level with.
 
-## Unreleased
+## v2.7.4-tauri (2026-12-02)
+
+macOS Cloudflare Link Server and SSO passkey handoff fixes, Linux KDE taskbar flash fix, unread tray dot, and Keep in tray toggle. Level with Electron 1.8.4.
 
 - **macOS Cloudflare verification and Link Server.** Stop injecting the desktop bridge script into third-party iframes such as Cloudflare Turnstile, send a standard Safari user agent from macOS main and popup webviews, and allow Cloudflare challenge subdomains inside the webview so Link Server verification finishes instead of spinning endlessly.
 - **macOS SSO passkey login.** Add loopback system-browser OIDC handoff (`oidc_start_browser`) so signing in with SSO uses Safari/system passkeys when the server supports desktop handoff, plus an in-page fallback banner to open SSO in the system browser when WebAuthn is unavailable in WKWebView on older servers.
