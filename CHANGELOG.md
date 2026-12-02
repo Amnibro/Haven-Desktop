@@ -2,6 +2,14 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). Each entry names the upstream release it is level with. The previous Tauri 2.7.x tree (used for macOS, Windows, and Linux ARM64) is preserved on branch `legacy/tauri-2.7`.
 
+## v3.0.2 (2026-12-02)
+
+Fix 100% CPU UI freeze when a Bluetooth or USB input device sleeps or disconnects.
+
+- Detach and close revoked `/dev/input/event*` FDs on `POLLHUP`/`POLLERR`/`ENODEV` instead of spinning GLib's main loop.
+- Watch `/dev/input` via `inotify` to automatically re-attach hotplugged/reconnected keyboards and mice.
+- Harden X11, PipeWire, and Discord IPC GLib FD watchers against `POLLHUP`/`POLLERR`/`POLLNVAL` spin.
+
 ## v3.0.1 (2026-12-02)
 
 Fix switching to background-preloaded servers showing a blank purple screen until hard refresh.

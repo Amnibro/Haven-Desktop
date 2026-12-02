@@ -63,6 +63,11 @@ var BADK byte[>..] = []
 var XW uint = 0
 var XERR int = 0
 var IHW uint[>..] = []
+var IH_FDS int[>..] = []
+var IH_XI2 bool = true
+var IH_INFD int = -1
+var IH_INW uint = 0
+var IH_RT uint = 0
 var PA uint = 0
 var PML uint = 0
 var PST int = 0
@@ -706,9 +711,10 @@ xgrab(lines const byte[:]) int:
 	b byte[>..] ~= []
 	b.resize(8, 0)
 	c_call<i32>(fp("XkbSetDetectableAutoRepeat"), XD, 1 as i32, ffi::ptr(b[..]))
-	if XW == 0 { XW = c_call<uint>(fp("g_unix_fd_add"), c_call<i32>(fp("XConnectionNumber"), XD), 1 as i32, c_callback(xev), 0 as uint) }
+	if XW == 0 { XW = c_call<uint>(fp("g_unix_fd_add"), c_call<i32>(fp("XConnectionNumber"), XD), 57 as i32, c_callback(xev), 0 as uint) }
 	1
 xev(fd uint, cond uint, data uint) i32:
+	if ((cond as int) & 56) != 0 || XD == 0 { XW = 0 as uint; return 0 as i32 }
 	b byte[>..] ~= []
 	b.resize(192, 0)
 	while c_call<i32>(fp("XPending"), XD) > 0:
@@ -1202,7 +1208,7 @@ pw_read(fd uint, cond uint, u uint) i32:
 		cmds byte[>..][>..] ~= []
 		pipewire::take_cmds(cmds)
 		pw_run(cmds[..])
-	if eof:
+	if eof || (((cond as int) & 56) != 0 && buf.len == 0):
 		PWW = 0 as uint
 		pw_stop()
 		return 0 as i32
@@ -1215,7 +1221,7 @@ pw_start():
 	PWPID = p
 	PWFD = r1
 	PWEFD = r2
-	PWW = c_call<uint>(fp("g_unix_fd_add"), r1 as i32, 25 as i32, c_callback(pw_read), CGEN as uint);
+	PWW = c_call<uint>(fp("g_unix_fd_add"), r1 as i32, 57 as i32, c_callback(pw_read), CGEN as uint);
 pw_stop():
 	if PWW != 0 { c_call<i32>(fp("g_source_remove"), PWW as i32); PWW = 0 as uint }
 	if PWFD >= 0 { proc::close_fd(PWFD); PWFD = -1 }
@@ -1448,21 +1454,77 @@ rpick():
 	CSEL = if CMBW != 0 { c_call<i32>(fp("gtk_combo_box_get_active"), CMBW) as int } else { -1 }
 	CMBW = 0 as uint
 	RADD = 0 as uint;
+ih_drop_w(fd int):
+	for x, i in IH_FDS:
+		if x == fd { IHW[i] = 0 as uint; IH_FDS[i] = -1 };
+ih_sched():
+	if IH_RT != 0 { c_call<i32>(fp("g_source_remove"), IH_RT as i32) }
+	IH_RT = c_call<uint>(fp("g_timeout_add"), 750 as i32, c_callback(ih_rescan), 0 as uint);
+ih_rescan(u uint) i32:
+	IH_RT = 0 as uint
+	if !ih_start_mode(IH_XI2) && !IH_XI2 { ih_watch_dir() }
+	0 as i32
+ih_hot(fd uint, cond uint, data uint) i32:
+	if ((cond as int) & 56) != 0 || IH_INFD < 0:
+		IH_INW = 0 as uint
+		if IH_INFD >= 0 { c_call<i32>(fp("close"), IH_INFD as i32); IH_INFD = -1 }
+		return 0 as i32
+	buf byte[>..] ~= []
+	buf.resize(4096, 0)
+	got ~= 0
+	go ~= true
+	while go:
+		n := c_call<int>(fp("read"), IH_INFD as i32, ffi::ptr(buf[..]), 4096 as uint)
+		if n > 0:
+			got += n
+		else:
+			e := if n < 0 { errno() } else { 0 }
+			if n == 0 || (e != 11 && e != 4):
+				IH_INW = 0 as uint
+				c_call<i32>(fp("close"), IH_INFD as i32)
+				IH_INFD = -1
+				return 0 as i32
+			go = false
+	if got > 0 { ih_sched() }
+	1 as i32
+ih_watch_dir():
+	if IH_INFD >= 0 || fp("inotify_init1") == 0 || fp("inotify_add_watch") == 0 { return }
+	f := c_call<i32>(fp("inotify_init1"), 526336 as i32) as int
+	if f < 0 { return }
+	CS.clear()
+	if c_call<i32>(fp("inotify_add_watch"), f as i32, cs("/dev/input"), 260 as i32) < 0 { c_call<i32>(fp("close"), f as i32); return }
+	IH_INFD = f
+	IH_INW = c_call<uint>(fp("g_unix_fd_add"), f as i32, 57 as i32, c_callback(ih_hot), 0 as uint);
 ih_cb(fd uint, cond uint, data uint) i32:
-	if !input_hook::active() { return 0 as i32 }
-	input_hook::pump()
+	if !input_hook::active() { ih_drop_w(fd as int); return 0 as i32 }
+	if ((cond as int) & 56) != 0:
+		if input_hook::backend() == 2 { ih_drop_w(fd as int); ih_stop(); return 0 as i32 }
+		input_hook::drop_fd(fd as int)
+		ih_drop_w(fd as int)
+		ih_sched()
+		return 0 as i32
+	if !input_hook::pump_fd(fd as int):
+		ih_drop_w(fd as int)
+		if input_hook::backend() == 1 { ih_sched() }
+		return 0 as i32
 	1 as i32
 ih_start_mode(allow_xi2 bool) bool:
+	IH_XI2 = allow_xi2
 	ih_stop()
 	if !input_hook::start_mode(allow_xi2) { return false }
 	for i input_hook::fd_count():
 		f := input_hook::fd_at(i)
-		if f >= 0 { IHW.push(c_call<uint>(fp("g_unix_fd_add"), f as i32, 1 as i32, c_callback(ih_cb), 0 as uint)) }
+		if f >= 0 { IHW.push(c_call<uint>(fp("g_unix_fd_add"), f as i32, 57 as i32, c_callback(ih_cb), f as uint)); IH_FDS.push(f) }
+	if input_hook::backend() == 1 { ih_watch_dir() }
 	true
 ih_start() bool: ih_start_mode(true)
 ih_stop():
+	if IH_RT != 0 { c_call<i32>(fp("g_source_remove"), IH_RT as i32); IH_RT = 0 as uint }
+	if IH_INW != 0 { c_call<i32>(fp("g_source_remove"), IH_INW as i32); IH_INW = 0 as uint }
+	if IH_INFD >= 0 { c_call<i32>(fp("close"), IH_INFD as i32); IH_INFD = -1 }
 	for w in IHW { if w != 0 { c_call<i32>(fp("g_source_remove"), w as i32) } }
 	IHW.clear()
+	IH_FDS.clear()
 	input_hook::stop();
 ih_clear(): input_hook::clear();
 ih_bind(id const byte[:], accel const byte[:], hold bool) bool: input_hook::bind(id, accel, hold)
@@ -1525,13 +1587,14 @@ ipc_listen(dir const byte[:]) byte[>..]:
 				IUID = c_call<i32>(fp("geteuid")) as int
 				IPATH.clear()
 				IPATH.append(p[..])
-				IW = c_call<uint>(fp("g_unix_fd_add"), f as i32, 1 as i32, c_callback(iacc), 0 as uint)
+				IW = c_call<uint>(fp("g_unix_fd_add"), f as i32, 57 as i32, c_callback(iacc), 0 as uint)
 				return str(p)
 			CS.clear()
 			c_call<i32>(fp("unlink"), cs(p[..]))
 		if f >= 0 { c_call<i32>(fp("close"), f as i32) }
 	str("")
 iacc(fd uint, cond uint, data uint) i32:
+	if ((cond as int) & 56) != 0 || IFD < 0 { IW = 0 as uint; return 0 as i32 }
 	go ~= IFD >= 0
 	cr byte[>..] ~= []
 	while go:
@@ -1554,18 +1617,26 @@ iacc(fd uint, cond uint, data uint) i32:
 					ICFD.push(-1)
 					ICW.push(0 as uint)
 				ICFD[s] = c
-				ICW[s] = c_call<uint>(fp("g_unix_fd_add"), c as i32, 25 as i32, c_callback(iread), s as uint)
+				ICW[s] = c_call<uint>(fp("g_unix_fd_add"), c as i32, 57 as i32, c_callback(iread), s as uint)
 				ifire(0, s)
 	1 as i32
 iread(fd uint, cond uint, data uint) i32:
 	i := data as int
 	if i >= ICFD.len || ICFD[i] < 0 { return 0 as i32 }
+	hup := ((cond as int) & 56) != 0
 	IBUF.resize(4096, 0)
 	n := c_call<int>(fp("recv"), ICFD[i] as i32, ffi::ptr(IBUF[..]), 4096 as uint, 64 as i32)
-	if n < 0 && errno() == 11 { return 1 as i32 }
-	IBUF.resize(if n > 0 { n } else { 0 }, 0)
-	ifire(if n > 0 { 1 } else { 2 }, i)
-	if n <= 0 { ipc_close(i) }
+	if n < 0 && errno() == 11 && !hup { return 1 as i32 }
+	if n > 0:
+		IBUF.resize(n, 0)
+		ifire(1, i)
+	if n <= 0 || hup:
+		if ICFD[i] >= 0:
+			IBUF.resize(0, 0)
+			ifire(2, i)
+			ICW[i] = 0 as uint
+			ipc_close(i)
+		return 0 as i32
 	if ICFD[i] >= 0 { 1 as i32 } else { 0 as i32 }
 ipc_chunk() const byte[:]: IBUF[..]
 ipc_send(i int, b const byte[:]) bool:
@@ -1584,7 +1655,7 @@ ipc_send(i int, b const byte[:]) bool:
 	o == b.len
 ipc_close(i int):
 	if i < 0 || i >= ICFD.len || ICFD[i] < 0 { return }
-	c_call<i32>(fp("g_source_remove"), ICW[i] as i32)
+	if ICW[i] != 0 { c_call<i32>(fp("g_source_remove"), ICW[i] as i32); ICW[i] = 0 as uint }
 	c_call<i32>(fp("close"), ICFD[i] as i32)
 	ICFD[i] = -1;
 ipc_stop():
