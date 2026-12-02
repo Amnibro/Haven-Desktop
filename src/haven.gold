@@ -13,7 +13,7 @@ K_NUM := 3
 K_STR := 4
 K_ARR := 5
 K_OBJ := 6
-VERSION := "3.0.0"
+VERSION := "3.0.1"
 UFEEDURL := "https://github.com/Amnibro/Haven-Desktop/releases/latest/download/latest.json"
 UPUB := "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENEOTVDMzkwMzRERTZGREYKUldUZmI5NDBrTU9Welc1VEVLc3lSZjg4RjQ2ank1NVlXZFVYWGpCTDMzUHNEZHFKa2srZmtyVWYK"
 UEVERY := 21600000
@@ -136,6 +136,7 @@ var V_MEDIA_OK byte[>..][>..] = []
 var MCLAIM int[>..] = []
 var AWATCH byte[>..][>..] = []
 var VACT int = 0
+var NEXT_VURL byte[>..] = []
 var OV_URL byte[>..][>..] = []
 var OV_JSON byte[>..][>..] = []
 var OV_IN int[>..] = []
@@ -892,9 +893,11 @@ preload_views(tag uint) i32:
 		u := norm_url(sstr(json::member(SD, c, "url")))
 		if u.len > 0 && u[..] != ACTIVE[..] && !is_http_twin(u[..]) && view_slot(u[..]) < 0:
 			sync_snap()
+			set_to(NEXT_VURL, u[..])
 			s := cef::view_add(str(u, "/app")[..], false)
 			view_init()
 			if s >= 0 && s < VURL.len { set_to(VURL[s], u[..]); VREADY[s] = 0 }
+			NEXT_VURL.clear()
 		c = SD.nodes[c].next
 	0 as i32
 forget(raw const byte[:]):
@@ -999,6 +1002,8 @@ nav_open(kind int, server const byte[:]) bool:
 			set_to(ACTIVE, n[..])
 			VACT = ex
 			cef::view_activate(ex)
+			cu := cef::view_url(ex)
+			if cu.len == 0 || starts_with(cu[..], "about:") || origin_of(cu[..])[..] != origin_of(n[..])[..] { cef::view_load(ex, str(n, "/app")[..]) }
 			lread(); lmark(n[..]); lsave()
 			emit("server-badge-update", badges()[..])
 			emit_view(ex, "i18n:became-active", "null")
@@ -1037,6 +1042,7 @@ reach_done(r int):
 		if fresh:
 			old := VACT
 			sync_snap()
+			set_to(NEXT_VURL, OURL[..])
 			s := cef::view_add(str(OURL, "/app")[..], true)
 			view_init()
 			if s >= 0 && s < VURL.len:
@@ -1047,6 +1053,7 @@ reach_done(r int):
 			else:
 				set_to(VURL[VACT], OURL[..])
 				set_to(PEND_LOAD, str(OURL, "/app")[..])
+			NEXT_VURL.clear()
 		else:
 			set_to(VURL[VACT], OURL[..])
 			set_to(PEND_LOAD, str(OURL, "/app")[..])
@@ -3323,6 +3330,7 @@ allow_nav(s int, own bool, cur const byte[:], u const byte[:], redirect bool) bo
 	w := web_scheme(u)
 	if !w { return false }
 	view_init()
+	if NEXT_VURL.len > 0 && origin_of(u)[..] == origin_of(NEXT_VURL[..])[..] { return true }
 	vi := if s >= 0 && s < VURL.len { s } else { VACT }
 	vexp := if vi >= 0 && vi < VURL.len && VURL[vi].len > 0 { str(VURL[vi]) } else { str(ACTIVE) }
 	if starts_with(cur, dist_url("")[..]):

@@ -2,6 +2,13 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). Each entry names the upstream release it is level with. The previous Tauri 2.7.x tree (used for macOS, Windows, and Linux ARM64) is preserved on branch `legacy/tauri-2.7`.
 
+## v3.0.1 (2026-12-02)
+
+Fix switching to background-preloaded servers showing a blank purple screen until hard refresh.
+
+- Allow initial navigation to the preloaded server's origin while `CefBrowserView` is created in `preload_views` and `reach_done`.
+- Reload any blank/`about:blank` preloaded view automatically on activation.
+
 ## v3.0.0 (2026-12-02)
 
 Linux x86_64 rebuilt on native Helium + embedded Chromium (CEF), replacing Tauri/WebKitGTK. Level with upstream Haven Desktop 1.9.1.
