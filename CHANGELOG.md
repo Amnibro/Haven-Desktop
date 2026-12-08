@@ -2,6 +2,10 @@
 
 Tracks the Electron app at [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). Each entry names the upstream release it is level with.
 
+## Unreleased
+
+- **Minimizing goes to the tray on Windows.** With Keep in tray on, the minimize button now hides Haven to the tray the same way closing does, and the tray icon or its Show item brings the window back. The tray switch reads "Keep in tray when closed or minimized". Linux and macOS keep minimizing to the taskbar and Dock.
+
 ## v2.7.4-tauri (2026-12-02)
 
 macOS Cloudflare Link Server and SSO passkey handoff fixes, Linux KDE taskbar flash fix, unread tray dot, and Keep in tray toggle. Level with Electron 1.8.4.

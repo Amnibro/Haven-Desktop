@@ -12,6 +12,7 @@ type Rect = (i32, i32, u32, u32);
 const MIN_VISIBLE: u32 = 100;
 static KEEP: OnceCell<CheckMenuItem<Wry>> = OnceCell::new();
 static BASE: OnceCell<Image<'static>> = OnceCell::new();
+pub fn hides_on_minimize(keep: bool, windows: bool) -> bool { keep && windows }
 pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let show_i = MenuItem::with_id(app, "show", state::t(app, "tray.show"), true, None::<&str>)?;
     let move_i = MenuItem::with_id(app, "move", state::t(app, "tray.moveToMainScreen"), true, None::<&str>)?;
@@ -125,6 +126,12 @@ mod tests {
         assert_eq!(at(23, 8), vec![231, 76, 60, 255]);
         assert_eq!(at(0, 31), vec![0, 0, 0, 0]);
         assert_eq!(at(0, 0), vec![0, 0, 0, 0]);
+    }
+    #[test]
+    fn minimize_goes_to_tray_only_when_kept() {
+        assert!(hides_on_minimize(true, true));
+        assert!(!hides_on_minimize(false, true));
+        assert!(!hides_on_minimize(true, false));
     }
     #[test]
     fn window_placement() {
