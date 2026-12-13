@@ -1,0 +1,22 @@
+into t_rcpt.he
+lang he
+use std, os
+
+```he
+use core
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+spin(s core::Srv&, sec real):
+	t0 := clock()
+	while clock() - t0 < sec: core::pump(s); sleep_ms(5)
+main():
+	s core::Srv ~= core::Srv{}; s.kdir = envs("HN_DIR"); core::sign_in(s, envs("HN_URL")[..], envs("HN_USER")[..], envs("HN_PASS")[..]); spin(s, 5.0); dm ~= -1; first ~= 0; mid ~= 0; t0 := clock()
+	for i s.chans.len { if s.chans[i].dm && !s.chans[i].group { dm = i } }
+	if dm < 0: print("FAIL no direct message channel"); return
+	code := copy(s.chans[dm].code); core::enter(s, code[..]); spin(s, 2.0); sent := core::say(s, str("receipt check ", clock() as int)[..], 0); spin(s, 2.0); first = core::receipt(s)
+	while clock() - t0 < 16.0 && core::receipt(s) < 3: core::pump(s); sleep_ms(5); mid = max(mid, core::receipt(s))
+	last := core::receipt(s); gen := copy(s.chans[0].code); core::enter(s, gen[..]); spin(s, 1.0)
+	print(if sent && (first == 1 || first == 2) { "PASS" } else { "FAIL" }, " a new direct message shows Sent or Delivered right away: ", first)
+	print(if mid >= 2 { "PASS" } else { "FAIL" }, " it turns to Delivered when they come online: ", mid)
+	print(if last == 3 { "PASS" } else { "FAIL" }, " it turns to Seen when they read it: ", last)
+	print(if core::receipt(s) == 0 { "PASS" } else { "FAIL" }, " channels show no receipt")
+```

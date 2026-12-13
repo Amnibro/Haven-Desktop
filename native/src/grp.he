@@ -1,0 +1,107 @@
+namespace grp
+use e2e
+use dsa
+use json
+use crypto.ecc
+use crypto.hash
+use crypto.aead
+use crypto.rand
+use crypto.pqc
+struct Sign { priv byte[>..] = [], pub byte[>..] = [], on bool = false }
+struct Grp { code byte[>..] = [], id int = 0, epoch int = 0, eps int[>..] = [], keys byte[>..][>..] = [], last byte[>..] = [], lastid int = 0, need bool = false, roster byte[>..] = [], kraw byte[>..] = [], asked real = 0.0, tried int = 0, rask bool = false }
+js(d json::Doc&, n int, k const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	if n < 0 || json::kind(d, n) != json::K_OBJ: return o
+	s, ok := json::as_string(d, json::member(d, n, k)); if ok { o.append(s) } o
+ji(d json::Doc&, n int, k const byte[:]) int:
+	if n < 0 || json::kind(d, n) != json::K_OBJ: return 0
+	v, ok := json::as_i64(d, json::member(d, n, k)); if ok { v } else { 0 }
+lp(parts byte[>..][>..]&) byte[>..]:
+	o byte[>..] ~= []
+	for i parts.len:
+		if i > 0: o.push('|')
+		o.append(str(parts[i].len)[..]); o.push(':'); o.append(parts[i][..])
+	o
+hash64(x const byte[:]) byte[>..]: e2e::b64(crypto::sha256(x)[..])
+point(d json::Doc&, n int) byte[>..]: if js(d, n, "x").len > 0 { e2e::point(js(d, n, "x")[..], js(d, n, "y")[..]) } else { js(d, n, "none") }
+xy(d json::Doc&, n int) byte[>..]: if js(d, n, "x").len > 0 { str(js(d, n, "x"), ".", js(d, n, "y")) } else { str("") }
+open_key(k e2e::Keys&, w const byte[:], wpub const byte[:], voice bool) byte[>..], bool:
+	e byte[>..] ~= []; v := e2e::field(w, "v"); iv := e2e::unb(e2e::field(w, "iv")[..]); ct := e2e::unb(e2e::field(w, "ct")[..]); kem := e2e::unb(e2e::field(w, "kem")[..]); ikm byte[>..] ~= []
+	if iv.len != 12 || ct.len < 16 || !k.on || wpub.len != 65: return e, false
+	if v[..] == "2":
+		ss, ok := crypto::ecdh(crypto::P256, k.priv[..], wpub); ks, ok1 := crypto::mlkem_decaps(4, k.dk[..], kem[..])
+		if !ok || !ok1 || !k.pq: return e, false
+		ikm.append(ss[..]); ikm.append(ks[..]); wk, ok2 := crypto::hkdf(crypto::SHA256, ikm[..], if voice { "haven-pq-voice-wrap-v1" } else { "haven-pq-group-wrap-v1" }, str("aes-gcm-key|", hash64(k.ek[..]))[..], 32)
+		p, ok3 := crypto::aead_open(crypto::AES_GCM, wk[..], iv[..], if voice { "haven-voice-key-wrap-pq" } else { "haven-group-key-wrap-pq" }, ct[..]); return p, ok2 && ok3
+	pk, ok := e2e::key2(k, wpub)
+	if !ok: return e, false
+	p, ok2 := crypto::aead_open(crypto::AES_GCM, pk[..], iv[..], "haven-group-key-wrap", ct[..]); return p, ok2
+wrap_key(k e2e::Keys&, raw const byte[:], mpub const byte[:]) byte[>..], bool:
+	e byte[>..] ~= []; iv := crypto::random_bytes(12); pk, ok := e2e::key2(k, mpub)
+	if !ok: return e, false
+	ct, ok2 := crypto::aead_seal(crypto::AES_GCM, pk[..], iv[..], "haven-group-key-wrap", raw); return str("{\"v\":1,\"iv\":\"", e2e::b64(iv[..]), "\",\"ct\":\"", e2e::b64(ct[..]), "\"}"), ok2
+member(d json::Doc&, rn int, id int) int:
+	c ~= if rn >= 0 && json::kind(d, rn) == json::K_ARR { d.nodes[rn].first } else { -1 }
+	while c >= 0 && ji(d, c, "id") != id: c = d.nodes[c].next
+	c
+digest(d json::Doc&, rn int, pq bool) byte[>..]:
+	ids int[>..] ~= []; rows byte[>..][>..] ~= []; c ~= if rn >= 0 && json::kind(d, rn) == json::K_ARR { d.nodes[rn].first } else { -1 }; o byte[>..] ~= []; o.append(if pq { "havenpqroster:v1|" } else { "havenroster:v1|" })
+	while c >= 0:
+		pk := js(d, c, "pqPublicKey"); ps := js(d, c, "pqSigningKey")
+		ids.push(ji(d, c, "id")); rows.push(if pq { str(ji(d, c, "id"), ":", if pk.len > 0 { hash64(e2e::unb(pk[..])[..]) } else { str("") }, ":", if ps.len > 0 { hash64(e2e::unb(ps[..])[..]) } else { str("") }) } else { str(ji(d, c, "id"), ":", xy(d, json::member(d, c, "ecdhJwk")), ":", xy(d, json::member(d, c, "signJwk"))) }); c = d.nodes[c].next
+	for i ids.len:
+		m ~= -1
+		for j ids.len { if ids[j] >= 0 && (m < 0 || ids[j] < ids[m]) { m = j } }
+		if i > 0: o.push('|')
+		o.append(rows[m][..]); ids[m] = -1
+	hash64(o[..])
+commit(raw const byte[:]) byte[>..]: b byte[>..] ~= []; b.append("havenepochkey:v1"); b.append(raw); hash64(b[..])
+epoch_in(chan int, epoch int, pubid int, kc const byte[:], rd const byte[:]) byte[>..]: p byte[>..][>..] ~= []; p.push(str("havenepoch:v1")); p.push(str(chan)); p.push(str(epoch)); p.push(str(pubid)); p.push(str(kc)); p.push(str(rd)); lp(p)
+msg_in(chan int, epoch int, sender int, prev const byte[:], iv const byte[:], ct const byte[:]) byte[>..]: p byte[>..][>..] ~= []; p.push(str("havenmsg:v1")); p.push(str(chan)); p.push(str(epoch)); p.push(str(sender)); p.push(str(prev)); p.push(str(iv)); p.push(str(ct)); lp(p)
+is_env(c const byte[:]) bool: c.len > 40 && c[0] == '{' && find(c, "\"v\":3") >= 0 && find(c, "\"sig\":") > 0 && find(c, "\"ct\":") > 0
+epoch_of(env const byte[:]) int: d json::Doc ~= json::Doc{}; root, e := json::parse(env, d); ji(d, root, "e")
+open_msg(key const byte[:], env const byte[:], chan int, sender int, spub const byte[:], pqpub const byte[:] = "") byte[>..], bool:
+	e byte[>..] ~= []; d json::Doc ~= json::Doc{}; root, er := json::parse(env, d); iv := js(d, root, "iv"); ct := js(d, root, "ct"); sig := e2e::unb(js(d, root, "sig")[..]); pqsig := e2e::unb(js(d, root, "pqSig")[..]); prev := js(d, root, "prev")
+	if root < 0 || ji(d, root, "v") != 3 || spub.len != 65 || key.len != 32: return e, false
+	mi := msg_in(chan, ji(d, root, "e"), sender, prev[..], iv[..], ct[..])
+	if !crypto::ecdsa_verify(crypto::P256, crypto::SHA256, spub, mi[..], sig[..]): return e, false
+	if pqpub.len == 2592 && !dsa::verify(pqpub, mi[..], pqsig[..]): return e, false
+	p, ok := crypto::aead_open(crypto::AES_GCM, key, e2e::unb(iv[..])[..], "", e2e::unb(ct[..])[..]); return p, ok
+seal_msg(key const byte[:], epoch int, chan int, me int, prev const byte[:], sg Sign&, dk dsa::Key&, text const byte[:]) byte[>..], bool:
+	iv := crypto::random_bytes(12); ct, ok := crypto::aead_seal(crypto::AES_GCM, key, iv[..], "", text); ivb := e2e::b64(iv[..]); ctb := e2e::b64(ct[..]); mi := msg_in(chan, epoch, me, prev, ivb[..], ctb[..]); sig, ok2 := crypto::ecdsa_sign(crypto::P256, crypto::SHA256, sg.priv[..], mi[..]); pq := if dk.on { str(",\"pqSig\":\"", e2e::b64(dsa::sign(dk, mi[..])[..]), "\"") } else { str("") }
+	return str("{\"v\":3,\"e\":", epoch, ",\"prev\":", if prev.len > 0 { str("\"", prev, "\"") } else { str("null") }, ",\"iv\":\"", ivb, "\",\"ct\":\"", ctb, "\",\"sig\":\"", e2e::b64(sig[..]), "\"", pq, "}"), ok && ok2 && sg.on
+sign_wrap(k e2e::Keys&) byte[>..]: w, ok := crypto::hkdf(crypto::SHA256, k.priv[..], "haven-signing-backup-v1", "aes-gcm-key", 32); w
+sign_set(sg Sign&, d const byte[:]) bool: pb, ok := crypto::ec_public(crypto::P256, d); sg.priv.clear(); sg.priv.append(d); sg.pub = pb; sg.on = ok && d.len == 32 && sg.pub.len == 65; sg.on
+sign_load(sg Sign&, k e2e::Keys&, backup const byte[:]) bool:
+	iv := e2e::unb(e2e::field(backup, "iv")[..]); ct := e2e::unb(e2e::field(backup, "ct")[..]); wk := sign_wrap(k)
+	if iv.len != 12 || ct.len < 16 || !k.on: return false
+	p, ok := crypto::aead_open(crypto::AES_GCM, wk[..], iv[..], "", ct[..])
+	if !ok: return false
+	sign_set(sg, e2e::unb(e2e::field(p[..], "d")[..])[..])
+sign_new(sg Sign&) bool:
+	n ~= 0; ok ~= false
+	while !ok && n < 7: d := crypto::random_bytes(32); ok = sign_set(sg, d[..]); n += 1
+	ok
+sign_jwk(sg Sign&, full bool) byte[>..]: str("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"", e2e::b64u(sg.pub[1..33]), "\",\"y\":\"", e2e::b64u(sg.pub[33..65]), "\"", if full { str(",\"d\":\"", e2e::b64u(sg.priv[..]), "\",\"ext\":true,\"key_ops\":[\"sign\"]}") } else { str("}") })
+sign_backup(sg Sign&, k e2e::Keys&) byte[>..]:
+	iv := crypto::random_bytes(12); wk := sign_wrap(k); ct, ok := crypto::aead_seal(crypto::AES_GCM, wk[..], iv[..], "", sign_jwk(sg, true)[..])
+	str("{\"v\":1,\"iv\":\"", e2e::b64(iv[..]), "\",\"ct\":\"", e2e::b64(ct[..]), "\"}")
+new_key() byte[>..]: crypto::random_bytes(32)
+epoch_ok(spub const byte[:], chan int, ep int, pb int, raw const byte[:], rd json::Doc&, rn int, sig const byte[:], pqpub const byte[:] = "", pqsig const byte[:] = "", pqrd const byte[:] = "") bool:
+	if spub.len != 65 || raw.len != 32: return false
+	m := epoch_in(chan, ep, pb, commit(raw)[..], digest(rd, rn, false)[..])
+	if !crypto::ecdsa_verify(crypto::P256, crypto::SHA256, spub, m[..], e2e::unb(sig)[..]): return false
+	if pqpub.len == 2592:
+		pd := digest(rd, rn, true)
+		if pqrd.len > 0 && pqrd != pd[..]: return false
+		m.append("|pq:"); m.append(pd[..])
+		return dsa::verify(pqpub, m[..], e2e::unb(pqsig)[..])
+	true
+epoch_sign(sg Sign&, chan int, ep int, me int, raw const byte[:], rd json::Doc&, rn int) byte[>..]: sig, ok := crypto::ecdsa_sign(crypto::P256, crypto::SHA256, sg.priv[..], epoch_in(chan, ep, me, commit(raw)[..], digest(rd, rn, false)[..])[..]); e2e::b64(sig[..])
+epoch_pq(dk dsa::Key&, chan int, ep int, me int, raw const byte[:], rd json::Doc&, rn int) byte[>..]:
+	pd := digest(rd, rn, true); m := epoch_in(chan, ep, me, commit(raw)[..], digest(rd, rn, false)[..]); m.append("|pq:"); m.append(pd[..])
+	str(",\"pqSig\":\"", e2e::b64(dsa::sign(dk, m[..])[..]), "\",\"pqRosterDigest\":\"", pd, "\"")
+key_at(g Grp&, epoch int) int:
+	k ~= -1
+	for i g.eps.len { if g.eps[i] == epoch { k = i } }
+	k

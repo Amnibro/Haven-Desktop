@@ -1,0 +1,692 @@
+into vfmt.he
+lang he
+namespace vfmt
+use std, os
+
+```he
+use hv_dom
+use core
+use tstamp
+use lang
+struct Names { name byte[>..] = [], to byte[>..] = [], id int = 0 }
+PEOPLE Names[>..] ~= []
+ROOMS Names[>..] ~= []
+EMOTES Names[>..] ~= []
+ROLES Names[>..] ~= []
+SELF byte[>..] ~= []
+SELFID ~= 0
+STORE byte[>..][>..] ~= []
+cp(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	o.append(s)
+	o
+lower(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i s.len:
+		c := s[i]
+		o.push(if c >= 'A' && c <= 'Z' { (c + 32) as byte } else { c })
+	o
+word(c byte) bool: (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+blank(c byte) bool: c == ' ' || c == '\t' || c == '\n' || c == '\r'
+esc(s const byte[:], out byte[>..]&):
+	for i s.len:
+		c := s[i]
+		if c == '&': out.append("&amp;")
+		else if c == '<': out.append("&lt;")
+		else if c == '>': out.append("&gt;")
+		else if c == '"': out.append("&quot;")
+		else if c == '\'': out.append("&#39;")
+		else: out.push(c)
+e(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	esc(s, o)
+	o
+unesc(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if s[i] == '&':
+			if starts_with(s[i..s.len], "&amp;"): o.push('&'); i += 5; continue
+			if starts_with(s[i..s.len], "&lt;"): o.push('<'); i += 4; continue
+			if starts_with(s[i..s.len], "&gt;"): o.push('>'); i += 4; continue
+			if starts_with(s[i..s.len], "&quot;"): o.push('"'); i += 6; continue
+			if starts_with(s[i..s.len], "&#39;"): o.push('\''); i += 5; continue
+		o.push(s[i]); i += 1
+	o
+hold(html const byte[:], out byte[>..]&):
+	out.push(1)
+	out.append(str(STORE.len)[..])
+	out.push(2)
+	STORE.push(cp(html))
+restore(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if s[i] == 1:
+			j ~= i + 1
+			k ~= 0
+			while j < s.len && s[j] != 2: k = k * 10 + (s[j] - '0') as int; j += 1
+			if k < STORE.len: o.append(restore(STORE[k][..])[..])
+			i = j + 1
+			continue
+		o.push(s[i]); i += 1
+	o
+imageext(u const byte[:]) bool:
+	l := lower(u)
+	q := find(l[..], "?")
+	b := l[0..if q < 0 { l.len } else { q }]
+	ends_with(b, ".jpg") || ends_with(b, ".jpeg") || ends_with(b, ".png") || ends_with(b, ".gif") || ends_with(b, ".webp") || ends_with(b, ".svg")
+uploadimage(u const byte[:]) bool:
+	if !starts_with(u, "/uploads/") || !imageext(u): return false
+	for i u.len: if blank(u[i]): return false
+	true
+remoteimage(u const byte[:]) bool: (starts_with(u, "http://") || starts_with(u, "https://")) && imageext(u) && find(u, " ") < 0
+urlchar(c byte) bool: word(c) || find("-.~:/?#[]@!$&()*+,;=%", [c]) >= 0
+fileicon(ext const byte[:]) const byte[:]:
+	if ext == "pdf" || ext == "txt" || ext == "csv" || ext == "json" || ext == "md" || ext == "log": return "📄"
+	if ext == "zip" || ext == "7z" || ext == "rar" || ext == "tar" || ext == "gz" || ext == "deb" || ext == "rpm": return "📦"
+	if ext == "mp3" || ext == "ogg" || ext == "oga" || ext == "wav" || ext == "flac" || ext == "aac" || ext == "wma" || ext == "m4a" || ext == "opus" || ext == "weba": return "🎵"
+	if ext == "mp4" || ext == "webm" || ext == "mkv" || ext == "avi" || ext == "mov" || ext == "flv" || ext == "m4v" || ext == "ogv": return "🎬"
+	if ext == "doc" || ext == "docx": return "📝"
+	if ext == "xls" || ext == "xlsx" || ext == "ppt" || ext == "pptx": return "📊"
+	if ext == "exe" || ext == "msi" || ext == "bat" || ext == "cmd" || ext == "ps1" || ext == "sh" || ext == "dll": return "⚙️"
+	if ext == "iso" || ext == "dmg" || ext == "img": return "💿"
+	if ext == "apk": return "📱"
+	if ext == "py": return "🐍"
+	if ext == "js" || ext == "ts": return "📜"
+	if ext == "html": return "🌐"
+	if ext == "css": return "🎨"
+	if ext == "svg": return "🖼️"
+	"📎"
+risky(ext const byte[:]) bool:
+	for k ["exe","bat","cmd","com","scr","pif","msi","msp","mst","ps1","vbs","vbe","js","jse","wsf","wsh","hta","cpl","inf","reg","dll","ocx","sys","drv","sh","app","dmg","pkg","deb","rpm","appimage"]: if k == ext: return true
+	false
+aud_icon(k int) byte[>..]:
+	if k == 1: return str("<svg width=\"24\" height=\"24\" viewBox=\"0 0 33 33\" fill=\"#fff\"><path d=\"M11 9.5h4v14h-4zM18 9.5h4v14h-4z\"/></svg>")
+	if k == 2: return str("<svg width=\"24\" height=\"24\" viewBox=\"-1 -1 26 26\" fill=\"#fff\"><path d=\"M18.5 12c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z\"/></svg>")
+	if k == 3: return str("<svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"#fff\"><path d=\"M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z\"/></svg>")
+	if k == 4: return str("<svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"#fff\"><circle cx=\"12\" cy=\"6.5\" r=\"1.3\"/><circle cx=\"12\" cy=\"12\" r=\"1.3\"/><circle cx=\"12\" cy=\"17.5\" r=\"1.3\"/></svg>")
+	str("<svg width=\"24\" height=\"24\" viewBox=\"0 0 33 33\" fill=\"#fff\"><path d=\"M11 9.5v14l11-7z\"/></svg>")
+pill(u const byte[:], dur const byte[:]) byte[>..]:
+	btn := "flex:none;width:24px;height:24px;padding:0;border:0;background:none"
+	tm := if dur.len > 0 { str("0:00 / ", dur) } else { str("0:00") }
+	str("<div class=\"file-audio aud\" data-src=\"", u, "\" style=\"display:flex;align-items:center;box-sizing:border-box;width:100%;height:32px;margin-top:0.4rem;padding:0 0 0 15px;border-radius:16px;background:#38393b;color:#e5e5e5;font-size:14px\"><button type=\"button\" class=\"aud-play\" style=\"", btn, "\">", aud_icon(0)[..], "</button><span class=\"aud-time\" style=\"flex:none;width:66px;margin-left:9px;white-space:nowrap\">", tm[..], "</span><div class=\"aud-seek\" style=\"flex:1;height:4px;margin:0 20px 0 15px;border-radius:2px;background:#b5b6b7\"><div class=\"aud-fill\" style=\"width:0%;height:4px;border-radius:2px;background:#fff\"></div></div><button type=\"button\" class=\"aud-vol\" style=\"", btn, "\">", aud_icon(2)[..], "</button><button type=\"button\" class=\"aud-more\" style=\"", btn, ";margin:0 14px 0 8px\">", aud_icon(4)[..], "</button></div>")
+voicedur(name const byte[:]) byte[>..]:
+	for i name.len:
+		j ~= i
+		while j < name.len && name[j] >= '0' && name[j] <= '9': j += 1
+		if j == i || j >= name.len || name[j] != 'm': continue
+		k ~= j + 1
+		while k < name.len && name[k] >= '0' && name[k] <= '9': k += 1
+		if k == j + 1 || k >= name.len || name[k] != 's': continue
+		m, mok := parse_int(name[i..j]); sc, sok := parse_int(name[j + 1..k])
+		return str(m, ":", if sc < 10 { "0" } else { "" }, sc)
+	str("")
+filetag(name const byte[:], url const byte[:], size const byte[:], out byte[>..]&):
+	d ~= name.len
+	while d > 0 && name[d - 1] != '.': d -= 1
+	ext := lower(name[d..name.len])
+	icon := fileicon(ext[..])
+	n := e(name); u := e(url); z := e(size)
+	head := str("<div class=\"file-info\"><span class=\"file-type-icon\" aria-hidden=\"true\">", icon, "</span> <span class=\"file-name\">", n[..], "</span> <span class=\"file-size\">(", z[..], ")</span></div>")
+	x := ext[..]
+	low := lower(name)
+	if starts_with(low[..], "voice-message"):
+		dur := voicedur(name)
+		out.append(str("<div class=\"file-attachment voice-message\"><div class=\"file-info\"><span class=\"file-type-icon\" aria-hidden=\"true\">🎤</span> <span class=\"file-name\">", lang::t("Voice message"), "</span> <span class=\"file-size\">(", dur[..], ")</span></div>", pill(u[..], dur[..])[..], "</div>")[..])
+		return
+	if x == "mp3" || x == "ogg" || x == "oga" || x == "wav" || x == "m4a" || x == "aac" || x == "flac" || x == "opus" || x == "weba":
+		out.append(str("<div class=\"file-attachment\">", head[..], pill(u[..], "")[..], "</div>")[..])
+	else if x == "mp4" || x == "webm" || x == "mov" || x == "m4v" || x == "ogv":
+		out.append(str("<div class=\"file-attachment\">", head[..], "<div class=\"file-video-wrap\"><video controls preload=\"none\" src=\"", u[..], "\" class=\"file-video\"></video></div></div>")[..])
+	else:
+		out.append(str("<div class=\"file-attachment\"><a href=\"", u[..], "\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"file-download-link", if risky(x) { " risky-file" } else { "" }, "\" download=\"", n[..], "\"><span class=\"file-icon\">", icon, "</span> <span class=\"file-name\">", n[..], "</span> <span class=\"file-size\">(", z[..], ")</span> <span class=\"file-download-arrow\">⬇</span></a></div>")[..])
+filematch(s const byte[:], name byte[>..]&, url byte[>..]&, size byte[>..]&) bool:
+	if !starts_with(s, "[file:") || s.len < 12 || s[s.len - 1] != ')': return false
+	m := find(s, "](")
+	if m < 0: return false
+	rest := s[m + 2..s.len - 1]
+	bar := find(rest, "|")
+	if bar < 0: return false
+	name.append(s[6..m]); url.append(rest[0..bar]); size.append(rest[bar + 1..rest.len])
+	starts_with(url[..], "/uploads/") && find(url[..], " ") < 0
+codepoint(s const byte[:], i int&) int:
+	c := s[i] as int
+	if c < 0x80: i += 1; return c
+	n := if c >= 0xf0 { 4 } else if c >= 0xe0 { 3 } else { 2 }
+	v ~= c & (if n == 4 { 7 } else if n == 3 { 15 } else { 31 })
+	for k 1..n: if i + k < s.len: v = (v << 6) | (s[i + k] & 63) as int
+	i += n
+	v
+emojiish(c int) bool: (c >= 0x1f000 && c <= 0x1faff) || (c >= 0x2600 && c <= 0x27bf) || (c >= 0x2300 && c <= 0x23ff) || (c >= 0x2b00 && c <= 0x2bff) || (c >= 0x2190 && c <= 0x21ff) || (c >= 0x1f1e6 && c <= 0x1f1ff) || c == 0xa9 || c == 0xae || c == 0x2122 || c == 0x203c || c == 0x2049 || (c >= 0x2934 && c <= 0x2935) || (c >= 0x3030 && c <= 0x303d) || c == 0x3297 || c == 0x3299
+joiner(c int) bool: c == 0x200d || c == 0xfe0f || c == 0x20e3 || (c >= 0x1f3fb && c <= 0x1f3ff) || (c >= 0xe0020 && c <= 0xe007f)
+emojionly(s const byte[:]) bool:
+	i ~= 0
+	got ~= 0
+	while i < s.len:
+		if blank(s[i]): i += 1; continue
+		if s[i] == ':':
+			j := find(s[i + 1..s.len], ":")
+			if j > 0 && emote(s[i + 1..i + 1 + j]) >= 0: got += 1; i += j + 2; continue
+		c := codepoint(s, i)
+		if emojiish(c): got += 1
+		else if !joiner(c): return false
+	got > 0
+emote(name const byte[:]) int:
+	l := lower(name)
+	for k EMOTES.len: if lower(EMOTES[k].name[..])[..] == l[..]: return k
+	-1
+pairs(s const byte[:], open const byte[:], tag const byte[:], close const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if starts_with(s[i..s.len], open):
+			j ~= i + open.len + 1
+			found ~= -1
+			while j + open.len <= s.len && s[j - 1] != '\n':
+				if starts_with(s[j..s.len], open): found = j; break
+				j += 1
+			if found >= 0:
+				o.append(tag); o.append(s[i + open.len..found]); o.append(close)
+				i = found + open.len
+				continue
+		o.push(s[i]); i += 1
+	o
+single(s const byte[:], i int) bool: s[i] == '*' && !(i > 0 && s[i - 1] == '*') && !(i + 1 < s.len && s[i + 1] == '*')
+italics(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if single(s, i):
+			j ~= i + 2
+			found ~= -1
+			while j < s.len && s[j - 1] != '\n':
+				if single(s, j): found = j; break
+				j += 1
+			if found >= 0:
+				o.append("<em>"); o.append(s[i + 1..found]); o.append("</em>")
+				i = found + 1
+				continue
+		o.push(s[i]); i += 1
+	o
+codeblocks(s const byte[:], copylabel const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if starts_with(s[i..s.len], "```"):
+			end := find(s[i + 3..s.len], "```")
+			if end >= 0:
+				body ~= s[i + 3..i + 3 + end]
+				lang byte[>..] ~= []
+				k ~= 0
+				while k < body.len && word(body[k]): k += 1
+				w ~= k
+				while w < body.len && (body[w] == ' ' || body[w] == '\t'): w += 1
+				if k > 0 && w < body.len && body[w] == '\n': lang.append(body[0..k]); body = body[w + 1..body.len]
+				else if body.len > 0 && body[0] == '\n': body = body[1..body.len]
+				if body.len > 0 && body[body.len - 1] == '\n': body = body[0..body.len - 1]
+				h byte[>..] ~= []
+				h.append("<div class=\"code-block\"")
+				if lang.len > 0: h.append(str(" data-lang=\"", lang[..], "\"")[..])
+				h.push('>')
+				if lang.len > 0: h.append(str("<span class=\"code-block-lang\">", lang[..], "</span>")[..])
+				h.append(str("<button type=\"button\" class=\"code-block-copy\" data-copy-label=\"", copylabel, "\" data-label=\"", copylabel, "\" aria-label=\"", copylabel, "\" title=\"", copylabel, "\"></button><pre><code>")[..])
+				esc(body, h)
+				h.append("</code></pre></div>")
+				hold(h[..], o)
+				i += end + 6
+				continue
+		o.push(s[i]); i += 1
+	o
+inlinecode(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if s[i] == '`':
+			j ~= i + 1
+			while j < s.len && s[j] != '`': j += 1
+			if j < s.len && j > i + 1:
+				h byte[>..] ~= []
+				h.append("<code class=\"inline-code\">"); esc(s[i + 1..j], h); h.append("</code>")
+				hold(h[..], o)
+				i = j + 1
+				continue
+		o.push(s[i]); i += 1
+	o
+link(url const byte[:], text const byte[:], masked bool) byte[>..]:
+	u := e(unesc(url)[..])
+	if masked: return str("<a href=\"", u[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" title=\"", u[..], "\" data-masked-link=\"true\">", text, "</a>")
+	str("<a href=\"", u[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">", u[..], "</a>")
+image(url const byte[:], alt const byte[:]) byte[>..]: str("<img src=\"", e(unesc(url)[..])[..], "\" class=\"chat-image\" alt=\"", alt, "\">")
+links(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		bang := s[i] == '!' && i + 1 < s.len && s[i + 1] == '['
+		if s[i] == '[' || bang:
+			a := if bang { i + 2 } else { i + 1 }
+			m ~= a
+			while m < s.len && s[m] != ']' && s[m] != '\n': m += 1
+			if m < s.len && s[m] == ']' && m + 1 < s.len && s[m + 1] == '(' && (m > a || bang):
+				z ~= m + 2
+				while z < s.len && s[z] != ')' && !blank(s[z]): z += 1
+				url := s[m + 2..z]
+				if z < s.len && s[z] == ')' && (starts_with(url, "http://") || starts_with(url, "https://")):
+					if bang: hold(image(url, if m > a { s[a..m] } else { "image" })[..], o)
+					else: hold(link(url, s[a..m], true)[..], o)
+					i = z + 1
+					continue
+				if z < s.len && s[z] == ')' && !bang && (starts_with(url, "/#audit-log/") || starts_with(url, "/#message-log/")):
+					hold(str("<a href=\"", url, "\" class=\"haven-jump-link\">", s[a..m], "</a>")[..], o)
+					i = z + 1
+					continue
+		if (starts_with(s[i..s.len], "http://") || starts_with(s[i..s.len], "https://")) && (i == 0 || !word(s[i - 1])):
+			j ~= i
+			while j < s.len && urlchar(s[j]): j += 1
+			url := s[i..j]
+			if remoteimage(unesc(url)[..]): hold(str("<img src=\"", e(unesc(url)[..])[..], "\" class=\"chat-image\" alt=\"image\" loading=\"lazy\">")[..], o)
+			else: hold(link(url, "", false)[..], o)
+			i = j
+			continue
+		o.push(s[i]); i += 1
+	o
+person(n const byte[:]) int:
+	l := lower(n)
+	for k PEOPLE.len: if lower(PEOPLE[k].name[..])[..] == l[..]: return k
+	-1
+mentions(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if s[i] == '@' && (i == 0 || (!word(s[i - 1]) && s[i - 1] != '@')):
+			rest := lower(s[i + 1..s.len])
+			if (starts_with(rest[..], "everyone") && (rest.len == 8 || !word(rest[8]))) || (starts_with(rest[..], "here") && (rest.len == 4 || !word(rest[4]))):
+				n := if starts_with(rest[..], "everyone") { 8 } else { 4 }
+				hold(str("<span class=\"mention mention-everyone\" data-everyone=\"", rest[0..n], "\">@", rest[0..n], "</span>")[..], o)
+				i += n + 1
+				continue
+			best ~= -1
+			len ~= 0
+			for k PEOPLE.len:
+				nm := lower(e(PEOPLE[k].name[..])[..])
+				if nm.len > len && starts_with(rest[..], nm[..]): best = k; len = nm.len
+			role ~= -1
+			for k ROLES.len:
+				nm := lower(e(ROLES[k].name[..])[..])
+				if nm.len > len && starts_with(rest[..], nm[..]): role = k; len = nm.len
+			if role >= 0 && lower(SELF[..])[..] != rest[0..len]:
+				hold(ROLES[role].to[..], o)
+				i += len + 1
+				continue
+			if role >= 0: best = -1
+			if best < 0:
+				j ~= 0
+				while j < rest.len && j < 30 && word(rest[j]): j += 1
+				best = if j > 0 { person(rest[0..j]) } else { -1 }
+				len = j
+			if best >= 0:
+				me := rest[0..len] == lower(SELF[..])[..]
+				uid := if PEOPLE[best].id > 0 { PEOPLE[best].id } else if me { SELFID } else { 0 }
+				card := if uid > 0 { str(" data-mention-user=\"", uid, "\"") } else { str("") }
+				label ~= cp(s[i + 1..i + 1 + len])
+				if PEOPLE[best].to.len > 0: label = e(PEOPLE[best].to[..])
+				hold(str("<span class=\"mention", if me { " mention-self" } else { "" }, "\"", card[..], ">@", label[..], "</span>")[..], o)
+				i += len + 1
+				continue
+		o.push(s[i]); i += 1
+	o
+rooms(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if s[i] == '#' && (i == 0 || (!word(s[i - 1]) && s[i - 1] != '#' && s[i - 1] != '&')):
+			j ~= i + 1
+			while j < s.len && j < i + 81 && !blank(s[j]) && s[j] != '<' && s[j] != '#' && s[j] != 1: j += 1
+			run := lower(s[i + 1..j])
+			spaced ~= cp(run[..])
+			for q spaced.len: if spaced[q] == '_': spaced[q] = ' '
+			best ~= -1
+			len ~= 0
+			for k ROOMS.len:
+				nm := lower(e(ROOMS[k].name[..])[..])
+				if nm.len > len && (starts_with(run[..], nm[..]) || starts_with(spaced[..], nm[..])): best = k; len = nm.len
+			if best >= 0:
+				label ~= cp(s[i + 1..i + 1 + len])
+				if ROOMS[best].id == 1:
+					for k ROOMS.len:
+						if ROOMS[k].id == 0 && ROOMS[k].to[..] == ROOMS[best].to[..]:
+							label = e(ROOMS[k].name[..])
+							for q label.len: if label[q] == ' ': label[q] = '_'
+				hold(str("<span class=\"channel-link\" data-channel-code=\"", e(ROOMS[best].to[..])[..], "\">#", label[..], "</span>")[..], o)
+				i += len + 1
+				continue
+		o.push(s[i]); i += 1
+	o
+stamps(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if s[i] == '<' && i + 3 < s.len && s[i + 1] == 't' && s[i + 2] == ':':
+			j ~= i + 3
+			if j < s.len && s[j] == '-': j += 1
+			d0 := j
+			while j < s.len && s[j] >= '0' && s[j] <= '9' && j - d0 < 15: j += 1
+			if j > d0 && j < s.len:
+				st byte ~= 'f'
+				k ~= j
+				if s[k] == ':' && k + 2 < s.len && find("tTdDfFR", [s[k + 1]]) >= 0:
+					st = s[k + 1]
+					k += 2
+				if s[k] == '>':
+					n, ok := parse_int(s[i + 3..j])
+					if ok:
+						hold(tstamp::html(n, st)[..], o)
+						i = k + 1
+						continue
+		o.push(s[i]); i += 1
+	o
+emotes(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if s[i] == ':':
+			j ~= i + 1
+			while j < s.len && (word(s[j]) || s[j] == '-' || s[j] >= 0x80): j += 1
+			if j < s.len && s[j] == ':' && j > i + 1:
+				k := emote(s[i + 1..j])
+				if k >= 0:
+					hold(str("<img src=\"", e(EMOTES[k].to[..])[..], "\" alt=\":", s[i + 1..j], ":\" title=\":", s[i + 1..j], ":\" class=\"custom-emoji\">")[..], o)
+					i = j + 1
+					continue
+		o.push(s[i]); i += 1
+	o
+hexd(c byte) bool: (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+tinted(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if starts_with(s[i..s.len], "c#"):
+			open byte[>..] ~= []
+			from ~= 0
+			if i + 8 <= s.len && hexd(s[i + 2]) && hexd(s[i + 3]) && hexd(s[i + 4]) && hexd(s[i + 5]) && hexd(s[i + 6]) && hexd(s[i + 7]):
+				open.append(str("<span style=\"color:#", s[i + 2..i + 8], "\">")[..]); from = i + 8
+			else if i + 2 < s.len && s[i + 2] == '(':
+				c := find(s[i + 3..s.len], ")")
+				if c > 0 && c < 20:
+					rgb int[3] ~= []
+					k ~= 0
+					for q i + 3..i + 3 + c:
+						if s[q] >= '0' && s[q] <= '9' && k < 3: rgb[k] = rgb[k] * 10 + (s[q] - '0') as int
+						else if s[q] == ',': k += 1
+					open.append(str("<span style=\"color:rgb(", min(rgb[0], 255), ",", min(rgb[1], 255), ",", min(rgb[2], 255), ")\">")[..]); from = i + 4 + c
+			if from > 0 && from < s.len:
+				z := find(s[from + 1..s.len], "#c")
+				if z >= 0:
+					hold(open[..], o); o.append(s[from..from + 1 + z]); hold("</span>", o)
+					i = from + 3 + z
+					continue
+		o.push(s[i]); i += 1
+	o
+lines(s const byte[:], out int[>..]&):
+	out.push(0)
+	for i s.len: if s[i] == '\n': out.push(i + 1)
+	out.push(s.len + 1)
+wrote(l const byte[:]) bool:
+	r := restore(l)
+	t byte[>..] ~= []
+	tag ~= false
+	for i r.len:
+		if r[i] == '<': tag = true
+		else if r[i] == '>': tag = false
+		else if !tag: t.push(r[i])
+	starts_with(t[..], "@") && ends_with(t[..], " wrote:") && t.len > 9
+quotes(s const byte[:]) byte[>..]:
+	at int[>..] ~= []
+	lines(s, at)
+	o byte[>..] ~= []
+	k ~= 0
+	n := at.len - 1
+	while k < n:
+		line := s[at[k]..min(at[k + 1] - 1, s.len)]
+		if starts_with(line, "&gt;"):
+			z ~= k
+			solid ~= false
+			while z < n && starts_with(s[at[z]..min(at[z + 1] - 1, s.len)], "&gt;"):
+				l ~= s[at[z]..min(at[z + 1] - 1, s.len)]
+				if l.len > 4 && !blank(l[4]): solid = true
+				else if l.len > 5: solid = true
+				z += 1
+			if solid:
+				body byte[>..] ~= []
+				author byte[>..] ~= []
+				for q k..z:
+					l ~= s[at[q] + 4..min(at[q + 1] - 1, s.len)]
+					if l.len > 0 && l[0] == ' ': l = l[1..l.len]
+					if q == k && wrote(l): author.append(str("<div class=\"chat-blockquote-author\">", l, "</div>")[..]); continue
+					if body.len > 0: body.append("<br>")
+					body.append(l)
+				if o.len > 0 && o[o.len - 1] == '\n': o.pop()
+				hold(str("<blockquote class=\"chat-blockquote\">", author[..], "<div class=\"chat-blockquote-body\">", body[..], "</div></blockquote>")[..], o)
+				k = z
+				continue
+		if line.len > 1 && line[0] == '#':
+			h ~= 0
+			while h < line.len && line[h] == '#': h += 1
+			if h <= 3 && h < line.len && line[h] == ' ':
+				w ~= h
+				while w < line.len && line[w] == ' ': w += 1
+				o.append(str("<div class=\"chat-heading chat-h", h, "\">", line[w..line.len], "</div>")[..])
+				k += 1
+				if k < n: o.push('\n')
+				continue
+		if starts_with(line, "-# "):
+			o.append(str("<small class=\"chat-subtext\">", line[3..line.len], "</small>")[..])
+		else if line.len >= 3 && (allof(line, '-') || allof(line, '_')): o.append("<hr class=\"chat-hr\">")
+		else if tablerow(line) && k + 1 < n && separator(s[at[k + 1]..min(at[k + 2] - 1, s.len)]):
+			h byte[>..] ~= []
+			h.append("<div class=\"chat-table-wrap\"><table class=\"chat-table\"><thead><tr>")
+			cols := cells(line, h, "th", 0)
+			h.append("</tr></thead>")
+			z ~= k + 2
+			if z < n && tablerow(s[at[z]..min(at[z + 1] - 1, s.len)]):
+				h.append("<tbody>")
+				while z < n && tablerow(s[at[z]..min(at[z + 1] - 1, s.len)]):
+					h.append("<tr>")
+					cells(s[at[z]..min(at[z + 1] - 1, s.len)], h, "td", cols)
+					h.append("</tr>")
+					z += 1
+				h.append("</tbody>")
+			h.append("</table></div>")
+			if o.len > 0 && o[o.len - 1] == '\n': o.pop()
+			hold(h[..], o)
+			k = z
+			continue
+		else: o.append(line)
+		k += 1
+		if k < n: o.push('\n')
+	o
+allof(s const byte[:], c byte) bool:
+	for i s.len: if s[i] != c && s[i] != ' ': return false
+	true
+tablerow(l const byte[:]) bool: l.len > 1 && l[0] == '|' && l[l.len - 1] == '|'
+separator(l const byte[:]) bool:
+	if !tablerow(l) || find(l, "--") < 0: return false
+	bars ~= 0
+	for i l.len: if l[i] == '|': bars += 1
+	if bars < 3: return false
+	for i l.len: if l[i] != '|' && l[i] != '-' && l[i] != ':' && l[i] != ' ': return false
+	true
+cells(l const byte[:], out byte[>..]&, tag const byte[:], want int) int:
+	n ~= 0
+	i ~= 1
+	while i < l.len && (want == 0 || n < want):
+		j ~= i
+		while j < l.len && l[j] != '|': j += 1
+		a ~= i
+		b ~= j
+		while a < b && l[a] == ' ': a += 1
+		while b > a && l[b - 1] == ' ': b -= 1
+		out.append(str("<", tag, ">", l[a..b], "</", tag, ">")[..])
+		n += 1
+		i = j + 1
+	while n < want: out.append(str("<", tag, "></", tag, ">")[..]); n += 1
+	n
+marker(l const byte[:], depth int&, ordered bool&, num int&, text int&) bool:
+	i ~= 0
+	sp ~= 0
+	while i < l.len && (l[i] == ' ' || l[i] == '\t'): sp += if l[i] == '\t' { 2 } else { 1 }; i += 1
+	if i >= l.len: return false
+	ordered = false
+	num = 0
+	if l[i] == '-' || l[i] == '*' || l[i] == '+': i += 1
+	else if l[i] >= '0' && l[i] <= '9':
+		while i < l.len && l[i] >= '0' && l[i] <= '9': num = num * 10 + (l[i] - '0') as int; i += 1
+		if i >= l.len || l[i] != '.': return false
+		i += 1; ordered = true
+	else: return false
+	if i >= l.len || (l[i] != ' ' && l[i] != '\t'): return false
+	while i < l.len && (l[i] == ' ' || l[i] == '\t'): i += 1
+	if i >= l.len: return false
+	depth = sp / 2
+	text = i
+	true
+opening(ord bool, num int, out byte[>..]&):
+	if ord:
+		out.append("<ol class=\"chat-list\" start=\"")
+		out.append(str(max(num, 1))[..])
+		out.append("\">")
+	else: out.append("<ul class=\"chat-list\">")
+lists(s const byte[:]) byte[>..]:
+	at int[>..] ~= []
+	lines(s, at)
+	o byte[>..] ~= []
+	n := at.len - 1
+	k ~= 0
+	kinds int[>..] ~= []
+	levels int[>..] ~= []
+	while k < n:
+		l := s[at[k]..min(at[k + 1] - 1, s.len)]
+		d ~= 0; ord ~= false; num ~= 0; tx ~= 0
+		if marker(l, d, ord, num, tx):
+			if levels.len == 0 && (o.len == 0 || o[o.len - 1] != '\n'): o.push('\n')
+			while levels.len > 0 && levels[levels.len - 1] > d:
+				o.append("</li>"); o.append(if kinds.pop() != 0 { "</ol>" } else { "</ul>" }); levels.pop()
+			if levels.len == 0 || levels[levels.len - 1] < d:
+				opening(ord, num, o)
+				kinds.push(if ord { 1 } else { 0 }); levels.push(d)
+			else if (kinds[kinds.len - 1] != 0) != ord:
+				o.append("</li>"); o.append(if kinds.pop() != 0 { "</ol>" } else { "</ul>" }); levels.pop()
+				opening(ord, num, o)
+				kinds.push(if ord { 1 } else { 0 }); levels.push(d)
+			else: o.append("</li>")
+			o.append("<li>"); o.append(l[tx..l.len])
+			k += 1
+			continue
+		if levels.len > 0:
+			while levels.len > 0:
+				o.append("</li>"); o.append(if kinds.pop() != 0 { "</ol>" } else { "</ul>" }); levels.pop()
+		o.append(l)
+		k += 1
+		if k < n: o.push('\n')
+	while levels.len > 0:
+		o.append("</li>"); o.append(if kinds.pop() != 0 { "</ol>" } else { "</ul>" }); levels.pop()
+	o
+breaks(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i s.len:
+		if s[i] == '\n': o.append("<br>")
+		else: o.push(s[i])
+	o
+strip(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i s.len: if s[i] >= 32 || s[i] == '\n' || s[i] == '\t': o.push(s[i])
+	o
+medialine(l const byte[:]) bool:
+	t ~= trim(l)
+	if starts_with(t, "spoiler-img:"): t = t[12..t.len]
+	if uploadimage(t) || starts_with(t, "e2e-file:"): return true
+	nm byte[>..] ~= []; u byte[>..] ~= []; z byte[>..] ~= []
+	filematch(t, nm, u, z)
+trim(s const byte[:]) const byte[:]:
+	a ~= 0
+	b ~= s.len
+	while a < b && blank(s[a]): a += 1
+	while b > a && blank(s[b - 1]): b -= 1
+	s[a..b]
+recursive format(src const byte[:], copylabel const byte[:], spoilerlabel const byte[:]) byte[>..]:
+	s := strip(src)
+	o byte[>..] ~= []
+	if starts_with(s[..], "spoiler-img:") && find(s[..], "\n") < 0:
+		rest := s[12..s.len]
+		if remoteimage(rest) || starts_with(rest, "/uploads/") || starts_with(rest, "e2e-img:"):
+			inner := format(rest, copylabel, spoilerlabel)
+			o.append(str("<div class=\"spoiler-media\" role=\"button\" tabindex=\"0\" title=\"", spoilerlabel, "\"><span class=\"spoiler-media-tag\">👁️ ", spoilerlabel, "</span>", inner[..], "</div>")[..])
+			return o
+	if starts_with(s[..], "e2e-img:") && find(s[..], "\n") < 0:
+		rest := s[8..s.len]
+		c := find(rest, ":/uploads/")
+		if c > 0:
+			url ~= rest[c + 1..rest.len]
+			fk byte[>..] ~= []
+			h ~= find(url, "#fk=")
+			if h >= 0: fk.append(url[h + 4..url.len]); url = url[0..h]
+			o.append(str("<img data-e2e-src=\"", e(url)[..], "\" data-e2e-mime=\"", e(rest[0..c])[..], "\"", if fk.len > 0 { str(" data-e2e-fk=\"", e(fk[..])[..], "\"") } else { str("") }, " class=\"chat-image e2e-img-pending\" alt=\"image\">")[..])
+			return o
+	if find(s[..], "\n") >= 0 && find(s[..], "```") < 0:
+		at int[>..] ~= []
+		lines(s[..], at)
+		media ~= false
+		for k at.len - 1: if medialine(s[at[k]..min(at[k + 1] - 1, s.len)]): media = true
+		if media:
+			text byte[>..] ~= []
+			for k at.len - 1:
+				l := s[at[k]..min(at[k + 1] - 1, s.len)]
+				if !medialine(l):
+					if text.len > 0: text.push('\n')
+					text.append(l)
+					continue
+				if trim(text[..]).len > 0: o.append(str("<div class=\"content-text-part\">", format(text[..], copylabel, spoilerlabel)[..], "</div>")[..])
+				text.clear()
+				o.append(str("<div class=\"content-media-part\">", format(trim(l), copylabel, spoilerlabel)[..], "</div>")[..])
+			if trim(text[..]).len > 0: o.append(str("<div class=\"content-text-part\">", format(text[..], copylabel, spoilerlabel)[..], "</div>")[..])
+			return o
+	big := emojionly(s[..])
+	d := unesc(s[..])
+	nm byte[>..] ~= []; u byte[>..] ~= []; z byte[>..] ~= []
+	if filematch(d[..], nm, u, z):
+		filetag(nm[..], u[..], z[..], o)
+		return o
+	t := trim(d[..])
+	if starts_with(t, "/uploads/stickers/") && uploadimage(t):
+		o.append(str("<img src=\"", e(t)[..], "\" class=\"sticker-img\" alt=\"sticker\">")[..])
+		return o
+	if uploadimage(t) || remoteimage(t):
+		o.append(str("<img src=\"", e(t)[..], "\" class=\"chat-image\" alt=\"image\">")[..])
+		return o
+	STORE.clear()
+	a := codeblocks(d[..], copylabel)
+	b := stamps(inlinecode(a[..])[..])
+	h byte[>..] ~= []
+	esc(b[..], h)
+	h = tinted(h[..])
+	h = links(h[..])
+	h = mentions(h[..])
+	h = rooms(h[..])
+	h = pairs(h[..], "||", "<span class=\"spoiler\">", "</span>")
+	h = emotes(h[..])
+	h = pairs(h[..], "__", "<u>", "</u>")
+	if h.len > 2 && h[0] == '_' && h[h.len - 1] == '_':
+		w byte[>..] ~= []
+		w.append("<em class=\"action-text\">"); w.append(h[1..h.len - 1]); w.append("</em>")
+		h = w
+	h = pairs(h[..], "**", "<strong>", "</strong>")
+	h = italics(h[..])
+	h = pairs(h[..], "~~", "<del>", "</del>")
+	h = pairs(h[..], "==", "<mark class=\"chat-highlight\">", "</mark>")
+	h = quotes(h[..])
+	h = lists(h[..])
+	h = breaks(h[..])
+	r := restore(h[..])
+	if big: return str("<span class=\"emoji-only-msg\">", r[..], "</span>")
+	r
+```

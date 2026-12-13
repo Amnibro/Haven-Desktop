@@ -1,0 +1,122 @@
+into colorpop.he
+lang he
+namespace colorpop
+use std, math
+
+```he
+use page
+use hv_dom
+use hv_input
+use modals
+use view
+use look
+use vfmt
+SEL ~= 0
+POP ~= 0
+HUE ~= 0.0
+SAT ~= 0.0
+VAL ~= 0.0
+HEX byte[>..] ~= []
+channel(n real) int:
+	k ~= n + HUE / 60.0
+	k -= floor(k / 6.0) * 6.0
+	round((VAL - VAL * SAT * max(min(min(k, 4.0 - k), 1.0), 0.0)) * 255.0) as int
+two(o byte[>..]&, v int): o.push("0123456789abcdef"[v / 16]); o.push("0123456789abcdef"[v % 16])
+mix(r int, g int, b int) byte[>..]:
+	o byte[>..] ~= []
+	o.push('#')
+	two(o, r); two(o, g); two(o, b)
+	o
+pure() byte[>..]:
+	h := HUE; s := SAT; v := VAL
+	SAT = 1.0; VAL = 1.0
+	o := mix(channel(5.0), channel(3.0), channel(1.0))
+	SAT = s; VAL = v
+	o
+take(r int, g int, b int):
+	hi := max(r, max(g, b)); lo := min(r, min(g, b))
+	span := (hi - lo) as real
+	VAL = hi as real / 255.0
+	SAT = if hi == 0 { 0.0 } else { span / hi as real }
+	if span == 0.0: return
+	turn ~= if hi == r { (g - b) as real / span } else if hi == g { (b - r) as real / span + 2.0 } else { (r - g) as real / span + 4.0 }
+	if turn < 0.0: turn += 6.0
+	HUE = turn * 60.0
+part(cls const byte[:]) int: view::seek(POP, "class", cls)
+paint(fields bool):
+	r := channel(5.0); g := channel(3.0); b := channel(1.0)
+	hex := mix(r, g, b)
+	full := pure()
+	page::setstyle(part("cp-sv"), "background", str("linear-gradient(to top,#000,rgba(0,0,0,0)),linear-gradient(to right,#fff,", full, ")")[..])
+	dot := part("cp-dot"); knob := part("cp-knob")
+	page::setstyle(dot, "left", str(round(SAT * 100.0) as int, "%")[..])
+	page::setstyle(dot, "top", str(round((1.0 - VAL) * 100.0) as int, "%")[..])
+	page::setstyle(knob, "left", str(round(HUE / 3.6) as int, "%")[..])
+	page::setstyle(part("cp-now"), "background", hex[..])
+	if fields:
+		hin::setvalue(part("cp-r"), str(r)[..]); hin::setvalue(part("cp-g"), str(g)[..]); hin::setvalue(part("cp-b"), str(b)[..])
+	HEX.clear(); HEX.append(hex[..])
+	if SEL != 0: hin::setvalue(SEL, hex[..])
+	dom::DIRTY = 1
+close() bool:
+	if POP == 0: return false
+	dom::detach(POP)
+	POP = 0
+	SEL = 0
+	dom::DIRTY = 1
+	true
+open(n int):
+	close()
+	SEL = n
+	HUE = 0.0
+	start := hin::value(n)
+	r ~= 0; g ~= 0; b ~= 0
+	if start.len == 7:
+		x, okx := parse_int(start[1..3], 16); y, oky := parse_int(start[3..5], 16); z, okz := parse_int(start[5..7], 16)
+		if okx && oky && okz: r = x as int; g = y as int; b = z as int
+	take(r, g, b)
+	POP = dom::element("div")
+	dom::setattr(POP, "class", "color-pop")
+	at := modal::rectof(n)
+	win := modal::rectof(view::body())
+	top := if at[3] as int + 4 + 231 > win[3] as int && at[1] as int - 231 - 4 > 0 { at[1] as int - 231 - 4 } else { at[3] as int + 4 }
+	left := max(min(at[0] as int, win[2] as int - 236), 4)
+	dom::setattr(POP, "style", str("position:fixed;left:", left, "px;top:", top, "px;width:232px;z-index:100004;background:#3b3b3b;border:1px solid #5f5f5f;border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,0.4);color:#fff;font-size:11px;line-height:14px")[..])
+	boxes byte[>..] ~= []
+	for ln split("r|R\ng|G\nb|B", '\n'): boxes.append(str("<label style=\"flex:1;text-align:center\"><input class=\"cp-", look::fld(ln, 0), "\" maxlength=\"3\" autocomplete=\"off\" style=\"width:100%;box-sizing:border-box;margin:0;padding:3px;text-align:center;font-size:11px;background:#2b2b2b;color:#fff;border:1px solid #5f5f5f;border-radius:4px\"><div style=\"margin-top:2px\">", look::fld(ln, 1), "</div></label>")[..])
+	page::fill(POP, str("<div class=\"cp-sv\" style=\"position:relative;height:131px;cursor:crosshair\"><div class=\"cp-dot\" style=\"position:absolute;width:10px;height:10px;margin:-7px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 2px #000\"></div></div><div style=\"display:flex;align-items:center;gap:12px;padding:12px\"><div class=\"cp-now\" style=\"width:24px;height:24px;flex-shrink:0;border-radius:50%;border:1px solid #5f5f5f\"></div><div class=\"cp-hue\" style=\"position:relative;flex:1;height:12px;border-radius:7px;cursor:pointer;background:linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)\"><div class=\"cp-knob\" style=\"position:absolute;top:50%;width:10px;height:10px;margin:-7px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 2px #000\"></div></div></div><div style=\"display:flex;gap:7px;padding:0 12px 10px\">", boxes[..], "</div>")[..])
+	dom::before(view::body(), POP, 0)
+	paint(true)
+along(v real, lo real, hi real) real: min(max((v - lo) / max(hi - lo, 1.0), 0.0), 1.0)
+step():
+	if POP == 0: return
+	host := modal::rectof(SEL)
+	if SEL == 0 || host[2] <= host[0]: close(); return
+	held := hin::DOWN
+	mx := (hin::MX / hin::SC) as real; my := (hin::MY / hin::SC) as real
+	sv := part("cp-sv"); hue := part("cp-hue")
+	if held != 0 && modal::inside(sv, held):
+		box := modal::rectof(sv)
+		s := along(mx, box[0] as real, box[2] as real); v := 1.0 - along(my, box[1] as real, box[3] as real)
+		if s != SAT || v != VAL: SAT = s; VAL = v; paint(true)
+	else if held != 0 && modal::inside(hue, held):
+		box := modal::rectof(hue)
+		h := along(mx, box[0] as real, box[2] as real) * 359.9
+		if h != HUE: HUE = h; paint(true)
+	else:
+		x, okx := parse_int(hin::value(part("cp-r"))[..], 10); y, oky := parse_int(hin::value(part("cp-g"))[..], 10); z, okz := parse_int(hin::value(part("cp-b"))[..], 10)
+		if okx && oky && okz && x >= 0 && x <= 255 && y >= 0 && y <= 255 && z >= 0 && z <= 255:
+			typed := mix(x as int, y as int, z as int)
+			if typed[..] != HEX[..]: take(x as int, y as int, z as int); paint(false)
+click(n int) bool:
+	if POP != 0:
+		if modal::inside(POP, n): return true
+		close()
+		return true
+	if n == 0 || dom::tagname(n) != "input" || dom::attrv(n, "type") != "color" || dom::hasattr(n, "disabled"): return false
+	open(n)
+	true
+key(name const byte[:]) bool:
+	if POP == 0 || (name != "Escape" && name != "Return"): return false
+	close()
+```

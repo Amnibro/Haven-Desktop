@@ -1,0 +1,29 @@
+use app
+use core
+use os
+use gfx
+use ui
+num(s const byte[:]) int: n, k := parse_int(s); n
+click(x f32, y f32, f int, at int): if f == at { gfx::inject_mouse(x, y, 1, true) } else if f == at + 2 { gfx::inject_mouse(x, y, 1, false) }
+ok(t bool, what const byte[:]): print(if t { "PASS " } else { "FAIL " }, what); flush_stdout()
+snap(tag const byte[:]): s := app::envs("HN_SHOT"); if s.len > 0 { gfx::save_png(gfx::screen(), str(s, ".", tag, ".png")[..]) }
+has(g app::Art&, pre const byte[:], shown bool) bool:
+	k ~= false
+	for i g.pics.len { if core::begins(g.pics[i].url[..], pre) && g.pics[i].st == 2 && g.pics[i].show == shown { k = true } }
+	k
+main():
+	a app::App ~= app::App{}; app::load(a); f ~= 0; live ~= 0; fin ~= 0; b byte[>..] ~= []; cx := app::envs("HN_CX"); cy := app::envs("HN_CY"); fx := app::envs("HN_FX"); fy := app::envs("HN_FY")
+	if !gfx::open("Haven", 1280, 800, gfx::PRESENT_ON_WORK as int): print("no window: ", gfx::error()[..]); exit(1)
+	g app::Art ~= app::Art{}; c := app::start(a, g); a.all = true
+	while gfx::frame() && f < 3000 && fin == 0:
+		app::tick(c, a, g, f); f += 1
+		if live == 0 && a.srv.len > 0 && a.srv[0].st == core::S_LIVE && a.srv[0].chans.len > 0 && a.srv[0].users.len > 0 && !a.form: live = f
+		if live == 0: continue
+		t := f - live
+		if t == 5: for i a.srv[0].chans.len { if a.srv[0].chans[i].dm && !a.srv[0].chans[i].group { core::enter(a.srv[0], a.srv[0].chans[i].code[..]) } }
+		if t == 260: ok(a.srv[0].keys.on && has(g, "e2e-img:", false), "an encrypted picture shows in the conversation"); ok(has(g, "spoiler-img:e2e-img:", false), "a spoiler picture loads behind its cover"); snap("seal")
+		if cx.len > 0: click(num(cx[..]) as f32, num(cy[..]) as f32, t, 262)
+		if t == 272 && cx.len > 0: ok(has(g, "spoiler-img:e2e-img:", true), "a click takes the spoiler cover off"); snap("unspoil")
+		if fx.len > 0: click(num(fx[..]) as f32, num(fy[..]) as f32, t, 276)
+		if t == 420: ok(fx.len == 0 || (read_file(str(app::envs("HOME"), "/Downloads/plan_notes.txt")[..], b) && b[..] == "the plan is in this file\n"), "a click on an encrypted file saves the opened file to Downloads"); snap("saved"); fin = 1
+	gfx::close()

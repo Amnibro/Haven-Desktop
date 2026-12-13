@@ -1,0 +1,17 @@
+use vpx
+use os
+bars(px byte[>..]&, w int, h int, n int):
+	px.resize(w * h * 4, 0)
+	for y h:
+		for x w:
+			o := (y * w + x) * 4; k := ((x + n * 4) * 4 / w) % 4; px[o] = (if k == 0 { 220 } else if k == 1 { 30 } else { 40 }) as! byte; px[o + 1] = (if k == 1 { 200 } else if k == 2 { 40 } else { 30 }) as! byte; px[o + 2] = (if k == 2 { 230 } else if k == 3 { 200 } else { 30 }) as! byte; px[o + 3] = 255
+main():
+	e vpx::Enc ~= vpx::Enc{}; d vpx::Dec ~= vpx::Dec{}; px byte[>..] ~= []; out byte[>..] ~= []; back byte[>..] ~= []; total ~= 0; keyb ~= 0; w ~= 0; h ~= 0; good ~= 0; t0 := clock()
+	print(if vpx::eopen(e, 320, 180, 400) && vpx::open(d) { "PASS" } else { "FAIL" }, " the VP8 encoder and decoder open")
+	for n 20:
+		bars(px, 320, 180, 0); ok := vpx::encode(e, px[..], n * 66, n == 0, out); total += out.len; keyb = if n == 0 { out.len } else { keyb }
+		dw, dh, dok := vpx::decode(d, out[..], back); w = dw; h = dh; good += if ok && dok { 1 } else { 0 }
+	o := (90 * 320 + 20) * 4; o2 := (90 * 320 + 100) * 4
+	print(if good == 20 && w == 320 && h == 180 { "PASS" } else { "FAIL" }, " twenty frames encode and decode back: ", good, " ", w, "x", h, " bytes=", total, " key=", keyb, " ms=", ((clock() - t0) * 1000.0) as int)
+	print(if (back[o] as int) > 170 && (back[o + 1] as int) < 90 && (back[o2 + 1] as int) > 150 && (back[o2] as int) < 90 { "PASS" } else { "FAIL" }, " colors survive the trip: ", back[o] as int, " ", back[o + 1] as int, " ", back[o2] as int, " ", back[o2 + 1] as int)
+	print(if keyb > total / 20 && (out[0] as int) & 1 == 1 { "PASS" } else { "FAIL" }, " later frames are small delta frames")

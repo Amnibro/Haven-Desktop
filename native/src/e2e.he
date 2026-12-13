@@ -1,0 +1,107 @@
+namespace e2e
+use json
+use crypto.ecc
+use crypto.hash
+use crypto.aead
+use crypto.rand
+use crypto.pqc
+struct Keys { priv byte[>..] = [], pub byte[>..] = [], seed byte[>..] = [], ek byte[>..] = [], dk byte[>..] = [], own byte[>..] = [], on bool = false, pq bool = false, dseed byte[>..] = [] }
+struct Peer { id int = 0, pub byte[>..] = [], ek byte[>..] = [] }
+bval(c byte) int: if c >= 'A' && c <= 'Z' { (c as int) - 65 } else if c >= 'a' && c <= 'z' { (c as int) - 71 } else if c >= '0' && c <= '9' { (c as int) + 4 } else if c == '+' || c == '-' { 62 } else if c == '/' || c == '_' { 63 } else { -1 }
+unb(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; acc ~= 0; n ~= 0
+	for i s.len:
+		v := bval(s[i])
+		if v < 0: continue
+		acc = acc * 64 + v; n += 6
+		if n >= 8: n -= 8; o.push(((acc >> n) & 255) as! byte); acc = acc & ((1 << n) - 1)
+	o
+b64(d const byte[:]) byte[>..]:
+	al := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; o byte[>..] ~= []; i ~= 0
+	while i < d.len:
+		a := d[i] as int; b := if i + 1 < d.len { d[i + 1] as int } else { 0 }; c := if i + 2 < d.len { d[i + 2] as int } else { 0 }
+		o.push(al[a >> 2]); o.push(al[((a & 3) << 4) | (b >> 4)]); o.push(if i + 1 < d.len { al[((b & 15) << 2) | (c >> 6)] } else { '=' }); o.push(if i + 2 < d.len { al[c & 63] } else { '=' }); i += 3
+	o
+hex(d const byte[:]) byte[>..]: al := "0123456789abcdef"; o byte[>..] ~= []; for i d.len { o.push(al[(d[i] as int) >> 4]); o.push(al[(d[i] as int) & 15]) } o
+field(j const byte[:], key const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}; o byte[>..] ~= []; root, e := json::parse(j, d)
+	if root < 0 || json::kind(d, root) != json::K_OBJ: return o
+	s, ok := json::as_string(d, json::member(d, root, key)); v, ok2 := json::as_i64(d, json::member(d, root, key))
+	if ok: o.append(s)
+	if !ok && ok2: o.append(str(v)[..])
+	o
+is_enc(c const byte[:]) bool: c.len > 20 && c[0] == '{' && find(c, "\"v\":") >= 0 && find(c, "\"ct\":") > 0
+secret(pass const byte[:]) byte[>..]: k, ok := crypto::pbkdf2(crypto::SHA256, pass, "haven-e2e-wrapping-v3", 210000, 32); hex(k[..])
+unwrap(sec const byte[:], enc const byte[:], salt const byte[:], aad const byte[:]) byte[>..], bool:
+	blob := unb(enc); e byte[>..] ~= []; sl := unb(salt)
+	if blob.len < 29 || sl.len == 0: return e, false
+	wk, ok := crypto::pbkdf2(crypto::SHA256, sec, sl[..], 600000, 32)
+	if !ok: return e, false
+	p, ok2 := crypto::aead_open(crypto::AES_GCM, wk[..], blob[0..12], aad, blob[12..blob.len]); return p, ok2
+b64u(d const byte[:]) byte[>..]:
+	o ~= b64(d)
+	for i o.len { o[i] = if o[i] == '+' { '-' } else if o[i] == '/' { '_' } else { o[i] } }
+	while o.len > 0 && o[o.len - 1] == '=': o.resize(o.len - 1, 0)
+	o
+wrap(sec const byte[:], plain const byte[:], aad const byte[:]) byte[>..], byte[>..], bool:
+	salt := crypto::random_bytes(32); iv := crypto::random_bytes(12); e byte[>..] ~= []; e2 byte[>..] ~= []; blob byte[>..] ~= []; wk, ok := crypto::pbkdf2(crypto::SHA256, sec, salt[..], 600000, 32)
+	if !ok: return e, e2, false
+	ct, ok2 := crypto::aead_seal(crypto::AES_GCM, wk[..], iv[..], aad, plain); blob.append(iv[..]); blob.append(ct[..]); back, ok3 := unwrap(sec, b64(blob[..])[..], b64(salt[..])[..], aad)
+	return b64(blob[..]), b64(salt[..]), ok2 && ok3 && back[..] == plain
+set_priv(k Keys&, d const byte[:]) bool:
+	p, ok := crypto::ec_public(crypto::P256, d); k.priv.clear(); k.priv.append(d); k.pub = p; k.on = ok && d.len == 32; k.on
+set_seed(k Keys&, seed const byte[:]) bool:
+	if seed.len != 64: return false
+	ek, dk := crypto::mlkem_keygen_seed(4, seed); s, ok := crypto::hkdf(crypto::SHA256, seed, "haven-pq-self-v1", "aes-gcm-key", 32)
+	k.ek = ek; k.dk = dk; k.own = s; k.seed.clear(); k.seed.append(seed); k.pq = ok; ok
+rnd(n int) byte[>..]: crypto::random_bytes(n)
+jwk(k Keys&, full bool) byte[>..]: str("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"", b64u(k.pub[1..33]), "\",\"y\":\"", b64u(k.pub[33..65]), "\"", if full { str(",\"d\":\"", b64u(k.priv[..]), "\",\"ext\":true,\"key_ops\":[\"deriveKey\",\"deriveBits\"]}") } else { str("}") })
+fresh(k Keys&) bool:
+	n ~= 0; ok ~= false
+	while !ok && n < 7: d := crypto::random_bytes(32); ok = set_priv(k, d[..]) && k.pub.len == 65; n += 1
+	ok
+load(k Keys&, sec const byte[:], enc const byte[:], salt const byte[:], pqenc const byte[:], pqsalt const byte[:]) bool:
+	j, ok := unwrap(sec, enc, salt, "")
+	if !ok || !set_priv(k, unb(field(j[..], "d")[..])[..]): return false
+	if pqenc.len == 0: return true
+	p, ok2 := unwrap(sec, pqenc, pqsalt, "haven-pq-key-backup-v1")
+	if ok2: set_seed(k, unb(field(p[..], "kemSeed")[..])[..]); k.dseed = unb(field(p[..], "dsaSeed")[..])
+	true
+point(x const byte[:], y const byte[:]) byte[>..]: o byte[>..] ~= []; o.push(4 as! byte); o.append(unb(x)[..]); o.append(unb(y)[..]); o
+key2(k Keys&, peer const byte[:]) byte[>..], bool:
+	e byte[>..] ~= []; ss, ok := crypto::ecdh(crypto::P256, k.priv[..], peer)
+	if !ok: return e, false
+	r, ok2 := crypto::hkdf(crypto::SHA256, ss[..], "haven-e2e-dm-v1", "aes-gcm-key", 32); return r, ok2
+key4(k Keys&, peer const byte[:], ks const byte[:], ek const byte[:]) byte[>..], bool:
+	e byte[>..] ~= []; ss, ok := crypto::ecdh(crypto::P256, k.priv[..], peer); ikm byte[>..] ~= []
+	if !ok: return e, false
+	ikm.append(ss[..]); ikm.append(ks); r, ok2 := crypto::hkdf(crypto::SHA256, ikm[..], "haven-pq-dm-v4", str("aes-gcm-key|", b64(crypto::sha256(ek)[..]))[..], 32); return r, ok2
+open(k Keys&, c const byte[:], peer const byte[:]) byte[>..], bool:
+	e byte[>..] ~= []; v := field(c, "v"); iv := unb(field(c, "iv")[..]); ct := unb(field(c, "ct")[..]); kem := unb(field(c, "kem")[..]); sw := unb(field(c, "sw")[..])
+	if !k.on || iv.len != 12 || ct.len < 16: return e, false
+	if v[..] == "1" || v[..] == "2":
+		key, ok := key2(k, peer)
+		if !ok: return e, false
+		p, ok2 := crypto::aead_open(crypto::AES_GCM, key[..], iv[..], "", ct[..]); return p, ok2
+	if v[..] != "4" || !k.pq: return e, false
+	if kem.len > 0 && peer.len > 0:
+		ks, ok := crypto::mlkem_decaps(4, k.dk[..], kem[..]); key, ok1 := key4(k, peer, ks[..], k.ek[..]); p, ok2 := crypto::aead_open(crypto::AES_GCM, key[..], iv[..], "haven-pq-dm-v4", ct[..])
+		if ok && ok1 && ok2: return p, true
+	if sw.len < 29: return e, false
+	rk, ok := crypto::aead_open(crypto::AES_GCM, k.own[..], sw[0..12], "haven-pq-self-v1", sw[12..sw.len])
+	if !ok: return e, false
+	p, ok2 := crypto::aead_open(crypto::AES_GCM, rk[..], iv[..], "haven-pq-dm-v4", ct[..]); return p, ok2
+seal(k Keys&, text const byte[:], peer const byte[:], pek const byte[:]) byte[>..], bool:
+	e byte[>..] ~= []; iv := crypto::random_bytes(12); iv2 := crypto::random_bytes(12)
+	if !k.on || peer.len == 0: return e, false
+	if pek.len == 0 || !k.pq:
+		key, ok := key2(k, peer); ct, ok2 := crypto::aead_seal(crypto::AES_GCM, key[..], iv[..], "", text)
+		return str("{\"v\":2,\"iv\":\"", b64(iv[..]), "\",\"ct\":\"", b64(ct[..]), "\"}"), ok && ok2
+	ks, kct, ok := crypto::mlkem_encaps(4, pek); key, ok1 := key4(k, peer, ks[..], pek)
+	if !ok || !ok1: return e, false
+	ct, ok2 := crypto::aead_seal(crypto::AES_GCM, key[..], iv[..], "haven-pq-dm-v4", text); sc, ok3 := crypto::aead_seal(crypto::AES_GCM, k.own[..], iv2[..], "haven-pq-self-v1", key[..]); sw byte[>..] ~= []; sw.append(iv2[..]); sw.append(sc[..])
+	return str("{\"v\":4,\"kem\":\"", b64(kct[..]), "\",\"sw\":\"", b64(sw[..]), "\",\"iv\":\"", b64(iv[..]), "\",\"ct\":\"", b64(ct[..]), "\"}"), ok2 && ok3
+zero(b byte[>..]&):
+	for i b.len { b[i] = 0 }
+	b.clear()
+drop(k Keys&): zero(k.priv); k.pub.clear(); zero(k.seed); k.ek.clear(); zero(k.dk); zero(k.own); zero(k.dseed); k.on = false; k.pq = false

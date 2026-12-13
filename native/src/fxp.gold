@@ -1,0 +1,167 @@
+into fxp.he
+lang he
+namespace fxp
+use std, math, os
+
+```he
+use hv_value
+struct Op { kind int = 0, x real = 0.0, y real = 0.0, w real = 0.0, h real = 0.0, r real = 0.0, c u32 = 0, g int = 0 }
+struct P { x real = 0.0, y real = 0.0, vx real = 0.0, vy real = 0.0, size real = 0.0, life real = 1.0, decay real = 0.0, hue real = 0.0, phase real = 0.0, spd real = 0.0, amp real = 0.0, fade real = 0.0 }
+struct T { col int = 0, row real = 0.0, g int = 0, born int = 0, bright real = 0.0 }
+SNOW P[>..] ~= []
+EMB P[>..] ~= []
+GRC P[>..] ~= []
+DROP real[>..] ~= []
+TRAIL T[>..] ~= []
+GLYPHS byte[>..][>..] ~= []
+FRAME ~= 0
+CLOCK ~= 0.0
+PACE real[4] ~= [1.0, 1.0, 1.0, 1.0]
+SEED uint ~= 88172645463325252 as uint
+rnd() real:
+	x ~= SEED
+	x ^= x << 13 as uint
+	x ^= x >> 7 as uint
+	x ^= x << 17 as uint
+	SEED = x
+	((x >> 11 as uint) as real) / 9007199254740992.0
+pace(name const byte[:], v real):
+	if name == "matrix": PACE[0] = v
+	if name == "nord": PACE[1] = v
+	if name == "darksouls": PACE[2] = v
+	if name == "eldenring": PACE[3] = v
+glyphs():
+	if GLYPHS.len > 0: return
+	s := "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	i ~= 0
+	while i < s.len:
+		lead := s[i] as int
+		n ~= 4
+		if lead < 240: n = 3
+		if lead < 224: n = 2
+		if lead < 128: n = 1
+		g byte[>..] ~= []
+		g.append(s[i..min(i + n, s.len)])
+		GLYPHS.push(g)
+		i += n
+glyph(i int) const byte[:]: GLYPHS[i][..]
+reset():
+	SNOW.clear()
+	EMB.clear()
+	GRC.clear()
+	DROP.clear()
+	TRAIL.clear()
+	FRAME = 0
+hsl(h real, s real, l real, a real) u32:
+	f := s * min(l, 1.0 - l)
+	v byte[>..] ~= []
+	c int[3] ~= [0, 0, 0]
+	for n, i in [0.0, 8.0, 4.0]:
+		turn := n + h / 30.0
+		k := turn - floor(turn / 12.0) as real * 12.0
+		c[i] = floor((l - f * max(-1.0, min(min(k - 3.0, 9.0 - k), 1.0))) * 255.0 + 0.5) as int
+	value::rgba(c[0], c[1], c[2], floor(a * 255.0 + 0.5) as int)
+dot(out Op[>..]&, x real, y real, rx real, ry real, c u32): out.push(Op{x: x - rx, y: y - ry, w: rx * 2.0, h: ry * 2.0, r: min(rx, ry), c: c})
+snow(w real, h real, step bool, out Op[>..]&):
+	if step:
+		target := max(20, floor(w / 18.0 * max(0.5, PACE[1])) as int)
+		chance ~= 0.05
+		if SNOW.len < target: chance = 0.35 * PACE[1]
+		if rnd() < chance && SNOW.len < target * 3 / 2:
+			for b 1 + (floor(rnd() * 3.0) as int):
+				SNOW.push(P{x: rnd() * w, y: -4.0 - rnd() * 40.0, vx: (rnd() - 0.5) * 0.6, vy: 0.6 + rnd() * 1.8, size: 1.0 + rnd() * 2.5, life: 0.3 + rnd() * 0.5, phase: rnd() * 6.2831853, spd: 0.008 + rnd() * 0.02, amp: 0.15 + rnd() * 0.45, fade: 0.8 + rnd() * 0.18})
+	i ~= SNOW.len - 1
+	while i >= 0:
+		if step:
+			SNOW[i].phase += SNOW[i].spd * PACE[1]
+			SNOW[i].x += (SNOW[i].vx + sin(SNOW[i].phase) * SNOW[i].amp) * PACE[1]
+			SNOW[i].y += SNOW[i].vy * PACE[1]
+		a ~= SNOW[i].life
+		frac := SNOW[i].y / h
+		if frac > SNOW[i].fade: a *= 1.0 - (frac - SNOW[i].fade) / (1.0 - SNOW[i].fade)
+		if SNOW[i].y > h + 10.0 || a <= 0.01:
+			SNOW[i] = SNOW[SNOW.len - 1]
+			SNOW.resize(SNOW.len - 1, P{})
+		else:
+			dot(out, SNOW[i].x, SNOW[i].y, SNOW[i].size, SNOW[i].size, value::rgba(216, 222, 233, floor(a * 255.0) as int))
+			dot(out, SNOW[i].x, SNOW[i].y, SNOW[i].size * 2.5, SNOW[i].size * 2.5, value::rgba(216, 222, 233, floor(a * 63.0) as int))
+		i -= 1
+pick(g bool, a real, b real) real: if g { a } else { b }
+sparks(w real, h real, step bool, gold bool, out Op[>..]&):
+	if step:
+		unit := pick(gold, 220.0, 200.0)
+		quick := pick(gold, PACE[3], PACE[2])
+		rate := max(1, floor(w / unit * max(0.5, quick)) as int)
+		cap := floor(pick(gold, 40.0, 35.0)) as int
+		gate := pick(gold, 0.65, 0.7)
+		reach := w * pick(gold, 0.4, 0.25)
+		for s rate:
+			have ~= EMB.len
+			if gold: have = GRC.len
+			if have >= cap || rnd() <= gate: continue
+			x := w / 2.0 + (rnd() - 0.5) * reach * 2.0
+			if gold: GRC.push(P{x: x, y: h + 4.0 + rnd() * 8.0, vx: (rnd() - 0.5) * 0.15, vy: -(0.6 + rnd() * 1.4), size: 0.5 + rnd() * 1.2, decay: 0.002 + rnd() * 0.005, hue: 42.0 + rnd() * 16.0, phase: rnd() * 6.2831853, amp: 0.05 + rnd() * 0.12})
+			else: EMB.push(P{x: x + (rnd() - 0.5) * reach * 0.5, y: h + 5.0 + rnd() * 10.0, vx: (rnd() - 0.5) * 0.35, vy: -(1.2 + rnd() * 2.5), size: 0.4 + rnd() * 1.0, decay: 0.003 + rnd() * 0.008, hue: 12.0 + rnd() * 30.0, phase: rnd() * 6.2831853, amp: 0.2 + rnd() * 0.4})
+	i ~= EMB.len - 1
+	if gold: i = GRC.len - 1
+	while i >= 0:
+		p ~= P{}
+		if gold: p = GRC[i]
+		else: p = EMB[i]
+		if step:
+			go := pick(gold, PACE[3], PACE[2])
+			p.phase += pick(gold, 0.03, 0.12) * go
+			p.x += (p.vx + sin(p.phase) * p.amp) * go
+			away := abs(p.x - w / 2.0) / max(w / 2.0, 1.0)
+			p.y += p.vy * pick(gold, 1.0, 1.0 - away * 0.4) * go
+			p.life -= p.decay * pick(gold, 1.0, 1.0 + away * 0.8)
+		if p.life <= 0.0 || p.y < -10.0:
+			if gold:
+				GRC[i] = GRC[GRC.len - 1]
+				GRC.resize(GRC.len - 1, P{})
+			else:
+				EMB[i] = EMB[EMB.len - 1]
+				EMB.resize(EMB.len - 1, P{})
+		else:
+			if gold: GRC[i] = p
+			else: EMB[i] = p
+			a := p.life * pick(gold, 0.85, 0.9)
+			sz := p.size * (pick(gold, 0.4, 0.3) + p.life * pick(gold, 0.6, 0.7))
+			light := (pick(gold, 55.0, 50.0) + p.life * pick(gold, 25.0, 35.0)) / 100.0
+			sat := pick(gold, 0.85, 1.0)
+			dot(out, p.x, p.y, sz, sz * pick(gold, 1.4, 1.0), hsl(p.hue, sat, light, a))
+			dot(out, p.x, p.y, sz * pick(gold, 3.5, 3.0), sz * pick(gold, 7.7, 5.4), hsl(p.hue, sat, light, a * pick(gold, 0.25, 0.35) * 0.5))
+		i -= 1
+matrix(w real, h real, step bool, out Op[>..]&):
+	glyphs()
+	cols := ceil(w / 14.0) as int
+	while DROP.len < cols: DROP.push(rnd() * -50.0)
+	if step:
+		FRAME += 1
+		for i cols:
+			y := DROP[i] * 14.0
+			if y > 0.0 && y < h + 14.0: TRAIL.push(T{col: i, row: y, g: floor(rnd() * GLYPHS.len as real) as int, born: FRAME, bright: rnd()})
+			if y > h && rnd() > 0.975: DROP[i] = 0.0
+			DROP[i] += (0.4 + rnd() * 0.6) * PACE[0]
+		keep ~= 0
+		for i TRAIL.len:
+			if FRAME - TRAIL[i].born < 60:
+				TRAIL[keep] = TRAIL[i]
+				keep += 1
+		TRAIL.resize(keep, T{})
+	out.push(Op{x: 0.0, y: 0.0, w: w, h: h, c: value::rgba(0, 0, 0, floor(255.0 * 0.18 * (1.0 - pow(0.97, FRAME as real))) as int)})
+	for t TRAIL:
+		a := 0.18 * pow(0.97, (FRAME - t.born) as real)
+		c ~= value::rgba(0, floor(60.0 + t.bright * 195.0) as int, 0, floor(a * 255.0) as int)
+		if t.bright > 0.92: c = value::rgba(255, 255, 255, floor(a * 255.0) as int)
+		out.push(Op{kind: 1, x: t.col as real * 14.0, y: t.row, h: 14.0, c: c, g: t.g})
+emit(names const byte[:], w real, h real, out Op[>..]&):
+	now := clock()
+	step := now - CLOCK >= 0.033
+	if step: CLOCK = now
+	if w <= 0.0 || h <= 0.0: return
+	if contains(names, "matrix"): matrix(w, h, step, out)
+	if contains(names, "nord"): snow(w, h, step, out)
+	if contains(names, "darksouls"): sparks(w, h, step, false, out)
+	if contains(names, "eldenring"): sparks(w, h, step, true, out)
+```

@@ -1,0 +1,383 @@
+namespace lprev
+use core
+use page
+use hv_dom
+use vfmt
+use alg
+use abk
+use prefs
+use modals
+use view
+use hv_layout
+use app
+use json
+use os
+UR byte[>..][>..] ~= []
+DA byte[>..][>..] ~= []
+ST int[>..] ~= []
+HS net::Http[>..] ~= []
+HI int[>..] ~= []
+CL byte[>..][>..] ~= []
+OP byte[>..][>..] ~= []
+RV byte[>..][>..] ~= []
+MT byte[>..] ~= []
+PX int ~= 0
+MTT real ~= 0.0
+MH net::Http[>..] ~= []
+BS byte[>..] ~= []
+MENU int ~= 0
+idx(l byte[>..][>..]&, u const byte[:]) int:
+	for i l.len: if l[i][..] == u: return i
+	-1
+drop(l byte[>..][>..]&, u const byte[:]):
+	i := idx(l, u)
+	if i >= 0: remove_at(l, i)
+opt(s core::Srv&, id const byte[:]) bool: prefs::get(s, str("ctl.", id)[..], "0")[..] == "1"
+size(s core::Srv&) byte[>..]:
+	v := prefs::get(s, "embed.size", "medium")
+	if v[..] == "small" || v[..] == "full": return v
+	str("medium")
+unamp(u const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < u.len:
+		if starts_with(u[i..u.len], "&amp;"):
+			o.push(38 as byte)
+			i += 5
+		else:
+			o.push(u[i])
+			i += 1
+	o
+host(u const byte[:]) byte[>..]:
+	a := find(u, "://")
+	o byte[>..] ~= []
+	if a < 0: return o
+	b := a + 3
+	e ~= b
+	while e < u.len && (u[e] as int) != 47 && (u[e] as int) != 63 && (u[e] as int) != 35: e += 1
+	h := u[b..e]
+	if starts_with(h, "www."): o.append(h[4..h.len])
+	else if starts_with(h, "m."): o.append(h[2..h.len])
+	else: o.append(h)
+	o
+ident(c int) bool: (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45
+cut(u const byte[:], key const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	a := find(u, key)
+	if a < 0: return o
+	b := a + key.len
+	e ~= b
+	while e < u.len && ident(u[e] as int): e += 1
+	if e - b == 11: o.append(u[b..e])
+	o
+ytid(u const byte[:]) byte[>..]:
+	h := host(u)
+	o byte[>..] ~= []
+	if h[..] == "youtu.be": return cut(u, "youtu.be/")
+	if h[..] != "youtube.com" && h[..] != "music.youtube.com" && h[..] != "gaming.youtube.com": return o
+	o = cut(u, "?v=")
+	for k split("&v=|/embed/|/shorts/|/live/|/v/", '|'):
+		if o.len == 0: o = cut(u, k)
+	o
+bare(u const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	e ~= 0
+	while e < u.len && (u[e] as int) != 63: e += 1
+	for i e:
+		c := u[i] as int
+		o.push(if c >= 65 && c <= 90 { (c + 32) as byte } else { u[i] })
+	o
+pictured(u const byte[:]) bool:
+	p := bare(u)
+	for x split(".jpg|.jpeg|.png|.gif|.webp", '|'):
+		if p.len >= x.len && p[p.len - x.len..p.len] == x: return true
+	false
+skip(s core::Srv&, u const byte[:]) bool:
+	if !starts_with(u, "http://") && !starts_with(u, "https://"): return true
+	if s.base.len > 0 && starts_with(u, s.base[..]): return true
+	if pictured(u): return true
+	h := host(u)
+	if find(h[..], ".giphy.com") >= 0 && starts_with(h[..], "media"): return true
+	h[..] == "media.tenor.com" || h[..] == "c.tenor.com"
+src(s core::Srv&, u const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	if u.len == 0: return o
+	if starts_with(u, "/") || starts_with(u, "data:") || (s.base.len > 0 && starts_with(u, s.base[..])) || PX == 2: o.append(u)
+	else if PX == 1 && MT.len > 0: o.append(str("/api/media-proxy?url=", abk::enc(u)[..], "&mt=", abk::enc(MT[..])[..])[..])
+	o
+shape(n const byte[:]) const byte[:]:
+	if n == "volume": return "M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"
+	if n == "loop": return "M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3"
+	if n == "keep": return "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM10 8.5l5.5 3.5-5.5 3.5z"
+	if n == "theater": return "M4 7h16a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"
+	if n == "fullscreen": return "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"
+	"M6 9l6 6 6-6"
+icon(n const byte[:]) byte[>..]: str("<svg class=\"media-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"", shape(n), "\"/></svg>")
+mbtn(cls const byte[:], key const byte[:], ic const byte[:], extra const byte[:]) byte[>..]:
+	t := vfmt::e(page::tr(key)[..])
+	str("<button type=\"button\" class=\"media-btn ", cls, "\"", extra, " title=\"", t[..], "\" aria-label=\"", t[..], "\">", icon(ic)[..], "</button>")
+header(s core::Srv&, site const byte[:], shut bool, play const byte[:], view const byte[:]) byte[>..]:
+	sz := size(s)
+	o byte[>..] ~= []
+	nm := if site.len > 0 { str(site) } else { str(page::tr("app.messages.link")[..]) }
+	o.append(str("<div class=\"lp-header\"><span class=\"lp-site\">", vfmt::e(nm[..])[..], "</span>")[..])
+	if play.len > 0: o.append(str("<span class=\"media-controls\">", play, "</span>")[..])
+	o.append(str("<span class=\"media-controls\"><button type=\"button\" class=\"media-btn lp-size\" aria-haspopup=\"menu\" title=\"", vfmt::e(page::tr("app.messages.embed_size")[..])[..], "\"><span class=\"lp-size-label\">", vfmt::e(page::tr(str("settings.embed_display.", sz[..])[..])[..])[..], "</span>", icon("chevron")[..], "</button>", view)[..])
+	o.append(str(mbtn("lp-collapse", if shut { "app.messages.expand" } else { "app.messages.collapse" }, "chevron", "")[..], "</span></div>")[..])
+	o
+folded(s core::Srv&, u const byte[:], slot int, media bool) bool:
+	if idx(CL, u) >= 0: return true
+	if idx(OP, u) >= 0: return false
+	(media && opt(s, "hide-media-toggle")) || opt(s, "previews-folded-toggle") || slot >= 2
+tube(s core::Srv&, u const byte[:], id const byte[:], slot int) byte[>..]:
+	shut := folded(s, u, slot, true) || (opt(s, "a11y-lite-mode") && idx(OP, u) < 0)
+	eu := vfmt::e(u)
+	play := str("<span class=\"lp-volume\">", mbtn("lp-mute", "app.messages.embed_mute", "volume", "")[..], "<input type=\"range\" min=\"0\" max=\"100\" step=\"5\" value=\"100\" style=\"--fill: 100%;\"></span>", mbtn("media-loop", "app.messages.embed_loop", "loop", " aria-pressed=\"false\"")[..], mbtn("media-keep", "app.messages.embed_keep_playing", "keep", " aria-pressed=\"false\"")[..])
+	view := str(mbtn("media-theater-btn", "app.messages.embed_theater", "theater", " aria-pressed=\"false\"")[..], mbtn("media-fullscreen-btn", "app.messages.embed_fullscreen", "fullscreen", "")[..])
+	thumb := src(s, str("https://i.ytimg.com/vi/", id, "/hqdefault.jpg")[..])
+	pic := if thumb.len > 0 { str("<img src=\"", vfmt::e(thumb[..])[..], "\" alt=\"\" style=\"display:block;width:100%;height:270px;object-fit:cover\">") } else { str("<span style=\"display:block;width:100%;height:270px;background:#0f0f0f\"></span>") }
+	str("<div class=\"link-preview link-preview--yt", if shut { " lp-collapsed" } else { "" }, "\" data-url=\"", eu[..], "\" style=\"--lp-accent: #ff0000;\">", header(s, "YouTube", shut, play[..], view[..])[..], "<div class=\"lp-content\"><div class=\"link-preview-yt\"><a href=\"", eu[..], "\" style=\"display:block;position:relative\">", pic[..], "<span style=\"position:absolute;left:50%;top:50%;margin:-24px 0 0 -34px;width:68px;height:48px;border-radius:12px;background:#f00;display:flex;align-items:center;justify-content:center\"><svg viewBox=\"0 0 24 24\" width=\"26\" height=\"26\" fill=\"#fff\"><path d=\"M8 5l11 7-11 7z\"/></svg></span></a></div></div></div>")
+count(n int) byte[>..]:
+	if n >= 1000000: return tail(n, 1000000, "M")
+	if n >= 1000: return tail(n, 1000, "K")
+	str(n)
+tail(n int, d int, u const byte[:]) byte[>..]:
+	t := (n * 10 + d / 2) / d
+	if t % 10 == 0: return str(t / 10, u)
+	str(t / 10, ".", t % 10, u)
+rich(s core::Srv&, u const byte[:], b const byte[:], slot int) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(b, d)
+	o byte[>..] ~= []
+	if root < 0: return o
+	title := core::gs(d, root, "title")
+	desc := core::gs(d, root, "description")
+	text := core::gs(d, root, "text")
+	if title.len == 0 && desc.len == 0 && text.len == 0: return o
+	author := core::gs(d, root, "author")
+	handle := core::gs(d, root, "handle")
+	social := author.len > 0 || handle.len > 0
+	lite := opt(s, "a11y-lite-mode")
+	image := core::gs(d, root, "image")
+	video := core::gs(d, root, "video")
+	vtype := core::gs(d, root, "videoType")
+	inline := video.len > 0 && (vtype.len > 0 || find(bare(video[..])[..], ".mp4") >= 0 || find(bare(video[..])[..], ".webm") >= 0 || find(bare(video[..])[..], ".ogg") >= 0)
+	gal := json::member(d, root, "images")
+	pics byte[>..][>..] ~= []
+	c ~= core::kids(d, gal)
+	while c >= 0:
+		pu, pok := json::as_string(d, c)
+		if pok && pics.len < 4: pics.push(str(pu))
+		c = d.nodes[c].next
+	many := !lite && pics.len >= 2
+	shut := folded(s, u, slot, many || inline || image.len > 0)
+	acc := core::gs(d, root, "accentColor")
+	eu := vfmt::e(u)
+	meta byte[>..] ~= []
+	if social:
+		meta.append("<div class=\"lp-author\">")
+		av := src(s, core::gs(d, root, "avatar")[..])
+		if av.len > 0 && !lite: meta.append(str("<img class=\"lp-avatar\" src=\"", vfmt::e(av[..])[..], "\" alt=\"\">")[..])
+		if author.len > 0: meta.append(str("<span class=\"lp-author-name\">", vfmt::e(author[..])[..], "</span>")[..])
+		if handle.len > 0: meta.append(str("<span class=\"lp-handle\">", vfmt::e(handle[..])[..], "</span>")[..])
+		meta.append("</div>")
+	else if title.len > 0: meta.append(str("<span class=\"link-preview-title\">", vfmt::e(title[..])[..], "</span>")[..])
+	body := if text.len > 0 { str(text[..]) } else { str(desc[..]) }
+	if body.len > 0: meta.append(str("<span class=\"lp-text\">", vfmt::e(body[..])[..], "</span>")[..])
+	media byte[>..] ~= []
+	if many:
+		media.append(str("<div class=\"link-preview-gallery\" data-count=\"", pics.len, "\">")[..])
+		for i pics.len: media.append(str("<img class=\"link-preview-gallery-img\" src=\"", vfmt::e(src(s, pics[i][..])[..])[..], "\" alt=\"\">")[..])
+		media.append("</div>")
+	else if image.len > 0 && !lite:
+		p := src(s, image[..])
+		if p.len > 0: media.append(str("<a class=\"lp-media\" href=\"", eu[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\"><img class=\"lp-image\" src=\"", vfmt::e(p[..])[..], "\" alt=\"\">", if video.len > 0 { "<span class=\"lp-play\"></span>" } else { "" }, "</a>")[..])
+	stats byte[>..] ~= []
+	st := json::member(d, root, "stats")
+	if st >= 0:
+		for row split("💬|replies,🔁|reposts,❤️|likes,👁|views", ','):
+			cutat := find(row, "|")
+			key := row[cutat + 1..row.len]
+			if json::member(d, st, key) >= 0: stats.append(str("<span>", row[0..cutat], " ", count(core::gi(d, st, key))[..], "</span>")[..])
+	o.append(str("<div class=\"link-preview link-preview--rich", if social { " link-preview--social" } else { "" }, if many { " link-preview--gallery" } else { "" }, if shut { " lp-collapsed" } else { "" }, "\" data-url=\"", eu[..], "\"", if acc.len > 0 && (acc[0] as int) == 35 { str(" style=\"--lp-accent: ", vfmt::e(acc[..])[..], "\"") } else { str("") }, ">")[..])
+	o.append(str(header(s, core::gs(d, root, "siteName")[..], shut, "", "")[..], "<div class=\"lp-content\">", if meta.len > 0 { str("<a class=\"lp-meta\" href=\"", eu[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">", meta[..], "</a>") } else { str("") }, media[..], if stats.len > 0 { str("<div class=\"lp-stats\">", stats[..], "</div>") } else { str("") }, "</div></div>")[..])
+	o
+card(s core::Srv&, u const byte[:], slot int) byte[>..]:
+	id := ytid(u)
+	if id.len > 0: return tube(s, u, id[..], slot)
+	k := idx(UR, u)
+	o byte[>..] ~= []
+	if k < 0:
+		UR.push(str(u))
+		e byte[>..] ~= []
+		DA.push(e)
+		ST.push(0)
+	else if ST[k] == 2: o = rich(s, u, DA[k][..], slot)
+	o
+held(s core::Srv&, html const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	p ~= 0
+	while p < html.len:
+		i := find(html[p..html.len], "<img src=\"")
+		if i < 0: break
+		a := p + i
+		g := find(html[a..html.len], ">")
+		if g < 0: break
+		tag := html[a..a + g + 1]
+		q := find(tag[10..tag.len], "\"")
+		url := unamp(tag[10..10 + q])
+		o.append(html[p..a])
+		if find(tag, "class=\"chat-image\"") >= 0 && idx(RV, url[..]) < 0:
+			eu := vfmt::e(url[..])
+			hint := vfmt::e(page::tr("app.messages.click_to_show")[..])
+			o.append(str("<span class=\"hidden-image\" role=\"button\" tabindex=\"0\" data-hidden-src=\"", eu[..], "\" title=\"", hint[..], "\"><svg class=\"eye-icon\" viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\"></path><line x1=\"1\" y1=\"1\" x2=\"23\" y2=\"23\"></line></svg> ", vfmt::e(page::tr("app.messages.image_hidden")[..])[..], ": ", hint[..], "</span>")[..])
+		else: o.append(tag)
+		p = a + g + 1
+	o.append(html[p..html.len])
+	o
+dress(s core::Srv&, html const byte[:]) byte[>..]:
+	o := if opt(s, "hide-media-toggle") { held(s, html) } else { str(html) }
+	if opt(s, "hide-embeds-toggle"): return o
+	seen byte[>..][>..] ~= []
+	p ~= 0
+	while p < html.len:
+		i := find(html[p..html.len], "<a href=\"")
+		if i < 0: break
+		a := p + i + 9
+		e := find(html[a..html.len], "\"")
+		if e < 0: break
+		t := find(html[a..html.len], ">")
+		p = a + e
+		if t < 0 || find(html[a..a + t], "nofollow") < 0: continue
+		u := unamp(html[a..a + e])
+		if skip(s, u[..]) || idx(seen, u[..]) >= 0: continue
+		seen.push(str(u[..]))
+		o.append(card(s, u[..], seen.len - 1)[..])
+	o
+busy() bool: HS.len > 0 || MH.len > 0
+step(s core::Srv&):
+	if s.st != core::S_LIVE: return
+	if BS[..] != s.base[..]:
+		BS.clear()
+		BS.append(s.base[..])
+		MT.clear()
+		PX = 0
+		MH.clear()
+		MTT = 0.0
+	if MH.len == 0 && (MTT == 0.0 || clock() - MTT > 1800.0):
+		MTT = clock()
+		MH.push(net::http_start("GET", str(s.base[..], "/api/media-token")[..], abk::hdr(s, false)[..], ""))
+	if MH.len > 0 && net::http_pump(MH[0]) != net::HTTP_PENDING:
+		d json::Doc ~= json::Doc{}
+		root, err := json::parse(MH[0].body[..], d)
+		on := root >= 0 && MH[0].status == 200 && (json::member(d, root, "enabled") < 0 || core::gb(d, root, "enabled"))
+		MT.clear()
+		if on: MT.append(core::gs(d, root, "token")[..])
+		PX = if on { 1 } else { 2 }
+		MH.clear()
+		if UR.len > 0 || RV.len > 0: s.rev += 1
+	i ~= 0
+	while i < HS.len:
+		if net::http_pump(HS[i]) == net::HTTP_PENDING: i += 1
+		else:
+			k := HI[i]
+			if HS[i].status == 200: DA[k].append(HS[i].body[..])
+			ST[k] = 2
+			remove_at(HS, i)
+			remove_at(HI, i)
+			s.rev += 1
+	while HS.len < 3:
+		k ~= -1
+		for j ST.len:
+			if ST[j] == 0 && k < 0: k = j
+		if k < 0: break
+		ST[k] = 1
+		HI.push(k)
+		HS.push(net::http_start("GET", str(s.base[..], "/api/link-preview?url=", abk::enc(UR[k][..])[..])[..], abk::hdr(s, false)[..], ""))
+close() bool:
+	if MENU == 0: return false
+	if page::el("lp-size-menu") != 0: dom::detach(page::el("lp-size-menu"))
+	MENU = 0
+	true
+picked(s core::Srv&, v const byte[:]):
+	prefs::set(s, "embed.size", v)
+	apply(s)
+	s.rev += 1
+apply(s core::Srv&):
+	body ~= page::el("app-body")
+	while body != 0 && dom::name(dom::NODES[body].tag as int) != "body": body = dom::NODES[body].up as int
+	if body == 0: return
+	sz := size(s)
+	for m split("small|medium|full", '|'): page::cls(body, str("embed-size-", m)[..], sz[..] == m)
+	pick := page::el("embed-size-picker")
+	if pick == 0: return
+	n ~= dom::step(pick, pick)
+	while n != 0:
+		if dom::NODES[n].tag != 0 && dom::hasattr(n, "data-embed-size"): page::cls(n, "active", dom::attrv(n, "data-embed-size") == sz[..])
+		n = dom::step(n, pick)
+menu(s core::Srv&, btn int):
+	was := MENU
+	close()
+	if was == btn: return
+	sz := size(s)
+	r := modal::rectof(btn)
+	o byte[>..] ~= []
+	o.append(str("<div class=\"lp-size-menu-title\">", vfmt::e(page::tr("app.messages.embed_size")[..])[..], "</div>")[..])
+	for m split("small|medium|full", '|'): o.append(str("<button type=\"button\" role=\"menuitemradio\" aria-checked=\"", if sz[..] == m { "true" } else { "false" }, "\" data-size=\"", m, "\">", vfmt::e(page::tr(str("settings.embed_display.", m)[..])[..])[..], "</button>")[..])
+	o.append(str("<div class=\"lp-size-menu-note\">", vfmt::e(page::tr("app.messages.embed_size_note")[..])[..], "</div>")[..])
+	box := dom::element("div")
+	page::attr(box, "id", "lp-size-menu")
+	page::attr(box, "class", "lp-size-menu")
+	page::attr(box, "role", "menu")
+	low := r[3] as int + 4
+	top := if low as f64 + 181.0 > layout::VH as f64 { max(8, r[1] as int - 185) } else { low }
+	page::attr(box, "style", str("left:", max(8, r[2] as int - 177), "px;top:", top, "px")[..])
+	dom::before(view::body(), box, 0)
+	page::fill(box, o[..])
+	MENU = btn
+click(s core::Srv&, n int) bool:
+	box := page::el("lp-size-menu")
+	if box != 0 && modal::inside(box, n):
+		b ~= n
+		while b != box && !dom::hasattr(b, "data-size"): b = dom::NODES[b].up as int
+		if b != box:
+			v := str(dom::attrv(b, "data-size"))
+			close()
+			picked(s, v[..])
+		return true
+	sz := dom::up_cls(n, "lp-size")
+	if sz != 0:
+		menu(s, sz)
+		return true
+	close()
+	pk := page::el("embed-size-picker")
+	if pk != 0 && modal::inside(pk, n):
+		b ~= n
+		while b != pk && !dom::hasattr(b, "data-embed-size"): b = dom::NODES[b].up as int
+		if b != pk:
+			picked(s, dom::attrv(b, "data-embed-size"))
+			return true
+	im := dom::up_cls(n, "hidden-image")
+	if im != 0:
+		RV.push(str(dom::attrv(im, "data-hidden-src")))
+		s.rev += 1
+		return true
+	cd := dom::up_cls(n, "link-preview")
+	if cd == 0: return false
+	col := dom::up_cls(n, "lp-collapse")
+	if col != 0:
+		u := str(dom::attrv(cd, "data-url"))
+		shut := !dom::iscls(cd, "lp-collapsed")
+		page::cls(cd, "lp-collapsed", shut)
+		drop(CL, u[..])
+		drop(OP, u[..])
+		if shut: CL.push(str(u[..]))
+		else: OP.push(str(u[..]))
+		t := vfmt::e(page::tr(if shut { "app.messages.expand" } else { "app.messages.collapse" })[..])
+		dom::setattr(col, "title", t[..])
+		return true
+	for k split("lp-mute|media-loop|media-keep|media-theater-btn|media-fullscreen-btn", '|'):
+		if dom::up_cls(n, k) != 0:
+			app::open_url(s, dom::attrv(cd, "data-url"))
+			return true
+	false

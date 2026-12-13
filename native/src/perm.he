@@ -1,0 +1,487 @@
+namespace perm
+use core
+use page
+use rac
+use alg
+use roles
+use cty
+use vfmt
+use vmsg
+use hv_dom
+use hv_input
+use modals
+use panels
+use ctl
+use json
+use net.http
+struct Draft { id int = 0, list byte[>..] = [] }
+struct Pick { user int = 0, perm byte[>..] = [], on bool = false }
+RQ ~= -1
+AQ ~= -1
+WQ int[>..] ~= []
+DATA byte[>..] ~= []
+SEEN byte[>..] ~= []
+FILTER byte[>..] ~= []
+ERRS byte[>..] ~= []
+VIEW ~= 0
+USER ~= 0
+AUTO ~= -1
+SHOWN ~= false
+RDRAFT Draft[>..] ~= []
+UDRAFT Draft[>..] ~= []
+PDRAFT Pick[>..] ~= []
+groups() const byte[:]: "talk:edit_own_messages,delete_own_messages,send_self_destruct,upload_files,use_voice,use_tts,view_history,mention_everyone,highlight_messages\nmoderate:delete_message,delete_lower_messages,move_messages,pin_message,archive_messages,kick_user,mute_user,ban_user,ban_ip,read_only_override\nchannels:rename_channel,rename_sub_channel,set_channel_topic,manage_sub_channels,manage_channel_settings,create_channel,create_temp_channel,delete_channel\npeople:invite_users,view_all_members,view_channel_members,view_all_channels,promote_user,manage_display_names,manage_badges\nmedia:manage_webhooks,manage_bots,use_ferry,manage_emojis,manage_stickers,manage_soundboard,manage_music_queue,manage_tags\nserver:manage_roles,manage_server,view_audit_log"
+pt(k const byte[:]) byte[>..]: vfmt::e(page::tr(str("settings.admin.perm_matrix.", k)[..])[..])
+pn(p const byte[:]) byte[>..]: vfmt::e(page::tr(str("permissions.", p)[..])[..])
+level_label(lv int) byte[>..]: vfmt::e(page::t1("settings.admin.perm_matrix.level", "level", str(lv)[..])[..])
+shown() bool:
+	n := page::el("perm-matrix-overlay")
+	for x modal::OPEN:
+		if x == n: return true
+	false
+reset():
+	RDRAFT.clear()
+	UDRAFT.clear()
+	PDRAFT.clear()
+	AUTO = -1
+load(s core::Srv&): RQ = net::sio_call(s.ss[0], "get-perm-panel", "{}")
+open(s core::Srv&):
+	modal::open("perm-matrix-overlay")
+	SHOWN = true
+	reset()
+	view(s, VIEW)
+	load(s)
+view(s core::Srv&, v int):
+	VIEW = v
+	dom::cls(page::el("perm-view-roles"), "is-active", v == 0)
+	dom::cls(page::el("perm-view-users"), "is-active", v == 1)
+	if v == 0: dom::unset(page::el("perm-roles-pane"), "hidden")
+	else: dom::setattr(page::el("perm-roles-pane"), "hidden", "")
+	if v == 1: dom::unset(page::el("perm-users-pane"), "hidden")
+	else: dom::setattr(page::el("perm-users-pane"), "hidden", "")
+	page::text(page::el("perm-matrix-lead"), page::tr(if v == 1 { "settings.admin.perm_matrix.lead_users" } else { "settings.admin.perm_matrix.lead_roles" })[..])
+	dirty(s)
+joined(d json::Doc&, n int, key const byte[:], sub const byte[:]) byte[>..]:
+	o ~= str(",")
+	c ~= core::kids(d, json::member(d, n, key))
+	while c >= 0:
+		if sub.len > 0: o.append(str(core::gi(d, c, sub), ",")[..])
+		else:
+			v, ok := json::as_string(d, c)
+			if ok: o.append(str(v, ",")[..])
+		c = d.nodes[c].next
+	o
+roles_in(d json::Doc&, r int) int[>..]:
+	out int[>..] ~= []
+	for pass 2:
+		c ~= core::kids(d, json::member(d, r, "roles"))
+		while c >= 0:
+			if core::gi(d, c, "level") > 0 && (core::gs(d, c, "scope")[..] == "channel") == (pass == 1): out.push(c)
+			c = d.nodes[c].next
+	out
+role_by(d json::Doc&, r int, id int) int:
+	for c roles_in(d, r):
+		if core::gi(d, c, "id") == id: return c
+	-1
+users_in(d json::Doc&, r int) int[>..]:
+	all int[>..] ~= []
+	names byte[>..][>..] ~= []
+	c ~= core::kids(d, json::member(d, r, "users"))
+	if c < 0: c = core::kids(d, json::member(d, r, "members"))
+	while c >= 0:
+		all.push(c)
+		nm ~= core::gs(d, c, "displayName")
+		if nm.len == 0: nm = core::gs(d, c, "username")
+		names.push(vfmt::lower(nm[..]))
+		c = d.nodes[c].next
+	out int[>..] ~= []
+	for i alg::sorted(names): out.push(all[i])
+	out
+user_by(d json::Doc&, r int, id int) int:
+	for c users_in(d, r):
+		if core::gi(d, c, "id") == id: return c
+	-1
+at(list Draft[>..]&, id int) int:
+	for i list.len:
+		if list[i].id == id: return i
+	-1
+rolebase(d json::Doc&, c int) byte[>..]: joined(d, c, "permissions", "")
+userbase(d json::Doc&, u int) byte[>..]:
+	o ~= joined(d, u, "roleIds", "")
+	if json::member(d, u, "roleIds") < 0: return joined(d, u, "roles", "id")
+	o.clear()
+	o.push(',')
+	c ~= core::kids(d, json::member(d, u, "roleIds"))
+	while c >= 0:
+		o.append(str(core::node(d, c)[..], ",")[..])
+		c = d.nodes[c].next
+	o
+roleperms(d json::Doc&, c int) byte[>..]:
+	i := at(RDRAFT, core::gi(d, c, "id"))
+	if i >= 0: return str(RDRAFT[i].list[..])
+	rolebase(d, c)
+userroles(d json::Doc&, u int) byte[>..]:
+	i := at(UDRAFT, core::gi(d, u, "id"))
+	if i >= 0: return str(UDRAFT[i].list[..])
+	userbase(d, u)
+flag(d json::Doc&, n int, k const byte[:]) bool: core::gb(d, n, k) || core::gi(d, n, k) != 0
+autobase(d json::Doc&, r int) int:
+	for c roles_in(d, r):
+		if flag(d, c, "auto_assign"): return core::gi(d, c, "id")
+	0
+auto_id(d json::Doc&, r int) int: if AUTO >= 0 { AUTO } else { autobase(d, r) }
+picked(user int, p const byte[:]) int:
+	for i PDRAFT.len:
+		if PDRAFT[i].user == user && PDRAFT[i].perm[..] == p: return i
+	-1
+differ(a const byte[:], b const byte[:]) int:
+	n ~= 0
+	for part split(a, ','): n += if part.len > 0 && !rac::has(b, part) { 1 } else { 0 }
+	for part split(b, ','): n += if part.len > 0 && !rac::has(a, part) { 1 } else { 0 }
+	n
+count(d json::Doc&, r int) int:
+	n ~= if AUTO >= 0 { 1 } else { 0 }
+	for c roles_in(d, r):
+		i := at(RDRAFT, core::gi(d, c, "id"))
+		if i >= 0: n += differ(RDRAFT[i].list[..], rolebase(d, c)[..])
+	for u users_in(d, r):
+		i := at(UDRAFT, core::gi(d, u, "id"))
+		if i >= 0: n += differ(UDRAFT[i].list[..], userbase(d, u)[..])
+	n + PDRAFT.len
+pending() int:
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(DATA, d)
+	count(d, r)
+sorted_perms(list const byte[:]) byte[>..][>..]:
+	keys byte[>..][>..] ~= []
+	labels byte[>..][>..] ~= []
+	for p split(list, ','):
+		keys.push(str(p))
+		labels.push(vfmt::lower(page::tr(str("permissions.", p)[..])[..]))
+	out byte[>..][>..] ~= []
+	for i alg::sorted(labels): out.push(str(keys[i][..]))
+	out
+swatch(d json::Doc&, c int) byte[>..]: str("<span class=\"perm-matrix-swatch\" style=\"background:", vmsg::safecolor(core::gs(d, c, "color")[..], "#888")[..], "\"></span>")
+matrix(d json::Doc&, r int):
+	list := roles_in(d, r)
+	head ~= str("<th class=\"perm-matrix-perm\">", pt("permission")[..], "</th>")
+	autoid := auto_id(d, r)
+	for c list:
+		id := core::gi(d, c, "id")
+		head.append(str("<th class=\"perm-matrix-role\"><div class=\"perm-matrix-role-top\"><button type=\"button\" class=\"perm-matrix-edit\" data-edit-role=\"", id, "\" title=\"", pt("edit_role")[..], "\">", swatch(d, c)[..], "<span class=\"perm-matrix-role-name\">", vfmt::e(core::gs(d, c, "name")[..])[..], "</span><span class=\"perm-matrix-level\">", level_label(core::gi(d, c, "level"))[..], "</span><span class=\"perm-matrix-edit-icon\" aria-hidden=\"true\">✎</span></button><button type=\"button\" class=\"perm-matrix-remove\" data-remove-role=\"", id, "\" title=\"", pt("remove_role")[..], "\">−</button></div>")[..])
+		if core::gs(d, c, "scope")[..] == "channel": head.append(str("<span class=\"perm-matrix-auto muted-text\" title=\"", pt("channel_role_hint")[..], "\">", pt("channel_role")[..], "</span></th>")[..])
+		else: head.append(str("<label class=\"perm-matrix-auto", if (autoid == id) != flag(d, c, "auto_assign") { " perm-pending" } else { "" }, "\"><input type=\"radio\" name=\"perm-auto-role\" value=\"", id, "\"", if autoid == id { " checked" } else { "" }, "> ", pt("auto_assign")[..], "</label></th>")[..])
+	head.append(str("<th class=\"perm-matrix-role perm-matrix-admin\"><div class=\"perm-matrix-role-top\"><span class=\"perm-matrix-swatch\" style=\"background:#e74c3c\"></span><span class=\"perm-matrix-role-name\">", pt("admin")[..], "</span></div><span class=\"perm-matrix-auto muted-text\">", pt("host")[..], "</span></th>")[..])
+	body byte[>..] ~= []
+	for ln split(groups(), '\n'):
+		cut := find(ln, ":")
+		body.append(str("<tr class=\"perm-matrix-group\"><td colspan=\"", list.len + 2, "\">", pt(str("group_", ln[0..cut])[..])[..], "</td></tr>")[..])
+		for p sorted_perms(ln[cut + 1..ln.len]):
+			body.append(str("<tr><th scope=\"row\">", pn(p[..])[..], "</th>")[..])
+			for c list:
+				on := rac::has(roleperms(d, c)[..], p[..])
+				body.append(str(if on != rac::has(rolebase(d, c)[..], p[..]) { "<td class=\"perm-pending\">" } else { "<td>" }, "<input type=\"checkbox\" class=\"pm-box\" data-role=\"", core::gi(d, c, "id"), "\" data-perm=\"", p[..], "\"", if on { " checked" } else { "" }, "></td>")[..])
+			body.append("<td><input type=\"checkbox\" checked disabled></td></tr>")
+	page::fill(page::el("perm-matrix-table"), str("<thead><tr>", head[..], "</tr></thead><tbody>", body[..], "</tbody>")[..])
+server_names(d json::Doc&, r int, held const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c roles_in(d, r):
+		if core::gs(d, c, "scope")[..] != "channel" && rac::has(held, str(core::gi(d, c, "id"))[..]): o.append(str(if o.len > 0 { ", " } else { "" }, core::gs(d, c, "name")[..])[..])
+	o
+users(d json::Doc&, r int):
+	q := vfmt::lower(vfmt::trim(FILTER[..]))
+	o byte[>..] ~= []
+	match_found ~= false
+	rows int[>..] ~= []
+	for u users_in(d, r):
+		if q.len == 0 || find(vfmt::lower(core::gs(d, u, "displayName")[..])[..], q[..]) >= 0 || find(vfmt::lower(core::gs(d, u, "username")[..])[..], q[..]) >= 0: rows.push(u)
+	if rows.len == 0:
+		page::fill(page::el("perm-user-list"), str("<p class=\"muted-text\" style=\"padding:12px\">", pt("no_users")[..], "</p>")[..])
+		return
+	for u rows: match_found = match_found || core::gi(d, u, "id") == USER
+	if !match_found: USER = core::gi(d, rows[0], "id")
+	for u rows:
+		id := core::gi(d, u, "id")
+		badge ~= if flag(d, u, "isAdmin") { page::tr("settings.admin.perm_matrix.admin") } else { server_names(d, r, userbase(d, u)[..]) }
+		if badge.len == 0: badge = page::tr("settings.admin.perm_matrix.no_role")
+		o.append(str("<button type=\"button\" class=\"perm-user-row", if id == USER { " is-active" } else { "" }, "\" data-user=\"", id, "\"><span class=\"perm-user-name\">", vfmt::e(core::gs(d, u, "displayName")[..])[..], "</span><span class=\"perm-user-badge\">", vfmt::e(badge[..])[..], "</span></button>")[..])
+	page::fill(page::el("perm-user-list"), o[..])
+detail(s core::Srv&, d json::Doc&, r int):
+	box := page::el("perm-user-detail")
+	u := user_by(d, r, USER)
+	if u < 0:
+		page::fill(box, str("<p class=\"muted-text\">", pt("pick_user")[..], "</p>")[..])
+		return
+	mine := USER == s.uid
+	boss := flag(d, u, "isAdmin")
+	locked := boss || mine
+	perms := joined(d, u, "permissions", "")
+	all := boss || rac::has(perms[..], "*")
+	held := userroles(d, u)
+	base := userbase(d, u)
+	chips byte[>..] ~= []
+	for c roles_in(d, r):
+		if core::gs(d, c, "scope")[..] == "channel": continue
+		key := str(core::gi(d, c, "id"))
+		on := rac::has(held[..], key[..])
+		chips.append(str("<button type=\"button\" class=\"perm-user-chip", if on { " is-on" } else { "" }, if on != rac::has(base[..], key[..]) { " perm-pending" } else { "" }, "\" data-set-role=\"", key[..], "\"", if locked { " disabled" } else { "" }, ">", vfmt::e(core::gs(d, c, "name")[..])[..], " <span class=\"perm-user-chip-level\">", level_label(core::gi(d, c, "level"))[..], "</span></button>")[..])
+	exc := json::member(d, u, "exceptions")
+	rows byte[>..] ~= []
+	for ln split(groups(), '\n'):
+		cut := find(ln, ":")
+		rows.append(str("<div class=\"perm-user-group\">", pt(str("group_", ln[0..cut])[..])[..], "</div>")[..])
+		for p sorted_perms(ln[cut + 1..ln.len]):
+			i := picked(USER, p[..])
+			on := if i >= 0 { PDRAFT[i].on } else { all || rac::has(perms[..], p[..]) }
+			has_exc := !locked && exc >= 0 && json::member(d, exc, p[..]) >= 0
+			tag byte[>..] ~= []
+			if has_exc: tag = str("<span class=\"perm-user-exception\" title=\"", pt("exception_hint")[..], "\">", pt(if flag(d, exc, p[..]) { "exception_added" } else { "exception_removed" })[..], "</span>")
+			rows.append(str("<label class=\"perm-user-perm", if has_exc { " is-exception" } else { "" }, if i >= 0 { " perm-pending" } else { "" }, "\"><input type=\"checkbox\" class=\"pm-box\" data-user-perm=\"", p[..], "\"", if on { " checked" } else { "" }, if locked { " disabled" } else { "" }, "> <span>", pn(p[..])[..], "</span>", tag[..], "</label>")[..])
+	note := pt(if boss { "user_is_host" } else if mine { "user_is_you" } else { "user_hint" })
+	reset_btn byte[>..] ~= []
+	if !locked && exc >= 0 && core::kids(d, exc) >= 0: reset_btn = str("<button type=\"button\" class=\"btn-sm perm-user-reset\" data-reset-user>", pt("reset_to_roles")[..], "</button>")
+	page::fill(box, str("<div class=\"perm-user-head\"><h4>", vfmt::e(core::gs(d, u, "displayName")[..])[..], "</h4><p class=\"muted-text\">", note[..], "</p><div class=\"perm-user-chips\">", chips[..], "</div>", reset_btn[..], "</div><div class=\"perm-user-perms\">", rows[..], "</div>")[..])
+dirty(s core::Srv&):
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(DATA, d)
+	n := count(d, r)
+	save := page::el("perm-save-btn")
+	if n == 0 || WQ.len > 0: dom::setattr(save, "disabled", "")
+	else: dom::unset(save, "disabled")
+	page::text(save, (if n > 0 { page::t1("settings.admin.perm_matrix.save_count", "count", str(n)[..]) } else { page::tr("settings.admin.perm_matrix.save") })[..])
+	discard := page::el("perm-discard-btn")
+	if n > 0: dom::unset(discard, "hidden")
+	else: dom::setattr(discard, "hidden", "")
+	if DATA.len == 0: return
+	if VIEW == 1:
+		users(d, r)
+		detail(s, d, r)
+	else: matrix(d, r)
+	dom::DIRTY = 1
+toggled(list const byte[:], key const byte[:], on bool) byte[>..]:
+	o ~= str(",")
+	for part split(list, ','):
+		if part.len > 0 && part != key: o.append(str(part, ",")[..])
+	if on: o.append(str(key, ",")[..])
+	o
+keep(list Draft[>..]&, id int, next const byte[:], base const byte[:]):
+	i := at(list, id)
+	if differ(next, base) == 0:
+		if i >= 0: remove_at(list, i)
+		return
+	if i >= 0: list[i].list = str(next)
+	else: list.push(Draft{id: id, list: str(next)})
+role_toggle(s core::Srv&, id int, p const byte[:], on bool):
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(DATA, d)
+	c := role_by(d, r, id)
+	if c >= 0 && WQ.len == 0:
+		next := toggled(roleperms(d, c)[..], p, on)
+		keep(RDRAFT, id, next[..], rolebase(d, c)[..])
+	dirty(s)
+set_auto(s core::Srv&, id int):
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(DATA, d)
+	if WQ.len == 0: AUTO = if id == autobase(d, r) { -1 } else { id }
+	dirty(s)
+chip(s core::Srv&, key const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(DATA, d)
+	u := user_by(d, r, USER)
+	if u >= 0 && WQ.len == 0:
+		held := userroles(d, u)
+		next := toggled(held[..], key, !rac::has(held[..], key))
+		keep(UDRAFT, USER, next[..], userbase(d, u)[..])
+	dirty(s)
+user_perm(s core::Srv&, p const byte[:], on bool):
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(DATA, d)
+	u := user_by(d, r, USER)
+	if u >= 0 && WQ.len == 0:
+		perms := joined(d, u, "permissions", "")
+		base := flag(d, u, "isAdmin") || rac::has(perms[..], "*") || rac::has(perms[..], p)
+		i := picked(USER, p)
+		if on == base:
+			if i >= 0: remove_at(PDRAFT, i)
+		else if i >= 0: PDRAFT[i].on = on
+		else: PDRAFT.push(Pick{user: USER, perm: str(p), on: on})
+	dirty(s)
+send(s core::Srv&, event const byte[:], body const byte[:]): WQ.push(net::sio_call(s.ss[0], event, body))
+save(s core::Srv&):
+	if WQ.len > 0: return
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(DATA, d)
+	if count(d, r) == 0: return
+	ERRS.clear()
+	for x RDRAFT:
+		list byte[>..] ~= []
+		for p split(x.list[..], ','):
+			if p.len > 0: list.append(str(if list.len > 0 { "," } else { "" }, core::jq(p)[..])[..])
+		send(s, "update-role", str("{\"roleId\":", x.id, ",\"permissions\":[", list[..], "]}")[..])
+	if AUTO >= 0: send(s, "update-role", str("{\"roleId\":", AUTO, ",\"autoAssign\":true}")[..])
+	for x UDRAFT:
+		u := user_by(d, r, x.id)
+		base ~= str(",")
+		if u >= 0: base = userbase(d, u)
+		for p split(x.list[..], ','):
+			if p.len > 0 && !rac::has(base[..], p): send(s, "assign-role", str("{\"userId\":", x.id, ",\"roleId\":", p, "}")[..])
+		for p split(base[..], ','):
+			if p.len > 0 && !rac::has(x.list[..], p): send(s, "revoke-role", str("{\"userId\":", x.id, ",\"roleId\":", p, "}")[..])
+	for x PDRAFT: send(s, "set-user-server-perm", str("{\"userId\":", x.user, ",\"permission\":", core::jq(x.perm[..])[..], ",\"allowed\":", if x.on { "true" } else { "false" }, "}")[..])
+	dirty(s)
+close(s core::Srv&):
+	if pending() > 0:
+		ctl::ask(58, 0, page::tr("settings.admin.perm_matrix.unsaved_title")[..], page::tr("settings.admin.perm_matrix.unsaved_body")[..], page::tr("settings.admin.perm_matrix.discard")[..], true)
+		return
+	SHOWN = false
+	modal::close("perm-matrix-overlay")
+confirmed(s core::Srv&, kind int, id int, typed const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(DATA, d)
+	if kind == 55:
+		name := vfmt::trim(typed)
+		if name.len == 0: return
+		list byte[>..] ~= []
+		for p split("edit_own_messages,delete_own_messages,send_self_destruct,upload_files,use_voice,use_tts,view_history,view_channel_members", ','): list.append(str(if list.len > 0 { "," } else { "" }, core::jq(p)[..])[..])
+		AQ = net::sio_call(s.ss[0], "create-role", str("{\"name\":", core::jq(name[0..min(name.len, 30)])[..], ",\"level\":10,\"scope\":\"server\",\"color\":\"#8b6ff0\",\"permissions\":[", list[..], "]}")[..])
+	if kind == 56:
+		i := at(RDRAFT, id)
+		if i >= 0: remove_at(RDRAFT, i)
+		if AUTO == id: AUTO = -1
+		for k UDRAFT.len: UDRAFT[k].list = toggled(UDRAFT[k].list[..], str(id)[..], false)
+		AQ = net::sio_call(s.ss[0], "delete-role", str("{\"roleId\":", id, "}")[..])
+		dirty(s)
+	if kind == 57:
+		k ~= 0
+		while k < PDRAFT.len:
+			if PDRAFT[k].user == id: remove_at(PDRAFT, k)
+			else: k += 1
+		AQ = net::sio_call(s.ss[0], "reset-user-server-perms", str("{\"userId\":", id, "}")[..])
+		dirty(s)
+	if kind == 58:
+		reset()
+		close(s)
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "open-role-editor-btn"): open(s); return true
+	ov := page::el("perm-matrix-overlay")
+	if ov == 0 || !SHOWN: return false
+	if n == ov || modal::named(n, "close-perm-matrix-btn"): close(s); return true
+	if !modal::inside(ov, n): return false
+	if modal::named(n, "perm-view-roles"): view(s, 0); return true
+	if modal::named(n, "perm-view-users"): view(s, 1); return true
+	if modal::named(n, "perm-add-role-btn"):
+		ctl::ask(55, 0, page::tr("settings.admin.perm_matrix.add_role")[..], page::tr("settings.admin.perm_matrix.add_role_hint")[..], page::tr("modals.common.ok")[..], false, true)
+		return true
+	if modal::named(n, "perm-save-btn"): save(s); return true
+	if modal::named(n, "perm-discard-btn"):
+		reset()
+		dirty(s)
+		return true
+	if modal::named(n, "perm-open-classic-btn"):
+		if pending() == 0:
+			close(s)
+			roles::open(s)
+		else: close(s)
+		return true
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(DATA, d)
+	edit := dom::up_cls(n, "perm-matrix-edit")
+	if edit != 0:
+		roles::SEL = ctl::num(dom::attrv(edit, "data-edit-role"))
+		roles::open(s)
+		return true
+	gone := dom::up_cls(n, "perm-matrix-remove")
+	if gone != 0:
+		id := ctl::num(dom::attrv(gone, "data-remove-role"))
+		c := role_by(d, r, id)
+		if c < 0: return true
+		if roles_in(d, r).len <= 1:
+			panels::toast(page::tr("settings.admin.perm_matrix.keep_one")[..], "error")
+			return true
+		ctl::ask(56, id, page::tr("settings.admin.perm_matrix.remove_role")[..], page::t1("settings.admin.perm_matrix.remove_role_confirm", "name", core::gs(d, c, "name")[..])[..], page::tr("modals.common.confirm")[..], false)
+		return true
+	row := dom::up_cls(n, "perm-user-row")
+	if row != 0:
+		USER = ctl::num(dom::attrv(row, "data-user"))
+		dirty(s)
+		return true
+	ch := dom::up_cls(n, "perm-user-chip")
+	if ch != 0:
+		if !dom::hasattr(ch, "disabled"): chip(s, dom::attrv(ch, "data-set-role"))
+		return true
+	if dom::up_cls(n, "perm-user-reset") != 0:
+		u := user_by(d, r, USER)
+		if u >= 0: ctl::ask(57, USER, page::t1("settings.admin.perm_matrix.reset_confirm", "name", core::gs(d, u, "displayName")[..])[..], "", page::tr("settings.admin.perm_matrix.reset_to_roles")[..], false)
+		return true
+	false
+changed(s core::Srv&, n int) bool:
+	if !SHOWN: return false
+	if page::el("perm-user-search") == n:
+		typed := hin::value(n)
+		FILTER = str(typed[..])
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(DATA, d)
+		users(d, r)
+		detail(s, d, r)
+		return true
+	if dom::attrv(n, "name") == "perm-auto-role":
+		set_auto(s, ctl::num(dom::attrv(n, "value")))
+		return true
+	if !dom::iscls(n, "pm-box"): return false
+	on := dom::hasattr(n, "checked")
+	key := str(dom::attrv(n, "data-user-perm"))
+	if key.len > 0:
+		user_perm(s, key[..], on)
+		return true
+	p := str(dom::attrv(n, "data-perm"))
+	role_toggle(s, ctl::num(dom::attrv(n, "data-role")), p[..], on)
+	true
+step(s core::Srv&):
+	if SHOWN && !shown():
+		if pending() > 0 && page::el("confirm-modal-ok") == 0:
+			modal::open("perm-matrix-overlay")
+			close(s)
+		else if pending() == 0: SHOWN = false
+	if SHOWN && s.roles[..] != SEEN[..]:
+		SEEN = vfmt::cp(s.roles[..])
+		load(s)
+	rb byte[>..] ~= []
+	if RQ >= 0 && net::sio_ack(s.ss[0], RQ, rb):
+		RQ = -1
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(rb, d)
+		er := core::gs(d, r, "error")
+		if er.len > 0: panels::toast(er[..], "error")
+		else:
+			DATA.clear()
+			DATA.append(rb[..])
+			if user_by(d, r, USER) < 0:
+				USER = 0
+				for u users_in(d, r):
+					if USER == 0 && !flag(d, u, "isAdmin") && core::gi(d, u, "id") != s.uid: USER = core::gi(d, u, "id")
+		dirty(s)
+	ab byte[>..] ~= []
+	if AQ >= 0 && net::sio_ack(s.ss[0], AQ, ab):
+		AQ = -1
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(ab, d)
+		er := core::gs(d, r, "error")
+		if er.len > 0: panels::toast(er[..], "error")
+		else if core::gi(d, r, "roleId") > 0: panels::toast(page::tr("settings.admin.roles_created")[..], "success")
+		load(s)
+	i ~= 0
+	while i < WQ.len:
+		wb byte[>..] ~= []
+		if !net::sio_ack(s.ss[0], WQ[i], wb):
+			i += 1
+			continue
+		remove_at(WQ, i)
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(wb, d)
+		er := core::gs(d, r, "error")
+		if er.len > 0 && find(ERRS[..], er[..]) < 0: ERRS.append(str(if ERRS.len > 0 { " · " } else { "" }, er[..])[..])
+		if WQ.len == 0:
+			if ERRS.len > 0: panels::toast(ERRS[..], "error")
+			else: panels::toast(page::tr("settings.admin.perm_matrix.saved")[..], "success")
+			reset()
+			load(s)

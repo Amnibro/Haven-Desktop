@@ -1,0 +1,38 @@
+into t_pw.he
+lang he
+use std, os
+
+```he
+use core
+use e2e
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+wait(s core::Srv&, sec real, what int) bool:
+	t0 := clock()
+	while clock() - t0 < sec:
+		core::pump(s)
+		if what == 1 && s.st == core::S_LIVE && s.knew == 3 && s.pqst == 2: return true
+		if what == 2 && s.st == core::S_LIVE && s.kstate == 1: return true
+		if what == 3 && s.st == core::S_LIVE && s.pw == 4: return true
+		if what == 4 && s.st == core::S_AUTH: return true
+		if what == 5 && s.st == core::S_LIVE && s.kstate > 0: return true
+		sleep_ms(4)
+	false
+yes(b bool) byte[:]: if b { "PASS" } else { "FAIL" }
+main():
+	ph := envs("HN_PHASE"); url := envs("HN_URL"); u := envs("HN_NEWUSER"); p1 := envs("HN_P1"); p2 := envs("HN_P2"); p3 := envs("HN_P3"); code := envs("HN_CODE"); rec := envs("HN_REC"); s core::Srv ~= core::Srv{}; s.kdir = envs("HN_DIR")
+	if ph[..] == "1": core::auth(s, url[..], 1, u[..], p1[..], ""); a := wait(s, 14.0, 1); print(yes(a), " a new account gets its own keys and backup: knew=", s.knew, " kstate=", s.kstate, " ", s.err[..])
+	if ph[..] == "2":
+		core::sign_in(s, url[..], u[..], p1[..]); a := wait(s, 14.0, 2); pub := e2e::hex(s.keys.pub[..]); print(yes(a), " keys open from the backup on a second device")
+		core::repass(s, p1[..], p2[..]); b := wait(s, 30.0, 3); wait(s, 2.5, 0); c := wait(s, 9.0, 3)
+		print(yes(b && c), " password changed and keys saved under it: pw=", s.pw, " st=", s.st, " ", s.note[..]); print(yes(pub[..] == e2e::hex(s.keys.pub[..])[..] && s.keys.on), " the same keys stay in use")
+	if ph[..] == "3": core::sign_in(s, url[..], u[..], p2[..]); a := wait(s, 14.0, 2); print(yes(a && s.keys.pq && s.keys.dseed.len == 32), " keys open under the new password on a fresh device, post-quantum ones too: kstate=", s.kstate)
+	if ph[..] == "4": core::sign_in(s, url[..], u[..], p1[..]); a := wait(s, 14.0, 4); print(yes(a && s.token.len == 0), " the old password is refused: ", s.err[..])
+	if ph[..] == "5":
+		core::sign_in(s, url[..], u[..], p2[..]); a := wait(s, 14.0, 4); print(yes(a && s.chal.len > 0), " two-step sign-in asks for a code: ", s.err[..])
+		core::auth(s, "", 4, "", "", code[..]); b := wait(s, 14.0, 2); print(yes(b), " the code signs in and keys open: kstate=", s.kstate, " ", s.err[..])
+	if ph[..] == "6": core::auth(s, url[..], 2, envs("HN_GUEST")[..], "", ""); a := wait(s, 14.0, 5); print(yes(a && s.knew == 0 && !s.keys.on), " a guest joins with no keys made: st=", s.st, " ", s.err[..])
+	if ph[..] == "7":
+		core::auth(s, url[..], 3, u[..], p3[..], rec[..]); a := wait(s, 14.0, 4); print(yes(a && find(s.err[..], "Password reset") == 0), " a recovery code resets the password: ", s.err[..])
+		core::sign_in(s, url[..], u[..], p3[..]); c := wait(s, 14.0, 1)
+		print(yes(c && s.kstate == 1 && s.keys.on), " the server cleared the old keys at recovery, so the account gets working keys again: kstate=", s.kstate, " knew=", s.knew, " ", s.err[..])
+```

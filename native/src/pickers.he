@@ -1,0 +1,1021 @@
+namespace pick
+use core
+use page
+use view
+use modals
+use vfmt
+use hv_dom
+use hv_input
+use hv_layout
+use app
+use json
+use net.http
+use os
+NAMES byte[>..][>..] ~= []
+ITEMS byte[>..][>..] ~= []
+FROM int[>..] ~= []
+CN byte[>..][>..] ~= []
+CU byte[>..][>..] ~= []
+BW byte[>..][>..] ~= []
+NK byte[>..][>..] ~= []
+NO byte[>..][>..] ~= []
+NX byte[>..][>..] ~= []
+NP int[>..] ~= []
+NH int[>..] ~= []
+SC byte[>..][>..] ~= []
+SA byte[>..][>..] ~= []
+SD byte[>..][>..] ~= []
+SH byte[>..][>..] ~= []
+BI int[>..] ~= []
+BC byte[>..][>..] ~= []
+BD byte[>..][>..] ~= []
+TN byte[>..][>..] ~= []
+TU byte[>..][>..] ~= []
+FAIL ~= 0.0
+LOADS := 6
+WORDS json::Doc ~= json::Doc{}
+WROOT ~= -1
+REQ net::Http[>..] ~= []
+GOT ~= 0
+HOST byte[>..] ~= []
+ANCHOR ~= 0
+OPEN ~= 0
+TP byte[>..][>..] ~= []
+TK byte[>..][>..] ~= []
+PN byte[>..][>..] ~= []
+PI byte[>..][>..] ~= []
+MB int[>..] ~= []
+FAVS byte[>..][>..] ~= []
+FAVPREF byte[>..] ~= []
+FAVHOST byte[>..] ~= []
+RECENT byte[>..][>..] ~= []
+STICK byte[>..] ~= []
+PACK byte[>..] ~= []
+ADJE byte[>..] ~= []
+TONE ~= 0
+SECTION ~= 0
+CAT ~= 0
+KB ~= 0
+SPOS ~= 0.0
+ADJY ~= 0.0
+ADJH ~= 0.0
+ADJ ~= false
+ADJF ~= false
+ADJQ ~= false
+LOADED ~= false
+LASTHOT ~= 0
+reset():
+	NAMES.clear(); ITEMS.clear(); FROM.clear(); CN.clear(); CU.clear(); BW.clear(); NK.clear(); NO.clear(); NX.clear(); NP.clear(); NH.clear(); SC.clear(); SA.clear(); SD.clear(); SH.clear(); BI.clear(); BC.clear(); BD.clear(); TN.clear(); TU.clear(); TP.clear(); TK.clear(); PN.clear(); PI.clear(); MB.clear(); WROOT = -1; REQ.clear(); GOT = 0; OPEN = 0; ANCHOR = 0
+fetch(s core::Srv&):
+	if HOST[..] == s.base[..] && (REQ.len > 0 || NAMES.len > 0 || time() < FAIL + 30.0): return
+	reset()
+	HOST = copy(s.base)
+	head := str("Authorization: Bearer ", s.token[..], "\r\n")
+	for p ["/api/standard-emojis", "/js/app.js", "/emoji-keywords.json", "/js/modules/emoji-slang.js", "/api/stickers", "/api/bot-commands"]:
+		REQ.push(net::http_start("GET", str(s.base[..], p)[..], head[..], ""))
+quoted(src const byte[:], out byte[>..][>..]&):
+	i ~= 0
+	while i < src.len && src[i] != ']':
+		if src[i] == '\'':
+			j ~= i + 1
+			while j < src.len && src[j] != '\'': j += 1
+			out.push(str(src[i + 1..j]))
+			i = j + 1
+		else: i += 1
+category(name const byte[:], list byte[>..][>..]&):
+	if list.len == 0: return
+	NAMES.push(str(name)); FROM.push(ITEMS.len)
+	for k list.len: ITEMS.push(copy(list[k]))
+pull(src const byte[:], name const byte[:]):
+	at := find(src, str("'", name, "':")[..])
+	if at < 0: return
+	open := find(src[at..src.len], "[")
+	list byte[>..][>..] ~= []
+	quoted(src[at + open + 1..src.len], list)
+	category(name, list)
+builtins(js const byte[:]):
+	at ~= 0
+	while true:
+		k := find(js[at..js.len], "{ name: '")
+		if k < 0: return
+		from := at + k + 9
+		e := find(js[from..js.len], "'")
+		u := find(js[from..js.len], "url: '")
+		if e < 0 || u < 0: return
+		if u - e < 8:
+			v := find(js[from + u + 6..js.len], "'")
+			if v < 0: return
+			CN.push(str(js[from..from + e])); CU.push(str(js[from + u + 6..from + u + 6 + v]))
+			w := from + u + 6 + v
+			f := find(js[w..js.len], "keywords: '")
+			x := find(js[w..js.len], "}")
+			z := if f >= 0 && (x < 0 || f < x) { find(js[w + f + 11..js.len], "'") } else { -1 }
+			BW.push(if z < 0 { str("") } else { low(js[w + f + 11..w + f + 11 + z]) })
+		at = from + e
+named_url(n const byte[:]) byte[>..]:
+	for i vfmt::EMOTES.len: if vfmt::EMOTES[i].id == 0 && vfmt::EMOTES[i].name[..] == n: return copy(vfmt::EMOTES[i].to)
+	for i CN.len: if CN[i][..] == n: return copy(CU[i])
+	str("")
+build_data(body const byte[:], js const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(body, d)
+	cats := if root >= 0 { json::member(d, root, "categories") } else { -1 }
+	c ~= if cats >= 0 { core::kids(d, cats) } else { -1 }
+	while c >= 0:
+		name := str(json::key_of(d, c))
+		if name[..] != "Platforms" && name[..] != "Flags":
+			list byte[>..][>..] ~= []
+			e ~= core::kids(d, c)
+			while e >= 0:
+				t, ok := json::as_string(d, e)
+				if ok: list.push(str(t))
+				e = d.nodes[e].next
+			category(name[..], list)
+		c = d.nodes[c].next
+	mb := if root >= 0 { json::member(d, root, "modifierBase") } else { -1 }
+	m ~= if mb >= 0 { core::kids(d, mb) } else { -1 }
+	while m >= 0:
+		h, good := json::as_string(d, m)
+		if good: MB.push(hex(h))
+		m = d.nodes[m].next
+	names(d, root, js)
+	builtins(js)
+	pull(js, "Platforms")
+	pull(js, "Flags")
+	FROM.push(ITEMS.len)
+arrived():
+	if REQ.len < LOADS || GOT >= LOADS: return
+	n ~= 0
+	for i REQ.len: if net::http_pump(REQ[i]) != net::HTTP_PENDING: n += 1
+	if n < LOADS: return
+	GOT = LOADS
+	body := copy(REQ[0].body)
+	js := copy(REQ[1].body)
+	build_data(body[..], js[..])
+	words := copy(REQ[2].body)
+	r, e := json::parse(words[..], WORDS)
+	WROOT = r
+	finish(copy(REQ[3].body)[..])
+	commands(js[..])
+	bots(copy(REQ[5].body)[..])
+	stickers(copy(REQ[4].body)[..])
+	FAIL = if NAMES.len == 0 { time() } else { 0.0 }
+	REQ.clear()
+low(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	o.append(t)
+	for i o.len: if o[i] >= 'A' && o[i] <= 'Z': o[i] = o[i] + 32
+	o
+chars(t const byte[:]) int:
+	n ~= 0
+	for c t: if (c & 192) != 128: n += 1
+	n
+cut(t const byte[:]) const byte[:]:
+	a ~= 0
+	b ~= t.len
+	while a < b && (t[a] == ' ' || t[a] == '\t' || t[a] == '\n' || t[a] == '\r'): a += 1
+	while b > a && (t[b - 1] == ' ' || t[b - 1] == '\t' || t[b - 1] == '\n' || t[b - 1] == '\r'): b -= 1
+	t[a..b]
+noVs(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < t.len:
+		if i + 2 < t.len && (t[i] as int) == 239 && (t[i + 1] as int) == 184 && (t[i + 2] as int) == 143: i += 3
+		else:
+			o.push(t[i])
+			i += 1
+	o
+strings(src const byte[:], out byte[>..][>..]&):
+	i ~= 0
+	while i < src.len && src[i] != '}':
+		c := src[i]
+		if c == '/' && i + 1 < src.len && src[i + 1] == '/':
+			while i < src.len && src[i] != '\n': i += 1
+		else if c == '\'' || c == '"':
+			j ~= i + 1
+			while j < src.len && src[j] != c: j += if src[j] == '\\' { 2 } else { 1 }
+			out.push(str(src[i + 1..min(j, src.len)]))
+			i = j + 1
+		else: i += 1
+names(d json::Doc&, root int, js const byte[:]):
+	nm := if root >= 0 { json::member(d, root, "names") } else { -1 }
+	c ~= if nm >= 0 { core::kids(d, nm) } else { -1 }
+	while c >= 0:
+		t, ok := json::as_string(d, c)
+		if ok: NK.push(str(json::key_of(d, c))); NO.push(str(t))
+		c = d.nodes[c].next
+	lit byte[>..][>..] ~= []
+	at := find(js, "this.emojiNames = {")
+	if at >= 0: strings(js[at + 19..js.len], lit)
+	pairs := lit.len / 2
+	for k pairs:
+		hit ~= -1
+		for i NK.len: if NK[i][..] == lit[k * 2][..]: hit = i; break
+		if hit >= 0: NO[hit] = str(lit[k * 2 + 1][..])
+		else: NK.push(str(lit[k * 2][..])); NO.push(str(lit[k * 2 + 1][..]))
+	NH.clear()
+	for i NK.len: NH.push(0)
+	hid := if root >= 0 { json::member(d, root, "hidden") } else { -1 }
+	h ~= if hid >= 0 { core::kids(d, hid) } else { -1 }
+	while h >= 0:
+		t, ok := json::as_string(d, h)
+		if ok: for i NK.len: if NK[i][..] == t: NH[i] = 1
+		h = d.nodes[h].next
+finish(slang const byte[:]):
+	sl byte[>..][>..] ~= []
+	at := find(slang, "{")
+	if at >= 0: strings(slang[at + 1..slang.len], sl)
+	sk byte[>..][>..] ~= []
+	pairs := sl.len / 2
+	for k pairs: sk.push(noVs(sl[k * 2][..]))
+	NX.clear(); NP.clear()
+	for i NK.len:
+		key := noVs(NK[i][..])
+		kw ~= str("")
+		m := if WROOT >= 0 { json::member(WORDS, WROOT, key[..]) } else { -1 }
+		if m >= 0:
+			t, ok := json::as_string(WORDS, m)
+			if ok: kw = str(t)
+		for k pairs: if sk[k][..] == key[..]: kw = if kw.len > 0 { str(kw[..], " ", sl[k * 2 + 1][..]) } else { str(sl[k * 2 + 1][..]) }
+		NX.push(kw)
+		spot ~= 1048575
+		for j ITEMS.len: if ITEMS[j][..] == NK[i][..]: spot = j; break
+		NP.push(spot)
+value(line const byte[:], key const byte[:]) byte[>..]:
+	at := find(line, key)
+	if at < 0: return str("")
+	rest := line[at + key.len..line.len]
+	if starts_with(rest, "t('"):
+		e := find(rest[3..rest.len], "'")
+		return if e < 0 { str("") } else { page::tr(rest[3..3 + e]) }
+	if rest.len > 0 && rest[0] == '\'':
+		e := find(rest[1..rest.len], "'")
+		return if e < 0 { str("") } else { str(rest[1..1 + e]) }
+	str("")
+commands(js const byte[:]):
+	at := find(js, "this.slashCommands = [")
+	if at < 0: return
+	tail := js[at..js.len]
+	end := find(tail, "];")
+	table := tail[0..if end < 0 { tail.len } else { end }]
+	i ~= 0
+	while true:
+		k := find(table[i..table.len], "{ cmd: '")
+		if k < 0: break
+		from := i + k
+		x := find(table[from..table.len], "}")
+		line := table[from..if x < 0 { table.len } else { from + x }]
+		z := find(line[8..line.len], "'")
+		if z >= 0: SC.push(str(line[8..8 + z])); SA.push(value(line, "args: ")); SD.push(value(line, "desc: ")); SH.push(str(""))
+		i = from + max(x, 1)
+bots(body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(body, d)
+	list := if root >= 0 { json::member(d, root, "commands") } else { -1 }
+	c ~= if list >= 0 { core::kids(d, list) } else { -1 }
+	while c >= 0:
+		cmd := str(cut(core::gs(d, c, "command")[..]))
+		code := core::gs(d, c, "channel_code")
+		dsc := core::gs(d, c, "description")
+		bot := core::gs(d, c, "bot_name")
+		d1 := if dsc.len > 0 { str(dsc[..]) } else { page::tr("commands.bot_command") }
+		d2 := if bot.len > 0 { str(bot[..]) } else { page::tr("commands.bot") }
+		desc := str(d1[..], " [", d2[..], "]")
+		hit ~= -1
+		low1 := low(cmd[..])
+		for i SC.len: if low(SC[i][..])[..] == low1[..]: hit = i; break
+		if cmd.len == 0: hit = -2
+		if hit >= 0:
+			if code.len > 0 && SH[hit].len > 0 && find(SH[hit][..], str(",", code[..], ",")[..]) < 0:
+				SH[hit] = str(SH[hit][..], code[..], ",")
+				BI.push(hit); BC.push(str(code[..])); BD.push(str(desc[..]))
+		else if hit == -1:
+			SC.push(str(cmd[..])); SA.push(str("")); SD.push(str(desc[..])); SH.push(if code.len > 0 { str(",", code[..], ",") } else { str("") })
+			if code.len > 0: BI.push(SC.len - 1); BC.push(str(code[..])); BD.push(str(desc[..]))
+		c = d.nodes[c].next
+stickers(body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(body, d)
+	list := if root >= 0 { json::member(d, root, "stickers") } else { -1 }
+	c ~= if list >= 0 { core::kids(d, list) } else { -1 }
+	while c >= 0:
+		u := core::gs(d, c, "url")
+		if u.len > 0:
+			TN.push(core::gs(d, c, "name")); TU.push(u); TP.push(core::gs(d, c, "pack_name"))
+			ks byte[>..] ~= []
+			km := json::member(d, c, "keywords")
+			w ~= if km >= 0 { core::kids(d, km) } else { -1 }
+			while w >= 0:
+				t, ok := json::as_string(d, w)
+				if ok:
+					ks.append(low(t)[..])
+					ks.push('\t')
+				w = d.nodes[w].next
+			TK.push(ks)
+		c = d.nodes[c].next
+	packs := if root >= 0 { json::member(d, root, "packs") } else { -1 }
+	p ~= if packs >= 0 { core::kids(d, packs) } else { -1 }
+	while p >= 0:
+		PN.push(core::gs(d, p, "name")); PI.push(core::gs(d, p, "icon"))
+		p = d.nodes[p].next
+alias(q const byte[:]) byte[>..]:
+	for pair ["?|question", "!|exclamation bang", ",|comma", ".|period dot", ";|semicolon", ":|colon", "#|hash number pound", "*|asterisk star", "+|plus add", "-|minus dash subtract", "=|equal", "/|slash divide", "%|percent", "$|dollar money", "&|ampersand and", "@|at mention", "^|caret up", "~|tilde", "<|less than left", ">|greater than right", "(|parenthesis bracket", ")|parenthesis bracket", "\"|quote quotation", "'|apostrophe quote", "©|copyright", "®|registered", "™|trademark", "∞|infinity"]:
+		k := find(pair, "|")
+		if pair[0..k] == q: return str(pair[k + 1..pair.len])
+	str("")
+whole(text const byte[:], q const byte[:]) bool:
+	t := str(" ", text, " ")
+	for i t.len: if t[i] == ':' || t[i] == ',': t[i] = ' '
+	find(t[..], str(" ", q, " ")[..]) >= 0
+starts(text const byte[:], q const byte[:]) bool: find(str(" ", text)[..], str(" ", q)[..]) >= 0
+score(e const byte[:], name const byte[:], extra const byte[:], q const byte[:], raw const byte[:]) int:
+	if name == q: return 0
+	if whole(name, q): return 1
+	if whole(extra, q) || find(e, raw) >= 0: return 2
+	if starts(name, q): return 3
+	if starts(extra, q): return 4
+	al := alias(q)
+	if al.len > 0:
+		for w split(al[..], ' '): if find(name, w) >= 0: return 4
+	if chars(q) >= 3 && find(name, q) >= 0: return 5
+	-1
+rank(raw const byte[:], out int[>..]&):
+	r := cut(raw)
+	if r.len == 0: return
+	q := low(r)
+	keys i64[>..] ~= []
+	for i NK.len:
+		if NH[i] != 0: continue
+		sc := score(NK[i][..], low(NO[i][..])[..], NX[i][..], q[..], r)
+		if sc >= 0: keys.push(((sc as i64) << 40) | ((NP[i] as i64) << 20) | (i as i64))
+	sort(keys[..])
+	for k keys.len: out.push((keys[k] & 1048575) as int)
+label(i int) byte[>..]:
+	k := find(NO[i][..], " ")
+	str(NO[i][0..if k < 0 { NO[i].len } else { k }])
+tr(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
+catname(n const byte[:]) byte[>..]:
+	k := str("emoji.categories.", n)
+	for i k.len: if k[i] >= 'A' && k[i] <= 'Z': k[i] = k[i] + 32
+	t := page::tr(k[..])
+	vfmt::e(if t[..] == k[..] { n } else { t[..] })
+icon(n const byte[:]) byte[>..]:
+	for pair ["Smileys=😀", "People=👋", "Animals=🐶", "Food=🍕", "Activities=🎮", "Travel=🚀", "Objects=💡", "Symbols=❤️", "Platforms=💻", "Flags=🚩", "Custom=⭐", "Favorites=🌟"]:
+		k := find(pair, "=")
+		if pair[0..k] == n: return str(pair[k + 1..pair.len])
+	str(n[0..min(n.len, 1)])
+word(e const byte[:]) byte[>..]:
+	if WROOT < 0: return str(e)
+	m := json::member(WORDS, WROOT, e)
+	if m < 0: return str(e)
+	t, ok := json::as_string(WORDS, m)
+	if !ok: return str(e)
+	k := find(t, " ")
+	str(t[0..if k < 0 { t.len } else { k }])
+RK := "\t"
+basecps() const byte[:]: "9757 9977 9994 9995 9996 9997 127877 127938 127939 127940 127943 127946 127947 127948 128066 128067 128070 128071 128072 128073 128074 128075 128076 128077 128078 128079 128080 128102 128103 128104 128105 128107 128108 128109 128110 128112 128113 128114 128115 128116 128117 128118 128119 128120 128124 128129 128130 128131 128133 128134 128135 128143 128145 128170 128372 128373 128378 128400 128405 128406 128581 128582 128583 128587 128588 128589 128590 128591 128675 128692 128693 128694 128704 128716 129292 129295 129304 129305 129306 129307 129308 129309 129310 129311 129318 129328 129329 129330 129331 129332 129333 129334 129335 129336 129337 129341 129342 129399 129461 129462 129464 129465 129467 129485 129486 129487 129489 129490 129491 129492 129493 129494 129495 129496 129497 129498 129499 129500 129501 129731 129732 129733 129776 129777 129778 129779 129780 129781 129782 129783 129784"
+skin(k int) const byte[:]: if k == 0 { "default" } else if k == 1 { "light" } else if k == 2 { "medium_light" } else if k == 3 { "medium" } else if k == 4 { "medium_dark" } else { "dark" }
+mods(k int) const byte[:]: if k == 1 { "🏻" } else if k == 2 { "🏼" } else if k == 3 { "🏽" } else if k == 4 { "🏾" } else { "🏿" }
+hex(t const byte[:]) int:
+	v ~= 0
+	for c t: v = v * 16 + (if c >= 'a' { ((c - 'a') as int) + 10 } else if c >= 'A' { ((c - 'A') as int) + 10 } else { (c - '0') as int })
+	v
+dec(t const byte[:]) int:
+	v ~= 0
+	for c t: v = v * 10 + ((c - '0') as int)
+	v
+cpat(t const byte[:], i int) int, int:
+	c := t[i] as int
+	n := if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+	v ~= if n == 1 { c } else if n == 2 { c & 31 } else if n == 3 { c & 15 } else { c & 7 }
+	for k 1..n: v = (v << 6) | (if i + k < t.len { (t[i + k] as int) & 63 } else { 0 })
+	return v, n
+known(c int) bool:
+	for b MB: if b == c: return true
+	false
+tone(e const byte[:], k int) byte[>..]:
+	if k == 0 || e.len == 0 || e[0] == ':': return str(e)
+	if MB.len == 0:
+		for w split(basecps(), ' '): MB.push(dec(w))
+	hits ~= 0
+	i ~= 0
+	while i < e.len:
+		c, w := cpat(e, i)
+		if known(c): hits += 1
+		i += w
+	if hits != 1: return str(e)
+	o byte[>..] ~= []
+	i = 0
+	while i < e.len:
+		c, w := cpat(e, i)
+		o.append(e[i..i + w])
+		i += w
+		if known(c):
+			o.append(mods(k))
+			if i + 2 < e.len && (e[i] as int) == 239 && (e[i + 1] as int) == 184 && (e[i + 2] as int) == 143: i += 3
+	o
+toned(e const byte[:]) byte[>..]: tone(e, TONE)
+typed(box int) byte[>..]:
+	v := hin::value(box)
+	str(cut(v[..]))
+cfg() byte[>..]: str(app::dir()[..], "/picker.cfg")
+load():
+	LOADED = true
+	f byte[>..] ~= []
+	if !read_file(cfg()[..], f): return
+	first ~= true
+	for ln split(f[..], '\n'):
+		if first:
+			TONE = if ln.len == 1 && ln[0] >= '0' && ln[0] <= '5' { (ln[0] - '0') as int } else { 0 }
+			first = false
+		else if ln.len > 0: RECENT.push(str(ln))
+save():
+	o := str(TONE, "\n")
+	for r RECENT: o.append(str(r[..], "\n")[..])
+	write_file_atomic(cfg()[..], o[..])
+remember(u const byte[:]):
+	next byte[>..][>..] ~= []
+	next.push(str(u))
+	for r RECENT: if r[..] != u && next.len < 16: next.push(copy(r))
+	RECENT.clear()
+	for r next: RECENT.push(copy(r))
+	save()
+faved(e const byte[:]) bool:
+	for f FAVS: if f[..] == e: return true
+	false
+favs(s core::Srv&):
+	if s.pref.len == 0 || (FAVPREF[..] == s.pref[..] && FAVHOST[..] == s.base[..]): return
+	FAVPREF = copy(s.pref); FAVHOST = copy(s.base); FAVS.clear()
+	pd json::Doc ~= json::Doc{}
+	pr, pe := json::parse(s.pref[..], pd)
+	raw := if pr >= 0 { core::gs(pd, pr, "emoji_favorites") } else { str("") }
+	fd json::Doc ~= json::Doc{}
+	fr, fe := json::parse(raw[..], fd)
+	c ~= if raw.len > 0 && fr >= 0 { core::kids(fd, fr) } else { -1 }
+	while c >= 0:
+		t, ok := json::as_string(fd, c)
+		if ok: FAVS.push(str(t))
+		c = fd.nodes[c].next
+custom() byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	for i vfmt::EMOTES.len: if vfmt::EMOTES[i].id == 0: o.push(str(":", vfmt::EMOTES[i].name[..], ":"))
+	o
+mine() byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	for f FAVS: if !(f.len > 2 && f[0] == ':' && f[f.len - 1] == ':') || named_url(f[1..f.len - 1]).len > 0: o.push(copy(f))
+	o
+tabnames() byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	o.push(str("Favorites"))
+	if custom().len > 0: o.push(str("Custom"))
+	for c NAMES.len: o.push(copy(NAMES[c]))
+	o
+add(o byte[>..][>..]&, e const byte[:]):
+	for f o: if f[..] == e: return
+	o.push(str(e))
+found(q const byte[:]) byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	idx int[>..] ~= []
+	rank(q, idx)
+	for k idx.len: add(o, NK[idx[k]][..])
+	lq := low(q)
+	for c NAMES.len:
+		if find(low(NAMES[c][..])[..], lq[..]) >= 0:
+			for i FROM[c]..FROM[c + 1]: add(o, ITEMS[i][..])
+	for e custom(): if find(low(e[1..e.len - 1])[..], lq[..]) >= 0: add(o, e[..])
+	for i CN.len: if find(CN[i][..], lq[..]) >= 0 || find(BW[i][..], lq[..]) >= 0: add(o, str(":", CN[i][..], ":")[..])
+	o
+button(o byte[>..]&, e const byte[:]):
+	url := if e.len > 2 && e[0] == ':' { named_url(e[1..e.len - 1]) } else { str("") }
+	o.append(str("<button class=\"emoji-item", if faved(e) { " emoji-fav" } else { "" }, "\" title=\"", vfmt::e(word(e)[..])[..], "\" data-emoji=\"", vfmt::e(e)[..], "\">")[..])
+	if url.len > 0: o.append(str("<img src=\"", vfmt::e(url[..])[..], "\" alt=\"", vfmt::e(e)[..], "\" class=\"custom-emoji\">")[..])
+	else: o.append(vfmt::e(toned(e)[..])[..])
+	o.append("</button>")
+head(o byte[>..]&, name const byte[:]): o.append(str("<div class=\"emoji-cat\"><div class=\"emoji-cat-header\">", catname(name)[..], "</div>")[..])
+cells(o byte[>..]&, items byte[>..][>..]&):
+	o.append("<div class=\"emoji-cat-grid\">")
+	for e items: button(o, e[..])
+	o.append("</div>")
+grid(raw const byte[:]) byte[>..]:
+	q := cut(raw)
+	o byte[>..] ~= []
+	if q.len > 0:
+		m := found(q)
+		if m.len == 0: return str("<p class=\"muted-text\" style=\"padding:12px;font-size:0.75rem;width:100%;text-align:center\">", tr("emoji.no_results")[..], "</p>")
+		cells(o, m)
+		return o
+	head(o, "Favorites")
+	fv := mine()
+	if fv.len == 0: o.append(str("<p class=\"emoji-fav-hint muted-text\">", tr("emoji.favorites_hint")[..], "</p>")[..])
+	else: cells(o, fv)
+	o.append("</div>")
+	cu := custom()
+	if cu.len > 0:
+		head(o, "Custom")
+		cells(o, cu)
+		o.append("</div>")
+	for c NAMES.len:
+		head(o, NAMES[c][..])
+		o.append("<div class=\"emoji-cat-grid\">")
+		for i FROM[c]..FROM[c + 1]: button(o, ITEMS[i][..])
+		o.append("</div></div>")
+	o
+grp(i int) byte[>..]: if TP[i].len == 0 { str("General") } else { copy(TP[i]) }
+firstof(name const byte[:]) int:
+	for i TN.len: if grp(i)[..] == name: return i
+	-1
+before(a const byte[:], b const byte[:]) bool:
+	x := low(a)
+	y := low(b)
+	for i min(x.len, y.len): if x[i] != y[i]: return x[i] < y[i]
+	x.len < y.len
+hasname(list byte[>..][>..]&, name const byte[:]) bool:
+	for n list: if n[..] == name: return true
+	false
+recents(out int[>..]&):
+	for u RECENT:
+		for i TU.len: if TU[i][..] == u[..]: out.push(i)
+packtabs(names byte[>..][>..]&, ico byte[>..][>..]&):
+	rec int[>..] ~= []
+	recents(rec)
+	if rec.len > 0: names.push(str(RK)); ico.push(str(""))
+	for p PN.len:
+		at := firstof(PN[p][..])
+		if at >= 0 && !hasname(names, PN[p][..]):
+			names.push(copy(PN[p]))
+			ico.push(if PI[p].len > 0 { copy(PI[p]) } else { copy(TU[at]) })
+	rest byte[>..][>..] ~= []
+	for i TP.len:
+		g := grp(i)
+		if !hasname(names, g[..]) && !hasname(rest, g[..]): rest.push(g)
+	for a 1..rest.len:
+		j ~= a
+		while j > 0 && before(rest[j][..], rest[j - 1][..]):
+			t := copy(rest[j])
+			rest[j] = copy(rest[j - 1])
+			rest[j - 1] = t
+			j -= 1
+	for g rest:
+		names.push(copy(g))
+		ico.push(copy(TU[firstof(g[..])]))
+activepack(names byte[>..][>..]&) int:
+	for k names.len: if names[k][..] == PACK[..]: return k
+	PACK = if names.len > 0 { copy(names[0]) } else { str("") }
+	0
+members(name const byte[:], out int[>..]&):
+	if name == RK:
+		recents(out)
+		return
+	for i TN.len: if grp(i)[..] == name: out.push(i)
+sscore(i int, nm const byte[:], w const byte[:]) int:
+	if nm == w: return 0
+	if starts_with(nm, w): return 1
+	pn := str(nm)
+	for k pn.len: if pn[k] == '_': pn[k] = '-'
+	for p split(pn[..], '-'): if starts_with(p, w): return 2
+	for k split(TK[i][..], '\t'): if k.len > 0 && k == w: return 3
+	for k split(TK[i][..], '\t'): if k.len > 0 && starts_with(k, w): return 4
+	if find(nm, w) >= 0: return 5
+	if starts_with(low(TP[i][..])[..], w): return 6
+	-1
+ssearch(q const byte[:], out int[>..]&):
+	t := low(q)
+	for i t.len: if t[i] == ':' || t[i] == '\t' || t[i] == '\n': t[i] = ' '
+	words ~= 0
+	for w split(t[..], ' '): if w.len > 0: words += 1
+	if words == 0: return
+	keys i64[>..] ~= []
+	for i TN.len:
+		nm := low(TN[i][..])
+		tot ~= 0
+		fit ~= true
+		for w split(t[..], ' '):
+			if w.len > 0:
+				sc := sscore(i, nm[..], w)
+				if sc < 0: fit = false
+				else: tot += sc
+		if fit: keys.push((((tot as i64) << 40)) | (i as i64))
+	sort(keys[..])
+	for k keys.len: out.push((keys[k] & 1048575) as int)
+sticker(i int) byte[>..]: str("<button type=\"button\" class=\"sticker-picker-item\" title=\":", vfmt::e(TN[i][..])[..], ":\" role=\"option\" aria-selected=\"false\" aria-label=\"", vfmt::e(TN[i][..])[..], "\" data-idx=\"", i, "\"><img src=\"", vfmt::e(TU[i][..])[..], "\" alt=\"\" class=\"sticker-picker-thumb\" loading=\"lazy\" decoding=\"async\"></button>")
+packbtn(names byte[>..][>..]&, ico byte[>..][>..]&, k int, on bool) byte[>..]:
+	nm := if (names[k][..] == RK) { tr("emoji.sticker_recent") } else { vfmt::e(names[k][..]) }
+	str("<button type=\"button\" class=\"sticker-pack-btn", if on { " active" } else { "" }, "\" title=\"", nm[..], "\" role=\"tab\" aria-label=\"", nm[..], "\">", (if (names[k][..] == RK) { str("<span class=\"sticker-pack-glyph\" aria-hidden=\"true\">🕘</span>") } else { str("<img src=\"", vfmt::e(ico[k][..])[..], "\" alt=\"\" class=\"sticker-pack-icon\" loading=\"lazy\">") })[..], "</button>")
+stick_html() byte[>..]:
+	o := str("<div class=\"emoji-search-row\"><input type=\"text\" class=\"emoji-search-input\" placeholder=\"", tr("emoji.sticker_search_placeholder")[..], "\" maxlength=\"30\" aria-label=\"", tr("emoji.sticker_search_placeholder")[..], "\"></div>")
+	names byte[>..][>..] ~= []
+	ico byte[>..][>..] ~= []
+	packtabs(names, ico)
+	act := activepack(names)
+	if names.len > 1:
+		o.append("<div class=\"sticker-pack-row\" role=\"tablist\">")
+		for k names.len: o.append(packbtn(names, ico, k, k == act)[..])
+		o.append("</div>")
+	o.append("<div class=\"sticker-pack-title\"></div><div class=\"sticker-grid\" role=\"listbox\"></div><div class=\"sticker-preview\" aria-live=\"polite\"></div>")
+	o
+preview(i int):
+	box := view::classed(page::el("emoji-picker"), "sticker-preview")
+	if box == 0: return
+	page::fill(box, (if i < 0 { str("<span class=\"sticker-preview-hint\">", tr("emoji.sticker_preview_hint")[..], "</span>") } else { str("<img src=\"", vfmt::e(TU[i][..])[..], "\" alt=\"\" class=\"sticker-preview-img\"><span class=\"sticker-preview-text\"><span class=\"sticker-preview-name\">:", vfmt::e(TN[i][..])[..], ":</span><span class=\"sticker-preview-pack\">", (if TP[i].len > 0 { vfmt::e(TP[i][..]) } else { tr("media_runtime.sticker.general_pack") })[..], "</span></span>") })[..])
+	dom::DIRTY = 1
+mark(n int):
+	if KB != 0 && KB != n: dom::cls(KB, "kb-active", false)
+	KB = n
+	dom::cls(n, "kb-active", true)
+	dom::DIRTY = 1
+stick_update():
+	box := page::el("emoji-picker")
+	area := view::classed(box, "sticker-grid")
+	if area == 0: return
+	q := typed(view::classed(box, "emoji-search-input"))
+	names byte[>..][>..] ~= []
+	ico byte[>..][>..] ~= []
+	packtabs(names, ico)
+	act := activepack(names)
+	rows int[>..] ~= []
+	title ~= str("")
+	if q.len > 0:
+		ssearch(q[..], rows)
+		title = str(page::tr("emoji.sticker_results")[..])
+	else if names.len > 0:
+		members(names[act][..], rows)
+		title = if (names[act][..] == RK) { str(page::tr("emoji.sticker_recent")[..]) } else { copy(names[act]) }
+	row := view::classed(box, "sticker-pack-row")
+	if row != 0:
+		c ~= dom::NODES[row].first as int
+		k ~= 0
+		while c != 0:
+			if dom::NODES[c].tag != 0:
+				dom::cls(c, "active", q.len == 0 && k == act)
+				k += 1
+			c = dom::NODES[c].next as int
+	KB = 0
+	g byte[>..] ~= []
+	if rows.len == 0: g = str("<p class=\"muted-text sticker-grid-empty\">", tr(if TN.len == 0 { "emoji.no_stickers" } else { "emoji.no_results" })[..], "</p>")
+	else:
+		for i rows: g.append(sticker(i)[..])
+	page::fill(area, g[..])
+	t := view::classed(box, "sticker-pack-title")
+	page::fill(t, vfmt::e(title[..])[..])
+	page::setstyle(t, "display", if title.len > 0 { "" } else { "none" })
+	preview(-1)
+	if q.len > 0 && rows.len > 0:
+		mark(view::classed(area, "sticker-picker-item"))
+		preview(rows[0])
+	dom::DIRTY = 1
+html() byte[>..]:
+	st := SECTION == 1
+	o := str("<div class=\"emoji-section-row\"><button class=\"emoji-section-tab", if st { "" } else { " active" }, "\">", tr("emoji.section_emoji")[..], "</button><button class=\"emoji-section-tab", if st { " active" } else { "" }, "\">", tr("emoji.section_sticker")[..], "</button></div>")
+	if st:
+		o.append(stick_html()[..])
+		return o
+	o.append(str("<div class=\"emoji-search-row\"><input type=\"text\" class=\"emoji-search-input\" placeholder=\"", tr("emoji.search_placeholder")[..], "\" maxlength=\"30\"><button class=\"emoji-skin-btn\" title=\"", tr("emoji.skin_tone")[..], "\">", vfmt::e(toned("✋")[..])[..], "</button><div class=\"emoji-skin-menu\" style=\"display:none\">")[..])
+	for k 6: o.append(str("<button class=\"emoji-skin-opt\" title=\"", tr(str("emoji.skin_tones.", skin(k))[..])[..], "\">", vfmt::e(tone("✋", k)[..])[..], "</button>")[..])
+	o.append("</div></div><div class=\"emoji-tab-row\">")
+	names := tabnames()
+	CAT = clamp(CAT, 0, names.len - 1)
+	for c names.len: o.append(str("<button class=\"emoji-tab", if c == CAT { " active" } else { "" }, "\" title=\"", catname(names[c][..])[..], "\">", icon(names[c][..])[..], "</button>")[..])
+	o.append(str("</div><div class=\"emoji-grid\">", grid("")[..], "</div>")[..])
+	o
+close() bool:
+	if OPEN == 0: return false
+	box := page::el("emoji-picker")
+	if box != 0: page::setstyle(box, "display", "none")
+	page::drop(box)
+	OPEN = 0
+	KB = 0
+	ADJ = false
+	dom::DIRTY = 1
+	true
+child(p int, k int) int:
+	c ~= dom::NODES[p].first as int
+	i ~= 0
+	while c != 0:
+		if dom::NODES[c].tag != 0:
+			if i == k: return c
+			i += 1
+		c = dom::NODES[c].next as int
+	0
+slot(n int) int:
+	k ~= 0
+	m ~= dom::NODES[dom::NODES[n].up as int].first as int
+	while m != 0 && m != n:
+		if dom::NODES[m].tag != 0: k += 1
+		m = dom::NODES[m].next as int
+	k
+recursive gather(n int, name const byte[:], out int[>..]&):
+	k ~= dom::NODES[n].first as int
+	while k != 0:
+		if dom::NODES[k].tag != 0:
+			if dom::iscls(k, name): out.push(k)
+			else: gather(k, name, out)
+		k = dom::NODES[k].next as int
+nearest(area int, target int):
+	pos real[>..] ~= []
+	seen int[>..] ~= []
+	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
+	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	b := layout::boxof(area)
+	if b == 0 || seen[target] == 0: return
+	x, y := layout::scrolled(b)
+	mx, my := layout::reach(b)
+	top := pos[target * 4 + 1] - pos[area * 4 + 1]
+	bottom := top + pos[target * 4 + 3]
+	port := pos[area * 4 + 3]
+	layout::scroll(area, x, clamp(if top < 0.0 { y + top } else if bottom > port { y + bottom - port } else { y }, 0.0, my))
+	dom::DIRTY = 1
+vertical(items int[>..]&, at int, dir int) int:
+	pos real[>..] ~= []
+	seen int[>..] ~= []
+	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
+	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	cur := items[at]
+	cx := pos[cur * 4] + pos[cur * 4 + 2] / 2.0
+	cy := pos[cur * 4 + 1] + pos[cur * 4 + 3] / 2.0
+	best ~= at
+	score ~= 1000000000000.0
+	for i items.len:
+		n := items[i]
+		if i == at || seen[n] == 0: continue
+		dy := pos[n * 4 + 1] + pos[n * 4 + 3] / 2.0 - cy
+		if (if dir == 1 { dy <= 2.0 } else { dy >= -2.0 }): continue
+		dx := pos[n * 4] + pos[n * 4 + 2] / 2.0 - cx
+		sc := max(dy, -dy) * 1000.0 + max(dx, -dx)
+		if sc < score:
+			score = sc
+			best = i
+	best
+settab(k int):
+	row := view::classed(page::el("emoji-picker"), "emoji-tab-row")
+	if row == 0: return
+	CAT = k
+	c ~= dom::NODES[row].first as int
+	i ~= 0
+	while c != 0:
+		if dom::NODES[c].tag != 0:
+			dom::cls(c, "active", i == k)
+			i += 1
+		c = dom::NODES[c].next as int
+	dom::DIRTY = 1
+markfirst(scope int):
+	mark(view::classed(scope, "emoji-item"))
+float(box int):
+	id ~= ""
+	if ANCHOR != 0 && modal::named(ANCHOR, "thread-emoji-btn"): id = "thread-emoji-btn"
+	if ANCHOR != 0 && modal::named(ANCHOR, "dm-pip-emoji-btn"): id = "dm-pip-emoji-btn"
+	if id == "": page::drop(box); return
+	r := modal::rectof(page::el(id))
+	wide := (page::WIDE as real / page::SCALE as real) as int
+	page::lift(box, max(4, min(r[0] as int, wide - 344)), "top", r[1] as int - 428)
+show(s core::Srv&):
+	box := page::el("emoji-picker")
+	if box == 0 || NAMES.len == 0: return
+	favs(s)
+	page::cls(box, "sticker-mode", SECTION == 1)
+	KB = 0
+	page::fill(box, html()[..])
+	page::setstyle(box, "display", "flex")
+	float(box)
+	area := view::classed(box, if SECTION == 1 { "sticker-grid" } else { "emoji-grid" })
+	if SECTION == 1: stick_update()
+	else: markfirst(area)
+	layout::scroll(area, 0.0, 0.0)
+	SPOS = 0.0
+	hin::focus(view::classed(box, "emoji-search-input"), false)
+	OPEN = 2
+	dom::DIRTY = 1
+toggle(s core::Srv&, anchor int):
+	if close(): return
+	if !LOADED: load()
+	fetch(s)
+	ANCHOR = anchor
+	OPEN = 1
+insert(composer int, e const byte[:]):
+	if composer == 0: return
+	v := hin::value(composer)
+	at := clamp(if hin::FOCUSED == composer { hin::CARET } else { v.len }, 0, v.len)
+	t := str(v[0..at], e, v[at..v.len])
+	hin::setvalue(composer, t[..])
+	hin::focus(composer, false)
+	hin::CARET = at + e.len; hin::ANCHOR = hin::CARET
+	dom::DIRTY = 1
+send(i int):
+	STICK = copy(TU[i])
+	remember(TU[i][..])
+	close()
+take() byte[>..]:
+	o := copy(STICK)
+	STICK.clear()
+	o
+reveal(area int, target int, mid bool = false):
+	pos real[>..] ~= []
+	seen int[>..] ~= []
+	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
+	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	b := layout::boxof(area)
+	if b == 0 || seen[target] == 0: return
+	x, y := layout::scrolled(b)
+	mx, my := layout::reach(b)
+	off := if mid { ((pos[area * 4 + 3] - pos[area * 4 + 1]) - (pos[target * 4 + 3] - pos[target * 4 + 1])) / 2.0 } else { 0.0 }
+	layout::scroll(area, x, clamp(y + pos[target * 4 + 1] - pos[area * 4 + 1] - off, 0.0, my))
+	dom::DIRTY = 1
+fill(area int, q const byte[:]):
+	KB = 0
+	page::fill(area, grid(q)[..])
+	SPOS = -1.0
+	dom::DIRTY = 1
+search(box int):
+	if SECTION == 1:
+		stick_update()
+		return
+	area := view::classed(page::el("emoji-picker"), "emoji-grid")
+	if area == 0: return
+	q := typed(box)
+	fill(area, q[..])
+	layout::scroll(area, 0.0, 0.0)
+	if q.len == 0: settab(0)
+	markfirst(area)
+tab(n int):
+	box := page::el("emoji-picker")
+	area := view::classed(box, "emoji-grid")
+	search := view::classed(box, "emoji-search-input")
+	if typed(search).len > 0:
+		hin::setvalue(search, "")
+		fill(area, "")
+	k := slot(n)
+	settab(k)
+	c := child(area, k)
+	if c != 0:
+		reveal(area, c)
+		markfirst(c)
+refresh():
+	box := page::el("emoji-picker")
+	area := view::classed(box, "emoji-grid")
+	if area == 0: return
+	q := typed(view::classed(box, "emoji-search-input"))
+	b := layout::boxof(area)
+	sx, sy := layout::scrolled(b)
+	first := child(area, 0)
+	pos real[>..] ~= []
+	seen int[>..] ~= []
+	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
+	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	ADJH = if q.len == 0 && first != 0 { pos[first * 4 + 3] } else { 0.0 }
+	ADJY = sy
+	ADJE = if KB != 0 { str(dom::attrv(KB, "data-emoji")) } else { str("") }
+	ADJF = KB != 0 && q.len == 0 && dom::up_cls(KB, "emoji-cat") == first
+	ADJQ = q.len == 0
+	ADJ = true
+	fill(area, q[..])
+settle():
+	if !ADJ: return
+	ADJ = false
+	box := page::el("emoji-picker")
+	area := view::classed(box, "emoji-grid")
+	if area == 0 || OPEN != 2: return
+	first := child(area, 0)
+	pos real[>..] ~= []
+	seen int[>..] ~= []
+	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
+	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	after := if ADJQ && first != 0 { pos[first * 4 + 3] } else { 0.0 }
+	b := layout::boxof(area)
+	mx, my := layout::reach(b)
+	layout::scroll(area, 0.0, clamp(ADJY + (if ADJQ { after - ADJH } else { 0.0 }), 0.0, my))
+	if ADJE.len > 0:
+		items int[>..] ~= []
+		gather(area, "emoji-item", items)
+		keep ~= 0
+		for n items:
+			if dom::attrv(n, "data-emoji") == ADJE[..] && (keep == 0 || (ADJF && keep == 0) || (!ADJF && dom::up_cls(keep, "emoji-cat") == first && dom::up_cls(n, "emoji-cat") != first)): keep = n
+		if keep != 0: mark(keep)
+	dom::DIRTY = 1
+fav(s core::Srv&, item int):
+	if s.pref.len == 0: return
+	favs(s)
+	e := str(dom::attrv(item, "data-emoji"))
+	keep byte[>..][>..] ~= []
+	had ~= false
+	for f FAVS:
+		if f[..] == e[..]: had = true
+		else: keep.push(copy(f))
+	FAVS.clear()
+	if !had: FAVS.push(copy(e))
+	for f keep: if FAVS.len < 40: FAVS.push(copy(f))
+	arr := str("[")
+	for k FAVS.len: arr.append(str(if k > 0 { "," } else { "" }, core::jq(FAVS[k][..])[..])[..])
+	arr.append("]")
+	net::sio_emit(s.ss[0], "set-preference", str("{\"key\":\"emoji_favorites\",\"value\":", core::jq(arr[..])[..], "}")[..])
+	refresh()
+click(s core::Srv&, n int, composer int):
+	item := dom::up_cls(n, "emoji-item")
+	if item != 0:
+		insert(composer, toned(dom::attrv(item, "data-emoji"))[..])
+		return
+	t := dom::up_cls(n, "emoji-tab")
+	if t != 0:
+		tab(t)
+		return
+	sec := dom::up_cls(n, "emoji-section-tab")
+	if sec != 0:
+		k := slot(sec)
+		if k != SECTION:
+			SECTION = k
+			show(s)
+		return
+	if dom::up_cls(n, "emoji-skin-btn") != 0:
+		menu := view::classed(page::el("emoji-picker"), "emoji-skin-menu")
+		page::setstyle(menu, "display", if dom::attrv(menu, "style") == "display:none" || dom::attrv(menu, "style") == "display: none;" { "flex" } else { "none" })
+		dom::DIRTY = 1
+		return
+	opt := dom::up_cls(n, "emoji-skin-opt")
+	if opt != 0:
+		TONE = slot(opt)
+		save()
+		box := page::el("emoji-picker")
+		page::fill(view::classed(box, "emoji-skin-btn"), vfmt::e(toned("✋")[..])[..])
+		page::setstyle(view::classed(box, "emoji-skin-menu"), "display", "none")
+		area := view::classed(box, "emoji-grid")
+		fill(area, typed(view::classed(box, "emoji-search-input"))[..])
+		markfirst(area)
+		return
+	st := dom::up_cls(n, "sticker-picker-item")
+	if st != 0:
+		send(dec(dom::attrv(st, "data-idx")))
+		return
+	pk := dom::up_cls(n, "sticker-pack-btn")
+	if pk != 0:
+		names byte[>..][>..] ~= []
+		ico byte[>..][>..] ~= []
+		packtabs(names, ico)
+		k := slot(pk)
+		if k < names.len: PACK = copy(names[k])
+		hin::setvalue(view::classed(page::el("emoji-picker"), "emoji-search-input"), "")
+		stick_update()
+key(s core::Srv&, name const byte[:], mods int, composer int) bool:
+	box := page::el("emoji-picker")
+	if OPEN != 2 || hin::FOCUSED == 0 || dom::up_cls(hin::FOCUSED, "emoji-picker") == 0: return false
+	items int[>..] ~= []
+	gather(box, if SECTION == 1 { "sticker-picker-item" } else { "emoji-item" }, items)
+	if items.len == 0: return false
+	at ~= -1
+	for i items.len: if items[i] == KB: at = i
+	if name == "Right" || name == "Left" || name == "Up" || name == "Down":
+		if SECTION == 1 && at < 0 && (name == "Left" || name == "Right"): return false
+		go := if at < 0 { 0 } else if name == "Right" { min(at + 1, items.len - 1) } else if name == "Left" { max(at - 1, 0) } else { vertical(items, at, if name == "Down" { 1 } else { -1 }) }
+		mark(items[go])
+		nearest(view::classed(box, if SECTION == 1 { "sticker-grid" } else { "emoji-grid" }), items[go])
+		if SECTION == 1: preview(dec(dom::attrv(items[go], "data-idx")))
+		return true
+	if (name == "Return" || name == "Keypad Enter") && at >= 0:
+		if SECTION == 1:
+			send(dec(dom::attrv(items[at], "data-idx")))
+			return true
+		if (mods & 4) != 0:
+			fav(s, items[at])
+			return true
+		insert(composer, toned(dom::attrv(items[at], "data-emoji"))[..])
+		if (mods & 1) != 0: hin::focus(view::classed(box, "emoji-search-input"), false)
+		else: close()
+		return true
+	false
+follow():
+	box := page::el("emoji-picker")
+	area := view::classed(box, "emoji-grid")
+	b := if area == 0 { 0 } else { layout::boxof(area) }
+	if b == 0 || typed(view::classed(box, "emoji-search-input")).len > 0: return
+	x, y := layout::scrolled(b)
+	if y == SPOS: return
+	SPOS = y
+	pos real[>..] ~= []
+	seen int[>..] ~= []
+	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
+	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	cur ~= 0
+	c ~= dom::NODES[area].first as int
+	k ~= 0
+	while c != 0:
+		if dom::NODES[c].tag != 0:
+			if seen[c] != 0 && pos[c * 4 + 1] - pos[area * 4 + 1] <= 8.0: cur = k
+			k += 1
+		c = dom::NODES[c].next as int
+	if cur != CAT: settab(cur)
+hover():
+	h := hin::HOT
+	if h == LASTHOT: return
+	LASTHOT = h
+	box := page::el("emoji-picker")
+	it := dom::up_cls(h, "sticker-picker-item")
+	if it != 0:
+		mark(it)
+		nearest(view::classed(box, "sticker-grid"), it)
+		preview(dec(dom::attrv(it, "data-idx")))
+	else if KB != 0 && h != 0 && dom::up_cls(h, "sticker-grid") == 0:
+		dom::cls(KB, "kb-active", false)
+		KB = 0
+		preview(-1)
+tick(s core::Srv&):
+	arrived()
+	if OPEN == 1 && NAMES.len > 0: show(s)
+	if OPEN == 2 && SECTION == 0: follow()
+	if OPEN == 2 && SECTION == 1: hover()

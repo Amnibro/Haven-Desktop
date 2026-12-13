@@ -1,0 +1,15 @@
+use shell
+use os
+extern "libSDL3.so.0" {
+	sdl_up(flags u32) bool = "SDL_InitSubSystem";
+}
+main():
+	up := sdl_up(0x20 as! u32); got ~= 0; made := up && shell::tray("Haven check")
+	if !made: print("SKIP no tray on this desktop"); return
+	for i 20 { shell::poll(); sleep_ms(30) }
+	shell::t_click(shell::ES as uint)
+	for i 20 { r := shell::poll(); got = if r != 0 { r } else { got }; sleep_ms(30) }
+	shell::badge(3, "(3) Haven")
+	for i 10 { shell::poll(); sleep_ms(30) }
+	print(if got == 1 { "PASS" } else { "FAIL" }, " the tray icon appears and its Show entry is noticed: ", got)
+	shell::drop()

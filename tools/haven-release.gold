@@ -1,22 +1,152 @@
-use std
-use os
 into haven-release.he
 lang he
-
-`haven-release feed <dir> <version> <notes file>` writes the Tauri updater feed for a Haven Desktop release, `haven-release amnios <amni-os checkout> <deb file> <version>` publishes that release's .deb to the Amni OS package repo, `haven-release aur <haven-desktop checkout> <deb file> <version>` publishes the haven-chat-bin package to the Arch User Repository, and `haven-release pacman <haven-desktop checkout> <deb file> <version>` publishes the same package to Amni-Scient's own signed pacman repository. Every line it prints starts with `haven-release: `.
-
-`json_text(s const byte[:]) byte[>..]` returns s as a JSON string with its surrounding double quotes: backslash, double quote, newline, carriage return and tab are escaped with a backslash, other bytes below 0x20 become `\u00XX`, and every other byte is copied as it is.
-
-`feed(dir const byte[:], version const byte[:], notes_path const byte[:]) int` handles the feed command and returns the exit code. The five feed entries, in this order, as target then file name, are: `windows-x86_64` and `Haven_<version>_x64-setup.exe`; `linux-x86_64` and `Haven_<version>_amd64.AppImage`; `linux-x86_64-deb` and `Haven_<version>_amd64.deb`; `darwin-aarch64` and `Haven.app.tar.gz`; `darwin-x86_64` and `Haven.app.tar.gz`. For each entry the file dir + "/" + name must read, and the file dir + "/" + name + ".sig" must read and be non-empty once trimmed. When any of them is missing it prints `missing <name>` or `missing signature for <name>` and returns 1 without writing anything. Two optional ARM64 Linux entries follow the five: `linux-aarch64` and `Haven_<version>_arm64.AppImage`, then `linux-aarch64-deb` and `Haven_<version>_arm64.deb`; each is included only when both its file and a non-empty (once trimmed) `.sig` read, and is left out silently otherwise. The notes file must read and be non-empty once trimmed, otherwise it prints `missing notes` and returns 1. Otherwise it writes the file dir + "/latest.json" using `write_file_atomic` with exactly this shape, using two-space JSON indentation and one trailing newline: an object with `version`, `notes` (the trimmed notes), `pub_date` (the current UTC time written `YYYY-MM-DDTHH:MM:SS.000Z`, computed from `time()` with the civil-from-days formula) and `platforms`, an object with each target in the order above whose value is an object with `signature` (the trimmed signature text) and `url` (`https://github.com/Amnibro/Haven-Desktop/releases/download/v<version>-tauri/<name>`). Every string goes through json_text. It prints `wrote <dir>/latest.json` and returns 0.
-
-`run_step(cmd const byte[:]) bool` runs cmd with `run_command`; when it exits non-zero it prints `failed: <cmd>` and returns false, otherwise true.
-
-`bump(dir const byte[:], deb const byte[:], version const byte[:]) bool` points the PKGBUILD in dir at a new release. It gets the SHA-256 of the deb by running `sha256sum '<deb>' > '<dir>/.deb.sha256'` with run_step (returning false when that fails), reading that file and taking its first word, then deletes that file. It reads dir + "/PKGBUILD" and rewrites it line by line, keeping every other line unchanged, with the line starting `pkgver=` becoming `pkgver=<version>`, the line starting `pkgrel=` becoming `pkgrel=1`, and the line starting `sha256sums=` becoming `sha256sums=('<sha>')`, then saves it with `write_file_atomic` and returns true. When the file does not read or any of those three lines is missing it prints `PKGBUILD is missing a field` and returns false before saving.
-
-`amnios(checkout const byte[:], deb const byte[:], version const byte[:]) int` handles the amnios command and returns the exit code. P is checkout + "/packaging/haven-desktop". It returns 1 when `bump(P, deb, version)` is false. Each shell command below runs with run_step and the function returns 1 as soon as one fails. It runs, in order: `cp '<deb>' '<P>/Haven_<version>_amd64.deb'`; `rm -rf '<checkout>/out/haven-desktop-repo' && mkdir -p '<checkout>/out/haven-desktop-repo'`; `cd '<P>' && PKGEXT=.pkg.tar PKGDEST='<checkout>/out/haven-desktop-repo' makepkg -f --nodeps --noconfirm`; `AMNI_LOCAL_REPO='<checkout>/out/haven-desktop-repo' bash '<checkout>/tools/publish-repo.sh'`; `rm -rf '<P>/src' '<P>/pkg' '<P>/Haven_<version>_amd64.deb' '<checkout>/out/haven-desktop-repo'`. It prints `published haven-desktop <version>-1 to the Amni OS repo` and returns 0.
-
-`aur(checkout const byte[:], deb const byte[:], version const byte[:]) int` handles the aur command and returns the exit code. P is checkout + "/packaging/aur" and A is P + "/aur". It returns 1 when `bump(P, deb, version)` is false. Each shell command below runs with run_step and the function returns 1 as soon as one fails. It runs, in order: `cp '<deb>' '<P>/Haven_<version>_amd64.deb'`; `cd '<P>' && PKGDEST='<P>/out' makepkg -f --nodeps --noconfirm && makepkg --printsrcinfo > .SRCINFO`; `rm -rf '<A>' && git clone -q ssh://aur@aur.archlinux.org/haven-chat-bin.git '<A>' && cp '<P>/PKGBUILD' '<P>/.SRCINFO' '<A>/' && cd '<A>' && git add PKGBUILD .SRCINFO && git -c user.name="$(git -C '<checkout>' config user.name)" -c user.email="$(git -C '<checkout>' config user.email)" commit -q -m 'Update to <version>-1' && if [ "$AMNI_DRY_RUN" = 1 ]; then git show --stat --format='haven-release: dry run, not pushed: %s' HEAD; else git push -q origin HEAD:master && echo 'haven-release: published haven-chat-bin <version>-1 to the AUR'; fi`; `rm -rf '<P>/src' '<P>/pkg' '<P>/out' '<A>' '<P>/Haven_<version>_amd64.deb'`. Then it returns 0.
-
-`pacman(checkout const byte[:], deb const byte[:], version const byte[:]) int` handles the pacman command and returns the exit code. P is checkout + "/packaging/aur", the same PKGBUILD the aur command uses. It returns 1 when `bump(P, deb, version)` is false. Each shell command below runs with run_step and the function returns 1 as soon as one fails. It runs, in order: `cp '<deb>' '<P>/Haven_<version>_amd64.deb'`; `D="${HAVEN_ARCH_DIR:-$HOME/ai/Platform/Amni-OS/amni-bake/releases/arch}/x86_64" && mkdir -p "$D" && cd '<P>' && PACKAGER='Amni-Scient <support@amni-scient.com>' PKGDEST="$D" makepkg -f --nodeps --noconfirm`; `export GNUPGHOME="${HAVEN_ARCH_GNUPG:-$HOME/.config/amni/signing/flatpak-gnupg}" && R="${HAVEN_ARCH_DIR:-$HOME/ai/Platform/Amni-OS/amni-bake/releases/arch}" && D="$R/x86_64" && K=$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}') && cd "$D" && F=haven-chat-bin-<version>-1-x86_64.pkg.tar.zst && gpg --batch --yes --quiet --local-user "$K" --detach-sign --no-armor "$F" && { repo-remove --sign --key "$K" amni-scient.db.tar.zst haven-chat-bin >/dev/null 2>&1 || true; } && repo-add --sign --key "$K" amni-scient.db.tar.zst "$F" && for n in db files; do for s in "" .sig; do cp --remove-destination amni-scient.$n.tar.zst$s amni-scient.$n$s; done; done && gpg --verify amni-scient.db.sig amni-scient.db && ls -1t haven-chat-bin-*.pkg.tar.zst | tail -n +4 | while read f; do rm -f "$f" "$f.sig"; done && gpg --export --armor "$K" > "$R/amni-scient.asc"`; `rm -rf '<P>/src' '<P>/pkg' '<P>/Haven_<version>_amd64.deb'`. It prints `published haven-chat-bin <version>-1 to the pacman repo` and returns 0. The repository root has one folder per architecture (x86_64 now, aarch64 when ARM64 packages exist), each with the packages, their .sig files, and the signed amni-scient database and files list written as real files rather than symbolic links, plus amni-scient.asc with the public key at the root.
-
-`main()` reads `args()`, whose element 0 is the program path. When there are exactly 5 elements and element 1 is `feed`, `amnios`, `aur` or `pacman`, it exits with that function of elements 2, 3 and 4. Otherwise it prints `usage: haven-release feed <dir> <version> <notes file> | amnios <amni-os checkout> <deb file> <version> | aur <haven-desktop checkout> <deb file> <version> | pacman <haven-desktop checkout> <deb file> <version>` and exits 2.
+use std, os
+```he
+use os
+say(msg const byte[:]): print("haven-release: ", msg)
+json_text(s const byte[:]) byte[>..]:
+	out byte[>..] ~= []
+	hex := "0123456789abcdef"
+	out.push('"')
+	for c s:
+		if c == '"' { out.append("\\\"") } else if c == '\\' { out.append("\\\\") } else if c == '\n' { out.append("\\n") } else if c == '\r' { out.append("\\r") } else if c == '\t' { out.append("\\t") } else if c < 32 { out.append("\\u00"); out.push(hex[c >> 4]); out.push(hex[c & 15]) } else { out.push(c) }
+	out.push('"')
+	out
+feed_target(i int) const byte[:]:
+	match i:
+		0 => "windows-x86_64"
+		1 => "linux-x86_64"
+		2 => "linux-x86_64-deb"
+		3 => "linux-x86_64-helium"
+		4 => "darwin-aarch64"
+		5 => "linux-aarch64"
+		_ => "linux-aarch64-deb"
+feed_name(i int, version const byte[:]) byte[>..]:
+	match i:
+		0 => str("Haven-Desktop-x64.zip")
+		1 => str("Haven_", version, "_amd64.AppImage")
+		2 => str("Haven_", version, "_amd64.deb")
+		3 => str("haven-desktop-", version, "-linux-x86_64-update.tar.gz")
+		4 => str("Haven.app.tar.gz")
+		5 => str("haven-desktop-", version, "-linux-aarch64.tar.gz")
+		_ => str("Haven_", version, "_arm64.deb")
+two_digits(out byte[>..]&, v int):
+	if v < 10 { out.push('0') }
+	format(out, v)
+feed_now() byte[>..]:
+	secs := time() as int
+	days := secs / 86400
+	rem := secs % 86400
+	z := days + 719468
+	era := z / 146097
+	doe := z - era * 146097
+	yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+	y ~= yoe + era * 400
+	doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+	mp := (5 * doy + 2) / 153
+	d := doy - (153 * mp + 2) / 5 + 1
+	m := if mp < 10 { mp + 3 } else { mp - 9 }
+	if m <= 2 { y += 1 }
+	out byte[>..] ~= []
+	format(out, y); out.push('-'); two_digits(out, m); out.push('-'); two_digits(out, d); out.push('T')
+	two_digits(out, rem / 3600); out.push(':'); two_digits(out, (rem % 3600) / 60); out.push(':'); two_digits(out, rem % 60)
+	out.append(".000Z")
+	out
+feed(dir const byte[:], version const byte[:], notes_path const byte[:]) int:
+	notes byte[>..] ~= []
+	if !read_file(notes_path, notes) || trim(notes[..]).len == 0 { say("missing notes"); return 1 }
+	sigs byte[>..][7] ~= []
+	has bool[7] ~= []
+	for i 7:
+		name := feed_name(i, version)
+		path := str(dir, "/", name)
+		spath := str(path, ".sig")
+		buf byte[>..] ~= []
+		if !file_exists(path[..]):
+			if i < 5 { say(str("missing ", name)[..]); return 1 }
+			continue
+		if !read_file(spath[..], buf) || trim(buf[..]).len == 0:
+			if i < 5 { say(str("missing signature for ", name)[..]); return 1 }
+			continue
+		sigs[i] = str(trim(buf[..]))
+		has[i] = true
+	out byte[>..] ~= []
+	out.append("{\n  \"version\": "); out.append(json_text(version)[..])
+	out.append(",\n  \"notes\": "); out.append(json_text(trim(notes[..]))[..])
+	out.append(",\n  \"pub_date\": "); out.append(json_text(feed_now()[..])[..])
+	out.append(",\n  \"platforms\": {\n")
+	first ~= true
+	for i 7:
+		if !has[i] { continue }
+		if !first { out.append(",\n") }
+		first = false
+		name := feed_name(i, version)
+		out.append("    "); out.append(json_text(feed_target(i))[..]); out.append(": {\n      \"signature\": ")
+		out.append(json_text(sigs[i][..])[..]); out.append(",\n      \"url\": ")
+		out.append(json_text(str("https://github.com/Amnibro/Haven-Desktop/releases/download/v", version, "/", name)[..])[..])
+		out.append("\n    }")
+	out.append("\n  }\n}\n")
+	dest := str(dir, "/latest.json")
+	if !write_file_atomic(dest[..], out[..]) { say(str("failed writing ", dest)[..]); return 1 }
+	say(str("wrote ", dest)[..])
+	0
+run_step(cmd const byte[:]) bool:
+	if run_command(cmd) != 0 { say(str("failed: ", cmd)[..]); return false }
+	true
+bump(dir const byte[:], deb const byte[:], version const byte[:]) bool:
+	sf := str(dir, "/.deb.sha256")
+	if !run_step(str("sha256sum '", deb, "' > '", sf, "'")[..]) { return false }
+	sb byte[>..] ~= []
+	ok := read_file(sf[..], sb)
+	delete_file(sf[..])
+	if !ok { return false }
+	sp := find(sb[..], " ", 0)
+	sha := if sp > 0 { sb[0..sp] } else { trim(sb[..]) }
+	pk := str(dir, "/PKGBUILD")
+	pb byte[>..] ~= []
+	if !read_file(pk[..], pb) { say("PKGBUILD is missing a field"); return false }
+	out byte[>..] ~= []
+	f1 ~= false; f2 ~= false; f3 ~= false
+	for l in split(pb[..], '\n' as byte):
+		if starts_with(l, "pkgver=") { out.append(str("pkgver=", version, "\n")[..]); f1 = true } else if starts_with(l, "pkgrel=") { out.append("pkgrel=1\n"); f2 = true } else if starts_with(l, "sha256sums=") { out.append(str("sha256sums=('", sha, "')\n")[..]); f3 = true } else if l.len > 0 || out.len < pb.len { out.append(l); out.push('\n') }
+	if !(f1 && f2 && f3) { say("PKGBUILD is missing a field"); return false }
+	write_file_atomic(pk[..], out[..])
+amnios(checkout const byte[:], deb const byte[:], version const byte[:]) int:
+	p := str(checkout, "/packaging/haven-desktop")
+	if !bump(p[..], deb, version) { return 1 }
+	if !run_step(str("cp '", deb, "' '", p, "/Haven_", version, "_amd64.deb'")[..]) { return 1 }
+	if !run_step(str("rm -rf '", checkout, "/out/haven-desktop-repo' && mkdir -p '", checkout, "/out/haven-desktop-repo'")[..]) { return 1 }
+	if !run_step(str("cd '", p, "' && PKGEXT=.pkg.tar PKGDEST='", checkout, "/out/haven-desktop-repo' makepkg -f --nodeps --noconfirm")[..]) { return 1 }
+	if !run_step(str("AMNI_LOCAL_REPO='", checkout, "/out/haven-desktop-repo' bash '", checkout, "/tools/publish-repo.sh'")[..]) { return 1 }
+	if !run_step(str("rm -rf '", p, "/src' '", p, "/pkg' '", p, "/Haven_", version, "_amd64.deb' '", checkout, "/out/haven-desktop-repo'")[..]) { return 1 }
+	say(str("published haven-desktop ", version, "-1 to the Amni OS repo")[..])
+	0
+aur(checkout const byte[:], deb const byte[:], version const byte[:]) int:
+	p := str(checkout, "/packaging/aur")
+	a := str(p, "/aur")
+	if !bump(p[..], deb, version) { return 1 }
+	if !run_step(str("cp '", deb, "' '", p, "/Haven_", version, "_amd64.deb'")[..]) { return 1 }
+	if !run_step(str("cd '", p, "' && PKGDEST='", p, "/out' makepkg -f --nodeps --noconfirm && makepkg --printsrcinfo > .SRCINFO")[..]) { return 1 }
+	if !run_step(str("rm -rf '", a, "' && git clone -q ssh://aur@aur.archlinux.org/haven-chat-bin.git '", a, "' && cp '", p, "/PKGBUILD' '", p, "/.SRCINFO' '", a, "/' && cd '", a, "' && git add PKGBUILD .SRCINFO && git -c user.name=\"$(git -C '", checkout, "' config user.name)\" -c user.email=\"$(git -C '", checkout, "' config user.email)\" commit -q -m 'Update to ", version, "-1' && if [ \"$AMNI_DRY_RUN\" = 1 ]; then git show --stat --format='haven-release: dry run, not pushed: %s' HEAD; else git push -q origin HEAD:master && echo 'haven-release: published haven-chat-bin ", version, "-1 to the AUR'; fi")[..]) { return 1 }
+	if !run_step(str("rm -rf '", p, "/src' '", p, "/pkg' '", p, "/out' '", a, "' '", p, "/Haven_", version, "_amd64.deb'")[..]) { return 1 }
+	0
+pacman(checkout const byte[:], deb const byte[:], version const byte[:]) int:
+	p := str(checkout, "/packaging/aur")
+	if !bump(p[..], deb, version) { return 1 }
+	if !run_step(str("cp '", deb, "' '", p, "/Haven_", version, "_amd64.deb'")[..]) { return 1 }
+	if !run_step(str("D=\"${HAVEN_ARCH_DIR:-$HOME/ai/Platform/Amni-OS/amni-bake/releases/arch}/x86_64\" && mkdir -p \"$D\" && cd '", p, "' && PACKAGER='Amni-Scient <support@amni-scient.com>' PKGDEST=\"$D\" makepkg -f --nodeps --noconfirm")[..]) { return 1 }
+	if !run_step(str("export GNUPGHOME=\"${HAVEN_ARCH_GNUPG:-$HOME/.config/amni/signing/flatpak-gnupg}\" && R=\"${HAVEN_ARCH_DIR:-$HOME/ai/Platform/Amni-OS/amni-bake/releases/arch}\" && D=\"$R/x86_64\" && K=$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}') && cd \"$D\" && F=haven-chat-bin-", version, "-1-x86_64.pkg.tar.zst && gpg --batch --yes --quiet --local-user \"$K\" --detach-sign --no-armor \"$F\" && { repo-remove --sign --key \"$K\" amni-scient.db.tar.zst haven-chat-bin >/dev/null 2>&1 || true; } && repo-add --sign --key \"$K\" amni-scient.db.tar.zst \"$F\" && for n in db files; do for s in \"\" .sig; do cp --remove-destination amni-scient.$n.tar.zst$s amni-scient.$n$s; done; done && gpg --verify amni-scient.db.sig amni-scient.db && ls -1t haven-chat-bin-*.pkg.tar.zst | tail -n +4 | while read f; do rm -f \"$f\" \"$f.sig\"; done && gpg --export --armor \"$K\" > \"$R/amni-scient.asc\"")[..]) { return 1 }
+	if !run_step(str("rm -rf '", p, "/src' '", p, "/pkg' '", p, "/Haven_", version, "_amd64.deb'")[..]) { return 1 }
+	say(str("published haven-chat-bin ", version, "-1 to the pacman repo")[..])
+	0
+main() int:
+	if arg_count() != 5 { say("usage: haven-release feed <dir> <version> <notes file> | amnios <amni-os checkout> <deb file> <version> | aur <haven-desktop checkout> <deb file> <version> | pacman <haven-desktop checkout> <deb file> <version>"); return 2 }
+	c byte[>..] ~= []; a byte[>..] ~= []; b byte[>..] ~= []; v byte[>..] ~= []
+	arg(1, c); arg(2, a); arg(3, b); arg(4, v)
+	if c[..] == "feed" { return feed(a[..], b[..], v[..]) }
+	if c[..] == "amnios" { return amnios(a[..], b[..], v[..]) }
+	if c[..] == "aur" { return aur(a[..], b[..], v[..]) }
+	if c[..] == "pacman" { return pacman(a[..], b[..], v[..]) }
+	say("usage: haven-release feed <dir> <version> <notes file> | amnios <amni-os checkout> <deb file> <version> | aur <haven-desktop checkout> <deb file> <version> | pacman <haven-desktop checkout> <deb file> <version>")
+	2
+```

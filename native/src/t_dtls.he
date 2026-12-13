@@ -1,0 +1,29 @@
+use dtls
+use os
+use net.udp
+main():
+	d dtls::Dtls ~= dtls::Dtls{}; fd := net::udp_open(0); t0 := clock(); pk byte[>..] ~= []; x := "0123456789ABCDEF"; o byte[>..] ~= []; pe byte[>..] ~= []; env("HN_DTLS_PORT", pe); port, _ := parse_int(pe[..])
+	a dtls::Dtls ~= dtls::Dtls{}; b dtls::Dtls ~= dtls::Dtls{}; b.serve = true; sv byte[>..] ~= []; env("HN_DTLS_SERVE", sv); n2 ~= 0; hold byte[>..][>..] ~= []
+	dtls::start(a, 0.0); dtls::start(b, 0.0)
+	while n2 < 40 && (a.st == 1 || a.st == 2 || b.st == 1 || b.st == 2):
+		hold.clear(); n2 += 1
+		for i a.out.len { hold.push(copy(a.out[i])) }
+		a.out.clear()
+		for i hold.len { dtls::feed(b, hold[i][..], 0.0) }
+		hold.clear()
+		for i b.out.len { hold.push(copy(b.out[i])) }
+		b.out.clear()
+		for i hold.len { dtls::feed(a, hold[i][..], 0.0) }
+	print(if a.st == 3 && b.st == 3 && a.keys.len == 60 && a.keys[..] == b.keys[..] && dtls::fingerprint(a.peer[..])[..] == dtls::fingerprint(b.cert[..])[..] && dtls::fingerprint(b.peer[..])[..] == dtls::fingerprint(a.cert[..])[..] { "PASS" } else { "FAIL" }, " two native ends agree on keys: ", a.st, " ", b.st, " ", a.err[..], " ", b.err[..])
+	if sv.len > 0: net::udp_close(fd); d.serve = true
+	sfd := if sv.len > 0 { net::udp_open(port) } else { fd }; dip u32 ~= net::ipv4(127, 0, 0, 1); dpt int ~= port
+	dtls::start(d, clock())
+	while d.st > 0 && d.st < 3 && clock() - t0 < 9.0:
+		for i d.out.len { net::udp_send(sfd, dip, dpt, d.out[i][..]) }
+		d.out.clear(); pk.clear(); n, ip, pt := net::udp_recv(sfd, pk)
+		if n > 0: dip = ip; dpt = pt
+		if n > 0 { dtls::feed(d, pk[..], clock()) } else { sleep_ms(5) }
+		dtls::tick(d, clock())
+	for i d.out.len { net::udp_send(sfd, dip, dpt, d.out[i][..]) }
+	for i d.keys.len { o.push(x[(d.keys[i] as int) >> 4]); o.push(x[(d.keys[i] as int) & 15]) }
+	print(if d.st == 3 { "PASS" } else { "FAIL" }, " handshake state=", d.st, " ems=", d.ems, " srtp=", d.srtp, " err=", d.err[..]); print("KEYS ", o[..]); print("PEER ", dtls::fingerprint(d.peer[..])[..]); sleep_ms(300)

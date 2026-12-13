@@ -1,0 +1,92 @@
+into lbox.he
+lang he
+namespace lbox
+use std
+
+```he
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use modals
+OPEN ~= false
+IDX ~= -1
+ZOOM ~= 1.0
+list(out int[>..]&):
+	m := page::el("messages")
+	if m != 0: modal::all(m, "chat-image", out)
+shown() const byte[:]: dom::attrv(page::el("lightbox-img"), "src")
+sync():
+	imgs int[>..] ~= []
+	list(imgs)
+	pv := page::el("lightbox-prev")
+	nx := page::el("lightbox-next")
+	nav := imgs.len > 1 && IDX >= 0
+	page::setstyle(pv, "display", if nav { "" } else { "none" })
+	page::setstyle(nx, "display", if nav { "" } else { "none" })
+	if nav:
+		if IDX <= 0: dom::setattr(pv, "disabled", "")
+		else: dom::unset(pv, "disabled")
+		if IDX >= imgs.len - 1: dom::setattr(nx, "disabled", "")
+		else: dom::unset(nx, "disabled")
+	dom::DIRTY = 1
+zoom(f real):
+	ZOOM = if f <= 0.0 { 1.0 } else { min(max(ZOOM * f, 1.0), 16.0) }
+	img := page::el("lightbox-img")
+	tf := if ZOOM == 1.0 { str("") } else { str("scale(", ZOOM, ")") }
+	page::setstyle(img, "transform", tf[..])
+	page::text(page::el("lightbox-zoom-reset"), str((ZOOM * 100.0) as int, "%")[..])
+	dom::DIRTY = 1
+put(src const byte[:]):
+	img := page::el("lightbox-img")
+	page::attr(img, "src", src)
+	zoom(0.0)
+open(src const byte[:], scan bool):
+	box := page::el("image-lightbox")
+	if box == 0 || src.len == 0: return
+	imgs int[>..] ~= []
+	list(imgs)
+	IDX = -1
+	if scan: for i imgs.len: if dom::attrv(imgs[i], "src") == src: IDX = i; break
+	put(src)
+	page::setstyle(box, "display", "flex")
+	OPEN = true
+	sync()
+close():
+	box := page::el("image-lightbox")
+	if box != 0: page::setstyle(box, "display", "none")
+	OPEN = false
+	dom::DIRTY = 1
+step(dir int):
+	imgs int[>..] ~= []
+	list(imgs)
+	k := IDX + dir
+	if imgs.len < 2 || IDX < 0 || k < 0 || k >= imgs.len: return
+	IDX = k
+	put(dom::attrv(imgs[k], "src"))
+	sync()
+click(n int) bool:
+	if n == 0: return false
+	if !OPEN:
+		if dom::tagname(n) == "img" && dom::iscls(n, "chat-image") && page::el("messages") != 0 && modal::inside(page::el("messages"), n):
+			open(str(dom::attrv(n, "src"))[..], true)
+			return true
+		return false
+	if dom::upid(n, "lightbox-prev") != 0: step(-1)
+	else if dom::upid(n, "lightbox-next") != 0: step(1)
+	else if dom::upid(n, "lightbox-zoom-in") != 0: zoom(1.5)
+	else if dom::upid(n, "lightbox-zoom-out") != 0: zoom(1.0 / 1.5)
+	else if dom::upid(n, "lightbox-zoom-reset") != 0: zoom(0.0)
+	else if n == page::el("image-lightbox"): close()
+	true
+key(name const byte[:]) bool:
+	if !OPEN: return false
+	if name == "Escape": close()
+	else if name == "Left": step(-1)
+	else if name == "Right": step(1)
+	else if name == "Keypad +" || name == "=" || name == "+": zoom(1.5)
+	else if name == "-" || name == "Keypad -": zoom(1.0 / 1.5)
+	else if name == "0": zoom(0.0)
+	true
+```

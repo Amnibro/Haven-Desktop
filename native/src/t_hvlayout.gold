@@ -1,0 +1,98 @@
+into t_hvlayout.he
+lang he
+use std, os
+
+```he
+use hv_dom
+use hv_css
+use hv_value
+use hv_style
+use hv_font
+use hv_layout
+use hv_ua
+hidden(m int) bool:
+	p ~= dom::NODES[m].up as int
+	while p != 0:
+		if dom::tagname(p) == "template" || dom::tagname(p) == "noscript": return true
+		p = dom::NODES[p].up
+	false
+elements(root int, list int[>..]&):
+	m ~= dom::step(root, root)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && !hidden(m): list.push(m)
+		m = dom::step(m, root)
+pair(n int, k const byte[:]) real, real:
+	v := dom::attrv(n, k)
+	comma ~= 0
+	while comma < v.len && v[comma] != ',': comma += 1
+	if comma >= v.len: return 0.0, 0.0
+	a, ok1 := value::number(v[..comma])
+	b, ok2 := value::number(v[comma + 1..])
+	return a, b
+prepare(list int[>..]&):
+	for n list:
+		x, y := pair(n, "data-hv-scroll")
+		if x != 0.0 || y != 0.0: layout::scroll(n, x, y)
+		if dom::tagname(n) == "img":
+			w, h := pair(n, "data-hv-natural")
+			if w > 0.0: layout::image(dom::attrv(n, "src"), w as int, h as int)
+describe(b int, o byte[>..]&):
+	let B .= layout::BOXES[b]
+	let s .= layout::st(b)
+	format(o, "box", b, " kind ", B.kind, " fl ", B.flags, " ", dom::tagname(B.node), "#", dom::attrv(B.node, "id"), ".", dom::attrv(B.node, "class"), " at ", B.x, ",", B.y, " ", B.w, "x", B.h, " m ", B.mt, " ", B.mr, " ", B.mb, " ", B.ml, " p ", B.pt, " ", B.pr, " ", B.pb, " ", B.pl, " b ", B.bt, " disp ", s.display, " pos ", s.position, " fd ", s.fdir, " jc ", s.jc, " ai ", s.ai, " fs ", s.fsize, " lh ", layout::lineheight(s), " base ", B.base, "\n")
+inspect(node int, o byte[>..]&):
+	m ~= node
+	while m != 0:
+		for b layout::BOXES.len:
+			if layout::BOXES[b].node == m && (layout::BOXES[b].flags & (layout::ANON | layout::BEFORE | layout::AFTER)) == 0 && layout::BOXES[b].kind != layout::TEXT:
+				describe(b, o)
+				if m == node:
+					c ~= layout::BOXES[b].first as int
+					while c != 0:
+						o.append("   child ")
+						describe(c, o)
+						c = layout::BOXES[c].next
+				break
+		m = dom::NODES[m].up
+main():
+	a := args()
+	src byte[>..] ~= []
+	read_file(a[1][..], src)
+	root := dom::document(src[..])
+	sh byte[>..] ~= []
+	read_file(a[2][..], sh)
+	ua::load()
+	css::sheet(sh[..])
+	css::sheet(dom::STYLES[..])
+	css::viewport(1280.0, 800.0)
+	list int[>..] ~= []
+	elements(root, list)
+	prepare(list)
+	t0 := clock()
+	style::restyle(root)
+	t1 := clock()
+	r := layout::run(root, 1280.0, 800.0)
+	t2 := clock()
+	print("restyle ms ", ((t1 - t0) * 1000.0) as int, " layout ms ", ((t2 - t1) * 1000.0) as int, " boxes ", layout::BOXES.len, " frags ", layout::FR.len)
+	for k 3:
+		t3 := clock()
+		style::restyle(root)
+		t4 := clock()
+		layout::run(root, 1280.0, 800.0)
+		t5 := clock()
+		print("warm restyle ms ", ((t4 - t3) * 1000.0) as int, " layout ms ", ((t5 - t4) * 1000.0) as int)
+	out real[>..] ~= []
+	seen int[>..] ~= []
+	out.resize(dom::NODES.len * 4, 0.0)
+	seen.resize(dom::NODES.len, 0)
+	layout::bounds(r, 0.0, 0.0, out, seen)
+	o byte[>..] ~= []
+	for n list:
+		format(o, dom::tagname(n), "\t", out[n * 4], "\t", out[n * 4 + 1], "\t", out[n * 4 + 2] - out[n * 4], "\t", out[n * 4 + 3] - out[n * 4 + 1], "\t", seen[n], "\n")
+	write_file(a[3][..], o[..])
+	if a.len > 4:
+		k, ok := value::number(a[4][..])
+		d byte[>..] ~= []
+		inspect(list[k as int], d)
+		write_file("inspect.txt", d[..])
+```

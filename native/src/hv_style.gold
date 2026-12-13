@@ -1,0 +1,1284 @@
+into hv_style.he
+lang he
+namespace style
+use std, math, dictionary
+
+```he
+use hv_dom
+use hv_css
+use hv_value
+use hv_font
+struct Stop { color u32, pct f32, px f32, auto bool }
+struct Layer { kind byte, shape byte, angle f32, at i32, n i32, url i32, size byte, repeat byte, ok bool, sx value::Len, sy value::Len, posx value::Len, posy value::Len }
+struct Shadow { x f32, y f32, blur f32, spread f32, color u32, inset bool }
+struct Xform { tx value::Len, ty value::Len, sx f32, sy f32, rot f32, ox value::Len, oy value::Len }
+struct Track { kind byte, bk byte, a f32, b f32 }
+struct Style {
+	display byte, position byte, boxs byte, appear byte, swidth byte, scheme byte, sthumb u32, strack u32, vis byte, ovx byte, ovy byte, fdir byte, fwrap byte,
+	jc byte, ai byte, selfa byte, ac byte, ofit byte, tover byte, deco byte, valign byte,
+	talign byte, ttrans byte, ws byte, wbreak byte, cursor byte, pe byte, italic byte, zauto byte, iso byte, poly int, mask int, anim int,
+	fabs byte, list byte, usel byte, bst byte, bsr byte, bsb byte, bsl byte, bcur byte, jself byte,
+	weight i32, family i32, fsize f32, lh f32, lhm f32, ls f32, indent f32,
+	color u32, bg u32, caret u32, fill u32, stroke u32, strokew f32, accent u32,
+	w value::Len, h value::Len, minw value::Len, minh value::Len, maxw value::Len, maxh value::Len,
+	mt value::Len, mr value::Len, mb value::Len, ml value::Len, pt value::Len, pr value::Len, pb value::Len, pl value::Len,
+	top value::Len, right value::Len, bottom value::Len, left value::Len,
+	bt f32, br f32, bb f32, bl f32, bct u32, bcr u32, bcb u32, bcl u32,
+	rtl value::Len, rtr value::Len, rbr value::Len, rbl value::Len,
+	opacity f32, z i32,
+	layers i32, nlayers i32, shadows i32, nshadows i32, tshadows i32, ntshadows i32,
+	xform i32, bright f32, gray f32, bblur f32, bsat f32, fblur f32, rsz byte,
+	grow f32, shrink f32, basis value::Len, order i32, rgap value::Len, cgap value::Len,
+	cols i32, ncols i32, rows i32, nrows i32, colstart i32, colspan i32, rowstart i32, rowspan i32,
+	content i32, outw f32, outc u32, outoff f32, aspect f32, clampn i32,
+	before i32, after i32, ph i32, sel i32, bar i32, thumb i32, track i32, scope i32
+}
+D_NONE := 0
+D_BLOCK := 1
+D_INLINE := 2
+D_IBLOCK := 3
+D_FLEX := 4
+D_IFLEX := 5
+D_GRID := 7
+D_IGRID := 8
+D_CONTENTS := 9
+D_ITEM := 10
+D_TABLE := 11
+D_ROW := 12
+D_CELL := 13
+P_STATIC := 0
+P_REL := 1
+P_ABS := 2
+P_FIXED := 3
+P_STICKY := 4
+OV_VISIBLE := 0
+OV_HIDDEN := 1
+OV_AUTO := 2
+OV_SCROLL := 3
+STY Style[>..<] ~= []
+PST Style[>..] ~= []
+LAYERS Layer[>..] ~= []
+STOPS Stop[>..] ~= []
+SHADOWS Shadow[>..] ~= []
+XFORMS Xform[>..] ~= []
+struct Anim { name i32, dur f32, delay f32, count f32, dir byte, fill byte, x1 f32, y1 f32, x2 f32, y2 f32, steps i32, at i32, n i32 }
+struct Frame { pct f32, st i32, px value::Len, py value::Len, pos bool }
+ANIMS Anim[>..] ~= []
+FRAMES Frame[>..] ~= []
+KSTYLES Style[>..<] ~= []
+CLIPS value::Len[>..][>..] ~= []
+TRACKS Track[>..] ~= []
+SCOPE_UP i32[>..] ~= []
+MKEY int[>..<] ~= []
+MRULE i32[>..<] ~= []
+SUB byte[>..] ~= []
+VARS ~= dictionary<int, dom::Sp>{}
+INL ~= dictionary<i32, int>{}
+flush():
+	INL = dictionary<i32, int>{}
+UA_END ~= 0
+PSIZE byte[>..] ~= []
+PPOS byte[>..] ~= []
+PREP byte[>..] ~= []
+FONTPHASE ~= 0
+ROOT_SIZE ~= 16.0
+initial() Style:
+	s ~= Style{..}
+	s.display = D_INLINE; s.weight = 400; s.fsize = 16.0; s.lhm = -1.0; s.lh = -1.0
+	s.color = 0xff000000; s.opacity = 1.0; s.shrink = 1.0; s.zauto = 1; s.bright = 1.0
+	s.basis = value::auto(); s.w = value::auto(); s.h = value::auto(); s.minw = value::auto(); s.minh = value::auto(); s.maxw = value::none(); s.maxh = value::none()
+	z := value::px(0.0)
+	s.mt = z; s.mr = z; s.mb = z; s.ml = z; s.pt = z; s.pr = z; s.pb = z; s.pl = z
+	s.top = value::auto(); s.right = value::auto(); s.bottom = value::auto(); s.left = value::auto()
+	s.rtl = z; s.rtr = z; s.rbr = z; s.rbl = z; s.rgap = z; s.cgap = z
+	s.bcur = 15; s.content = -1; s.caret = 0; s.fill = 0xff000000; s.strokew = 1.0
+	s.colstart = 0; s.colspan = 1; s.rowstart = 0; s.rowspan = 1
+	s
+inherit(p Style) Style:
+	s ~= initial()
+	s.sthumb = p.sthumb; s.strack = p.strack; s.scheme = p.scheme
+	s.weight = p.weight; s.fabs = p.fabs; s.family = p.family; s.fsize = p.fsize; s.lh = p.lh; s.lhm = p.lhm; s.ls = p.ls; s.indent = p.indent
+	s.color = p.color; s.talign = p.talign; s.ttrans = p.ttrans; s.ws = p.ws; s.vis = p.vis; s.cursor = p.cursor; s.wbreak = p.wbreak
+	s.italic = p.italic; s.pe = p.pe; s.usel = p.usel; s.list = p.list; s.deco = p.deco; s.caret = p.caret; s.fill = p.fill; s.stroke = p.stroke; s.strokew = p.strokew
+	s.tshadows = p.tshadows; s.ntshadows = p.ntshadows; s.accent = p.accent; s.scope = p.scope
+	s
+lookup(scope int, name int, out byte[>..]&) int:
+	s ~= scope
+	while true:
+		g := VARS.get(s * 1000003 + name)
+		if g: out.append(dom::view(g)); return s
+		if s <= 0 || s >= SCOPE_UP.len: break
+		s = SCOPE_UP[s]
+	-1
+recursive subst(v const byte[:], scope int, out byte[>..]&, depth int) bool:
+	i ~= 0
+	while i < v.len:
+		if v[i] == 'v' && i + 3 < v.len && v[i + 1] == 'a' && v[i + 2] == 'r' && v[i + 3] == '(':
+			e := css::closer(v, i + 3)
+			inner := v[i + 4..e]
+			c := css::topsplit(inner, ',', 0)
+			nm := dom::known(trim(inner[..c]))
+			done ~= false
+			if nm >= 0 && depth < 24:
+				s ~= scope
+				while true:
+					g := VARS.get(s * 1000003 + nm)
+					if g: done = subst(dom::view(g), s, out, depth + 1); break
+					if s <= 0 || s >= SCOPE_UP.len: break
+					s = SCOPE_UP[s]
+			if !done:
+				if c >= inner.len: return false
+				if !subst(trim(inner[c + 1..]), scope, out, depth + 1): return false
+			i = e + 1
+		else:
+			out.push(v[i])
+			i += 1
+	true
+setw(s Style&, side int, w real):
+	if side == 0 || side == 4: s.bt = w as f32
+	if side == 1 || side == 4: s.br = w as f32
+	if side == 2 || side == 4: s.bb = w as f32
+	if side == 3 || side == 4: s.bl = w as f32
+setc(s Style&, side int, c u32, cur bool):
+	bit := if side == 4 { 15 } else { 1 << side }
+	if cur: s.bcur |= bit
+	else: s.bcur &= (15 ^ bit) as! byte
+	if side == 0 || side == 4: s.bct = c
+	if side == 1 || side == 4: s.bcr = c
+	if side == 2 || side == 4: s.bcb = c
+	if side == 3 || side == 4: s.bcl = c
+sets(s Style&, side int, st int):
+	if side == 0 || side == 4: s.bst = st
+	if side == 1 || side == 4: s.bsr = st
+	if side == 2 || side == 4: s.bsb = st
+	if side == 3 || side == 4: s.bsl = st
+stylecode(t const byte[:]) int:
+	if t == "none" || t == "hidden": return 0
+	if t == "solid": return 1
+	if t == "dashed": return 2
+	if t == "dotted": return 3
+	if t == "double" || t == "outset" || t == "inset" || t == "ridge" || t == "groove": return 1
+	-1
+widthword(t const byte[:], fs real) real, bool:
+	if t == "thin": return 1.0, true
+	if t == "medium": return 3.0, true
+	if t == "thick": return 5.0, true
+	if t.len > 0 && ((t[0] >= '0' && t[0] <= '9') || t[0] == '.' || starts_with(t, "calc(")):
+		l := value::length(t, fs)
+		return value::solve(l, 0.0), true
+	return 0.0, false
+border(s Style&, side int, v const byte[:], fs real, cur u32):
+	if v == "none" || v == "0": setw(s, side, 0.0); sets(s, side, 0); return
+	a ~= 0; w ~= 3.0; st ~= 0; col ~= cur as u32; usecur ~= true
+	while a < v.len:
+		x, y := value::token(v, a)
+		if y <= x: break
+		t := v[x..y]
+		a = y
+		sc := stylecode(t)
+		if sc >= 0: st = sc; continue
+		wv, isw := widthword(t, fs)
+		if isw: w = wv; continue
+		c, ok := value::color(t, cur)
+		if ok: col = c; usecur = t == "currentColor" || t == "currentcolor"
+	setw(s, side, w); sets(s, side, st); setc(s, side, col, usecur)
+box4(v const byte[:], fs real, t value::Len&, r value::Len&, b value::Len&, l value::Len&):
+	a ~= 0; n ~= 0
+	v0 ~= value::px(0.0); v1 ~= v0; v2 ~= v0; v3 ~= v0
+	while a < v.len && n < 4:
+		x, y := value::token(v, a)
+		if y <= x: break
+		z := value::length(v[x..y], fs)
+		if n == 0: v0 = z
+		if n == 1: v1 = z
+		if n == 2: v2 = z
+		if n == 3: v3 = z
+		n += 1; a = y
+	if n == 0: return
+	t = v0
+	r = if n > 1 { v1 } else { v0 }
+	b = if n > 2 { v2 } else { v0 }
+	l = if n > 3 { v3 } else if n > 1 { v1 } else { v0 }
+direction(t const byte[:]) real, bool:
+	if t == "to top": return 0.0, true
+	if t == "to right": return 90.0, true
+	if t == "to bottom": return 180.0, true
+	if t == "to left": return 270.0, true
+	if t == "to top right" || t == "to right top": return 45.0, true
+	if t == "to bottom right" || t == "to right bottom": return 135.0, true
+	if t == "to bottom left" || t == "to left bottom": return 225.0, true
+	if t == "to top left" || t == "to left top": return 315.0, true
+	if t.len > 3 && (ends_with(t, "deg") || ends_with(t, "turn") || ends_with(t, "rad")): return value::argnum(t, 360.0), true
+	return 180.0, false
+position(t const byte[:], fs real, x value::Len&, y value::Len&):
+	a ~= 0; n ~= 0
+	while a < t.len && n < 2:
+		s, e := value::token(t, a)
+		if e <= s: break
+		w := t[s..e]; a = e
+		if w == "left": x = value::pc(0.0)
+		else if w == "right": x = value::pc(100.0)
+		else if w == "top": y = value::pc(0.0)
+		else if w == "bottom": y = value::pc(100.0)
+		else if w == "center":
+			if n == 1: y = value::pc(50.0)
+		else if n == 0: x = value::length(w, fs)
+		else: y = value::length(w, fs)
+		n += 1
+stop(t const byte[:], fs real, cur u32):
+	x, y := value::token(t, 0)
+	c, ok := value::color(t[x..y], cur)
+	if !ok: return
+	a ~= y; got ~= 0
+	while a < t.len && got < 2:
+		s, e := value::token(t, a)
+		if e <= s: break
+		w := t[s..e]; a = e
+		l := value::length(w, fs)
+		STOPS.push(Stop{c, l.pct, l.px, false})
+		got += 1
+	if got == 0: STOPS.push(Stop{c, 0.0, 0.0, true})
+polygon(v const byte[:], fs real) int:
+	if !starts_with(v, "polygon("): return 0
+	o value::Len[>..] ~= []
+	for pt split(v[8..max(v.len - 1, 8)], ','):
+		t := trim(pt)
+		sp := find(t, " ")
+		if sp < 0 || o.len >= 14: continue
+		o.push(value::length(t[0..sp], fs))
+		o.push(value::length(trim(t[sp + 1..t.len]), fs))
+	if o.len < 6: return 0
+	CLIPS.push(o)
+	CLIPS.len
+seconds(t const byte[:]) real:
+	w ~= trim(t)
+	if starts_with(w, "calc("):
+		out ~= 1.0
+		for part split(w[5..max(w.len - 1, 5)], '*'): out *= seconds(part)
+		return out
+	scale ~= 1.0
+	if w.len > 2 && w[w.len - 2] == 'm' && w[w.len - 1] == 's':
+		scale = 0.001
+		w = w[0..w.len - 2]
+	else if w.len > 1 && w[w.len - 1] == 's': w = w[0..w.len - 1]
+	value::length(w, 16.0).px as real * scale
+animspec(v const byte[:]) int:
+	whole := trim(v[0..css::topsplit(v, ',', 0)])
+	a ~= Anim{name: 0 as i32, dur: 0.0, delay: 0.0, count: 1.0, dir: 0, fill: 0, x1: 0.25, y1: 0.1, x2: 0.25, y2: 1.0, steps: 0 as i32, at: 0 as i32, n: 0 as i32}
+	times ~= 0; p ~= 0
+	while p < whole.len:
+		while p < whole.len && whole[p] == ' ': p += 1
+		e ~= p; depth ~= 0
+		while e < whole.len && (depth > 0 || whole[e] != ' '):
+			if whole[e] == '(': depth += 1
+			if whole[e] == ')': depth -= 1
+			e += 1
+		w := whole[p..e]
+		p = e
+		if w.len == 0: continue
+		lead := w[0]
+		if starts_with(w, "cubic-bezier("):
+			n ~= 0
+			for part split(w[13..w.len - 1], ','):
+				x := value::length(trim(part), 16.0).px as real
+				if n == 0: a.x1 = x as f32
+				if n == 1: a.y1 = x as f32
+				if n == 2: a.x2 = x as f32
+				if n == 3: a.y2 = x as f32
+				n += 1
+		else if starts_with(w, "steps("):
+			for part split(w[6..w.len - 1], ','):
+				if a.steps == 0: a.steps = value::length(trim(part), 16.0).px as i32
+		else if w == "infinite": a.count = -1.0
+		else if w == "reverse": a.dir = 1
+		else if w == "alternate": a.dir = 2
+		else if w == "alternate-reverse": a.dir = 3
+		else if w == "forwards": a.fill = 1
+		else if w == "backwards": a.fill = 2
+		else if w == "both": a.fill = 3
+		else if w == "linear": a.x1 = 0.0; a.y1 = 0.0; a.x2 = 1.0; a.y2 = 1.0
+		else if w == "ease-in": a.x1 = 0.42; a.y1 = 0.0; a.x2 = 1.0; a.y2 = 1.0
+		else if w == "ease-out": a.x1 = 0.0; a.y1 = 0.0; a.x2 = 0.58; a.y2 = 1.0
+		else if w == "ease-in-out": a.x1 = 0.42; a.y1 = 0.0; a.x2 = 0.58; a.y2 = 1.0
+		else if w == "ease" || w == "running" || w == "paused" || w == "normal" || w == "none": continue
+		else if starts_with(w, "calc(") || lead >= '0' && lead <= '9' || lead == '.' || lead == '-' && w.len > 1 && w[1] >= '0' && w[1] <= '9':
+			unit := w[w.len - 1] == 's' || starts_with(w, "calc(")
+			if !unit: a.count = value::length(w, 16.0).px as f32
+			else:
+				if times == 0: a.dur = seconds(w) as f32
+				else: a.delay = seconds(w) as f32
+				times += 1
+		else: a.name = dom::atom(w) as i32
+	if a.name == 0 || a.dur <= 0.0: return 0
+	ANIMS.push(a)
+	ANIMS.len
+frames(s Style&, parent Style, n int):
+	a ~= ANIMS[s.anim - 1]
+	a.at = FRAMES.len as i32
+	for k css::KEYS:
+		if k.name != a.name: continue
+		o ~= s
+		o.anim = 0
+		f ~= Frame{pct: k.pct, st: 0 as i32, px: value::pc(0.0), py: value::pc(0.0), pos: false}
+		for i k.at..k.at + k.n:
+			d := css::DECLS[i]
+			if dom::name(d.prop) == "background-position":
+				position(trim(dom::view(d.val)), s.fsize as real, f.px, f.py)
+				f.pos = true
+			else: one(o, parent, d, n)
+		f.st = KSTYLES.len as i32
+		KSTYLES.push(o)
+		FRAMES.push(f)
+	a.n = (FRAMES.len - a.at as int) as i32
+	if a.n == 0:
+		s.anim = 0
+		return
+	ANIMS[s.anim - 1] = a
+maskpoly(v const byte[:]) int:
+	if starts_with(v, "radial-gradient("):
+		LAYERS.push(gradient("radial-gradient", v[16..css::closer(v, 15)], 16.0, 0 as u32))
+		return -(LAYERS.len as int)
+	box := find(v, "viewBox='")
+	at := find(v, "points='")
+	if box < 0 || at < 0: return 0
+	vw ~= 0.0; vh ~= 0.0; n ~= 0
+	for part split(v[box + 9..v.len], ' '):
+		end := find(part, "'")
+		if n == 2: vw = value::length(if end < 0 { part } else { part[0..end] }, 16.0).px as real
+		if n == 3: vh = value::length(if end < 0 { part } else { part[0..end] }, 16.0).px as real
+		n += 1
+		if end >= 0: break
+	if vw <= 0.0 || vh <= 0.0: return 0
+	o value::Len[>..] ~= []
+	o.push(value::pc(100.0)); o.push(value::pc(100.0))
+	for part split(v[at + 8..v.len], ' '):
+		end := find(part, "'")
+		pt := trim(if end < 0 { part } else { part[0..end] })
+		comma := find(pt, ",")
+		if comma > 0:
+			o.push(value::pc(value::length(pt[0..comma], 16.0).px as real * 100.0 / vw))
+			o.push(value::pc(value::length(pt[comma + 1..pt.len], 16.0).px as real * 100.0 / vh))
+		if end >= 0: break
+	if o.len < 8: return 0
+	CLIPS.push(o)
+	CLIPS.len
+masksize(k int, v const byte[:], fs real):
+	n ~= 0
+	for part split(v, ' '):
+		t := trim(part)
+		if t.len == 0 || n >= 2: continue
+		CLIPS[k - 1][n] = value::length(t, fs)
+		n += 1
+gradient(fname const byte[:], args const byte[:], fs real, cur u32) Layer:
+	L ~= Layer{..}
+	radial := find(fname, "radial") >= 0
+	conic := find(fname, "conic") >= 0
+	L.kind = if radial { 2 } else { 1 }
+	if find(fname, "repeating") >= 0: L.repeat = 7
+	L.angle = 180.0
+	L.posx = value::pc(50.0); L.posy = value::pc(50.0)
+	L.sx = value::auto(); L.sy = value::auto()
+	L.at = STOPS.len
+	p ~= 0; k ~= 0
+	while p <= args.len:
+		q := css::topsplit(args, ',', p)
+		part := trim(args[p..q])
+		p = q + 1
+		if part.len == 0: continue
+		if k == 0:
+			k = 1
+			okl := find(part, "in oklch")
+			if okl >= 0: L.ok = true
+			dirp := if okl >= 0 { trim(part[0..okl]) } else { part }
+			if dirp.len == 0: continue
+			ang, isdir := direction(dirp)
+			if !radial && isdir: L.angle = ang as f32; continue
+			if radial && (find(part, "at ") >= 0 || starts_with(part, "circle") || starts_with(part, "ellipse") || find(part, "closest") >= 0 || find(part, "farthest") >= 0 || find(part, "px") >= 0 && find(part, "rgb") < 0 && part[0] != '#'):
+				at := find(part, "at ")
+				if at >= 0: position(part[at + 3..], fs, L.posx, L.posy)
+				shape := trim(if at >= 0 { part[..at] } else { part })
+				L.shape = if starts_with(shape, "circle") { 1 } else { 0 }
+				a ~= 0; n ~= 0
+				while a < shape.len:
+					s, e := value::token(shape, a)
+					if e <= s: break
+					w := shape[s..e]; a = e
+					if w.len > 0 && w[0] >= '0' && w[0] <= '9':
+						if n == 0: L.sx = value::length(w, fs); L.sy = L.sx
+						else: L.sy = value::length(w, fs)
+						n += 1
+				continue
+			if conic && starts_with(part, "from "): continue
+		stop(part, fs, cur)
+	n := STOPS.len - L.at
+	if L.ok && n >= 2:
+		start := STOPS.len
+		for i n:
+			a := STOPS[L.at + i]
+			STOPS.push(a)
+			if i + 1 < n:
+				b := STOPS[L.at + i + 1]
+				for j 7: STOPS.push(Stop{value::okmix(a.color, b.color, (j + 1) as real / 8.0, true), 0.0, 0.0, true})
+		L.at = start
+	L.n = STOPS.len - L.at
+	L
+addlayer(v const byte[:], fs real, cur u32, bg u32&) bool:
+	part := trim(v)
+	g := find(part, "gradient(")
+	if g >= 0:
+		s ~= g
+		while s > 0 && (dom::alpha(part[s - 1]) || part[s - 1] == '-'): s -= 1
+		o := g + 8
+		e := css::closer(part, o)
+		LAYERS.push(gradient(part[s..o], part[o + 1..e], fs, cur))
+		return true
+	u := find(part, "url(")
+	if u >= 0:
+		e := css::closer(part, u + 3)
+		L ~= Layer{..}
+		L.kind = 3; L.url = dom::atom(css::unquote(trim(part[u + 4..e])))
+		L.sx = value::auto(); L.sy = value::auto(); L.posx = value::pc(0.0); L.posy = value::pc(0.0)
+		rest := part[min(e + 1, part.len)..]
+		slash := find(rest, "/")
+		posn := if slash >= 0 { rest[..slash] } else { rest }
+		position(trim(posn), fs, L.posx, L.posy)
+		if find(rest, "cover") >= 0: L.size = 1
+		if find(rest, "contain") >= 0: L.size = 2
+		if find(rest, "no-repeat") >= 0: L.repeat = 1
+		LAYERS.push(L)
+		return true
+	a ~= 0
+	while a < part.len:
+		s, e := value::token(part, a)
+		if e <= s: break
+		c, ok := value::color(part[s..e], cur)
+		if ok: bg = c
+		a = e
+	false
+background(s Style&, v const byte[:], fs real, cur u32):
+	s.bg = 0; s.nlayers = 0
+	if v == "none" || v == "initial" || v == "unset": return
+	at := LAYERS.len
+	p ~= 0
+	col ~= 0 as u32
+	while p <= v.len:
+		q := css::topsplit(v, ',', p)
+		addlayer(v[p..q], fs, cur, col)
+		p = q + 1
+	s.bg = col
+	s.layers = at; s.nlayers = LAYERS.len - at
+images(s Style&, v const byte[:], fs real, cur u32):
+	s.nlayers = 0
+	if v == "none": return
+	at := LAYERS.len
+	p ~= 0
+	col ~= 0 as u32
+	while p <= v.len:
+		q := css::topsplit(v, ',', p)
+		addlayer(v[p..q], fs, cur, col)
+		p = q + 1
+	s.layers = at; s.nlayers = LAYERS.len - at
+sizeone(L Layer&, v const byte[:], fs real):
+	if v == "cover": L.size = 1
+	else if v == "contain": L.size = 2
+	else:
+		x, y := value::token(v, 0)
+		L.sx = value::length(v[x..y], fs)
+		a, b := value::token(v, y)
+		L.sy = if b > a { value::length(v[a..b], fs) } else { value::auto() }
+		L.size = 3
+nth(v const byte[:], k int) const byte[:]:
+	n ~= 0
+	p ~= 0
+	while p <= v.len:
+		p = css::topsplit(v, ',', p) + 1
+		n += 1
+	p = 0
+	for i k % max(n, 1): p = css::topsplit(v, ',', p) + 1
+	trim(v[p..css::topsplit(v, ',', p)])
+longhands(s Style&):
+	for i s.nlayers:
+		let L .= LAYERS[s.layers + i]
+		if PSIZE.len > 0: sizeone(L, nth(PSIZE[..], i), s.fsize)
+		if PPOS.len > 0: position(nth(PPOS[..], i), s.fsize, L.posx, L.posy)
+		if PREP.len > 0 && L.repeat != 7: L.repeat = if nth(PREP[..], i) == "no-repeat" { 1 } else { 0 }
+held(box byte[>..]&, v const byte[:]):
+	box.clear()
+	box.append(v)
+forget():
+	PSIZE.clear(); PPOS.clear(); PREP.clear()
+shadowlist(v const byte[:], fs real, cur u32) int, int:
+	at := SHADOWS.len
+	if v == "none" || v == "initial" || v == "unset": return at, 0
+	p ~= 0
+	while p <= v.len:
+		q := css::topsplit(v, ',', p)
+		part := trim(v[p..q])
+		p = q + 1
+		if part.len == 0: continue
+		sh ~= Shadow{..}
+		sh.color = cur
+		a ~= 0; n ~= 0
+		while a < part.len:
+			s, e := value::token(part, a)
+			if e <= s: break
+			t := part[s..e]; a = e
+			if t == "inset": sh.inset = true; continue
+			if (t[0] >= '0' && t[0] <= '9') || t[0] == '-' || t[0] == '.' || starts_with(t, "calc("):
+				l := value::solve(value::length(t, fs), 0.0)
+				if n == 0: sh.x = l as f32
+				if n == 1: sh.y = l as f32
+				if n == 2: sh.blur = l as f32
+				if n == 3: sh.spread = l as f32
+				n += 1
+				continue
+			c, ok := value::color(t, cur)
+			if ok: sh.color = c
+		SHADOWS.push(sh)
+	return at, SHADOWS.len - at
+transform(s Style&, v const byte[:], fs real):
+	if v == "none" || v == "initial" || v == "unset": s.xform = 0; return
+	X ~= Xform{..}
+	X.sx = 1.0; X.sy = 1.0; X.tx = value::px(0.0); X.ty = value::px(0.0); X.ox = value::pc(50.0); X.oy = value::pc(50.0)
+	if s.xform > 0: X.ox = XFORMS[s.xform - 1].ox; X.oy = XFORMS[s.xform - 1].oy
+	a ~= 0
+	while a < v.len:
+		x, y := value::token(v, a)
+		if y <= x: break
+		t := v[x..y]; a = y
+		o := find(t, "(")
+		if o < 0: continue
+		fname := t[..o]
+		args := t[o + 1..max(t.len - 1, o + 1)]
+		c := css::topsplit(args, ',', 0)
+		first := trim(args[..c])
+		second := if c < args.len { trim(args[c + 1..]) } else { "" }
+		if fname == "translate":
+			X.tx = value::length(first, fs)
+			if second.len > 0: X.ty = value::length(second, fs)
+		else if fname == "translateX": X.tx = value::length(first, fs)
+		else if fname == "translateY": X.ty = value::length(first, fs)
+		else if fname == "scale":
+			n, ok := value::number(first)
+			m, ok2 := value::number(second)
+			X.sx = n as f32; X.sy = (if ok2 { m } else { n }) as f32
+		else if fname == "scaleX":
+			n, ok := value::number(first)
+			X.sx = n as f32
+		else if fname == "scaleY":
+			n, ok := value::number(first)
+			X.sy = n as f32
+		else if fname == "rotate": X.rot = value::argnum(first, 360.0) as f32
+	XFORMS.push(X)
+	s.xform = XFORMS.len
+origin(s Style&, v const byte[:], fs real):
+	if s.xform == 0: transform(s, "scale(1)", fs)
+	if s.xform == 0: return
+	let X .= XFORMS[s.xform - 1]
+	position(v, fs, X.ox, X.oy)
+filters(s Style&, v const byte[:], fs real, back bool):
+	if !back: s.bright = 1.0; s.gray = 0.0; s.fblur = 0.0
+	else: s.bblur = 0.0; s.bsat = 1.0
+	a ~= 0
+	while a < v.len:
+		x, y := value::token(v, a)
+		if y <= x: break
+		t := v[x..y]; a = y
+		o := find(t, "(")
+		if o < 0: continue
+		fname := t[..o]
+		args := trim(t[o + 1..max(t.len - 1, o + 1)])
+		if fname == "blur":
+			l := value::solve(value::length(args, fs), 0.0)
+			if back: s.bblur = l as f32
+			else: s.fblur = l as f32
+		else if back && fname == "saturate": s.bsat = value::argnum(args, 1.0) as f32
+		else if !back && fname == "brightness": s.bright = value::argnum(args, 1.0) as f32
+		else if !back && fname == "grayscale": s.gray = value::argnum(args, 1.0) as f32
+contents(s Style&, v const byte[:], n int):
+	if v == "none" || v == "normal": s.content = -1; return
+	out byte[>..] ~= []
+	a ~= 0
+	while a < v.len:
+		x, y := value::token(v, a)
+		if y <= x: break
+		t := v[x..y]; a = y
+		if t.len >= 2 && (t[0] == '"' || t[0] == '\''):
+			i ~= 1
+			while i < t.len - 1:
+				if t[i] == '\\' && i + 1 < t.len - 1:
+					j ~= i + 1; cp ~= 0
+					while j < t.len - 1 && j < i + 7 && value::hexv(t[j]) >= 0: cp = cp * 16 + value::hexv(t[j]); j += 1
+					if j == i + 1: out.push(t[j]); i = j + 1; continue
+					push_utf8(out, cp)
+					if j < t.len - 1 && t[j] == ' ': j += 1
+					i = j; continue
+				out.push(t[i]); i += 1
+		else if starts_with(t, "attr("): out.append(dom::attrv(n, trim(t[5..t.len - 1])))
+	s.content = dom::atom(out[..])
+tracks(v const byte[:], fs real) int, int:
+	at := TRACKS.len
+	if v == "none": return at, 0
+	a ~= 0
+	while a < v.len:
+		x, y := value::token(v, a)
+		if y <= x: break
+		t := v[x..y]; a = y
+		if starts_with(t, "repeat("):
+			args := t[7..t.len - 1]
+			c := css::topsplit(args, ',', 0)
+			cnt := trim(args[..c])
+			body := trim(args[min(c + 1, args.len)..])
+			if cnt == "auto-fill" || cnt == "auto-fit":
+				k ~= track(body, fs)
+				k.kind = if cnt == "auto-fit" { 8 } else { 7 }
+				TRACKS.push(k)
+			else:
+				times, ok := parse_int(cnt, 10)
+				for i min(max(times, 0), 24):
+					b ~= 0
+					while b < body.len:
+						s, e := value::token(body, b)
+						if e <= s: break
+						TRACKS.push(track(body[s..e], fs)); b = e
+		else if t.len > 0 && t[0] != '[': TRACKS.push(track(t, fs))
+	return at, TRACKS.len - at
+track(t const byte[:], fs real) Track:
+	k ~= Track{..}
+	if t == "auto" || t == "min-content" || t == "max-content" || starts_with(t, "fit-content"): k.kind = 4; return k
+	if starts_with(t, "minmax("):
+		args := t[7..t.len - 1]
+		c := css::topsplit(args, ',', 0)
+		low := trim(args[..c])
+		lo ~= value::length(low, fs)
+		if starts_with(low, "min("):
+			m := low[4..low.len - 1]
+			d := css::topsplit(m, ',', 0)
+			x := value::length(trim(m[..d]), fs); y := value::length(trim(m[min(d + 1, m.len)..]), fs)
+			lo = if x.pct != 0.0 { y } else { x }
+		hi := trim(args[min(c + 1, args.len)..])
+		k.kind = 5; k.a = lo.px
+		if ends_with(hi, "fr"):
+			n, ok := value::number(hi[..hi.len - 2])
+			k.bk = 3; k.b = n as f32
+		else if hi == "auto" || hi == "max-content": k.bk = 4
+		else:
+			k.bk = 1; k.b = value::length(hi, fs).px
+		return k
+	if ends_with(t, "fr"):
+		n, ok := value::number(t[..t.len - 2])
+		k.kind = 3; k.a = n as f32; return k
+	l := value::length(t, fs)
+	if l.pct != 0.0: k.kind = 2; k.a = l.pct
+	else: k.kind = 1; k.a = l.px
+	k
+gridline(s Style&, v const byte[:], column bool):
+	slash := css::topsplit(v, '/', 0)
+	first := trim(v[..slash])
+	second := if slash < v.len { trim(v[slash + 1..]) } else { "" }
+	start ~= 0; span ~= 1
+	if starts_with(first, "span "):
+		n, ok := parse_int(trim(first[5..]), 10)
+		span = if ok { n } else { 1 }
+	else:
+		n, ok := parse_int(first, 10)
+		if ok: start = n
+	if second.len > 0:
+		if starts_with(second, "span "):
+			n, ok := parse_int(trim(second[5..]), 10)
+			if ok: span = n
+		else:
+			n, ok := parse_int(second, 10)
+			if ok && n < 0: span = 99
+			else if ok && start > 0: span = max(n - start, 1)
+	if column: s.colstart = start; s.colspan = span
+	else: s.rowstart = start; s.rowspan = span
+displaycode(v const byte[:]) int:
+	if v == "none": return D_NONE
+	if v == "block" || v == "flow-root": return D_BLOCK
+	if v == "inline": return D_INLINE
+	if v == "inline-block": return D_IBLOCK
+	if v == "flex" || v == "-webkit-box" || v == "-webkit-flex": return D_FLEX
+	if v == "inline-flex": return D_IFLEX
+	if v == "grid": return D_GRID
+	if v == "inline-grid": return D_IGRID
+	if v == "contents": return D_CONTENTS
+	if v == "list-item": return D_ITEM
+	if v == "table": return D_TABLE
+	if v == "table-row": return D_ROW
+	if v == "table-cell": return D_CELL
+	-1
+alignword(v const byte[:]) int:
+	if v == "center": return 1
+	if v == "flex-end" || v == "end" || v == "right" || v == "last baseline": return 2
+	if v == "flex-start" || v == "start" || v == "left": return 3
+	if v == "stretch" || v == "normal": return 0
+	if v == "baseline" || v == "first baseline": return 4
+	if v == "space-between": return 5
+	if v == "space-around": return 7
+	if v == "space-evenly": return 8
+	0
+overflowword(v const byte[:]) int: if v == "hidden" || v == "clip" { OV_HIDDEN } else if v == "auto" || v == "overlay" { OV_AUTO } else if v == "scroll" { OV_SCROLL } else { OV_VISIBLE }
+absunit(v const byte[:]) bool: v.len > 2 && (v[v.len - 2..] == "px" || v[v.len - 2..] == "pt" || v[v.len - 2..] == "pc" || v[v.len - 2..] == "cm" || v[v.len - 2..] == "mm" || v[v.len - 2..] == "in" || v[v.len - 2..] == "vw" || v[v.len - 2..] == "vh" || (v.len > 3 && v[v.len - 3..] == "rem"))
+monoq(s Style&, p Style):
+	a := s.family > 0 && dom::name(s.family) == "monospace"
+	b := p.family > 0 && dom::name(p.family) == "monospace"
+	if a != b && s.fabs == 0: s.fsize = (s.fsize as real * (if a { 0.8125 } else { 1.2307692 })) as f32
+fontsize(s Style&, v const byte[:], parent real):
+	if absunit(v): s.fabs = 1
+	if v == "inherit": s.fsize = parent as f32; return
+	kw := if v == "xx-small" { 9.0 } else if v == "x-small" { 10.0 } else if v == "small" { 13.0 } else if v == "medium" { 16.0 } else if v == "large" { 18.0 } else if v == "x-large" { 24.0 } else if v == "xx-large" { 32.0 } else if v == "smaller" { parent / 1.2 } else if v == "larger" { parent * 1.2 } else { -1.0 }
+	if kw >= 0.0: s.fsize = kw as f32; s.fabs = 1; return
+	l := value::length(v, parent)
+	if l.k == 1: s.fsize = (l.px + l.pct * parent / 100.0) as f32
+	else if l.k == 3: s.fsize = value::solve(l, parent) as f32
+lineheight(s Style&, v const byte[:]):
+	if v == "normal": s.lhm = -1.0; s.lh = -1.0; return
+	n, ok := value::number(v)
+	if ok && v.len > 0 && v[v.len - 1] >= '0' && v[v.len - 1] <= '9': s.lhm = n as f32; s.lh = -1.0; return
+	l := value::length(v, s.fsize)
+	if l.k == 1: s.lh = (l.px + l.pct * s.fsize / 100.0) as f32; s.lhm = -1.0
+weightword(v const byte[:], parent int) int:
+	if v == "normal": return 400
+	if v == "bold": return 700
+	if v == "bolder": return if parent >= 600 { 900 } else { 700 }
+	if v == "lighter": return if parent >= 600 { 400 } else { 100 }
+	n, ok := parse_int(v, 10)
+	if ok { n } else { parent }
+unitline(s Style):
+	value::LH = if s.lh >= 0.0 { s.lh as real } else if s.lhm >= 0.0 { (s.lhm * s.fsize) as real } else { font::normal(font::chain(if s.family > 0 { dom::name(s.family) } else { "sans-serif" }, s.weight, s.italic != 0), s.fsize) }
+fontshort(s Style&, v const byte[:], parent Style):
+	if v == "inherit":
+		if FONTPHASE == 0: s.fsize = parent.fsize
+		else: s.family = parent.family; s.weight = parent.weight; s.italic = parent.italic; s.lh = parent.lh; s.lhm = parent.lhm
+		return
+	size := s.fsize
+	a ~= 0; got ~= false
+	while a < v.len:
+		x, y := value::token(v, a)
+		if y <= x: break
+		t := v[x..y]
+		if got:
+			if t[0] == '/': lineheight(s, trim(t[1..])); a = y; continue
+			s.family = dom::atom(trim(v[x..]))
+			break
+		a = y
+		if t == "italic" || t == "oblique": s.italic = 1; continue
+		if t == "normal" || t == "small-caps": continue
+		if t == "bold" || t == "bolder" || t == "lighter" || (t.len == 3 && t[1] == '0' && t[2] == '0'): s.weight = weightword(t, parent.weight); continue
+		fontsize(s, t, parent.fsize); got = true
+	if FONTPHASE == 1: s.fsize = size
+decls_apply(s Style&, parent Style, key const byte[:], v const byte[:], n int):
+	fs := s.fsize as real
+	cur := s.color as u32
+	if v == "inherit": inheritone(s, parent, key); return
+	if key == "display":
+		d := displaycode(v)
+		if d >= 0: s.display = d
+		return
+	if key == "color":
+		c, ok := value::color(v, parent.color)
+		if ok: s.color = c
+		return
+	if key == "background":
+		forget()
+		background(s, v, fs, cur)
+		return
+	if key == "background-color":
+		c, ok := value::color(v, cur)
+		if ok: s.bg = c
+		return
+	if key == "background-image": images(s, v, fs, cur); return
+	if key == "background-size": held(PSIZE, v); return
+	if key == "background-position": held(PPOS, v); return
+	if key == "background-repeat": held(PREP, v); return
+	if key == "width": s.w = value::length(v, fs); return
+	if key == "height": s.h = value::length(v, fs); return
+	if key == "min-width": s.minw = value::length(v, fs); return
+	if key == "min-height": s.minh = value::length(v, fs); return
+	if key == "max-width": s.maxw = value::length(v, fs); return
+	if key == "max-height": s.maxh = value::length(v, fs); return
+	if key == "padding": box4(v, fs, s.pt, s.pr, s.pb, s.pl); return
+	if key == "padding-top" || key == "padding-block-start": s.pt = value::length(v, fs); return
+	if key == "padding-right" || key == "padding-inline-end": s.pr = value::length(v, fs); return
+	if key == "padding-bottom" || key == "padding-block-end": s.pb = value::length(v, fs); return
+	if key == "padding-left" || key == "padding-inline-start": s.pl = value::length(v, fs); return
+	if key == "padding-inline": box4(v, fs, s.pl, s.pr, s.pl, s.pr); return
+	if key == "padding-block": box4(v, fs, s.pt, s.pb, s.pt, s.pb); return
+	if key == "padding-block-start": s.pt = value::length(v, fs); return
+	if key == "padding-block-end": s.pb = value::length(v, fs); return
+	if key == "padding-block": box4(v, fs, s.pt, s.pb, s.pt, s.pb); return
+	if key == "margin": box4(v, fs, s.mt, s.mr, s.mb, s.ml); return
+	if key == "margin-top" || key == "margin-block-start": s.mt = value::length(v, fs); return
+	if key == "margin-right" || key == "margin-inline-end": s.mr = value::length(v, fs); return
+	if key == "margin-bottom" || key == "margin-block-end": s.mb = value::length(v, fs); return
+	if key == "margin-left" || key == "margin-inline-start": s.ml = value::length(v, fs); return
+	if key == "margin-inline": box4(v, fs, s.ml, s.mr, s.ml, s.mr); return
+	if key == "margin-block": box4(v, fs, s.mt, s.mb, s.mt, s.mb); return
+	if key == "margin-block-start": s.mt = value::length(v, fs); return
+	if key == "margin-block-end": s.mb = value::length(v, fs); return
+	if key == "margin-block": box4(v, fs, s.mt, s.mb, s.mt, s.mb); return
+	if key == "position": s.position = if v == "relative" { P_REL } else if v == "absolute" { P_ABS } else if v == "fixed" { P_FIXED } else if v == "sticky" { P_STICKY } else { P_STATIC }; return
+	if key == "top" || key == "inset-block-start": s.top = value::length(v, fs); return
+	if key == "right" || key == "inset-inline-end": s.right = value::length(v, fs); return
+	if key == "bottom" || key == "inset-block-end": s.bottom = value::length(v, fs); return
+	if key == "left" || key == "inset-inline-start": s.left = value::length(v, fs); return
+	if key == "inset": box4(v, fs, s.top, s.right, s.bottom, s.left); return
+	if key == "border": border(s, 4, v, fs, cur); return
+	if key == "border-top" || key == "border-block-start": border(s, 0, v, fs, cur); return
+	if key == "border-right" || key == "border-inline-end": border(s, 1, v, fs, cur); return
+	if key == "border-bottom" || key == "border-block-end": border(s, 2, v, fs, cur); return
+	if key == "border-left" || key == "border-inline-start": border(s, 3, v, fs, cur); return
+	if key == "border-inline": border(s, 1, v, fs, cur); border(s, 3, v, fs, cur); return
+	if key == "border-block": border(s, 0, v, fs, cur); border(s, 2, v, fs, cur); return
+	if key == "border-width":
+		a ~= value::px(0.0); b ~= a; c ~= a; d ~= a
+		box4(v, fs, a, b, c, d)
+		s.bt = a.px; s.br = b.px; s.bb = c.px; s.bl = d.px
+		return
+	if key == "border-top-width": s.bt = value::length(v, fs).px; return
+	if key == "border-right-width": s.br = value::length(v, fs).px; return
+	if key == "border-bottom-width": s.bb = value::length(v, fs).px; return
+	if key == "border-left-width": s.bl = value::length(v, fs).px; return
+	if key == "border-style":
+		sc := stylecode(v)
+		if sc >= 0: sets(s, 4, sc)
+		return
+	if key == "border-color" || key == "border-top-color" || key == "border-right-color" || key == "border-bottom-color" || key == "border-left-color":
+		side := if key == "border-color" { 4 } else if key == "border-top-color" { 0 } else if key == "border-right-color" { 1 } else if key == "border-bottom-color" { 2 } else { 3 }
+		if side == 4:
+			a ~= 0; k ~= 0
+			c0 ~= cur as u32; c1 ~= cur as u32; c2 ~= cur as u32; c3 ~= cur as u32
+			while a < v.len && k < 4:
+				x, y := value::token(v, a)
+				if y <= x: break
+				c, ok := value::color(v[x..y], cur)
+				if k == 0: c0 = c
+				if k == 1: c1 = c
+				if k == 2: c2 = c
+				if k == 3: c3 = c
+				k += 1; a = y
+			if k == 0: return
+			if k == 1: setc(s, 4, c0, v == "currentColor"); return
+			setc(s, 0, c0, false); setc(s, 1, c1, false)
+			setc(s, 2, if k > 2 { c2 } else { c0 }, false); setc(s, 3, if k > 3 { c3 } else { c1 }, false)
+			return
+		c, ok := value::color(v, cur)
+		if ok: setc(s, side, c, v == "currentColor")
+		return
+	if key == "border-radius":
+		cut := css::topsplit(v, '/', 0)
+		box4(v[..cut], fs, s.rtl, s.rtr, s.rbr, s.rbl)
+		return
+	if key == "border-top-left-radius": s.rtl = value::length(v, fs); return
+	if key == "border-top-right-radius": s.rtr = value::length(v, fs); return
+	if key == "border-bottom-right-radius": s.rbr = value::length(v, fs); return
+	if key == "border-bottom-left-radius": s.rbl = value::length(v, fs); return
+	if key == "font-size": fontsize(s, v, parent.fsize); return
+	if key == "font": fontshort(s, v, parent); return
+	if key == "font-family":
+		if v != "inherit": s.family = dom::atom(v)
+		return
+	if key == "font-weight": s.weight = weightword(v, parent.weight); return
+	if key == "font-style": s.italic = if v == "italic" || v == "oblique" { 1 } else { 0 }; return
+	if key == "line-height": lineheight(s, v); return
+	if key == "letter-spacing": s.ls = if v == "normal" { 0.0 } else { value::solve(value::length(v, fs), 0.0) as f32 }; return
+	if key == "text-align": s.talign = if v == "center" { 1 } else if v == "right" || v == "end" { 2 } else if v == "justify" { 3 } else { 0 }; return
+	if key == "text-transform": s.ttrans = if v == "uppercase" { 1 } else if v == "lowercase" { 2 } else if v == "capitalize" { 3 } else { 0 }; return
+	if key == "text-decoration" || key == "text-decoration-line": s.deco = (if find(v, "underline") >= 0 { 1 } else { 0 }) | (if find(v, "line-through") >= 0 { 2 } else { 0 }); return
+	if key == "white-space": s.ws = if v == "nowrap" { 1 } else if v == "pre" { 2 } else if v == "pre-wrap" || v == "break-spaces" { 3 } else if v == "pre-line" { 4 } else { 0 }; return
+	if key == "text-overflow": s.tover = if v == "ellipsis" { 1 } else { 0 }; return
+	if key == "overflow-wrap" || key == "word-wrap": s.wbreak = if v == "anywhere" || v == "break-word" { 1 } else { 0 }; return
+	if key == "word-break": s.wbreak = if v == "break-all" { 2 } else if v == "break-word" { 1 } else { 0 }; return
+	if key == "color-scheme": s.scheme = if find(v, "dark") >= 0 && find(v, "light") < 0 { 1 } else if find(v, "light") >= 0 && find(v, "dark") < 0 { 2 } else { s.scheme }; return
+	if key == "scrollbar-width": s.swidth = if v == "thin" { 1 } else if v == "none" { 2 } else { 0 }; return
+	if key == "scrollbar-color":
+		a, b := value::token(v, 0)
+		c, d := value::token(v, b)
+		t1, ok1 := value::color(v[a..b], cur)
+		t2, ok2 := value::color(v[c..d], cur)
+		s.sthumb = if ok1 { t1 } else { 0 }
+		s.strack = if ok2 { t2 } else { 0 }
+		return
+	if key == "resize": s.rsz = if v == "both" { 1 } else if v == "vertical" || v == "block" { 2 } else if v == "horizontal" || v == "inline" { 3 } else { 0 }; return
+	if key == "appearance" || key == "-webkit-appearance": s.appear = if v == "none" { 1 } else { 0 }; return
+	if key == "visibility": s.vis = if v == "hidden" || v == "collapse" { 1 } else { 0 }; return
+	if key == "cursor": s.cursor = if v == "pointer" { 1 } else if v == "text" { 2 } else if v == "not-allowed" || v == "default" { 0 } else if v == "move" || v == "grab" || v == "grabbing" { 3 } else if find(v, "resize") >= 0 { 4 } else { 0 }; return
+	if key == "pointer-events": s.pe = if v == "none" { 1 } else { 0 }; return
+	if key == "user-select" || key == "-webkit-user-select": s.usel = if v == "none" { 1 } else if v == "all" { 2 } else { 0 }; return
+	if key == "flex":
+		if v == "none": s.grow = 0.0; s.shrink = 0.0; s.basis = value::auto(); return
+		if v == "auto": s.grow = 1.0; s.shrink = 1.0; s.basis = value::auto(); return
+		a ~= 0; k ~= 0
+		s.grow = 1.0; s.shrink = 1.0; s.basis = value::pc(0.0)
+		while a < v.len:
+			x, y := value::token(v, a)
+			if y <= x: break
+			t := v[x..y]; a = y
+			num, ok := value::number(t)
+			if ok && (t[t.len - 1] >= '0' && t[t.len - 1] <= '9' || t[t.len - 1] == '.'):
+				if k == 0: s.grow = num as f32
+				else if k == 1: s.shrink = num as f32
+				else: s.basis = value::px(num)
+				k += 1
+			else: s.basis = value::length(t, fs)
+		return
+	if key == "flex-grow":
+		num, ok := value::number(v)
+		if ok: s.grow = num as f32
+		return
+	if key == "flex-shrink":
+		num, ok := value::number(v)
+		if ok: s.shrink = num as f32
+		return
+	if key == "flex-basis": s.basis = value::length(v, fs); return
+	if key == "flex-direction": s.fdir = if v == "column" { 1 } else if v == "row-reverse" { 2 } else if v == "column-reverse" { 3 } else { 0 }; return
+	if key == "flex-wrap": s.fwrap = if v == "wrap" { 1 } else if v == "wrap-reverse" { 2 } else { 0 }; return
+	if key == "flex-flow":
+		s.fdir = if find(v, "column") >= 0 { 1 } else { 0 }
+		s.fwrap = if find(v, "nowrap") >= 0 { 0 } else if find(v, "wrap") >= 0 { 1 } else { 0 }
+		return
+	if key == "justify-content": s.jc = alignword(v); return
+	if key == "align-items": s.ai = alignword(v); return
+	if key == "align-self": s.selfa = if v == "auto" { 0 } else if v == "stretch" { 9 } else { alignword(v) }; return
+	if key == "align-content": s.ac = alignword(v); return
+	if key == "justify-self": s.jself = alignword(v); return
+	if key == "justify-items": return
+	if key == "place-items": s.ai = alignword(v); return
+	if key == "place-content": s.ac = alignword(v); s.jc = alignword(v); return
+	if key == "gap" || key == "grid-gap":
+		x, y := value::token(v, 0)
+		s.rgap = value::length(v[x..y], fs)
+		a, b := value::token(v, y)
+		s.cgap = if b > a { value::length(v[a..b], fs) } else { s.rgap }
+		return
+	if key == "row-gap": s.rgap = value::length(v, fs); return
+	if key == "column-gap": s.cgap = value::length(v, fs); return
+	if key == "order":
+		num, ok := parse_int(v, 10)
+		if ok: s.order = num
+		return
+	if key == "overflow":
+		x, y := value::token(v, 0)
+		s.ovx = overflowword(v[x..y])
+		a, b ~= value::token(v, y)
+		s.ovy = if b > a { overflowword(v[a..b]) } else { s.ovx }
+		return
+	if key == "overflow-x": s.ovx = overflowword(v); return
+	if key == "overflow-y": s.ovy = overflowword(v); return
+	if key == "opacity": s.opacity = value::argnum(v, 1.0) as f32; return
+	if key == "z-index":
+		num, ok := parse_int(v, 10)
+		if ok: s.z = num; s.zauto = 0
+		else: s.zauto = 1
+		return
+	if key == "clip-path": s.poly = polygon(v, fs); return
+	if key == "animation": s.anim = animspec(v); return
+	if key == "mask-image" || key == "-webkit-mask-image": s.mask = maskpoly(v); return
+	if key == "mask-size" || key == "-webkit-mask-size":
+		if s.mask > 0: masksize(s.mask, v, fs)
+		return
+	if key == "isolation": s.iso = if v == "isolate" { 1 } else { 0 }; return
+	if key == "box-sizing": s.boxs = if v == "border-box" { 1 } else { 0 }; return
+	if key == "box-shadow":
+		at, c := shadowlist(v, fs, cur)
+		s.shadows = at; s.nshadows = c
+		return
+	if key == "text-shadow":
+		at, c := shadowlist(v, fs, cur)
+		s.tshadows = at; s.ntshadows = c
+		return
+	if key == "transform": transform(s, v, fs); return
+	if key == "transform-origin": origin(s, v, fs); return
+	if key == "filter": filters(s, v, fs, false); return
+	if key == "backdrop-filter" || key == "-webkit-backdrop-filter": filters(s, v, fs, true); return
+	if key == "content": contents(s, v, n); return
+	if key == "grid-template-columns":
+		at, c := tracks(v, fs)
+		s.cols = at; s.ncols = c
+		return
+	if key == "grid-template-rows":
+		at, c := tracks(v, fs)
+		s.rows = at; s.nrows = c
+		return
+	if key == "grid-column": gridline(s, v, true); return
+	if key == "grid-row": gridline(s, v, false); return
+	if key == "outline":
+		if v == "none" || v == "0": s.outw = 0.0; return
+		a ~= 0
+		s.outw = 3.0; s.outc = cur
+		while a < v.len:
+			x, y := value::token(v, a)
+			if y <= x: break
+			t := v[x..y]; a = y
+			if t == "none": s.outw = 0.0; continue
+			wv, isw := widthword(t, fs)
+			if isw: s.outw = wv as f32; continue
+			if stylecode(t) >= 0 || t == "auto": continue
+			c, ok := value::color(t, cur)
+			if ok: s.outc = c
+		return
+	if key == "outline-offset": s.outoff = value::solve(value::length(v, fs), 0.0) as f32; return
+	if key == "outline-color":
+		c, ok := value::color(v, cur)
+		if ok: s.outc = c
+		return
+	if key == "object-fit": s.ofit = if v == "cover" { 1 } else if v == "contain" { 2 } else if v == "none" { 3 } else if v == "scale-down" { 4 } else { 0 }; return
+	if key == "vertical-align": s.valign = if v == "middle" { 1 } else if v == "top" || v == "text-top" { 2 } else if v == "bottom" || v == "text-bottom" { 3 } else if v == "sub" { 4 } else if v == "super" { 5 } else { 0 }; return
+	if key == "aspect-ratio":
+		slash := css::topsplit(v, '/', 0)
+		a, ok := value::number(trim(v[..slash]))
+		b ~= 1.0
+		if slash < v.len:
+			bv, ok2 := value::number(trim(v[slash + 1..]))
+			if ok2: b = bv
+		s.aspect = if ok && b > 0.0 { (a / b) as f32 } else { 0.0 }
+		return
+	if key == "-webkit-line-clamp" || key == "line-clamp":
+		num, ok := parse_int(v, 10)
+		s.clampn = if ok { num } else { 0 }
+		return
+	if key == "list-style" || key == "list-style-type": s.list = if v == "none" { 1 } else if find(v, "decimal") >= 0 { 2 } else { 0 }; return
+	if key == "text-indent": s.indent = value::solve(value::length(v, fs), 0.0) as f32; return
+	if key == "caret-color":
+		c, ok := value::color(v, cur)
+		if ok: s.caret = c
+		return
+	if key == "accent-color":
+		c, ok := value::color(v, cur)
+		if ok: s.accent = c
+		return
+	if key == "fill":
+		if v == "none": s.fill = 0
+		else if v == "currentColor" || v == "currentcolor": s.fill = value::CURRENT
+		else:
+			c, ok := value::color(v, cur)
+			if ok: s.fill = c
+		return
+	if key == "stroke":
+		if v == "none": s.stroke = 0
+		else if v == "currentColor" || v == "currentcolor": s.stroke = value::CURRENT
+		else:
+			c, ok := value::color(v, cur)
+			if ok: s.stroke = c
+		return
+	if key == "stroke-width": s.strokew = value::solve(value::length(v, fs), 0.0) as f32; return
+inheritone(s Style&, p Style, key const byte[:]):
+	if key == "color": s.color = p.color
+	else if key == "font-size": s.fsize = p.fsize
+	else if key == "font-family": s.family = p.family
+	else if key == "font-weight": s.weight = p.weight
+	else if key == "font":
+		if FONTPHASE == 0: s.fsize = p.fsize
+		else: s.family = p.family; s.weight = p.weight; s.lh = p.lh; s.lhm = p.lhm; s.italic = p.italic
+	else if key == "line-height": s.lh = p.lh; s.lhm = p.lhm
+	else if key == "background": s.bg = p.bg; s.layers = p.layers; s.nlayers = p.nlayers
+	else if key == "background-color": s.bg = p.bg
+	else if key == "border-radius": s.rtl = p.rtl; s.rtr = p.rtr; s.rbr = p.rbr; s.rbl = p.rbl
+	else if key == "text-align": s.talign = p.talign
+	else if key == "height": s.h = p.h
+	else if key == "width": s.w = p.w
+	else if key == "display": s.display = p.display
+	else if key == "opacity": s.opacity = p.opacity
+	else if key == "cursor": s.cursor = p.cursor
+	else if key == "text-decoration": s.deco = p.deco
+	else if key == "white-space": s.ws = p.ws
+	else if key == "letter-spacing": s.ls = p.ls
+	else if key == "visibility": s.vis = p.vis
+	else if key == "max-height": s.maxh = p.maxh
+	else if key == "border-color": s.bct = p.bct; s.bcr = p.bcr; s.bcb = p.bcb; s.bcl = p.bcl; s.bcur = p.bcur
+	else if key == "flex-direction": s.fdir = p.fdir
+	else if key == "gap": s.rgap = p.rgap; s.cgap = p.cgap
+gather(n int):
+	MKEY.clear(); MRULE.clear()
+	d := dom::NODES[n]
+	if d.id != 0: chain(css::BYID.get(d.id, 0 as i32), n)
+	for k 0..d.cn as int: chain(css::BYCLS.get(dom::CLS[d.ca + k], 0 as i32), n)
+	chain(css::BYTAG.get(d.tag, 0 as i32), n)
+	for r css::UNIV: consider(r, n)
+	for i 1..MKEY.len:
+		k := MKEY[i]; r := MRULE[i]
+		j ~= i - 1
+		while j >= 0 && MKEY[j] > k:
+			MKEY[j + 1] = MKEY[j]; MRULE[j + 1] = MRULE[j]
+			j -= 1
+		MKEY[j + 1] = k; MRULE[j + 1] = r
+chain(head int, n int):
+	h ~= head
+	while h > 0:
+		consider(h - 1, n)
+		h = css::RNEXT[h - 1]
+consider(r int, n int):
+	if !css::active(r): return
+	R := css::RULES[r]
+	if !css::selects(R.sel, n): return
+	for q MRULE: if q == r: return
+	author := if r >= UA_END { 1 } else { 0 }
+	MKEY.push((author << 50) | ((css::SELS[R.sel].spec as int) << 24) | r)
+	MRULE.push(r as i32)
+define(scope int, d css::Decl):
+	VARS.insert(scope * 1000003 + d.prop, d.val)
+inlined(n int) int, int:
+	p := dom::attr(n, dom::atom("style"))
+	if p.n <= 0: return 0, 0
+	key := p.a as i32
+	got := INL.get(key, -1)
+	if got >= 0: return got >> 20, got & 0xfffff
+	at, c := css::declarations(dom::view(p))
+	INL.insert(key, (at << 20) | c)
+	return at, c
+one(s Style&, parent Style, d css::Decl, n int):
+	key := dom::name(d.prop)
+	v ~= dom::view(d.val)
+	if d.hasvar:
+		SUB.clear()
+		if !subst(v, s.scope, SUB, 0): return
+		v = trim(SUB[..])
+	decls_apply(s, parent, key, v, n)
+phaseof(k int, phase int) bool:
+	size := k == dom::atom("font-size")
+	short := k == dom::atom("font")
+	rest := k == dom::atom("line-height") || k == dom::atom("font-family") || k == dom::atom("font-weight") || k == dom::atom("font-style")
+	if phase == 0: return size || short
+	if phase == 1: return rest || short
+	!size && !short && !rest
+hint(s Style&, parent Style, n int, key const byte[:]):
+	v := dom::attrv(n, key)
+	if v.len > 0: decls_apply(s, parent, key, v, n)
+hints(s Style&, parent Style, n int):
+	t := dom::tagname(n)
+	if t != "svg" && t != "path" && t != "circle" && t != "rect" && t != "line" && t != "polyline" && t != "polygon" && t != "ellipse" && t != "g": return
+	hint(s, parent, n, "color")
+	hint(s, parent, n, "fill")
+	hint(s, parent, n, "stroke")
+	hint(s, parent, n, "stroke-width")
+	hint(s, parent, n, "opacity")
+pass(s Style&, parent Style, n int, pseudo int, important bool, phase int, at int, count int):
+	hinted ~= important || pseudo != 0 || phase != 2
+	for m 0..MRULE.len:
+		if !hinted && MRULE[m] >= UA_END:
+			hints(s, parent, n)
+			hinted = true
+		R := css::RULES[MRULE[m]]
+		if css::SELS[R.sel].pseudo != pseudo: continue
+		for i R.at..R.at + R.n:
+			d := css::DECLS[i]
+			if d.custom || d.important != important || !phaseof(d.prop, phase): continue
+			FONTPHASE = phase
+			one(s, parent, d, n)
+	if !hinted: hints(s, parent, n)
+	for i at..at + count:
+		d := css::DECLS[i]
+		if d.custom || d.important != important || !phaseof(d.prop, phase): continue
+		FONTPHASE = phase
+		one(s, parent, d, n)
+variables(parent int, pseudo int, at int, count int) int:
+	scope ~= parent
+	for phase 2:
+		for m 0..MRULE.len:
+			R := css::RULES[MRULE[m]]
+			if css::SELS[R.sel].pseudo != pseudo: continue
+			for i R.at..R.at + R.n:
+				d := css::DECLS[i]
+				if !d.custom || d.important != (phase == 1): continue
+				if scope == parent: scope = SCOPE_UP.len; SCOPE_UP.push(parent as i32)
+				define(scope, d)
+		for i at..at + count:
+			d := css::DECLS[i]
+			if !d.custom || d.important != (phase == 1): continue
+			if scope == parent: scope = SCOPE_UP.len; SCOPE_UP.push(parent as i32)
+			define(scope, d)
+	scope
+fix(s Style&, parent Style):
+	if (s.bcur & 1) != 0: s.bct = s.color
+	if (s.bcur & 2) != 0: s.bcr = s.color
+	if (s.bcur & 4) != 0: s.bcb = s.color
+	if (s.bcur & 8) != 0: s.bcl = s.color
+	if s.bst == 0: s.bt = 0.0
+	if s.bsr == 0: s.br = 0.0
+	if s.bsb == 0: s.bb = 0.0
+	if s.bsl == 0: s.bl = 0.0
+	if s.position == P_ABS || s.position == P_FIXED:
+		if s.display == D_INLINE || s.display == D_IBLOCK: s.display = D_BLOCK
+		if s.display == D_IFLEX: s.display = D_FLEX
+	if (parent.display == D_FLEX || parent.display == D_IFLEX || parent.display == D_GRID || parent.display == D_IGRID):
+		if s.display == D_INLINE || s.display == D_IBLOCK: s.display = D_BLOCK
+		if s.display == D_IFLEX: s.display = D_FLEX
+	if s.ovx != OV_VISIBLE && s.ovy == OV_VISIBLE: s.ovy = OV_AUTO
+	if s.ovy != OV_VISIBLE && s.ovx == OV_VISIBLE: s.ovx = OV_AUTO
+compute(n int, parent Style) Style:
+	gather(n)
+	at, count := inlined(n)
+	s ~= inherit(parent)
+	s.scope = variables(parent.scope, 0, at, count)
+	forget()
+	for phase 3:
+		if phase == 2: monoq(s, parent); unitline(s)
+		pass(s, parent, n, 0, false, phase, at, count)
+		pass(s, parent, n, 0, true, phase, at, count)
+	longhands(s)
+	fix(s, parent)
+	if s.anim > 0: frames(s, parent, n)
+	if s.appear != 1 && dom::tagname(n) == "input":
+		ty := dom::attrv(n, "type")
+		if ty == "checkbox" || ty == "radio":
+			z := value::px(0.0)
+			s.pt = z; s.pr = z; s.pb = z; s.pl = z
+			s.bt = 0.0; s.br = 0.0; s.bb = 0.0; s.bl = 0.0
+	s
+pseudo(n int, base Style, which int) int:
+	any ~= false
+	for m 0..MRULE.len: if css::SELS[css::RULES[MRULE[m]].sel].pseudo == which: any = true; break
+	if !any: return 0
+	s ~= inherit(base)
+	s.scope = variables(base.scope, which, 0, 0)
+	forget()
+	for phase 3:
+		if phase == 2: unitline(s)
+		pass(s, base, n, which, false, phase, 0, 0)
+		pass(s, base, n, which, true, phase, 0, 0)
+	longhands(s)
+	fix(s, base)
+	if (which == 1 || which == 2) && (s.content < 0 || s.display == D_NONE): return 0
+	if s.anim > 0: frames(s, base, n)
+	PST.push(s)
+	PST.len
+recursive walk(n int, parent int):
+	if dom::NODES[n].tag == 0: return
+	s ~= compute(n, STY[parent])
+	if s.display != D_NONE:
+		s.before = pseudo(n, s, 1)
+		s.after = pseudo(n, s, 2)
+		if dom::tagname(n) == "input" || dom::tagname(n) == "textarea": s.ph = pseudo(n, s, 3); s.sel = pseudo(n, s, 10)
+		if s.ovy >= OV_AUTO || s.ovx >= OV_AUTO || dom::tagname(n) == "html":
+			s.bar = pseudo(n, s, 4)
+			s.thumb = pseudo(n, s, 5)
+			s.track = pseudo(n, s, 7)
+		if dom::tagname(n) == "input": s.thumb = pseudo(n, s, 8); s.track = pseudo(n, s, if dom::attrv(n, "type") == "color" { 13 } else { 9 })
+	STY[n] = s
+	if s.display == D_NONE: return
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		walk(c, n)
+		c = dom::NODES[c].next
+restyle(root int):
+	value::EXPRS.clear(); value::EARGS.clear()
+	PST.clear(); LAYERS.clear(); STOPS.clear(); SHADOWS.clear(); XFORMS.clear(); CLIPS.clear(); ANIMS.clear(); FRAMES.clear(); KSTYLES.clear(); TRACKS.clear(); SCOPE_UP.clear()
+	SCOPE_UP.push(0)
+	VARS = dictionary<int, dom::Sp>{}
+	STY.resize(dom::NODES.len, initial())
+	STY[root] = initial()
+	STY[root].display = D_BLOCK
+	c ~= dom::NODES[root].first as int
+	while c != 0:
+		walk(c, root)
+		c = dom::NODES[c].next
+	BASE = PST.len + SHADOWS.len + LAYERS.len + TRACKS.len
+BASE ~= 0
+sub(n int):
+	if STY.len < dom::NODES.len: STY.resize(dom::NODES.len, initial())
+	p := dom::NODES[n].up as int
+	if n == 0 || (p != 0 && STY[p].display == D_NONE): return
+	walk(n, p)
+bloated() bool: PST.len + SHADOWS.len + LAYERS.len + TRACKS.len > BASE * 3 + 4000
+```

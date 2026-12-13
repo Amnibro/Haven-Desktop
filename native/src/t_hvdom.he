@@ -1,0 +1,23 @@
+use hv_dom
+use os
+count(root int) int:
+	c ~= 0
+	n ~= dom::step(root, root)
+	while n != 0:
+		c += 1
+		n = dom::step(n, root)
+	c
+main():
+	src byte[>..] ~= []
+	read_file(args()[1][..], src)
+	t0 := clock()
+	root := dom::document(src[..])
+	print("nodes ", count(root), " ms ", ((clock() - t0) * 1000.0) as int, " pool ", dom::POOL.len, " atoms ", dom::NAMES.len)
+	b := dom::byid("message-input")
+	print("message-input ", b, " ", dom::tagname(b), " ph=", dom::attrv(b, "placeholder"))
+	m := dom::byid("channel-list")
+	print("channel-list ", m, " ", dom::tagname(m))
+	h := dom::byid("t1")
+	c byte[>..] ~= []
+	if h != 0: dom::content(h, c)
+	print("t1=", c)

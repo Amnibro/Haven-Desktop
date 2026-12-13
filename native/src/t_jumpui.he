@@ -1,0 +1,26 @@
+use app
+use core
+use os
+use gfx
+use ui
+ok(t bool, what const byte[:]): print(if t { "PASS " } else { "FAIL " }, what); flush_stdout()
+snap(tag const byte[:]): s := app::envs("HN_SHOT"); if s.len > 0 { gfx::save_png(gfx::screen(), str(s, ".", tag, ".png")[..]) }
+again(s core::Srv&): cur := copy(s.cur); core::enter(s, cur[..])
+main():
+	a app::App ~= app::App{}; app::load(a); f ~= 0; live ~= 0; fin ~= 0; first ~= 0; old ~= 0; y0 ~= 0
+	if !gfx::open("Haven", 1280, 800, gfx::PRESENT_ON_WORK as int): print("no window: ", gfx::error()[..]); exit(1)
+	g app::Art ~= app::Art{}; c := app::start(a, g); a.all = true
+	while gfx::frame() && f < 3000 && fin == 0:
+		app::tick(c, a, g, f); f += 1
+		if live == 0 && a.srv.len > 0 && a.srv[0].st == core::S_LIVE && a.srv[0].msgs.len > 0 && a.srv[0].users.len > 0 && !a.form: live = f
+		if live == 0: continue
+		t := f - live
+		if t == 20: first = a.srv[0].msgs[0].id; y0 = a.fs.y as int; core::jump(a.srv[0], first)
+		if t == 30: ok(a.srv[0].lit == first && a.srv[0].jump == 0 && !a.srv[0].bottom, "a jump scrolls up to the message and marks it"); snap("jump")
+		if t == 32: again(a.srv[0])
+		if t == 90: old = 82; core::jump(a.srv[0], old)
+		if t == 170: ok(a.srv[0].lit == old && a.srv[0].mid, "a jump to an older message loads the page around it and lands there"); snap("around")
+		if t == 172: a.fs.y = 900000 as u32
+		if t > 172 && t < 400 && a.srv[0].mid: a.fs.y = 900000 as u32
+		if t == 400: ok(!a.srv[0].mid && a.srv[0].bottom, "scrolling back down loads the newer pages to the end"); fin = 1
+	gfx::close()

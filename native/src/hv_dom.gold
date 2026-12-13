@@ -1,0 +1,334 @@
+into hv_dom.he
+lang he
+namespace dom
+use std, dictionary
+
+```he
+struct Sp { a i32, n i32 }
+struct Node { tag i32, up i32, first i32, last i32, next i32, prev i32, text Sp, at i32, an i32, id i32, ca i32, cn i32, flags i32, val i32 }
+struct Attr { name i32, val Sp }
+HOVER := 1
+ACTIVE := 2
+FOCUS := 4
+CHECKED := 8
+DISABLED := 16
+RING := 32
+POOL byte[>..] ~= []
+NODES Node[>..<] ~= []
+ATTRS Attr[>..] ~= []
+CLS i32[>..] ~= []
+FREE i32[>..<] ~= []
+NAMES Sp[>..] ~= []
+STYLES byte[>..] ~= []
+ATOM ~= dictionary<const byte[:], i32>{}
+IDS ~= dictionary<i32, i32>{}
+DIRTY ~= 1
+RELEASED i32[>..<] ~= []
+init():
+	if NODES.len > 0: return
+	NODES.push(Node{..}); atom("")
+reset():
+	NODES.clear(); ATTRS.clear(); CLS.clear(); FREE.clear(); RELEASED.clear(); STYLES.clear()
+	IDS = dictionary<i32, i32>{}; DIRTY = 1
+	init()
+pool(s const byte[:]) Sp:
+	a := POOL.len
+	POOL.append(s)
+	Sp{a as i32, s.len as i32}
+view(p Sp) const byte[:]: POOL[p.a..p.a + max(p.n, 0 as i32)]
+atom(s const byte[:]) int:
+	g := ATOM.get(s, -1 as i32)
+	if g >= 0: return g
+	p := pool(s); id := NAMES.len as i32; NAMES.push(p); ATOM.insert(view(p), id as i32)
+	id
+known(s const byte[:]) int: ATOM.get(s, -1 as i32)
+name(a int) const byte[:]: view(NAMES[a])
+tagname(n int) const byte[:]: view(NAMES[NODES[n].tag])
+make(tag int) int:
+	n ~= 0
+	if FREE.len > 0: n = FREE.pop()
+	else:
+		n = NODES.len
+		NODES.push(Node{..})
+	NODES[n] = Node{..}
+	NODES[n].tag = tag
+	n
+element(tag const byte[:]) int: make(atom(tag))
+textnode(s const byte[:]) int:
+	n := make(0)
+	NODES[n].text = pool(s)
+	n
+attach(p int, c int):
+	NODES[c].up = p; NODES[c].next = 0; NODES[c].prev = NODES[p].last
+	if NODES[p].last != 0: NODES[NODES[p].last].next = c
+	else: NODES[p].first = c
+	NODES[p].last = c; DIRTY = 1
+before(p int, c int, at int):
+	if at == 0: attach(p, c); return
+	v := NODES[at].prev
+	NODES[c].up = p; NODES[c].prev = v; NODES[c].next = at
+	NODES[at].prev = c
+	if v != 0: NODES[v].next = c
+	else: NODES[p].first = c
+	DIRTY = 1
+detach(n int):
+	p := NODES[n].up
+	if p == 0: return
+	a := NODES[n].prev; b := NODES[n].next
+	if a != 0: NODES[a].next = b
+	else: NODES[p].first = b
+	if b != 0: NODES[b].prev = a
+	else: NODES[p].last = a
+	NODES[n].up = 0; NODES[n].next = 0; NODES[n].prev = 0; DIRTY = 1
+recursive release(n int):
+	c ~= NODES[n].first as int
+	while c != 0:
+		x := NODES[c].next as int
+		release(c)
+		c = x
+	k := NODES[n].id as i32
+	if k != 0 && IDS.get(k, 0 as i32) == n: IDS.remove(k)
+	NODES[n] = Node{..}
+	RELEASED.push(n as i32)
+drop(n int): detach(n); release(n)
+empty(n int):
+	while NODES[n].first != 0: drop(NODES[n].first)
+attr(n int, k int) Sp:
+	let d .= NODES[n]
+	for i d.at..d.at + d.an: if ATTRS[i].name == k: return ATTRS[i].val
+	Sp{0, -1}
+hasattr(n int, s const byte[:]) bool: attr(n, atom(s)).n >= 0
+attrv(n int, s const byte[:]) const byte[:]:
+	p := attr(n, atom(s))
+	if p.n < 0: return ""
+	view(p)
+note(n int, k int, val const byte[:]):
+	let d .= NODES[n]
+	if k == atom("id"):
+		d.id = atom(val)
+		if IDS.get(d.id, 0 as i32) == 0: IDS.insert(d.id, n as i32)
+	if k == atom("class"):
+		a := CLS.len
+		each_word(val) { CLS.push(atom(it)) }
+		d.ca = a; d.cn = CLS.len - a
+	if k == atom("checked"): d.flags |= CHECKED
+	if k == atom("disabled"): d.flags |= DISABLED
+	DIRTY = 1
+put(n int, k int, val const byte[:]):
+	let d .= NODES[n]
+	for i d.at..d.at + d.an:
+		if ATTRS[i].name == k:
+			if view(ATTRS[i].val) != val: ATTRS[i].val = pool(val); note(n, k, val)
+			return
+	a := ATTRS.len
+	for i d.at..d.at + d.an: ATTRS.push(ATTRS[i])
+	ATTRS.push(Attr{k, pool(val)}); d.at = a; d.an += 1; note(n, k, val)
+setattr(n int, s const byte[:], val const byte[:]): put(n, atom(s), val)
+unset(n int, s const byte[:]):
+	k := atom(s); let d .= NODES[n]
+	if attr(n, k).n < 0: return
+	a := ATTRS.len
+	for i d.at..d.at + d.an: if ATTRS[i].name != k: ATTRS.push(ATTRS[i])
+	d.at = a; d.an = ATTRS.len - a; DIRTY = 1
+	if k == atom("checked"): d.flags &= 0x7ffffff7
+	if k == atom("disabled"): d.flags &= 0x7fffffef
+hascls(n int, k int) bool:
+	let d .= NODES[n]
+	for i d.ca..d.ca + d.cn: if CLS[i] == k: return true
+	false
+iscls(n int, s const byte[:]) bool: n != 0 && hascls(n, atom(s))
+cls(n int, s const byte[:], on bool):
+	if n == 0: return
+	k := atom(s)
+	if hascls(n, k) == on: return
+	let d .= NODES[n]; a := CLS.len
+	for i d.ca..d.ca + d.cn: if CLS[i] != k: CLS.push(CLS[i])
+	if on: CLS.push(k as i32)
+	d.ca = a; d.cn = CLS.len - a; DIRTY = 1
+flag(n int, f int, on bool):
+	if n == 0: return
+	let d .= NODES[n]
+	v := if on { d.flags | f } else { d.flags & (0x7fffffff ^ f) }
+	if v != d.flags: d.flags = v; DIRTY = 1
+text(n int, s const byte[:]):
+	if n == 0: return
+	f := NODES[n].first
+	if f != 0 && NODES[f].tag == 0 && NODES[f].next == 0:
+		if view(NODES[f].text) != s: NODES[f].text = pool(s); DIRTY = 1
+		return
+	empty(n)
+	if s.len > 0: attach(n, textnode(s))
+step(n int, root int) int:
+	if NODES[n].first != 0: return NODES[n].first
+	m ~= n
+	while m != root && m != 0:
+		if NODES[m].next != 0: return NODES[m].next
+		m = NODES[m].up
+	0
+upid(n int, id const byte[:]) int:
+	m ~= n
+	while m != 0:
+		if attrv(m, "id") == id: return m
+		m = NODES[m].up as int
+	0
+byid(s const byte[:]) int:
+	a := known(s)
+	if a < 0: return 0
+	IDS.get(a as i32, 0 as i32) as int
+firstcls(root int, c const byte[:]) int:
+	k := atom(c); n ~= step(root, root)
+	while n != 0:
+		if hascls(n, k): return n
+		n = step(n, root)
+	0
+up_cls(n int, c const byte[:]) int:
+	k := atom(c); m ~= n
+	while m != 0:
+		if hascls(m, k): return m
+		m = NODES[m].up
+	0
+up_attr(n int, s const byte[:]) int:
+	k := atom(s); m ~= n
+	while m != 0:
+		if attr(m, k).n >= 0: return m
+		m = NODES[m].up
+	0
+inside(n int, a int) bool:
+	m ~= n
+	while m != 0:
+		if m == a: return true
+		m = NODES[m].up
+	false
+content(n int, out byte[>..]&):
+	if NODES[n].tag == 0: out.append(view(NODES[n].text)); return
+	m ~= step(n, n)
+	while m != 0:
+		if NODES[m].tag == 0: out.append(view(NODES[m].text))
+		m = step(m, n)
+blank(c int) bool: c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == 12
+alpha(c int) bool: (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+entity(m const byte[:], out byte[>..]&) bool:
+	if m.len > 1 && m[0] == '#':
+		hx := m[1] == 'x' || m[1] == 'X'
+		v, ok := parse_int(m[if hx { 2 } else { 1 }..], if hx { 16 } else { 10 })
+		if ok: push_utf8(out, v)
+		return ok
+	code := if m == "amp" { 38 } else if m == "lt" { 60 } else if m == "gt" { 62 } else if m == "quot" { 34 } else if m == "apos" { 39 } else if m == "nbsp" { 160 } else if m == "times" { 215 } else if m == "mdash" { 8212 } else if m == "ndash" { 8211 } else if m == "hellip" { 8230 } else if m == "rarr" { 8594 } else if m == "larr" { 8592 } else if m == "uarr" { 8593 } else if m == "darr" { 8595 } else if m == "middot" { 183 } else if m == "bull" { 8226 } else if m == "copy" { 169 } else if m == "reg" { 174 } else if m == "trade" { 8482 } else if m == "laquo" { 171 } else if m == "raquo" { 187 } else if m == "lsaquo" { 8249 } else if m == "rsaquo" { 8250 } else if m == "lsquo" { 8216 } else if m == "rsquo" { 8217 } else if m == "ldquo" { 8220 } else if m == "rdquo" { 8221 } else if m == "plusmn" { 177 } else if m == "deg" { 176 } else if m == "check" { 10003 } else if m == "harr" { 8596 } else if m == "thinsp" { 8201 } else if m == "ensp" { 8194 } else if m == "emsp" { 8195 } else if m == "shy" { 173 } else if m == "zwj" { 8205 } else if m == "minus" { 8722 } else if m == "le" { 8804 } else if m == "ge" { 8805 } else { 0 }
+	if code == 0: return false
+	push_utf8(out, code)
+	true
+decode(s const byte[:], out byte[>..]&):
+	i ~= 0
+	while i < s.len:
+		c := s[i]
+		if c == '&':
+			j ~= i + 1
+			while j < s.len && j < i + 12 && s[j] != ';': j += 1
+			if j < s.len && s[j] == ';' && j > i + 1 && entity(s[i + 1..j], out): i = j + 1; continue
+		out.push(c); i += 1
+voidtag(t const byte[:]) bool: t == "br" || t == "img" || t == "input" || t == "hr" || t == "meta" || t == "link" || t == "source" || t == "area" || t == "base" || t == "col" || t == "embed" || t == "param" || t == "track" || t == "wbr"
+rawtag(t const byte[:]) bool: t == "script" || t == "style" || t == "textarea" || t == "title"
+closing(stack i32[>..<]&, t const byte[:]):
+	a := known(t)
+	if a < 0: return
+	k ~= stack.len - 1
+	while k > 0 && NODES[stack[k]].tag != a: k -= 1
+	if k <= 0: return
+	while stack.len > k: stack.pop()
+implied(stack i32[>..<]&, t const byte[:]):
+	if stack.len < 2: return
+	top := tagname(stack[stack.len - 1])
+	if (t == "li" && top == "li") || (t == "option" && top == "option") || (t == "tr" && (top == "tr" || top == "td")) || (t == "td" && top == "td") || (top == "p" && (t == "p" || t == "div" || t == "ul" || t == "ol" || t == "table" || t == "h3")): stack.pop()
+words_text(parent int, s const byte[:]):
+	if s.len == 0: return
+	out byte[>..] ~= []
+	decode(s, out)
+	attach(parent, textnode(out[..]))
+opentag(src const byte[:], from int, stack i32[>..<]&) int:
+	i ~= from; n := src.len
+	while i < n && !blank(src[i]) && src[i] != '>' && src[i] != '/': i += 1
+	t := src[from..i]
+	implied(stack, t)
+	nd := element(t)
+	selfc ~= false
+	val byte[>..] ~= []
+	while i < n:
+		while i < n && (blank(src[i]) || src[i] == '/'):
+			if src[i] == '/' && i + 1 < n && src[i + 1] == '>': selfc = true
+			i += 1
+		if i >= n: break
+		if src[i] == '>': i += 1; break
+		a := i
+		while i < n && !blank(src[i]) && src[i] != '=' && src[i] != '>' && !(src[i] == '/' && i + 1 < n && src[i + 1] == '>'): i += 1
+		b := i
+		while i < n && blank(src[i]): i += 1
+		val.clear()
+		if i < n && src[i] == '=':
+			i += 1
+			while i < n && blank(src[i]): i += 1
+			if i < n && (src[i] == '"' || src[i] == '\''):
+				q := src[i]; s := i + 1; i = s
+				while i < n && src[i] != q: i += 1
+				decode(src[s..i], val); i += 1
+			else:
+				s := i
+				while i < n && !blank(src[i]) && src[i] != '>': i += 1
+				decode(src[s..i], val)
+		if b > a: put(nd, atom(src[a..b]), val[..])
+	attach(stack[stack.len - 1], nd)
+	if rawtag(t) && !selfc:
+		j ~= i
+		while j + 1 < n && !(src[j] == '<' && src[j + 1] == '/' && starts_with(src[j + 2..], t)): j += 1
+		if t == "textarea" || t == "title": words_text(nd, src[i..j])
+		if t == "style": STYLES.append(src[i..j]); STYLES.push('\n')
+		while j < n && src[j] != '>': j += 1
+		return j + 1
+	if !selfc && !voidtag(t): stack.push(nd as i32)
+	i
+parse(src const byte[:], parent int):
+	stack i32[>..<] ~= []
+	stack.push(parent as i32)
+	i ~= 0; n := src.len
+	while i < n:
+		if src[i] == '<' && i + 1 < n:
+			if starts_with(src[i..], "<!--"):
+				j ~= i + 4
+				while j + 2 < n && !(src[j] == '-' && src[j + 1] == '-' && src[j + 2] == '>'): j += 1
+				i = j + 3; continue
+			if src[i + 1] == '!' || src[i + 1] == '?':
+				while i < n && src[i] != '>': i += 1
+				i += 1; continue
+			if src[i + 1] == '/':
+				j ~= i + 2
+				while j < n && src[j] != '>': j += 1
+				closing(stack, trim(src[i + 2..j])); i = j + 1; continue
+			if alpha(src[i + 1]): i = opentag(src, i + 1, stack); continue
+		j ~= i + 1
+		while j < n && src[j] != '<': j += 1
+		words_text(stack[stack.len - 1], src[i..j])
+		i = j
+inner(n int, html const byte[:]):
+	if n == 0: return
+	empty(n)
+	parse(html, n)
+append_html(n int, html const byte[:]):
+	if n == 0: return
+	parse(html, n)
+document(html const byte[:]) int:
+	init()
+	root := element("#root")
+	parse(html, root)
+	root
+escape(s const byte[:], out byte[>..]&):
+	for c s:
+		if c == '&': out.append("&amp;")
+		else if c == '<': out.append("&lt;")
+		else if c == '>': out.append("&gt;")
+		else if c == '"': out.append("&quot;")
+		else if c == '\'': out.append("&#39;")
+		else: out.push(c)
+esc(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	escape(s, o)
+	o
+```

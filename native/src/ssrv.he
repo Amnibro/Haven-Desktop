@@ -1,0 +1,278 @@
+namespace ssrv
+use core
+use page
+use hv_dom
+use hv_input
+use modals
+use vmsg
+use vfmt
+use prefs
+use panels
+use cty
+use cfn
+use cmenu
+use json
+use net.http
+NAMES byte[>..][>..] ~= []
+ICONS byte[>..][>..] ~= []
+GATES byte[>..][>..] ~= []
+GATED int[>..] ~= []
+MANAGE ~= false
+RQ ~= -1
+WQ ~= -1
+WK ~= 0
+STAMP ~= -1
+ASKED ~= 0
+DIRTY ~= false
+SIG byte[>..] ~= []
+ROLES byte[>..] ~= []
+LASTCUR byte[>..] ~= []
+EID ~= 0
+PCODE byte[>..] ~= []
+PGATE byte[>..] ~= []
+WANT byte[>..] ~= []
+index(id int) int:
+	for i core::SUBIDS.len:
+		if core::SUBIDS[i] == id: return i
+	-1
+event(nm const byte[:]):
+	if nm == "subservers-changed": DIRTY = true
+load(s core::Srv&):
+	RQ = net::sio_call(s.ss[0], "subserver-list", "{}")
+	if s.roles.len == 0: cfn::wantroles(s)
+	DIRTY = false
+first(d json::Doc&, r int) int: if r >= 0 && json::kind(d, r) == json::K_ARR { d.nodes[r].first as int } else { r }
+parse(s core::Srv&, t const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(t, d)
+	o := first(d, r)
+	if o < 0 || json::member(d, o, "subservers") < 0: return
+	core::SUBIDS.clear()
+	NAMES.clear()
+	ICONS.clear()
+	GATES.clear()
+	GATED.clear()
+	cfn::LOCKIDS.clear()
+	cfn::LOCKNAMES.clear()
+	MANAGE = core::gb(d, o, "canManage")
+	cmenu::SUBMGR = MANAGE
+	c ~= core::kids(d, json::member(d, o, "subservers"))
+	while c >= 0:
+		id := core::gi(d, c, "id")
+		core::SUBIDS.push(id)
+		NAMES.push(core::gs(d, c, "name"))
+		ICONS.push(core::gs(d, c, "icon"))
+		g := core::gb(d, c, "gated")
+		GATED.push(if g { 1 } else { 0 })
+		gn := json::member(d, c, "roleGate")
+		GATES.push(if gn >= 0 { core::node(d, gn) } else { str("") })
+		if g: cfn::LOCKIDS.push(id); cfn::LOCKNAMES.push(core::gs(d, c, "name"))
+		c = d.nodes[c].next
+	saved := prefs::get(s, "haven_subserver", "0")
+	core::SUBCUR = cfn::num(saved[..])
+	if index(core::SUBCUR) < 0: core::SUBCUR = 0
+	SIG.clear()
+	s.rev += 1
+set(s core::Srv&, id int):
+	if core::SUBCUR == id: return
+	core::SUBCUR = id
+	prefs::set(s, "haven_subserver", str(id)[..])
+	SIG.clear()
+	s.rev += 1
+unread(s core::Srv&, id int) bool:
+	for k s.chans.len:
+		if !s.chans[k].dm && s.chans[k].unread > 0 && core::subgroup(s, k) == id: return true
+	false
+pill(s core::Srv&, id int, icon const byte[:], name const byte[:], gated bool) byte[>..]:
+	on := id == core::SUBCUR
+	dot := !on && unread(s, id)
+	str("<button type=\"button\" class=\"subserver-pill", if on { " active" } else { "" }, if dot { " has-unread" } else { "" }, "\" role=\"tab\" aria-selected=\"", on, "\" data-sid=\"", id, "\" title=\"", vfmt::e(name)[..], if gated { str(" · ", vfmt::e(page::tr("subservers.gated_title")[..])[..]) } else { str("") }, "\">", if icon.len > 0 { str("<span class=\"subserver-icon\" aria-hidden=\"true\">", vfmt::e(icon)[..], "</span>") } else { str("") }, "<span class=\"subserver-name\">", vfmt::e(name)[..], "</span>", if gated { "<span class=\"subserver-lock\" aria-hidden=\"true\">🔒</span>" } else { "" }, "<span class=\"subserver-dot\" aria-hidden=\"true\"></span></button>")
+tool(act const byte[:], label const byte[:], glyph const byte[:]) byte[>..]: str("<button type=\"button\" class=\"subserver-tool\" data-sact=\"", act, "\" title=\"", vfmt::e(label)[..], "\" aria-label=\"", vfmt::e(label)[..], "\">", glyph, "</button>")
+render(s core::Srv&):
+	bar := page::el("subserver-bar")
+	if bar == 0: return
+	sig byte[>..] ~= str(core::SUBCUR, "|", MANAGE, "|")
+	for i core::SUBIDS.len: sig.append(str(core::SUBIDS[i], NAMES[i][..], ICONS[i][..], GATED[i], unread(s, core::SUBIDS[i]), ";")[..])
+	sig.append(str(unread(s, 0))[..])
+	if sig[..] == SIG[..]: return
+	SIG.clear()
+	SIG.append(sig[..])
+	page::setstyle(bar, "display", if core::SUBIDS.len > 0 { "" } else { "none" })
+	if core::SUBIDS.len == 0:
+		page::fill(bar, "")
+		return
+	h byte[>..] ~= pill(s, 0, "🏠", page::tr("subservers.main")[..], false)
+	for i core::SUBIDS.len: h.append(pill(s, core::SUBIDS[i], ICONS[i][..], NAMES[i][..], GATED[i] != 0)[..])
+	if MANAGE:
+		if core::SUBCUR != 0: h.append(tool("edit", page::tr("subservers.edit")[..], "⚙")[..])
+		h.append(tool("new", page::tr("subservers.new")[..], "＋")[..])
+	page::fill(bar, h[..])
+	dom::DIRTY = 1
+quicks() const byte[:]: "🏠 🎨 🎮 🔞 📚 🎵 🛠️ ⭐ 🏆 💬"
+field(cls const byte[:], label const byte[:], v const byte[:], max int, ph const byte[:]) byte[>..]: str("<label class=\"subserver-field\"><span>", vfmt::e(label)[..], "</span><input type=\"text\" class=\"", cls, "\" id=\"", cls, "\" maxlength=\"", max, "\" value=\"", vfmt::e(v)[..], "\" placeholder=\"", vfmt::e(ph)[..], "\"></label>")
+actions(cancel const byte[:], confirm const byte[:]) byte[>..]: str("<div class=\"tool-modal-actions ss-act\"><button class=\"btn-sm tool-cancel\" type=\"button\" data-ss=\"cancel\">", vfmt::e(cancel)[..], "</button>", if confirm.len > 0 { str("<button class=\"btn-sm btn-accent tool-confirm\" type=\"button\" data-ss=\"save\">", vfmt::e(confirm)[..], "</button>") } else { str("") }, "</div>")
+editor(s core::Srv&, id int):
+	EID = id
+	i := index(id)
+	ids int[>..] ~= []
+	all ~= false
+	if i >= 0 && GATES[i].len > 0:
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(GATES[i][..], d)
+		all = core::gs(d, r, "mode")[..] == "all"
+		c ~= core::kids(d, json::member(d, r, "roles"))
+		while c >= 0:
+			ids.push(cfn::num(core::node(d, c)[..]))
+			c = d.nodes[c].next
+	name := if i >= 0 { vfmt::cp(NAMES[i][..]) } else { str("") }
+	icon := if i >= 0 { vfmt::cp(ICONS[i][..]) } else { str("") }
+	title := if i >= 0 { page::t1("subservers.edit_title", "name", name[..]) } else { page::tr("subservers.new_title") }
+	h byte[>..] ~= str("<div class=\"modal tool-modal\"><h3>", vfmt::e(title[..])[..], "</h3><div class=\"tool-modal-body\">", field("subserver-name-input", page::tr("subservers.name")[..], name[..], 40, page::tr("subservers.name_placeholder")[..])[..], field("subserver-icon-input", page::tr("subservers.icon")[..], icon[..], 16, "🎨")[..], "<div class=\"subserver-quick\">")
+	for q split(quicks(), ' '): h.append(str("<button type=\"button\" class=\"subserver-quick-btn\" data-icon=\"", q, "\">", q, "</button>")[..])
+	h.append(str("</div><h4 class=\"subserver-roles-title\">", vfmt::e(page::tr("subservers.roles")[..])[..], "</h4><p class=\"settings-hint\">", vfmt::e(page::tr("subservers.roles_hint")[..])[..], "</p>")[..])
+	h.append(cfn::rgfields(s, ids, all)[..])
+	if i >= 0: h.append(str("<div class=\"subserver-edit-actions\"><button type=\"button\" class=\"btn-sm subserver-move\" data-ss=\"earlier\">", vfmt::e(page::tr("subservers.move_earlier")[..])[..], "</button><button type=\"button\" class=\"btn-sm subserver-move\" data-ss=\"later\">", vfmt::e(page::tr("subservers.move_later")[..])[..], "</button><button type=\"button\" class=\"btn-sm btn-danger subserver-delete\" data-ss=\"delete\">", vfmt::e(page::tr("subservers.delete")[..])[..], "</button></div>")[..])
+	h.append(str("</div>", actions(page::tr("modals.common.cancel")[..], page::tr(if i >= 0 { "subservers.save" } else { "subservers.create" })[..])[..], "</div>")[..])
+	cty::pop("subserver-modal", h[..])
+	hin::focus(page::el("subserver-name-input"), false)
+picker(s core::Srv&, code const byte[:]):
+	k := core::find_chan(s, code)
+	if k < 0: return
+	PCODE.clear()
+	PCODE.append(code)
+	cur := core::subgroup(s, k)
+	h byte[>..] ~= str("<div class=\"modal tool-modal\"><h3>", vfmt::e(page::t1("subservers.move_title", "name", s.chans[k].name[..])[..])[..], "</h3><div class=\"tool-modal-body\"><p class=\"settings-hint\">", vfmt::e(page::tr("subservers.move_hint")[..])[..], "</p><div class=\"subserver-pick\">")
+	h.append(pickbtn(0, "🏠", page::tr("subservers.main")[..], cur == 0, false)[..])
+	for i core::SUBIDS.len: h.append(pickbtn(core::SUBIDS[i], ICONS[i][..], NAMES[i][..], cur == core::SUBIDS[i], GATED[i] != 0)[..])
+	h.append(str("<button type=\"button\" class=\"subserver-pick-btn subserver-pick-new\" data-ss=\"pnew\">＋ ", vfmt::e(page::tr("subservers.new")[..])[..], "</button></div></div>", actions(page::tr("modals.common.cancel")[..], "")[..], "</div>")[..])
+	cty::pop("subserver-modal", h[..])
+pickbtn(id int, icon const byte[:], name const byte[:], cur bool, gated bool) byte[>..]: str("<button type=\"button\" class=\"subserver-pick-btn", if cur { " current" } else { "" }, "\" data-ss=\"pick\" data-sid=\"", id, "\"><span aria-hidden=\"true\">", vfmt::e(icon)[..], "</span> ", vfmt::e(name)[..], if gated { " <span aria-hidden=\"true\">🔒</span>" } else { "" }, "</button>")
+send(s core::Srv&, kind int, ev const byte[:], body const byte[:]):
+	WK = kind
+	WQ = net::sio_call(s.ss[0], ev, body)
+move(s core::Srv&, code const byte[:], id int):
+	EID = id
+	send(s, 5, "channel-set-subserver", str("{\"code\":", core::jq(code)[..], ",\"subserverId\":", if id == 0 { str("null") } else { str(id) }, "}")[..])
+save(s core::Srv&):
+	m := page::el("subserver-modal")
+	if m == 0: return
+	name := hin::value(page::el("subserver-name-input"))
+	icon := hin::value(page::el("subserver-icon-input"))
+	ids byte[>..] ~= []
+	all := cfn::rgread(m, ids)
+	gt := str(",\"mode\":\"", if all { "all" } else { "any" }, "\",\"roles\":[", ids[..], "]")
+	base := str("\"name\":", core::jq(vfmt::trim(name[..]))[..], ",\"icon\":", core::jq(vfmt::trim(icon[..]))[..])
+	PGATE.clear()
+	if EID == 0:
+		if ids.len > 0: PGATE.append(gt[..])
+		send(s, 1, "subserver-create", str("{", base[..], gt[..], "}")[..])
+	else: send(s, 2, "subserver-update", str("{\"id\":", EID, ",", base[..], gt[..], "}")[..])
+shift(s core::Srv&, dir int):
+	i := index(EID)
+	j := i + dir
+	if i < 0 || j < 0 || j >= core::SUBIDS.len: return
+	o byte[>..] ~= []
+	for x core::SUBIDS.len:
+		v := if x == i { core::SUBIDS[j] } else if x == j { core::SUBIDS[i] } else { core::SUBIDS[x] }
+		o.append(str(if x > 0 { "," } else { "" }, v)[..])
+	send(s, 4, "subserver-reorder", str("{\"ids\":[", o[..], "]}")[..])
+confirmed(s core::Srv&): send(s, 3, "subserver-delete", str("{\"id\":", EID, "}")[..])
+take() byte[>..]:
+	w := vfmt::cp(WANT[..])
+	WANT.clear()
+	w
+click(s core::Srv&, n int) bool:
+	bar := page::el("subserver-bar")
+	if bar != 0 && modal::inside(bar, n):
+		t := modal::owner(n, "data-sact")
+		if t != 0:
+			if dom::attrv(t, "data-sact") == "new": editor(s, 0)
+			else: editor(s, core::SUBCUR)
+			return true
+		p := modal::owner(n, "data-sid")
+		if p != 0: set(s, cfn::num(dom::attrv(p, "data-sid")))
+		return true
+	m := page::el("subserver-modal")
+	if m == 0 || !modal::inside(m, n): return false
+	q := modal::owner(n, "data-icon")
+	if q != 0:
+		ic := page::el("subserver-icon-input")
+		hin::setvalue(ic, dom::attrv(q, "data-icon"))
+		return true
+	a := modal::owner(n, "data-ss")
+	if a == 0: return false
+	act := vfmt::cp(dom::attrv(a, "data-ss"))
+	if act[..] == "cancel": modal::close("subserver-modal")
+	else if act[..] == "save": save(s)
+	else if act[..] == "earlier": shift(s, -1)
+	else if act[..] == "later": shift(s, 1)
+	else if act[..] == "delete": WANT = str("delete")
+	else if act[..] == "pnew": editor(s, 0)
+	else if act[..] == "pick":
+		id := cfn::num(dom::attrv(a, "data-sid"))
+		modal::close("subserver-modal")
+		k := core::find_chan(s, PCODE[..])
+		if k >= 0 && id != core::subgroup(s, k): move(s, PCODE[..], id)
+		PCODE.clear()
+	true
+title(i int) byte[>..]: if i < 0 { page::tr("subservers.main") } else { vfmt::cp(NAMES[i][..]) }
+reply(s core::Srv&, t const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(t, d)
+	o := first(d, r)
+	ok := o >= 0 && core::gb(d, o, "ok")
+	if !ok:
+		er := core::gs(d, o, "error")
+		msg := if er.len > 0 { vfmt::cp(er[..]) } else { page::tr("subservers.save_failed") }
+		panels::toast(msg[..], "error")
+		return
+	if WK == 1:
+		sub := json::member(d, o, "subserver")
+		nid := core::gi(d, sub, "id")
+		if PGATE.len > 0:
+			send(s, 2, "subserver-update", str("{\"id\":", nid, PGATE[..], "}")[..])
+			PGATE.clear()
+		else: panels::toast(page::tr("subservers.saved")[..], "success")
+		modal::close("subserver-modal")
+		if PCODE.len > 0:
+			move(s, PCODE[..], nid)
+			PCODE.clear()
+		else:
+			core::SUBCUR = nid
+			prefs::set(s, "haven_subserver", str(nid)[..])
+	else if WK == 2:
+		panels::toast(page::tr("subservers.saved")[..], "success")
+		modal::close("subserver-modal")
+	else if WK == 3:
+		modal::close("subserver-modal")
+		panels::toast(page::tr("subservers.deleted")[..], "success")
+	else if WK == 5: panels::toast(page::t1("subservers.moved", "name", title(index(EID))[..])[..], "success")
+	DIRTY = true
+step(s core::Srv&):
+	if s.st != core::S_LIVE: return
+	if STAMP < 0 || s.roles[..] != ROLES[..] || DIRTY && RQ < 0:
+		STAMP = 0
+		ROLES.clear()
+		ROLES.append(s.roles[..])
+		load(s)
+	if RQ >= 0:
+		b byte[>..] ~= []
+		if net::sio_ack(s.ss[0], RQ, b):
+			RQ = -1
+			parse(s, b[..])
+	if WQ >= 0:
+		g byte[>..] ~= []
+		if net::sio_ack(s.ss[0], WQ, g):
+			WQ = -1
+			reply(s, g[..])
+	if s.cur[..] != LASTCUR[..]:
+		LASTCUR.clear()
+		LASTCUR.append(s.cur[..])
+		k := core::find_chan(s, s.cur[..])
+		if core::SUBIDS.len > 0 && k >= 0 && !s.chans[k].dm && core::subgroup(s, k) != core::SUBCUR: set(s, core::subgroup(s, k))
+	if STAMP == 0 && ASKED < 3:
+		for k s.chans.len:
+			if s.chans[k].sub != 0 && index(s.chans[k].sub) < 0 && RQ < 0:
+				ASKED += 1
+				DIRTY = true
+	render(s)

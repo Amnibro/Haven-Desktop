@@ -1,0 +1,54 @@
+into gif.he
+lang he
+namespace gif
+use std
+
+```he
+w2(b const byte[:], i int) int: (b[i] as int) | ((b[i + 1] as int) << 8)
+lzw(d const byte[:], mc int, want int, out byte[>..]&):
+	if mc < 2 || mc > 8: return
+	pre int[>..] ~= []; suf byte[>..] ~= []; stk byte[>..] ~= []; pre.resize(4096, 0); suf.resize(4096, 0); stk.resize(4100, 0)
+	cc := 1 << mc; fin := cc + 1; avail ~= cc + 2; size ~= mc + 1; mask ~= (1 << size) - 1; old ~= -1; first ~= 0; bits ~= 0; acc ~= 0; i ~= 0; sp ~= 0
+	for k cc: suf[k] = k as byte
+	while out.len < want:
+		while bits < size && i < d.len: acc = acc | ((d[i] as int) << bits); bits += 8; i += 1
+		if bits < size: break
+		code ~= acc & mask; acc = acc >> size; bits -= size; cur := code
+		if code == cc: avail = cc + 2; size = mc + 1; mask = (1 << size) - 1; old = -1; continue
+		if code == fin || code > avail || (old < 0 && code >= cc): break
+		if old < 0: out.push(suf[code]); old = code; first = code; continue
+		if code == avail: stk[sp] = first as byte; sp += 1; code = old
+		while code >= cc && sp < 4098: stk[sp] = suf[code]; sp += 1; code = pre[code]
+		first = suf[code] as int; stk[sp] = first as byte; sp += 1
+		if avail < 4096:
+			pre[avail] = old; suf[avail] = first as byte; avail += 1
+			if (avail & mask) == 0 && avail < 4096: size += 1; mask = (1 << size) - 1
+		old = cur
+		while sp > 0: sp -= 1; out.push(stk[sp])
+row(r int, h int) int: a := (h + 7) / 8; b := (h + 3) / 8; c := (h + 1) / 4; if r < a { r * 8 } else if r < a + b { (r - a) * 8 + 4 } else if r < a + b + c { (r - a - b) * 4 + 2 } else { (r - a - b - c) * 2 + 1 }
+decode(b const byte[:], px byte[>..]&) int, int, bool:
+	if b.len < 14 || b[0] != 'G' || b[1] != 'I' || b[2] != 'F': return 0, 0, false
+	W := w2(b, 6); H := w2(b, 8); fl := b[10] as int; gn := if (fl & 128) != 0 { 1 << ((fl & 7) + 1) } else { 0 }; p ~= 13 + gn * 3; tr ~= -1
+	if W <= 0 || H <= 0 || W > 4096 || H > 4096: return 0, 0, false
+	while p + 1 < b.len:
+		t := b[p] as int; p += 1
+		if t == 0x21:
+			if b[p] as int == 0xF9 && p + 5 < b.len && ((b[p + 2] as int) & 1) != 0: tr = b[p + 5] as int
+			p += 1
+			while p < b.len && b[p] as int != 0: p += (b[p] as int) + 1
+			p += 1; continue
+		if t != 0x2C || p + 10 > b.len: break
+		fx := w2(b, p); fy := w2(b, p + 2); fw := w2(b, p + 4); fh := w2(b, p + 6); lf := b[p + 8] as int; p += 9
+		ln := if (lf & 128) != 0 { 1 << ((lf & 7) + 1) } else { 0 }; ct := if ln > 0 { p } else { 13 }; cn := if ln > 0 { ln } else { gn }; p += ln * 3
+		if p >= b.len || fw <= 0 || fh <= 0 || fw > W || fh > H || fx + fw > W || fy + fh > H || ct + cn * 3 > b.len: break
+		data byte[>..] ~= []; idx byte[>..] ~= []; mc := b[p] as int; p += 1
+		while p < b.len && b[p] as int != 0 && data.len < 16777216: n := b[p] as int; data.append(b[p + 1..min(b.len, p + 1 + n)]); p += n + 1
+		if data.len >= 16777216: break
+		lzw(data[..], mc, fw * fh, idx); px.resize(W * H * 4, 0)
+		for i idx.len:
+			v := idx[i] as int; x := fx + i % fw; y := fy + (if (lf & 64) != 0 { row(i / fw, fh) } else { i / fw }); o := (y * W + x) * 4
+			if v == tr || v >= cn || x >= W || y >= H: continue
+			px[o] = b[ct + v * 3]; px[o + 1] = b[ct + v * 3 + 1]; px[o + 2] = b[ct + v * 3 + 2]; px[o + 3] = 255
+		return W, H, idx.len > 0
+	return 0, 0, false
+```

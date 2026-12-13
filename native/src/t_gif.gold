@@ -1,0 +1,21 @@
+into t_gif.he
+lang he
+use std, os, gfx.codec_png
+
+```he
+use gif
+ok(t bool, what const byte[:]): print(if t { "PASS " } else { "FAIL " }, what)
+main():
+	b byte[>..] ~= []; px byte[>..] ~= []; ref byte[>..] ~= []; rp byte[>..] ~= []; o byte[>..] ~= []; env("HN_GIF", o); bad ~= 0; clear ~= 0
+	read_file(str(o, ".gif")[..], b); read_file(str(o, ".png")[..], ref)
+	w, h, good := gif::decode(b[..], px); rw, rh, rok := codec_png::decode(ref[..], rp)
+	ok(good && w == rw && h == rh && w > 0, str("first frame decodes at the right size: ", w, "x", h)[..])
+	for i min(px.len, rp.len) { if abs((px[i] as int) - (rp[i] as int)) > 0 { bad += 1 } }
+	ok(rok && px.len == rp.len && bad == 0, str("every pixel matches the reference decoder: ", bad, " off")[..])
+	b.clear(); px.clear(); rp.clear(); ref.clear(); read_file(str(o, "2.gif")[..], b); read_file(str(o, "2.png")[..], ref); bad = 0
+	w2, h2, g2 := gif::decode(b[..], px); r2w, r2h, r2 := codec_png::decode(ref[..], rp)
+	for i min(px.len, rp.len) / 4 { if px[i * 4 + 3] != rp[i * 4 + 3] || (rp[i * 4 + 3] as int > 0 && (px[i * 4] != rp[i * 4] || px[i * 4 + 1] != rp[i * 4 + 1] || px[i * 4 + 2] != rp[i * 4 + 2])) { bad += 1 }; clear += if rp[i * 4 + 3] as int == 0 { 1 } else { 0 } }
+	ok(clear > 100 && g2 && r2 && w2 == r2w && px.len == rp.len && bad == 0, str("interlaced picture with transparency matches: ", bad, " off")[..])
+	cut byte[>..] ~= []; cut.append(b[0..b.len / 2]); px.clear(); w3, h3, g3 := gif::decode(cut[..], px)
+	ok(px.len == 0 || px.len == w3 * h3 * 4, "a cut-off file does not crash")
+```

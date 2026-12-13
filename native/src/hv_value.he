@@ -1,0 +1,382 @@
+namespace value
+use hv_dom
+use hv_css
+use math
+struct Len { px f32, pct f32, ex i32, k byte }
+struct Expr { op byte, at i32, n i32 }
+struct Num { px real, pct real, num real, plain bool }
+struct Lab { l real, a real, b real, alpha real }
+AUTO := 0
+FIXED := 1
+NONE := 2
+CURRENT := 0x00c0ffee as u32
+EXPR := 3
+MINC := 4
+MAXC := 5
+FIT := 7
+EXPRS Expr[>..] ~= []
+EARGS Len[>..] ~= []
+VW ~= 1280.0
+VH ~= 800.0
+LH ~= 19.0
+px(v real) Len: Len{v as f32, 0.0, 0, 1}
+pc(v real) Len: Len{0.0, v as f32, -1, 1}
+auto() Len: Len{0.0, 0.0, 0, 0}
+none() Len: Len{0.0, 0.0, 0, 2}
+recursive solve(l Len, basis real) real:
+	if l.k == 1: return l.px + l.pct * basis / 100.0
+	if l.k != 3: return 0.0
+	e := EXPRS[l.ex]
+	if e.n == 0: return 0.0
+	if e.op == 3 && e.n == 3:
+		lo := solve(EARGS[e.at], basis); v := solve(EARGS[e.at + 1], basis); hi := solve(EARGS[e.at + 2], basis)
+		return max(lo, min(v, hi))
+	out ~= solve(EARGS[e.at], basis)
+	for i 1..e.n as int:
+		v := solve(EARGS[e.at + i], basis)
+		out = if e.op == 1 { min(out, v) } else { max(out, v) }
+	out
+percentish(l Len) bool: l.k == 3 || (l.k == 1 && (l.pct != 0.0 || l.ex == -1))
+numend(s const byte[:], i int) int:
+	j ~= i
+	if j < s.len && (s[j] == '-' || s[j] == '+'): j += 1
+	while j < s.len && ((s[j] >= '0' && s[j] <= '9') || s[j] == '.'): j += 1
+	if j + 1 < s.len && (s[j] == 'e' || s[j] == 'E') && ((s[j + 1] >= '0' && s[j + 1] <= '9') || s[j + 1] == '-' || s[j + 1] == '+'):
+		j += 2
+		while j < s.len && s[j] >= '0' && s[j] <= '9': j += 1
+	j
+number(s const byte[:]) real, bool:
+	if s.len == 0: return 0.0, false
+	from := if s[0] == '+' { 1 } else { 0 }
+	t := s[from..]
+	if t.len == 0: return 0.0, false
+	if t[0] == '.' || (t.len > 1 && t[0] == '-' && t[1] == '.'):
+		o byte[>..] ~= []
+		neg := t[0] == '-'
+		if neg: o.push('-')
+		o.push('0')
+		o.append(t[(if neg { 1 } else { 0 })..])
+		return parse_flt(o[..])
+	parse_flt(t)
+unit(v real, u const byte[:], fs real) Len:
+	if u.len == 0 || u == "px": return px(v)
+	if u == "%": return pc(v)
+	if u == "em": return px(v * fs)
+	if u == "rem": return px(v * 16.0)
+	if u == "lh": return px(v * LH)
+	if u == "vw" || u == "dvw" || u == "svw": return px(v * VW / 100.0)
+	if u == "vh" || u == "dvh" || u == "svh" || u == "lvh": return px(v * VH / 100.0)
+	if u == "vmin": return px(v * min(VW, VH) / 100.0)
+	if u == "vmax": return px(v * max(VW, VH) / 100.0)
+	if u == "pt": return px(v * 4.0 / 3.0)
+	if u == "ch": return px(v * fs * 0.572)
+	if u == "ex": return px(v * fs * 0.536)
+	px(v)
+recursive expr(s const byte[:], i int&, fs real) Num:
+	a ~= term(s, i, fs)
+	while true:
+		j := css::skipws(s, i)
+		if j >= s.len || (s[j] != '+' && s[j] != '-'): break
+		minus := s[j] == '-'
+		i = j + 1
+		b := term(s, i, fs)
+		sg := if minus { -1.0 } else { 1.0 }
+		a.px += sg * b.px; a.pct += sg * b.pct; a.num += sg * b.num; a.plain = a.plain && b.plain
+	a
+recursive term(s const byte[:], i int&, fs real) Num:
+	a ~= factor(s, i, fs)
+	while true:
+		j := css::skipws(s, i)
+		if j >= s.len || (s[j] != '*' && s[j] != '/'): break
+		div := s[j] == '/'
+		i = j + 1
+		b := factor(s, i, fs)
+		if div:
+			d := if b.num != 0.0 { b.num } else { 1.0 }
+			a.px /= d; a.pct /= d; a.num /= d
+		else if b.plain: a.px *= b.num; a.pct *= b.num; a.num *= b.num
+		else:
+			k := a.num
+			a = b
+			a.px *= k; a.pct *= k; a.num *= k
+	a
+recursive factor(s const byte[:], i int&, fs real) Num:
+	i = css::skipws(s, i)
+	if i >= s.len: return Num{0.0, 0.0, 0.0, true}
+	if s[i] == '(':
+		i += 1
+		v := expr(s, i, fs)
+		i = css::skipws(s, i)
+		if i < s.len && s[i] == ')': i += 1
+		return v
+	if dom::alpha(s[i]):
+		a := i
+		while i < s.len && (dom::alpha(s[i]) || s[i] == '-'): i += 1
+		fname := s[a..i]
+		if i < s.len && s[i] == '(':
+			e := css::closer(s, i)
+			inside := s[i + 1..e]
+			i = e + 1
+			if fname == "calc" || fname == "-webkit-calc":
+				k ~= 0
+				return expr(inside, k, fs)
+			l := fncall(fname, inside, fs)
+			if l.k == 1: return Num{l.px, l.pct, 0.0, false}
+			return Num{solve(l, 0.0), 0.0, 0.0, false}
+		return Num{0.0, 0.0, 0.0, true}
+	e := numend(s, i)
+	v, ok := number(s[i..e])
+	u ~= e
+	while u < s.len && (dom::alpha(s[u]) || s[u] == '%'): u += 1
+	un := s[e..u]
+	i = u
+	if un.len == 0: return Num{v, 0.0, v, true}
+	l := unit(v, un, fs)
+	Num{l.px, l.pct, 0.0, false}
+recursive fncall(name const byte[:], args const byte[:], fs real) Len:
+	if name == "calc" || name == "-webkit-calc":
+		k ~= 0
+		v := expr(args, k, fs)
+		return Len{v.px as f32, v.pct as f32, 0, 1}
+	if name == "env":
+		c := css::topsplit(args, ',', 0)
+		if c >= args.len: return px(0.0)
+		return length(trim(args[c + 1..]), fs)
+	op := if name == "min" { 1 } else if name == "max" { 2 } else if name == "clamp" { 3 } else { 0 }
+	if op == 0: return px(0.0)
+	p ~= 0; n ~= 0
+	a0 ~= auto(); a1 ~= auto(); a2 ~= auto(); a3 ~= auto()
+	while p <= args.len && n < 4:
+		q := css::topsplit(args, ',', p)
+		k ~= 0
+		part := trim(args[p..q])
+		v := expr(part, k, fs)
+		l := Len{v.px as f32, v.pct as f32, 0, 1}
+		if n == 0: a0 = l
+		if n == 1: a1 = l
+		if n == 2: a2 = l
+		if n == 3: a3 = l
+		n += 1
+		p = q + 1
+	if a0.pct == 0.0 && a1.pct == 0.0 && a2.pct == 0.0 && a3.pct == 0.0:
+		if op == 3: return px(max(a0.px, min(a1.px, a2.px)))
+		r ~= a0.px as real
+		if n > 1: r = if op == 1 { min(r, a1.px as real) } else { max(r, a1.px as real) }
+		if n > 2: r = if op == 1 { min(r, a2.px as real) } else { max(r, a2.px as real) }
+		if n > 3: r = if op == 1 { min(r, a3.px as real) } else { max(r, a3.px as real) }
+		return px(r)
+	at := EARGS.len
+	EARGS.push(a0)
+	if n > 1: EARGS.push(a1)
+	if n > 2: EARGS.push(a2)
+	if n > 3: EARGS.push(a3)
+	EXPRS.push(Expr{op as! byte, at as i32, n as i32})
+	Len{0.0, 0.0, (EXPRS.len - 1) as i32, 3}
+recursive length(t const byte[:], fs real) Len:
+	s := trim(t)
+	if s.len == 0: return auto()
+	if s == "auto" || s == "unset" || s == "initial" || s == "revert": return auto()
+	if s == "none": return none()
+	if s == "min-content": return Len{0.0, 0.0, 0, 4}
+	if s == "max-content": return Len{0.0, 0.0, 0, 5}
+	if s == "fit-content" || starts_with(s, "fit-content(") || s == "stretch" || s == "-webkit-fill-available": return if s == "stretch" || s == "-webkit-fill-available" { pc(100.0) } else { Len{0.0, 0.0, 0, 7} }
+	if dom::alpha(s[0]):
+		o := find(s, "(")
+		if o < 0: return auto()
+		e := css::closer(s, o)
+		return fncall(s[..o], s[o + 1..e], fs)
+	e := numend(s, 0)
+	v, ok := number(s[..e])
+	if !ok: return auto()
+	unit(v, s[e..], fs)
+rgba(r int, g int, b int, a int) u32: (clamp(r, 0, 255) as u32) | ((clamp(g, 0, 255) as u32) << 8) | ((clamp(b, 0, 255) as u32) << 16) | ((clamp(a, 0, 255) as u32) << 24)
+chan(c u32, i int) int: ((c >> (i * 8) as u32) & 255) as int
+withalpha(c u32, k real) u32: rgba(chan(c, 0), chan(c, 1), chan(c, 2), round(chan(c, 3) * k) as int)
+hexv(c int) int: if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { -1 }
+hexcolor(h const byte[:]) u32, bool:
+	n := h.len
+	for c h: if hexv(c) < 0: return 0, false
+	if n == 3 || n == 4:
+		a := if n == 4 { hexv(h[3]) * 17 } else { 255 }
+		return rgba(hexv(h[0]) * 17, hexv(h[1]) * 17, hexv(h[2]) * 17, a), true
+	if n == 6 || n == 8:
+		a := if n == 8 { hexv(h[6]) * 16 + hexv(h[7]) } else { 255 }
+		return rgba(hexv(h[0]) * 16 + hexv(h[1]), hexv(h[2]) * 16 + hexv(h[3]), hexv(h[4]) * 16 + hexv(h[5]), a), true
+	return 0, false
+huechan(p real, q real, t0 real) real:
+	t ~= t0
+	if t < 0.0: t += 1.0
+	if t > 1.0: t -= 1.0
+	if t < 1.0 / 6.0: return p + (q - p) * 6.0 * t
+	if t < 0.5: return q
+	if t < 2.0 / 3.0: return p + (q - p) * (2.0 / 3.0 - t) * 6.0
+	p
+lin(c real) real: if c <= 0.04045 { c / 12.92 } else { pow((c + 0.055) / 1.055, 2.4) }
+unlin(c real) real: min(max(if c <= 0.0031308 { 12.92 * c } else { 1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055 }, 0.0), 1.0)
+oklab(c u32) Lab:
+	r := lin(chan(c, 0) as real / 255.0); g := lin(chan(c, 1) as real / 255.0); b := lin(chan(c, 2) as real / 255.0)
+	l := pow(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b, 1.0 / 3.0)
+	m := pow(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b, 1.0 / 3.0)
+	s := pow(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b, 1.0 / 3.0)
+	Lab{0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s, chan(c, 3) as real / 255.0}
+fromoklab(light real, a real, b real, alpha real) u32:
+	l0 := light + 0.3963377774 * a + 0.2158037573 * b
+	m0 := light - 0.1055613458 * a - 0.0638541728 * b
+	s0 := light - 0.0894841775 * a - 1.2914855480 * b
+	l := l0 * l0 * l0; m := m0 * m0 * m0; s := s0 * s0 * s0
+	r := unlin(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s)
+	g := unlin(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s)
+	bl := unlin(-0.0041960863 * l - 0.7034186147 * m + 1.7076956610 * s)
+	rgba(round(r * 255.0) as int, round(g * 255.0) as int, round(bl * 255.0) as int, round(alpha * 255.0) as int)
+chroma(c u32) real:
+	v := oklab(c)
+	sqrt(v.a * v.a + v.b * v.b)
+okmix(c0 u32, c1 u32, t real, polar bool) u32:
+	x := oklab(c0); y := oklab(c1)
+	light := x.l + (y.l - x.l) * t
+	alpha := x.alpha + (y.alpha - x.alpha) * t
+	if !polar: return fromoklab(light, x.a + (y.a - x.a) * t, x.b + (y.b - x.b) * t, alpha)
+	ca := sqrt(x.a * x.a + x.b * x.b); cb := sqrt(y.a * y.a + y.b * y.b)
+	ha ~= atan2(x.b, x.a); hb ~= atan2(y.b, y.a)
+	if ca < 0.0001: ha = hb
+	if cb < 0.0001: hb = ha
+	dh ~= hb - ha
+	if dh > 3.14159265358979: dh -= 6.28318530717958
+	if dh < -3.14159265358979: dh += 6.28318530717958
+	chr := ca + (cb - ca) * t; hue := ha + dh * t
+	fromoklab(light, chr * cos(hue), chr * sin(hue), alpha)
+hsl(h real, s real, l real, a real) u32:
+	hh := (h / 360.0) - floor(h / 360.0)
+	if s <= 0.0:
+		v := round(l * 255.0) as int
+		return rgba(v, v, v, round(a * 255.0) as int)
+	q := if l < 0.5 { l * (1.0 + s) } else { l + s - l * s }
+	p := 2.0 * l - q
+	rgba(round(huechan(p, q, hh + 1.0 / 3.0) * 255.0) as int, round(huechan(p, q, hh) * 255.0) as int, round(huechan(p, q, hh - 1.0 / 3.0) * 255.0) as int, round(a * 255.0) as int)
+named(s const byte[:]) u32, bool:
+	if s == "white": return 0xffffffff, true
+	if s == "black": return 0xff000000, true
+	if s == "red": return 0xff0000ff, true
+	if s == "green": return 0xff008000, true
+	if s == "blue": return 0xffff0000, true
+	if s == "gray" || s == "grey": return 0xff808080, true
+	if s == "silver": return 0xffc0c0c0, true
+	if s == "gold": return 0xff00d7ff, true
+	if s == "orange": return 0xff00a5ff, true
+	if s == "yellow": return 0xff00ffff, true
+	if s == "purple": return 0xff800080, true
+	if s == "lime": return 0xff00ff00, true
+	if s == "cyan" || s == "aqua": return 0xffffff00, true
+	if s == "magenta" || s == "fuchsia": return 0xffff00ff, true
+	if s == "navy": return 0xff800000, true
+	if s == "teal": return 0xff808000, true
+	if s == "maroon": return 0xff000080, true
+	if s == "olive": return 0xff008080, true
+	if s == "crimson": return 0xff3c14dc, true
+	if s == "tomato": return 0xff4763ff, true
+	if s == "pink": return 0xffcbc0ff, true
+	if s == "violet": return 0xffee82ee, true
+	if s == "indigo": return 0xff82004b, true
+	if s == "khaki": return 0xff8ce6f0, true
+	if s == "transparent": return 0, true
+	return 0, false
+argnum(s const byte[:], scale real) real:
+	t := trim(s)
+	if t.len == 0: return 0.0
+	if t[t.len - 1] == '%':
+		v, ok := number(t[..t.len - 1])
+		return v * scale / 100.0
+	e := numend(t, 0)
+	v, ok := number(t[..e])
+	if t[e..] == "turn": return v * 360.0
+	if t[e..] == "rad": return v * 180.0 / PI
+	v
+recursive color(t const byte[:], cur u32) u32, bool:
+	s := trim(t)
+	if s.len == 0: return 0, false
+	if s == "currentColor" || s == "currentcolor": return cur, true
+	if s[0] == '#': return hexcolor(s[1..])
+	o := find(s, "(")
+	if o < 0:
+		low byte[>..] ~= []
+		for c s: low.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+		return named(low[..])
+	fname := s[..o]
+	e := css::closer(s, o)
+	args := s[o + 1..e]
+	if fname == "rgb" || fname == "rgba" || fname == "hsl" || fname == "hsla":
+		commas := css::topsplit(args, ',', 0) < args.len
+		p ~= 0; n ~= 0
+		v0 ~= args[..0]; v1 ~= args[..0]; v2 ~= args[..0]; v3 ~= args[..0]
+		while p < args.len && n < 4:
+			q ~= p
+			if commas: q = css::topsplit(args, ',', p)
+			else:
+				p = css::skipws(args, p)
+				if p < args.len && args[p] == '/': p = css::skipws(args, p + 1)
+				q = p
+				while q < args.len && !dom::blank(args[q]) && args[q] != '/': q += 1
+			part := trim(args[p..q])
+			if part.len > 0:
+				if n == 0: v0 = part
+				if n == 1: v1 = part
+				if n == 2: v2 = part
+				if n == 3: v3 = part
+				n += 1
+			p = if commas { q + 1 } else { q }
+		if n < 3: return 0, false
+		a := if n > 3 { argnum(v3, 1.0) } else { 1.0 }
+		if starts_with(fname, "hsl"): return hsl(argnum(v0, 360.0), argnum(v1, 100.0) / 100.0, argnum(v2, 100.0) / 100.0, a), true
+		return rgba(round(argnum(v0, 255.0)) as int, round(argnum(v1, 255.0)) as int, round(argnum(v2, 255.0)) as int, round(a * 255.0) as int), true
+	if fname == "color-mix":
+		c1 := css::topsplit(args, ',', 0)
+		c2 := css::topsplit(args, ',', c1 + 1)
+		if c2 >= args.len: return 0, false
+		x, px1, okx := mixpart(args[c1 + 1..c2], cur)
+		y, py1, oky := mixpart(args[c2 + 1..], cur)
+		if !okx || !oky: return 0, false
+		wa ~= px1; wb ~= py1
+		if wa < 0.0 && wb < 0.0: wa = 0.5; wb = 0.5
+		else if wa < 0.0: wa = 1.0 - wb
+		else if wb < 0.0: wb = 1.0 - wa
+		total := wa + wb
+		if total <= 0.0: return 0, false
+		na := wa / total; nb := wb / total
+		aa := chan(x, 3) / 255.0; ab := chan(y, 3) / 255.0
+		al := aa * na + ab * nb
+		if al <= 0.0: return 0, true
+		mix(i int) int: round((chan(x, i) * aa * na + chan(y, i) * ab * nb) / al) as int
+		return rgba(mix(0), mix(1), mix(2), round(al * min(total, 1.0) * 255.0) as int), true
+	if fname == "var": return 0, false
+	return 0, false
+recursive mixpart(t const byte[:], cur u32) u32, real, bool:
+	s := trim(t)
+	w ~= -1.0
+	body ~= s
+	if s.len > 0 && s[s.len - 1] == '%':
+		k ~= s.len - 1
+		while k > 0 && !dom::blank(s[k - 1]): k -= 1
+		v, ok := number(s[k..s.len - 1])
+		if ok: w = v / 100.0; body = trim(s[..k])
+	else if s.len > 0 && s[0] >= '0' && s[0] <= '9':
+		k ~= 0
+		while k < s.len && !dom::blank(s[k]): k += 1
+		if k > 0 && s[k - 1] == '%':
+			v, ok := number(s[..k - 1])
+			if ok: w = v / 100.0; body = trim(s[k..])
+	c, ok := color(body, cur)
+	return c, w, ok
+token(s const byte[:], i int) int, int:
+	a := css::skipws(s, i)
+	j ~= a; d ~= 0
+	while j < s.len:
+		c := s[j]
+		if c == '"' || c == '\'':
+			j += 1
+			while j < s.len && s[j] != c: j += 1
+		else if c == '(': d += 1
+		else if c == ')': d -= 1
+		else if d == 0 && (dom::blank(c) || (c == '/' && j > a)): break
+		j += 1
+	if j == a && j < s.len: j += 1
+	return a, min(j, s.len)

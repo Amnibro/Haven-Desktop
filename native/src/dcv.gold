@@ -1,0 +1,826 @@
+into dcv.he
+lang he
+namespace dcv
+use std, json, net.http
+
+```he
+use core
+use page
+use prefs
+use hv_dom
+use hv_input
+use modals
+use vfmt
+use vmsg
+use tstamp
+CODE byte[>..] ~= []
+LIST byte[>..] ~= []
+DOC byte[>..] ~= []
+CONFLICT byte[>..] ~= []
+ERR byte[>..] ~= []
+NEWER byte[>..] ~= []
+CT byte[>..] ~= []
+CB byte[>..] ~= []
+OT byte[>..] ~= []
+OB byte[>..] ~= []
+FILTER byte[>..] ~= []
+SIDE byte[>..] ~= []
+MAINK byte[>..] ~= []
+NOTE byte[>..] ~= []
+ASKT byte[>..] ~= []
+ASKB byte[>..] ~= []
+ASKK byte[>..] ~= []
+WANT byte[>..] ~= []
+LQ ~= -1
+GQ ~= -1
+SQ ~= -1
+DQ ~= -1
+OPEN ~= 0
+EID ~= 0
+BASE ~= 0
+SELA ~= 0
+SELC ~= 0
+ROOT ~= 0
+CS ~= false
+OS ~= false
+EDITING ~= false
+PREVIEW ~= false
+RESTORED ~= false
+REMOVED ~= false
+SAVING ~= false
+LOADED ~= false
+CANPOST ~= false
+CANMOD ~= false
+DIRTY ~= false
+KEEPAT ~= 0.0
+AT ~= 0.0
+SAVEAT ~= 0.0
+rel(iso const byte[:]) byte[>..]:
+	if iso.len == 0: return str("")
+	mins := (time() as int - tstamp::parse_iso(iso)) / 60
+	if mins < 1: return page::tr("thread_runtime.just_now")
+	if mins < 60: return page::t1("thread_runtime.minutes_ago", "count", str(mins)[..])
+	if mins < 1440: return page::t1("thread_runtime.hours_ago", "count", str(mins / 60)[..])
+	page::t1("thread_runtime.days_ago", "count", str(mins / 1440)[..])
+commas(n int) byte[>..]:
+	d := str(n)
+	o byte[>..] ~= []
+	for i d.len:
+		if i > 0 && (d.len - i) % 3 == 0: o.push(',')
+		o.push(d[i])
+	o
+stamp(a const byte[:]) byte[>..]:
+	if a.len < 19: return str("")
+	t ~= str(a)
+	if t[10] == ' ': t[10] = 'T'
+	t
+docwhen(a const byte[:]) byte[>..]:
+	s := stamp(a)
+	if s.len == 0: return str("")
+	secs := tstamp::parse_iso(s[..])
+	if time() as int - secs < 7 * 86400:
+		iso := tstamp::iso(secs)
+		return rel(iso[..])
+	c := tstamp::civil(tstamp::localsecs(secs))
+	str(c.m, "/", c.d, "/", c.y)
+words(n int) byte[>..]: page::t1(if n == 1 { "docs.words_one" } else { "docs.words_other" }, "count", commas(n)[..])
+tally(t const byte[:]) int:
+	n ~= 0
+	inword ~= false
+	counted ~= false
+	for i t.len:
+		c := t[i]
+		space := c == ' ' || c == '\n' || c == '\t' || c == '\r'
+		if space:
+			inword = false
+			counted = false
+			continue
+		inword = true
+		if !counted && (c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 128):
+			counted = true
+			n += 1
+	n
+esc(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
+doc(d json::Doc&, r int) int: json::member(d, if r >= 0 && json::kind(d, r) == json::K_ARR { d.nodes[r].first as int } else { r }, "doc")
+root1(d json::Doc&, r int) int: if r >= 0 && json::kind(d, r) == json::K_ARR { d.nodes[r].first as int } else { r }
+yes(d json::Doc&, n int, k const byte[:]) bool: core::gb(d, n, k) || core::gi(d, n, k) != 0
+owns(s core::Srv&, d json::Doc&, n int) bool: CANMOD || core::gi(d, n, "createdBy") == vmsg::me(s).id && CANPOST
+dkey(id int) byte[>..]: str("haven_doc_draft:", CODE[..], ":", if id != 0 { str(id) } else { str("new") })
+draft(s core::Srv&, id int) byte[>..]: prefs::get(s, dkey(id)[..], "")
+dropdraft(s core::Srv&, id int): prefs::set(s, dkey(id)[..], "")
+dirty() bool: CT[..] != OT[..] || CB[..] != OB[..] || CS != OS
+keep(s core::Srv&):
+	if !dirty():
+		dropdraft(s, EID)
+		return
+	prefs::set(s, dkey(EID)[..], str("{\"title\":", core::jq(CT[..])[..], ",\"body\":", core::jq(CB[..])[..], ",\"shared\":", if CS { "true" } else { "false" }, ",\"base\":", BASE, "}")[..])
+list(s core::Srv&):
+	LQ = net::sio_call(s.ss[0], "doc-list", str("{\"code\":", core::jq(CODE[..])[..], "}")[..])
+	AT = clock()
+fetch(s core::Srv&, id int):
+	GQ = net::sio_call(s.ss[0], "doc-get", str("{\"id\":", id, "}")[..])
+open(s core::Srv&, id int):
+	if id <= 0: return
+	if EDITING: leave(s)
+	OPEN = id
+	DOC.clear()
+	fetch(s, id)
+	DIRTY = true
+leave(s core::Srv&):
+	if dirty(): keep(s)
+	EDITING = false
+	CONFLICT.clear()
+	NEWER.clear()
+	REMOVED = false
+	RESTORED = false
+	PREVIEW = false
+	SAVING = false
+	DIRTY = true
+edit(s core::Srv&, id int):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(DOC[..], d)
+	n := if id != 0 { doc(d, r) } else { -1 }
+	EID = id
+	OT.clear()
+	OB.clear()
+	OS = false
+	BASE = 0
+	if n >= 0:
+		OT.append(core::gs(d, n, "title")[..])
+		OB.append(core::gs(d, n, "body")[..])
+		OS = yes(d, n, "shared")
+		BASE = core::gi(d, n, "version")
+		OPEN = id
+	CT.clear()
+	CB.clear()
+	CS = OS
+	RESTORED = false
+	saved := draft(s, id)
+	if saved.len > 0:
+		sd json::Doc ~= json::Doc{}
+		sr, se := json::parse(saved[..], sd)
+		CT.append(core::gs(sd, sr, "title")[..])
+		CB.append(core::gs(sd, sr, "body")[..])
+		CS = core::gb(sd, sr, "shared")
+		if id != 0 && core::gi(sd, sr, "base") > 0: BASE = core::gi(sd, sr, "base")
+		RESTORED = true
+	else:
+		CT.append(OT[..])
+		CB.append(OB[..])
+	EDITING = true
+	CONFLICT.clear()
+	NEWER.clear()
+	REMOVED = false
+	PREVIEW = false
+	SAVING = false
+	MAINK.clear()
+	DIRTY = true
+fail(msg const byte[:]):
+	el := page::el("dc-error")
+	if el == 0: return
+	page::text(el, msg)
+	if msg.len > 0: dom::unset(el, "hidden")
+	else: dom::setattr(el, "hidden", "")
+save(s core::Srv&):
+	if !EDITING || SAVING: return
+	title := str(trim(CT[..]))
+	if title.len == 0: fail(page::tr("docs.need_title")[..]); return
+	if CB.len > 50000: fail(page::t1("docs.too_long", "count", commas(50000)[..])[..]); return
+	if core::jq(CB[..]).len > 63000: fail(page::tr("docs.too_big")[..]); return
+	body ~= str("{\"title\":", core::jq(title[..])[..], ",\"body\":", core::jq(CB[..])[..])
+	mine ~= EID == 0
+	if EID != 0:
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(DOC[..], d)
+		mine = owns(s, d, doc(d, r))
+		body.append(str(",\"id\":", EID, ",\"version\":", BASE)[..])
+	else: body.append(str(",\"code\":", core::jq(CODE[..])[..])[..])
+	if mine: body.append(str(",\"shared\":", if CS { "true" } else { "false" })[..])
+	body.append("}")
+	fail("")
+	SAVING = true
+	SAVEAT = clock()
+	busy()
+	SQ = net::sio_call(s.ss[0], if EID != 0 { "doc-update" } else { "doc-create" }, body[..])
+busy():
+	m := page::el("dc-main")
+	hits int[>..] ~= []
+	modal::all(m, "dc-save", hits)
+	for i hits.len:
+		page::text(hits[i], page::tr(if SAVING { "docs.saving" } else { "docs.save" })[..])
+		if SAVING: dom::setattr(hits[i], "disabled", "")
+		else: dom::unset(hits[i], "disabled")
+tool(k const byte[:], label const byte[:]) byte[>..]:
+	t := esc(str("docs.fmt_", k)[..])
+	str("<button type=\"button\" class=\"dc-tool dc-tool-", k, "\" data-dc-fmt=\"", k, "\" title=\"", t[..], "\" aria-label=\"", t[..], "\">", label, "</button>")
+act(cl const byte[:], what const byte[:], label const byte[:]) byte[>..]: str("<button type=\"button\" class=\"", cl, "\" data-dc-act=\"", what, "\">", label, "</button>")
+rich(t const byte[:]) byte[>..]:
+	if t.len == 0: return str("<p class=\"muted-text\">", esc("docs.blank")[..], "</p>")
+	vfmt::format(t, esc("common.copy")[..], esc("app.messages.spoiler")[..])
+drawlist(s core::Srv&):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(LIST[..], d)
+	arr := json::member(d, root1(d, r), "docs")
+	total ~= 0
+	shown ~= 0
+	items byte[>..] ~= []
+	q := vfmt::lower(trim(FILTER[..]))
+	c ~= core::kids(d, arr)
+	while c >= 0:
+		total += 1
+		title := core::gs(d, c, "title")
+		if q.len == 0 || find(vfmt::lower(title[..])[..], q[..]) >= 0:
+			shown += 1
+			id := core::gi(d, c, "id")
+			on := id == OPEN
+			items.append(str("<li><button type=\"button\" class=\"dc-item", if on { " active" } else { "" }, "\" data-dc-open=\"", id, "\"", if on { " aria-current=\"true\"" } else { "" }, "><span class=\"dc-item-title\">", vfmt::e(title[..])[..], "</span><span class=\"dc-item-meta\">")[..])
+			if draft(s, id).len > 0: items.append(str("<span class=\"dc-tag dc-tag-draft\">", esc("docs.draft")[..], "</span>")[..])
+			if yes(d, c, "shared"): items.append(str("<span title=\"", esc("docs.shared")[..], "\">✏️</span> ")[..])
+			items.append(str(vfmt::e(docwhen(core::gs(d, c, "updatedAt")[..])[..])[..], " · ", vfmt::e(words(core::gi(d, c, "words"))[..])[..], "</span></button></li>")[..])
+		c = d.nodes[c].next
+	status := if ERR.len > 0 { vfmt::cp(ERR[..]) } else if !LOADED { page::tr("docs.loading") } else if total == 0 { page::tr(if CANPOST { "docs.empty_can_add" } else { "docs.empty" }) } else if shown == 0 { page::tr("docs.no_match") } else { str("") }
+	new := if CANPOST { str("<button type=\"button\" class=\"btn-sm btn-accent dc-new\" data-dc-act=\"new\">＋ ", esc("docs.new")[..], "</button>") } else { str("") }
+	head byte[>..] ~= []
+	if CANPOST && !(EDITING && EID == 0):
+		fresh := draft(s, 0)
+		if fresh.len > 0:
+			fd json::Doc ~= json::Doc{}
+			fr, fe := json::parse(fresh[..], fd)
+			ft ~= str(trim(core::gs(fd, fr, "title")[..]))
+			if ft.len == 0: ft = page::tr("docs.untitled")
+			head.append(str("<li><button type=\"button\" class=\"dc-item\" data-dc-act=\"new\"><span class=\"dc-item-title\">", vfmt::e(ft[..])[..], "</span><span class=\"dc-item-meta\"><span class=\"dc-tag dc-tag-draft\">", esc("docs.draft")[..], "</span></span></button></li>")[..])
+	hide := total < 7 && FILTER.len == 0
+	key := str(new[..], "|", status[..], "|", head[..], items[..], if hide { "h" } else { "" })
+	reading := OPEN != 0 || EDITING
+	page::cls(page::el("dc-root"), "dc-reading", reading)
+	if key[..] == SIDE[..]: return
+	SIDE.clear()
+	SIDE.append(key[..])
+	page::fill(page::el("dc-new-slot"), new[..])
+	st := page::el("dc-status")
+	page::text(st, status[..])
+	if status.len > 0: dom::unset(st, "hidden")
+	else: dom::setattr(st, "hidden", "")
+	box := page::el("dc-search")
+	if hide: dom::setattr(box, "hidden", "")
+	else: dom::unset(box, "hidden")
+	page::fill(page::el("dc-list"), str(head[..], items[..])[..])
+notice(s core::Srv&):
+	el := page::el("dc-notice")
+	if el == 0: return
+	h byte[>..] ~= []
+	if CONFLICT.len > 0:
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(CONFLICT[..], d)
+		who := core::gs(d, doc(d, r), "editorName")
+		msg := if who.len > 0 { page::t1("docs.conflict", "name", who[..]) } else { page::tr("docs.conflict_anon") }
+		h = str("<span>", vfmt::e(msg[..])[..], "</span>", act("btn-sm btn-accent", "keep-mine", esc("docs.keep_mine")[..])[..], act("btn-sm", "theirs", esc("docs.load_theirs")[..])[..])
+	else if REMOVED: h = str("<span>", esc("docs.removed_editing")[..], "</span>")
+	else if NEWER.len > 0:
+		msg := if NEWER[..] != " " { page::t1("docs.newer", "name", NEWER[..]) } else { page::tr("docs.newer_anon") }
+		h = str("<span>", vfmt::e(msg[..])[..], "</span>")
+	else if RESTORED: h = str("<span>", esc("docs.draft_restored")[..], "</span>", act("btn-sm", "discard-draft", esc("docs.discard_draft")[..])[..])
+	if h[..] == NOTE[..]: return
+	NOTE.clear()
+	NOTE.append(h[..])
+	page::fill(el, h[..])
+	page::cls(el, "dc-notice-warn", CONFLICT.len > 0 || NEWER.len > 0 || REMOVED)
+	if h.len > 0: dom::unset(el, "hidden")
+	else: dom::setattr(el, "hidden", "")
+count():
+	el := page::el("dc-count")
+	if el == 0: return
+	n := CB.len
+	big := n <= 50000 && n > 10000 && core::jq(CB[..]).len > 63000
+	t ~= words(tally(CB[..]))
+	if n > 45000: t.append(str(" · ", page::sub(page::t1("docs.chars", "count", commas(n)[..])[..], "max", commas(50000)[..])[..])[..])
+	if big: t.append(str(" · ", page::tr("docs.too_big_short")[..])[..])
+	page::text(el, t[..])
+	page::cls(el, "dc-over", n > 50000 || big)
+drawmain(s core::Srv&):
+	m := page::el("dc-main")
+	if m == 0: return
+	if EDITING:
+		key := str("e", EID, if PREVIEW { "p" } else { "w" })
+		if key[..] != MAINK[..]:
+			MAINK.clear()
+			MAINK.append(key[..])
+			editor(s, m)
+		notice(s)
+		return
+	h byte[>..] ~= []
+	back := str("<button type=\"button\" class=\"btn-sm dc-back\" data-dc-act=\"back\">← ", esc("docs.back")[..], "</button>")
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(DOC[..], d)
+	n := doc(d, r)
+	if OPEN == 0:
+		ld json::Doc ~= json::Doc{}
+		lr, le := json::parse(LIST[..], ld)
+		if core::kids(ld, json::member(ld, root1(ld, lr), "docs")) >= 0: h = str("<p class=\"dc-empty muted-text\">", esc("docs.pick")[..], "</p>")
+	else if n < 0 || core::gi(d, n, "id") != OPEN: h = str("<div class=\"dc-bar\">", back[..], "</div><p class=\"dc-empty muted-text\">", esc("docs.loading_one")[..], "</p>")
+	else:
+		meta byte[>..] ~= []
+		who := core::gs(d, n, "creatorName")
+		if who.len > 0: meta.append(vfmt::e(page::t1("docs.by", "name", who[..])[..])[..])
+		version := core::gi(d, n, "version")
+		when ~= docwhen(core::gs(d, n, "createdAt")[..])
+		if version > 1:
+			up := docwhen(core::gs(d, n, "updatedAt")[..])
+			editor_name := core::gs(d, n, "editorName")
+			when = if editor_name.len > 0 { page::sub(page::t1("docs.edited_by", "when", up[..])[..], "name", editor_name[..]) } else { page::t1("docs.edited", "when", up[..]) }
+		for part [str(vfmt::e(when[..])[..]), str(vfmt::e(words(core::gi(d, n, "words"))[..])[..])]:
+			if part.len == 0: continue
+			if meta.len > 0: meta.append(" · ")
+			meta.append(part[..])
+		mine := owns(s, d, n)
+		shared := yes(d, n, "shared")
+		h = str("<div class=\"dc-bar\">", back[..], "<span class=\"dc-spacer\"></span>")
+		if mine || shared && CANPOST: h.append(act("btn-sm btn-accent", "edit", str("✏️ ", esc("docs.edit")[..])[..])[..])
+		if mine: h.append(act("btn-sm dc-delete", "delete", esc("docs.delete")[..])[..])
+		h.append(str("</div><article class=\"dc-doc\"><h1 class=\"dc-title\">", vfmt::e(core::gs(d, n, "title")[..])[..], "</h1><p class=\"dc-meta muted-text\">", meta[..])[..])
+		if shared: h.append(str(" <span class=\"dc-tag\">", esc("docs.shared")[..], "</span>")[..])
+		h.append(str("</p><div class=\"dc-body message-content\">", rich(core::gs(d, n, "body")[..])[..], "</div></article>")[..])
+	if h[..] == MAINK[..]: return
+	MAINK.clear()
+	MAINK.append(h[..])
+	page::fill(m, h[..])
+editor(s core::Srv&, m int):
+	mine ~= EID == 0
+	if EID != 0:
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(DOC[..], d)
+		mine = owns(s, d, doc(d, r))
+	hide := if PREVIEW { " hidden" } else { "" }
+	h ~= str("<div class=\"dc-bar\">", act("btn-sm", "cancel", esc("docs.cancel")[..])[..], "<span class=\"dc-spacer\"></span><button type=\"button\" class=\"btn-sm\" data-dc-act=\"preview\" aria-pressed=\"", if PREVIEW { "true" } else { "false" }, "\">", esc(if PREVIEW { "docs.write" } else { "docs.preview" })[..], "</button>", act("btn-sm btn-accent dc-save", "save", esc("docs.save")[..])[..], "</div><div class=\"dc-notice\" id=\"dc-notice\" role=\"status\" hidden></div><p class=\"dc-error\" id=\"dc-error\" role=\"alert\" hidden></p><div class=\"dc-editor\">")
+	h.append(str("<input type=\"text\" class=\"dc-ed-title\" id=\"dc-ed-title\" maxlength=\"120\" placeholder=\"", esc("docs.title_placeholder")[..], "\" aria-label=\"", esc("docs.title_label")[..], "\"", if PREVIEW { " readonly" } else { "" }, "><div class=\"dc-tools\" role=\"toolbar\" aria-label=\"", esc("docs.formatting")[..], "\"", hide, ">")[..])
+	for t ["bold=B", "italic=I", "strike=S", "h1=H1", "h2=H2", "quote=❝", "list=•", "numbered=1.", "code=&lt;/&gt;"]:
+		at := find(t, "=")
+		h.append(tool(t[0..at], t[at + 1..t.len])[..])
+	h.append(str("</div><textarea class=\"dc-ed-body\" id=\"dc-ed-body\" placeholder=\"", esc("docs.body_placeholder")[..], "\" aria-label=\"", esc("docs.body_label")[..], "\"", hide, "></textarea>")[..])
+	if PREVIEW: h.append(str("<div class=\"dc-body dc-preview message-content\">", rich(CB[..])[..], "</div>")[..])
+	h.append("</div><div class=\"dc-ed-foot\">")
+	if mine: h.append(str("<label class=\"dc-shared\"><input type=\"checkbox\" class=\"dc-ed-shared\" id=\"dc-ed-shared\"", if CS { " checked" } else { "" }, "> ", esc("docs.shared_label")[..], "</label>")[..])
+	h.append("<span class=\"dc-spacer\"></span><span class=\"dc-count muted-text\" id=\"dc-count\" aria-live=\"polite\"></span></div>")
+	page::fill(m, h[..])
+	NOTE.clear()
+	title := page::el("dc-ed-title")
+	body := page::el("dc-ed-body")
+	hin::setvalue(title, CT[..])
+	hin::setvalue(body, CB[..])
+	count()
+	busy()
+	if !PREVIEW: hin::focus(if CT.len > 0 { body } else { title }, false)
+skeleton() byte[>..]: str("<div class=\"dc-root\" id=\"dc-root\"><aside class=\"dc-side\" aria-label=\"", esc("docs.list_label")[..], "\"><div class=\"dc-new-slot\" id=\"dc-new-slot\"></div><input type=\"search\" class=\"dc-search settings-text-input\" id=\"dc-search\" placeholder=\"", esc("docs.search")[..], "\" aria-label=\"", esc("docs.search")[..], "\" hidden><p class=\"dc-status muted-text\" id=\"dc-status\" hidden></p><ul class=\"dc-list\" id=\"dc-list\"></ul></aside><section class=\"dc-main\" id=\"dc-main\"></section></div>")
+replace(n int, a int, z int, text const byte[:], from int, to int):
+	if n == 0: return
+	v := str(hin::value(n)[..])
+	hi := min(max(z, 0), v.len)
+	lo := min(max(a, 0), hi)
+	o := str(v[0..lo], text, v[hi..v.len])
+	hin::setvalue(n, o[..])
+	hin::focus(n, false)
+	hin::ANCHOR = from
+	hin::CARET = to
+	SELA = from
+	SELC = to
+linestart(v const byte[:], p int) int:
+	i ~= min(p, v.len)
+	while i > 0 && v[i - 1] != '\n': i -= 1
+	i
+lineend(v const byte[:], p int) int:
+	i ~= min(p, v.len)
+	while i < v.len && v[i] != '\n': i += 1
+	i
+marker(l const byte[:]) int:
+	i ~= 0
+	while i < 3 && i < l.len && l[i] == '#': i += 1
+	if i > 0 && i < l.len && l[i] == ' ': return i + 1
+	if l.len >= 2 && (l[0] == '>' || l[0] == '-' || l[0] == '*' || l[0] == '+') && l[1] == ' ': return 2
+	j ~= 0
+	while j < l.len && l[j] >= '0' && l[j] <= '9': j += 1
+	if j > 0 && j + 1 < l.len && l[j] == '.' && l[j + 1] == ' ': return j + 2
+	0
+numbered(l const byte[:]) bool:
+	k := marker(l)
+	k > 0 && l[0] >= '0' && l[0] <= '9'
+format(s core::Srv&, kind const byte[:]):
+	n := page::el("dc-ed-body")
+	if n == 0 || PREVIEW: return
+	v := str(hin::value(n)[..])
+	a := min(min(SELA, SELC), v.len)
+	z := min(max(SELA, SELC), v.len)
+	m := if kind == "bold" { "**" } else if kind == "italic" { "*" } else if kind == "strike" { "~~" } else if kind == "code" { "`" } else { "" }
+	if m.len > 0:
+		sel := v[a..z]
+		if kind == "code" && find(sel, "\n") >= 0:
+			replace(n, a, z, str("```\n", sel, "\n```")[..], a + 4, a + 4 + sel.len)
+			return
+		replace(n, a, z, str(m, sel, m)[..], a + m.len, z + m.len)
+		return
+	prefix := if kind == "h1" { "# " } else if kind == "h2" { "## " } else if kind == "quote" { "> " } else if kind == "list" { "- " } else if kind == "numbered" { "1. " } else { "" }
+	if prefix.len == 0: return
+	from := linestart(v[..], a)
+	to := lineend(v[..], if z > a && v[z - 1] == '\n' { z - 1 } else { z })
+	have ~= true
+	for l split(v[from..to], '\n'):
+		have = have && (if kind == "numbered" { numbered(l) } else { starts_with(l, prefix) })
+	out byte[>..] ~= []
+	i ~= 0
+	for l split(v[from..to], '\n'):
+		if i > 0: out.push('\n')
+		bare := l[marker(l)..l.len]
+		if !have:
+			if kind == "numbered": out.append(str(i + 1, ". ")[..])
+			else: out.append(prefix)
+		out.append(bare)
+		i += 1
+	replace(n, from, to, out[..], from, from + out.len)
+struct Item { indent int = 0, mk int = 0, gap int = 0, ok bool = false }
+item(l const byte[:]) Item:
+	i ~= 0
+	while i < l.len && (l[i] == ' ' || l[i] == '\t'): i += 1
+	j ~= i
+	if j < l.len && (l[j] == '-' || l[j] == '*' || l[j] == '+'): j += 1
+	else:
+		while j < l.len && l[j] >= '0' && l[j] <= '9': j += 1
+		if j == i || j >= l.len || l[j] != '.': return Item{}
+		j += 1
+	k ~= j
+	while k < l.len && (l[k] == ' ' || l[k] == '\t'): k += 1
+	if j == i || k == j: return Item{}
+	Item{indent: i, mk: j, gap: k, ok: true}
+ordinal(m const byte[:]) int:
+	v, ok := parse_int(m[0..max(m.len - 1, 0)])
+	if ok { v } else { 0 }
+nextnum(v const byte[:], at int, indent const byte[:]) int:
+	z ~= at - 1
+	while z >= 0:
+		a := linestart(v, z)
+		l := v[a..z]
+		z = a - 1
+		x := item(l)
+		if !x.ok:
+			if trim(l).len == 0: continue
+			break
+		if x.indent < indent.len: break
+		if l[0..x.indent] == indent && l[x.indent] >= '0' && l[x.indent] <= '9': return ordinal(l[x.indent..x.mk]) + 1
+	1
+listkey(n int, kn const byte[:], shift bool) bool:
+	if n == 0 || dom::tagname(n) != "textarea" || hin::ANCHOR != hin::CARET: return false
+	enter := shift && (kn == "Return" || kn == "Keypad Enter")
+	tab := kn == "Tab"
+	if !enter && !tab: return false
+	v := str(hin::value(n)[..])
+	p := min(hin::CARET, v.len)
+	a := linestart(v[..], p)
+	z := lineend(v[..], p)
+	line := v[a..z]
+	x := item(line)
+	if !x.ok: return false
+	mk := line[x.indent..x.mk]
+	gap := line[x.mk..x.gap]
+	body := line[x.gap..line.len]
+	ordered := mk[0] >= '0' && mk[0] <= '9'
+	if enter:
+		if trim(body).len == 0 && p >= a + x.mk:
+			replace(n, a, z, "", a, a)
+			return true
+		next := if ordered { str(ordinal(mk) + 1, ".") } else { str(mk) }
+		out := str("\n", line[0..x.indent], next[..], gap)
+		replace(n, p, p, out[..], p + out.len, p + out.len)
+		return true
+	if shift && x.indent == 0: return true
+	drop ~= 0
+	if shift: drop = if x.indent > 1 && line[x.indent - 1] == ' ' && line[x.indent - 2] == ' ' { 2 } else { 1 }
+	ni ~= str(line[0..x.indent - drop])
+	if !shift: ni.append("  ")
+	nm := if !ordered { str(mk) } else if !shift { str("1.") } else { str(nextnum(v[..], a, ni[..]), ".") }
+	out := str(ni[..], nm[..], gap, body)
+	pos := a + max(ni.len + nm.len + gap.len, p - a + out.len - line.len)
+	replace(n, a, z, out[..], pos, pos)
+	true
+ask(title const byte[:], body const byte[:], kind const byte[:]):
+	ASKT.clear()
+	ASKT.append(title)
+	ASKB.clear()
+	ASKB.append(body)
+	ASKK.clear()
+	ASKK.append(kind)
+	WANT = str("ask")
+confirmed(s core::Srv&):
+	if ASKK[..] == "discard": discard(s)
+	if ASKK[..] == "delete": DQ = net::sio_call(s.ss[0], "doc-delete", str("{\"id\":", OPEN, "}")[..])
+discard(s core::Srv&):
+	dropdraft(s, EID)
+	EDITING = false
+	CONFLICT.clear()
+	NEWER.clear()
+	REMOVED = false
+	RESTORED = false
+	PREVIEW = false
+	SAVING = false
+	MAINK.clear()
+	DIRTY = true
+take() byte[>..]:
+	w := vfmt::cp(WANT[..])
+	WANT.clear()
+	w
+click(s core::Srv&, n int) bool:
+	box := page::el("dc-root")
+	if box == 0 || !modal::inside(box, n): return false
+	f := modal::owner(n, "data-dc-fmt")
+	if f != 0:
+		k := vfmt::cp(dom::attrv(f, "data-dc-fmt"))
+		format(s, k[..])
+		return true
+	a := modal::owner(n, "data-dc-act")
+	if a != 0:
+		k := vfmt::cp(dom::attrv(a, "data-dc-act"))
+		if k[..] == "new": edit(s, 0)
+		if k[..] == "edit" && DOC.len > 0: edit(s, OPEN)
+		if k[..] == "delete":
+			d json::Doc ~= json::Doc{}
+			r, e := json::parse(DOC[..], d)
+			ask(page::t1("docs.delete_title", "title", core::gs(d, doc(d, r), "title")[..])[..], page::tr("docs.delete_body")[..], "delete")
+		if k[..] == "back":
+			OPEN = 0
+			DOC.clear()
+		if k[..] == "cancel":
+			if dirty(): ask(page::tr("docs.discard_title")[..], page::tr("docs.discard_body")[..], "discard")
+			else:
+				discard(s)
+		if k[..] == "save": save(s)
+		if k[..] == "preview": PREVIEW = !PREVIEW
+		if k[..] == "discard-draft":
+			CT.clear()
+			CT.append(OT[..])
+			CB.clear()
+			CB.append(OB[..])
+			CS = OS
+			RESTORED = false
+			dropdraft(s, EID)
+			MAINK.clear()
+		if k[..] == "keep-mine" && CONFLICT.len > 0:
+			d json::Doc ~= json::Doc{}
+			r, e := json::parse(CONFLICT[..], d)
+			BASE = core::gi(d, doc(d, r), "version")
+			CONFLICT.clear()
+			NEWER.clear()
+			save(s)
+		if k[..] == "theirs" && CONFLICT.len > 0:
+			dropdraft(s, EID)
+			DOC.clear()
+			DOC.append(CONFLICT[..])
+			EDITING = false
+			CONFLICT.clear()
+			list(s)
+		DIRTY = true
+		return true
+	o := modal::owner(n, "data-dc-open")
+	if o == 0: return false
+	id, ok := parse_int(dom::attrv(o, "data-dc-open"))
+	if ok: open(s, id)
+	true
+key(s core::Srv&, kn const byte[:], ctrl bool, shift bool, alt bool) bool:
+	if !ctrl && !alt && listkey(hin::FOCUSED, kn, shift): return true
+	if !EDITING || alt: return false
+	body := page::el("dc-ed-body")
+	title := page::el("dc-ed-title")
+	inbody := body != 0 && hin::FOCUSED == body
+	if !inbody && !(title != 0 && hin::FOCUSED == title): return false
+	if ctrl && (kn == "s" || kn == "S"):
+		save(s)
+		return true
+	if !inbody || !ctrl: return false
+	SELA = hin::ANCHOR
+	SELC = hin::CARET
+	if kn == "b" || kn == "B":
+		format(s, "bold")
+		return true
+	if kn == "i" || kn == "I":
+		format(s, "italic")
+		return true
+	false
+struct SavedEd { code byte[>..] = [], eid int = 0, open int = 0, ct byte[>..] = [], cb byte[>..] = [], cs bool = false, ot byte[>..] = [], ob byte[>..] = [], os bool = false, base int = 0, prev bool = false }
+SAVED SavedEd[>..] ~= []
+stash(s core::Srv&):
+	if CODE.len == 0: return
+	k ~= -1
+	for i SAVED.len: if SAVED[i].code[..] == CODE[..]: k = i
+	if !EDITING:
+		if k >= 0: remove_at(SAVED, k)
+		return
+	if dirty(): keep(s)
+	ent := SavedEd{code: vfmt::cp(CODE[..]), eid: EID, open: OPEN, ct: vfmt::cp(CT[..]), cb: vfmt::cp(CB[..]), cs: CS, ot: vfmt::cp(OT[..]), ob: vfmt::cp(OB[..]), os: OS, base: BASE, prev: PREVIEW}
+	if k >= 0: SAVED[k] = ent
+	else: SAVED.push(ent)
+reset(s core::Srv&, code const byte[:]):
+	stash(s)
+	EDITING = false
+	CONFLICT.clear()
+	NEWER.clear()
+	REMOVED = false
+	RESTORED = false
+	PREVIEW = false
+	SAVING = false
+	CODE.clear()
+	CODE.append(code)
+	LIST.clear()
+	DOC.clear()
+	ERR.clear()
+	FILTER.clear()
+	OPEN = 0
+	LOADED = false
+	CANPOST = false
+	CANMOD = false
+	SIDE.clear()
+	MAINK.clear()
+	ROOT = 0
+	for i SAVED.len:
+		if SAVED[i].code[..] == code:
+			EID = SAVED[i].eid; OPEN = SAVED[i].open; CT = vfmt::cp(SAVED[i].ct[..]); CB = vfmt::cp(SAVED[i].cb[..]); CS = SAVED[i].cs; OT = vfmt::cp(SAVED[i].ot[..]); OB = vfmt::cp(SAVED[i].ob[..]); OS = SAVED[i].os; BASE = SAVED[i].base; PREVIEW = SAVED[i].prev; EDITING = true
+			if OPEN > 0: fetch(s, OPEN)
+			break
+	list(s)
+heard(s core::Srv&, name const byte[:], data const byte[:]):
+	if CODE.len == 0: return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(data, d)
+	o := root1(d, r)
+	if core::gs(d, o, "channelCode")[..] != CODE[..]: return
+	if name == "doc-changed":
+		n := json::member(d, o, "doc")
+		id := core::gi(d, n, "id")
+		version := core::gi(d, n, "version")
+		list(s)
+		if EDITING && EID == id && version != BASE && core::gi(d, n, "updatedBy") != vmsg::me(s).id:
+			who := core::gs(d, n, "editorName")
+			NEWER.clear()
+			NEWER.append(if who.len > 0 { who[..] } else { " " })
+		else if !EDITING && OPEN == id: fetch(s, id)
+	if name == "doc-removed":
+		id := core::gi(d, o, "id")
+		list(s)
+		dropdraft(s, id)
+		if EDITING && EID == id:
+			EID = 0
+			BASE = 0
+			OT.clear()
+			OB.clear()
+			OS = false
+			CS = false
+			REMOVED = true
+			RESTORED = false
+			CONFLICT.clear()
+			NEWER.clear()
+			OPEN = 0
+			DOC.clear()
+			keep(s)
+		else if !EDITING && OPEN == id:
+			OPEN = 0
+			DOC.clear()
+			core::note(s, page::tr("docs.removed")[..])
+	DIRTY = true
+watch(s core::Srv&):
+	box := page::el("dc-search")
+	if box != 0:
+		v := str(hin::value(box)[..])
+		if v[..] != FILTER[..]:
+			FILTER.clear()
+			FILTER.append(v[..])
+			DIRTY = true
+	if !EDITING || PREVIEW: return
+	title := page::el("dc-ed-title")
+	body := page::el("dc-ed-body")
+	if title == 0 || body == 0: return
+	t := str(hin::value(title)[..])
+	b := str(hin::value(body)[..])
+	cb := page::el("dc-ed-shared")
+	sh := if cb != 0 { dom::hasattr(cb, "checked") } else { CS }
+	if hin::FOCUSED == body:
+		SELA = hin::ANCHOR
+		SELC = hin::CARET
+	if t[..] != CT[..] || b[..] != CB[..] || sh != CS:
+		CT.clear()
+		CT.append(t[..])
+		CB.clear()
+		CB.append(b[..])
+		CS = sh
+		KEEPAT = clock() + 0.7
+		count()
+step(s core::Srv&):
+	b byte[>..] ~= []
+	if LQ >= 0:
+		if net::sio_ack(s.ss[0], LQ, b):
+			LQ = -1
+			LOADED = true
+			d json::Doc ~= json::Doc{}
+			r, e := json::parse(b[..], d)
+			o := root1(d, r)
+			er := core::gs(d, o, "error")
+			ERR.clear()
+			if o < 0 || er.len > 0:
+				msg := if er.len > 0 { vfmt::cp(er[..]) } else { page::tr("docs.load_failed") }
+				ERR.append(msg[..])
+			else:
+				LIST.clear()
+				LIST.append(b[..])
+				CANPOST = core::gb(d, o, "canPost")
+				CANMOD = core::gb(d, o, "canModerate")
+				arr := json::member(d, o, "docs")
+				seen ~= false
+				c ~= core::kids(d, arr)
+				head := c
+				while c >= 0:
+					if core::gi(d, c, "id") == OPEN: seen = true
+					c = d.nodes[c].next
+				if OPEN != 0 && !EDITING && !seen:
+					OPEN = 0
+					DOC.clear()
+				if OPEN == 0 && !EDITING && head >= 0: open(s, core::gi(d, head, "id"))
+			DIRTY = true
+		else if !LOADED && clock() - AT > 10.0:
+			LQ = -1
+			LOADED = true
+			ERR.clear()
+			ERR.append(page::tr("docs.load_failed")[..])
+			DIRTY = true
+	if GQ >= 0:
+		b.clear()
+		if net::sio_ack(s.ss[0], GQ, b):
+			GQ = -1
+			d json::Doc ~= json::Doc{}
+			r, e := json::parse(b[..], d)
+			n := doc(d, r)
+			if n >= 0:
+				if core::gi(d, n, "id") == OPEN && !EDITING:
+					DOC.clear()
+					DOC.append(b[..])
+			else if DOC.len == 0:
+				OPEN = 0
+				er := core::gs(d, root1(d, r), "error")
+				msg := if er.len > 0 { vfmt::cp(er[..]) } else { page::tr("docs.load_failed") }
+				core::note(s, msg[..], true)
+			DIRTY = true
+	if SQ >= 0:
+		b.clear()
+		if net::sio_ack(s.ss[0], SQ, b):
+			SQ = -1
+			SAVING = false
+			busy()
+			d json::Doc ~= json::Doc{}
+			r, e := json::parse(b[..], d)
+			o := root1(d, r)
+			n := doc(d, r)
+			if core::gb(d, o, "blocked"): return
+			if core::gb(d, o, "conflict") && n >= 0:
+				CONFLICT.clear()
+				CONFLICT.append(b[..])
+				NEWER.clear()
+			else if n < 0 || core::gs(d, o, "error").len > 0:
+				er := core::gs(d, o, "error")
+				msg := if er.len > 0 { vfmt::cp(er[..]) } else { page::tr("docs.save_failed") }
+				fail(msg[..])
+			else:
+				dropdraft(s, EID)
+				OPEN = core::gi(d, n, "id")
+				DOC.clear()
+				DOC.append(b[..])
+				EDITING = false
+				CONFLICT.clear()
+				NEWER.clear()
+				REMOVED = false
+				RESTORED = false
+				list(s)
+			DIRTY = true
+		else if clock() - SAVEAT > 10.0:
+			SQ = -1
+			SAVING = false
+			busy()
+			fail(page::tr("docs.save_failed")[..])
+	if DQ >= 0:
+		b.clear()
+		if net::sio_ack(s.ss[0], DQ, b):
+			DQ = -1
+			d json::Doc ~= json::Doc{}
+			r, e := json::parse(b[..], d)
+			er := core::gs(d, root1(d, r), "error")
+			if er.len > 0: core::note(s, er[..], true)
+			else: list(s)
+	box := page::el("dc-root")
+	if box == 0: return
+	watch(s)
+	if KEEPAT > 0.0 && clock() >= KEEPAT && EDITING:
+		KEEPAT = 0.0
+		keep(s)
+		DIRTY = true
+	if box != ROOT:
+		ROOT = box
+		SIDE.clear()
+		MAINK.clear()
+		DIRTY = true
+	if DIRTY:
+		DIRTY = false
+		drawlist(s)
+		drawmain(s)
+```

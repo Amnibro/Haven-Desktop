@@ -1,0 +1,160 @@
+into sbx.he
+lang he
+namespace sbx
+use std
+
+```he
+use page
+use view
+use hv_dom
+use hv_input
+use modals
+use core
+use prefs
+use vfmt
+use look
+HK byte[>..] ~= []
+PIP ~= 0
+GRAB ~= 0
+GX ~= 0.0
+GY ~= 0.0
+RW ~= 0.0
+BW ~= -1
+load(s core::Srv&):
+	v := prefs::get(s, "sb.hotkeys", "")
+	HK.clear()
+	HK.append(v[..])
+find_key(k const byte[:], byname bool) byte[>..]:
+	o byte[>..] ~= []
+	for ln split(HK[..], '\n'):
+		t := find(ln, "\t")
+		if t < 0: continue
+		front := ln[0..t]
+		back := ln[t + 1..ln.len]
+		if byname && back == k: o.append(front)
+		if !byname && front == k: o.append(back)
+	o
+bind(s core::Srv&, hk const byte[:], name const byte[:]):
+	o byte[>..] ~= []
+	for ln split(HK[..], '\n'):
+		t := find(ln, "\t")
+		if t < 0 || ln[0..t] == hk || ln[t + 1..ln.len] == name: continue
+		o.append(ln)
+		o.push('\n')
+	if hk.len > 0: o.append(str(hk, "\t", name, "\n")[..])
+	HK.clear()
+	HK.append(o[..])
+	prefs::set(s, "sb.hotkeys", o[..])
+combo(kn const byte[:], ctrl bool, alt bool, shift bool) byte[>..]:
+	o byte[>..] ~= []
+	if find(kn, "Ctrl") >= 0 || find(kn, "Shift") >= 0 || find(kn, "Alt") >= 0 || find(kn, "GUI") >= 0: return o
+	if ctrl: o.append("Ctrl+")
+	if alt: o.append("Alt+")
+	if shift: o.append("Shift+")
+	for ln split("Up|ArrowUp\nDown|ArrowDown\nLeft|ArrowLeft\nRight|ArrowRight\nReturn|Enter\nSpace| ", '\n'):
+		if look::fld(ln, 0) == kn:
+			o.append(look::fld(ln, 1))
+			return o
+	o.append(kn)
+	o
+button(name const byte[:], url const byte[:], hidden bool, rec const byte[:], eye bool) byte[>..]:
+	n := vfmt::e(name)
+	hk := find_key(name, true)
+	more := str(if hidden { " hidden-sound" } else { "" }, if rec == name { " hotkey-recording" } else { "" })
+	eyeb byte[>..] ~= []
+	if eye:
+		tip := page::tr(if hidden { "media_runtime.sound.show" } else { "media_runtime.sound.hide" })
+		eyeb.append(str("<span class=\"sb-hide-btn\" data-sound=\"", n[..], "\" title=\"", vfmt::e(tip[..])[..], "\">👁️</span>")[..])
+	hkh byte[>..] ~= []
+	if hk.len > 0: hkh.append(str("<span class=\"sb-hotkey-row\"> <span class=\"sb-hotkey\">", vfmt::e(hk[..])[..], "</span> <span class=\"sb-hotkey-clear\" data-sound=\"", n[..], "\" title=\"", vfmt::e(page::tr("media_runtime.sound.remove_hotkey")[..])[..], "\">&times;</span> </span>")[..])
+	else: hkh.append(str("<span class=\"sb-hotkey-set\" data-sound=\"", n[..], "\">", vfmt::e(page::tr("media_runtime.sound.set_hotkey")[..])[..], "</span>")[..])
+	str("<button class=\"soundboard-btn", more[..], "\" data-name=\"", n[..], "\" data-url=\"", vfmt::e(url)[..], "\">", eyeb[..], "<span class=\"sb-name\">", n[..], "</span> ", hkh[..], "</button>")
+unpop() bool:
+	if PIP == 0: return false
+	dom::detach(PIP)
+	PIP = 0
+	true
+pop():
+	unpop()
+	ov := dom::element("div")
+	page::attr(ov, "id", "sb-pip-overlay")
+	page::attr(ov, "class", "sb-pip-overlay")
+	dom::before(view::body(), ov, 0)
+	page::fill(ov, str("<div class=\"music-pip-header\" id=\"sb-pip-drag\"><button class=\"music-pip-btn\" id=\"sb-pip-popin\" title=\"", vfmt::e(page::tr("media_runtime.sound.pop_back_in")[..])[..], "\">⧈</button><span class=\"music-pip-label\">🎵 Soundboard</span><button class=\"music-pip-btn\" id=\"sb-pip-close\" title=\"", vfmt::e(page::tr("modals.common.close")[..])[..], "\">✕</button></div><div class=\"sb-pip-body\"><div class=\"sound-search-row\" style=\"padding:0;margin-bottom:0\"><input type=\"text\" id=\"sb-pip-search\" placeholder=\"", vfmt::e(page::tr("modals.sound_manager.search_placeholder")[..])[..], "\" class=\"settings-text-input\" style=\"flex:1;font-size:0.75rem\"></div><div id=\"sb-pip-grid\" class=\"soundboard-grid sb-pip-grid\"></div></div>")[..])
+	PIP = ov
+	dom::DIRTY = 1
+within(n int, root int) bool:
+	m ~= n
+	while m != 0:
+		if m == root: return true
+		m = dom::NODES[m].up as int
+	false
+drag():
+	if PIP == 0: return
+	d := hin::DOWN
+	if d == 0 || !within(d, PIP):
+		GRAB = 0
+		return
+	mx := hin::MX / hin::SC
+	my := hin::MY / hin::SC
+	if GRAB == 0:
+		GRAB = if dom::up_cls(d, "music-pip-header") != 0 && dom::up_cls(d, "music-pip-btn") == 0 { 1 } else { -1 }
+		r := modal::rectof(PIP)
+		GX = mx - (r[0] as real)
+		GY = my - (r[1] as real)
+		return
+	if GRAB != 1: return
+	page::setstyle(PIP, "left", str((mx - GX) as int, "px")[..])
+	page::setstyle(PIP, "top", str((my - GY) as int, "px")[..])
+	page::setstyle(PIP, "right", "auto")
+	page::setstyle(PIP, "bottom", "auto")
+mode(s core::Srv&) bool: prefs::get(s, "sb.sidebar", "0")[..] == "1"
+showing(s core::Srv&) bool: mode(s) && prefs::get(s, "sb.hidden", "0")[..] != "1"
+apply(s core::Srv&):
+	panel := page::el("sb-sidebar-panel")
+	if panel == 0: return
+	on := mode(s)
+	up := showing(s)
+	dom::cls(panel, "sb-hidden", !up)
+	btn := page::el("sb-sidebar-toggle-btn")
+	page::setstyle(btn, "display", if on { "" } else { "none" })
+	list int[>..] ~= []
+	modal::all(btn, "sb-toggle-arrow", list)
+	if list.len > 0: page::text(list[0], if up { "❯" } else { "❮" })
+	for id split("soundboard-sidebar-mode soundboard-sidebar-mode-settings", ' '):
+		box := page::el(id)
+		if box == 0: continue
+		if on: dom::setattr(box, "checked", "")
+		else: dom::unset(box, "checked")
+	w := prefs::get(s, "sb.width", "")
+	if w.len > 0: page::setstyle(panel, "width", str(w[..], "px")[..])
+	BW = -1
+	dom::DIRTY = 1
+span(n int) int:
+	if n == 0: return 0
+	r := modal::rectof(n)
+	(r[2] - r[0]) as int
+place(s core::Srv&):
+	btn := page::el("sb-sidebar-toggle-btn")
+	if btn == 0: return
+	page::setstyle(btn, "top", if showing(s) { "72px" } else { "114px" })
+	w := span(page::el("right-sidebar")) + span(page::el("sb-sidebar-panel"))
+	if w == BW: return
+	BW = w
+	page::setstyle(btn, "right", str(w, "px")[..])
+resize(s core::Srv&):
+	panel := page::el("sb-sidebar-panel")
+	d := hin::DOWN
+	if d == 0 || d != page::el("sb-sidebar-resize-handle"):
+		if RW > 0.0:
+			prefs::set(s, "sb.width", str(span(panel))[..])
+			RW = 0.0
+		return
+	mx := hin::MX / hin::SC
+	if RW == 0.0:
+		RW = span(panel) as real
+		GX = mx
+		return
+	w := max(180, min((RW + GX - mx) as int, 520))
+	page::setstyle(panel, "width", str(w, "px")[..])
+```

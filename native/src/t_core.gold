@@ -1,0 +1,60 @@
+into t_core.he
+lang he
+use std, os
+
+```he
+use core
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+wait(s core::Srv&, sec real, want int) bool:
+	t := clock()
+	while clock() - t < sec:
+		core::pump(s)
+		if want == 0 && s.st == core::S_LIVE && s.chans.len > 0 && s.msgs.len > 0 && s.users.len > 0: return true
+		if want > 0 && s.msgs.len >= want: return true
+		if want < 0 && s.st == core::S_AUTH: return true
+		sleep_ms(5)
+	false
+spin(s core::Srv&, sec real):
+	t0 := clock()
+	while clock() - t0 < sec: core::pump(s); sleep_ms(5)
+main():
+	s core::Srv ~= core::Srv{}; s.kdir = envs("HN_DIR")
+	core::sign_in(s, envs("HN_URL")[..], envs("HN_USER")[..], "wrong-on-purpose")
+	print(if wait(s, 9.0, -1) && s.err.len > 0 { "PASS" } else { "FAIL" }, " bad password refused: ", s.err[..])
+	core::sign_in(s, envs("HN_URL")[..], envs("HN_USER")[..], envs("HN_PASS")[..])
+	print(if wait(s, 9.0, 0) { "PASS" } else { "FAIL" }, " live: me=", s.me[..], " chans=", s.chans.len, " cur=", s.cur[..], " msgs=", s.msgs.len, " users=", s.users.len, " err=", s.err[..])
+	n := s.msgs.len; core::say(s, "native test line", 0)
+	print(if wait(s, 5.0, n + 1) && s.msgs[s.msgs.len - 1].text[..] == "native test line" { "PASS" } else { "FAIL" }, " send echo: at=", s.msgs[s.msgs.len - 1].at, " user=", s.msgs[s.msgs.len - 1].user[..])
+	id := s.msgs[s.msgs.len - 1].id; core::react(s, id, "🔥", true); spin(s, 1.0); k := core::find_msg(s, id)
+	print(if s.msgs[k].re.len == 1 && s.msgs[k].re[0].mine { "PASS" } else { "FAIL" }, " reaction: kinds=", s.msgs[k].re.len)
+	core::say(s, "a reply", id); spin(s, 1.0); r := s.msgs.len - 1; rid := s.msgs[r].id
+	print(if s.msgs[r].reply == id && s.msgs[r].rname[..] == s.me[..] && s.msgs[r].rtext[..] == "native test line" { "PASS" } else { "FAIL" }, " reply: to=", s.msgs[r].reply)
+	core::edit(s, rid, "an edited reply"); spin(s, 1.0)
+	print(if s.msgs[r].text[..] == "an edited reply" && s.msgs[r].edited { "PASS" } else { "FAIL" }, " edit: ", s.msgs[r].text[..])
+	core::erase(s, rid); spin(s, 1.0)
+	print(if core::find_msg(s, rid) < 0 { "PASS" } else { "FAIL" }, " delete: msgs=", s.msgs.len)
+	core::upload(s, envs("HN_PIC")[..]); spin(s, 4.0); p := s.msgs.len - 1
+	print(if s.msgs[p].text.len > 9 && s.msgs[p].text[0..9] == "/uploads/" { "PASS" } else { "FAIL" }, " upload: ", s.msgs[p].text[..], " note=", s.note[..])
+	t core::Srv ~= core::Srv{}; t.base.append(s.base[..]); t.token.append(s.token[..])
+	print(if wait(t, 9.0, 0) && t.msgs.len > 0 && t.msgs[max(t.msgs.len - 1, 0)].id == s.msgs[s.msgs.len - 1].id { "PASS" } else { "FAIL" }, " token resume: msgs=", t.msgs.len)
+	u core::Srv ~= core::Srv{}; u.base.append(s.base[..]); u.token.append("nope")
+	print(if wait(u, 9.0, -1) { "PASS" } else { "FAIL" }, " bad token asks for sign-in: st=", u.st, " err=", u.err[..])
+	spin(s, 3.0); dmk ~= -1; home := copy(s.cur)
+	for i s.chans.len { if s.chans[i].dm { dmk = i } }
+	print(if s.kstate == 1 && s.keys.on && dmk >= 0 { "PASS" } else { "FAIL" }, " key backup unlocks with the typed password: state=", s.kstate, " dm=", dmk)
+	core::enter(s, s.chans[max(dmk, 0)].code[..]); spin(s, 2.0); z := s.msgs.len - 1
+	got ~= false
+	for i s.msgs.len { if s.msgs[i].text[..] == "secret hello from web crypto" { got = true } }
+	print(if got { "PASS" } else { "FAIL" }, " an encrypted DM from the web side opens: msgs=", s.msgs.len)
+	core::say(s, "secret reply from helium", 0); spin(s, 1.5); y := s.msgs.len - 1
+	print(if y > z && s.msgs[y].text[..] == "secret reply from helium" && s.msgs[y].raw.len == 0 { "PASS" } else { "FAIL" }, " own encrypted DM reads back after sending")
+	core::enter(s, home[..]); spin(s, 0.5)
+	w core::Srv ~= core::Srv{}; w.kdir = envs("HN_DIR"); w.base.append(s.base[..]); w.token.append(s.token[..]); wait(w, 9.0, 0); spin(w, 1.5)
+	print(if w.kstate == 1 && w.keys.on { "PASS" } else { "FAIL" }, " saved session loads keys from the local cache: state=", w.kstate)
+	pd := envs("HN_PEER"); vk ~= -1
+	if pd.len > 0: run_command(str("cd '", pd, "' && WHO=nat_two HOLD=1500 DO='[[\"voice-join\",{\"code\":\"$code\"}],[\"get-voice-counts\",{}],[\"get-voice-counts\",{}],[\"get-voice-counts\",{}],[\"get-voice-counts\",{}],[\"get-voice-counts\",{}],[\"get-voice-counts\",{}],[\"get-voice-counts\",{}],[\"get-voice-counts\",{}],[\"voice-leave\",{\"code\":\"$code\"}]]' node probe.js >/dev/null 2>&1 &")[..]); spin(s, 4.0)
+	for i s.chans.len { if s.chans[i].vc == 1 && s.chans[i].vn[..] == "nat_two" { vk = i } }
+	print(if vk >= 0 { "PASS" } else { "FAIL" }, " a channel shows who is in its call")
+	spin(s, 5.0)
+	print(if vk >= 0 && s.chans[max(vk, 0)].vc == 0 { "PASS" } else { "FAIL" }, " the call list clears when they leave")
+```

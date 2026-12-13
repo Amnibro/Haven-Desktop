@@ -1,0 +1,56 @@
+into t_grp.he
+lang he
+use std, net.sio, json, os
+
+```he
+use core
+use grp
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+yes(b bool) byte[:]: if b { "PASS" } else { "FAIL" }
+both(a core::Srv&, b core::Srv&, sec real):
+	t0 := clock()
+	while clock() - t0 < sec: core::pump(a); core::pump(b); sleep_ms(4)
+one(s core::Srv&, sec real):
+	t0 := clock()
+	while clock() - t0 < sec: core::pump(s); sleep_ms(4)
+ready(s core::Srv&, sec real) bool:
+	t0 := clock()
+	while clock() - t0 < sec && !(s.st == core::S_LIVE && s.kstate == 1 && s.sg.on && s.uid > 0): core::pump(s); sleep_ms(4)
+	s.st == core::S_LIVE && s.kstate == 1 && s.sg.on
+gcode(s core::Srv&) byte[>..]:
+	o byte[>..] ~= []
+	for i s.chans.len { if s.chans[i].dm && s.chans[i].group { o = copy(s.chans[i].code) } }
+	o
+has(s core::Srv&, t const byte[:]) bool:
+	k ~= false
+	for i s.msgs.len { if s.msgs[i].text[..] == t { k = true } }
+	k
+main():
+	ph := envs("HN_PHASE"); url := envs("HN_URL"); ua := envs("HN_A"); ub := envs("HN_B"); pw := envs("HN_PW"); a core::Srv ~= core::Srv{}; b core::Srv ~= core::Srv{}; c core::Srv ~= core::Srv{}; c.kdir = str(envs("HN_DIR"), "/c"); a.kdir = str(envs("HN_DIR"), "/a"); b.kdir = str(envs("HN_DIR"), "/b"); d json::Doc ~= json::Doc{}
+	make_dir(a.kdir[..]); make_dir(b.kdir[..]); make_dir(c.kdir[..])
+	if ph[..] == "1":
+		core::auth(a, url[..], 1, ua[..], pw[..], ""); core::auth(b, url[..], 1, ub[..], pw[..], ""); core::auth(c, url[..], 1, envs("HN_C")[..], pw[..], ""); ra := ready(a, 15.0); rb := ready(b, 15.0) && ready(c, 15.0); both(a, b, 1.0)
+		print(yes(ra && rb && a.sgst == 2 && b.sgst == 2 && a.pqst == 2 && b.pqst == 2 && a.dk.on && a.keys.pq), " new accounts get message, signing and post-quantum keys: ", a.pqst, b.pqst, " ", a.sgst, " ", b.sgst, " ", a.err[..], " st=", a.st, " ks=", a.kstate, " kn=", a.knew)
+		if !ra || !rb: return
+		net::sio_emit(a.ss[0], "start-group-dm", str("{\"userIds\":[", b.uid, ",", c.uid, "],\"name\":\"natgrp\"}")[..]); both(a, b, 1.5)
+		b.want = str("group-dm-invites"); net::sio_emit(b.ss[0], "get-group-invites", ""); both(a, b, 1.5); root, e := json::parse(b.got[..], d); o := if json::kind(d, root) == json::K_ARR { core::kids(d, root) } else { root }; inv := core::kids(d, json::member(d, o, "invites")); code := core::gs(d, inv, "code")
+		print(yes(code.len > 0), " the invite arrives: ", b.got[0..min(b.got.len, 90)])
+		net::sio_emit(b.ss[0], "accept-group-dm", core::arg(code[..], "")[..]); both(a, b, 1.5); net::sio_emit(a.ss[0], "get-channels", ""); net::sio_emit(b.ss[0], "get-channels", ""); both(a, b, 1.5)
+		ca := gcode(a); cb := gcode(b); print(yes(ca.len > 0 && ca[..] == cb[..]), " both see the group")
+		core::enter(a, ca[..]); both(a, b, 3.0); core::enter(b, cb[..]); both(a, b, 4.0)
+		ga := core::gfind(a, ca[..]); gb := core::gfind(b, cb[..]); ka := ga >= 0 && grp::key_at(a.gr[ga], a.gr[ga].epoch) >= 0; kb := gb >= 0 && grp::key_at(b.gr[gb], b.gr[gb].epoch) >= 0
+		print(yes(ka && kb && a.gr[ga].epoch == b.gr[gb].epoch && a.gr[ga].epoch > 0), " both hold the same signed group key: epochs ", if ga >= 0 { a.gr[ga].epoch } else { -1 }, " ", if gb >= 0 { b.gr[gb].epoch } else { -1 })
+		sa := core::say(a, "hello from A", 0); both(a, b, 2.0); sb := core::say(b, "hi from B", 0); both(a, b, 2.0)
+		print(yes(has(b, "hello from A") && has(a, "hi from B")), " messages cross and open on both sides: ", a.note[..], " ", b.note[..]); print("CODE ", ca[..])
+	if ph[..] == "2":
+		core::sign_in(a, url[..], ua[..], pw[..]); ra := ready(a, 15.0); print(yes(ra), " on a fresh device the signing key opens from its backup"); print(yes(a.dk.on && a.keys.pq), " and the post-quantum keys open from theirs"); net::sio_emit(a.ss[0], "get-channels", ""); one(a, 1.5)
+		ca := gcode(a); core::enter(a, ca[..]); one(a, 4.0)
+		print(yes(has(a, "from the web module")), " a message made by the web's own module opens here"); print(yes(has(a, "hi from B") && has(a, "hello from A")), " earlier group messages open on the fresh device")
+	if ph[..] == "3":
+		core::sign_in(a, url[..], ua[..], pw[..]); core::sign_in(b, url[..], ub[..], pw[..]); ra := ready(a, 15.0); rb := ready(b, 15.0); net::sio_emit(a.ss[0], "get-channels", ""); net::sio_emit(b.ss[0], "get-channels", ""); both(a, b, 1.5)
+		ca := gcode(a); cb := gcode(b); core::enter(a, ca[..]); both(a, b, 3.0); core::enter(b, cb[..]); both(a, b, 7.0)
+		gb := core::gfind(b, cb[..]); kb := gb >= 0 && grp::key_at(b.gr[gb], b.gr[gb].epoch) >= 0
+		print(yes(ra && rb && kb), " a member missing the group key asks and another member shares it again: epoch ", if gb >= 0 { b.gr[gb].epoch } else { -1 }, " need ", gb >= 0 && b.gr[gb].need, " ", b.note[..])
+		sa := core::say(a, "after the share", 0); both(a, b, 3.0)
+		print(yes(sa && has(b, "after the share")), " and new messages open for them")
+```

@@ -1,0 +1,133 @@
+namespace adt
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use adl
+use abk
+use json
+TQ net::Http[>..] ~= []
+TV byte[>..] ~= []
+TF ~= false
+fetch(s core::Srv&):
+	TQ.clear()
+	TQ.push(net::http_start("GET", str(s.base[..], "/api/themes")[..], abk::hdr(s, false)[..], ""))
+bad(d json::Doc&, c int) bool: json::member(d, c, "compatible") >= 0 && !core::gb(d, c, "compatible")
+opts(sel int, d json::Doc&, ids const int[:], key const byte[:], icon bool):
+	if ids.len == 0: return
+	sp := dom::element("option")
+	dom::setattr(sp, "disabled", "")
+	dom::setattr(sp, "data-custom-theme", "1")
+	page::text(sp, str("── ", page::tr(key)[..], " ──")[..])
+	dom::attach(sel, sp)
+	for i ids.len:
+		fl := core::gs(d, ids[i], "file")
+		nm := core::gs(d, ids[i], "name")
+		ic := core::gs(d, ids[i], "icon")
+		op := dom::element("option")
+		dom::setattr(op, "value", str("file:", fl[..])[..])
+		dom::setattr(op, "data-custom-theme", "1")
+		pre := if icon && ic.len > 0 { str(ic[..], " ") } else { str("") }
+		lab := if nm.len > 0 { str(nm[..]) } else { str(fl[..]) }
+		page::text(op, str(pre[..], lab[..])[..])
+		dom::attach(sel, op)
+dtsel(s core::Srv&, d json::Doc&, root int, ok bool):
+	sel := page::el("default-theme-select")
+	if sel == 0: return
+	m ~= dom::NODES[sel].first as int
+	while m != 0:
+		nx := dom::NODES[m].next as int
+		if dom::NODES[m].tag != 0 && dom::hasattr(m, "data-custom-theme"): dom::detach(m)
+		m = nx
+	if !ok: return
+	std int[>..] ~= []
+	sea int[>..] ~= []
+	c ~= core::kids(d, root)
+	cur byte[>..] ~= []
+	sd json::Doc ~= json::Doc{}
+	sr, se := json::parse(s.settings[..], sd)
+	if sr >= 0: cur.append(core::gs(sd, sr, "default_theme")[..])
+	found ~= false
+	while c >= 0:
+		if core::gb(d, c, "published") && !bad(d, c):
+			sc := core::gs(d, c, "section")
+			cg := core::gs(d, c, "category")
+			sk := if sc.len > 0 { str(sc[..]) } else { str(cg[..]) }
+			lw := vfmt::lower(sk[..])
+			fl := core::gs(d, c, "file")
+			if str("file:", fl[..])[..] == cur[..]: found = true
+			if lw[..] == "seasonal" || lw[..] == "holiday": sea.push(c)
+			else: std.push(c)
+		c = d.nodes[c].next
+	opts(sel, d, std[..], "settings.admin.custom_themes", false)
+	opts(sel, d, sea[..], "app.theme.seasonal", true)
+	if cur.len > 5 && cur[0..5] == "file:" && !found:
+		c = core::kids(d, root)
+		while c >= 0:
+			fl := core::gs(d, c, "file")
+			if fl[..] == cur[5..]:
+				nm := core::gs(d, c, "name")
+				op := dom::element("option")
+				dom::setattr(op, "value", cur[..])
+				dom::setattr(op, "disabled", "")
+				dom::setattr(op, "data-custom-theme", "1")
+				lab := if nm.len > 0 { str(nm[..]) } else { str(fl[..]) }
+				page::text(op, str(lab[..], " (", page::tr("settings.plugins_section.incompatible_theme")[..], ")")[..])
+				dom::attach(sel, op)
+			c = d.nodes[c].next
+	hin::setvalue(sel, cur[..])
+render(s core::Srv&, b const byte[:]):
+	l := page::el("admin-theme-list")
+	if l == 0: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(b, d)
+	ok := root >= 0 && json::kind(d, root) == json::K_ARR
+	c ~= core::kids(d, if ok { root } else { -1 })
+	o byte[>..] ~= []
+	while c >= 0:
+		fl := core::gs(d, c, "file")
+		nm := core::gs(d, c, "name")
+		ds := core::gs(d, c, "description")
+		inc := bad(d, c)
+		lb := if nm.len > 0 { str(nm[..]) } else { str(fl[..]) }
+		pub := core::gb(d, c, "published") && !inc
+		op := if inc { str(";opacity:0.65") } else { str("") }
+		tt := if inc { str(" title=\"", adl::tx("settings.plugins_section.incompatible_theme_hint")[..], "\"") } else { str("") }
+		sf := if inc { str(" [", page::tr("settings.plugins_section.incompatible_theme")[..], "]") } else { str("") }
+		dd := if ds.len > 0 || inc { str("<span style=\"font-size:0.6875rem;color:var(--text-muted)\">", vfmt::e(ds[..])[..], vfmt::e(sf[..])[..], "</span>") } else { str("") }
+		o.append(str("<label style=\"display:flex;align-items:center;gap:8px;font-size:0.8125rem;cursor:pointer", op[..], "\"", tt[..], "><input type=\"checkbox\" data-file=\"", vfmt::e(fl[..])[..], "\"", if pub { " checked" } else { "" }, if inc { " disabled" } else { "" }, "><span>", vfmt::e(lb[..])[..], "</span>", dd[..], "</label>")[..])
+		c = d.nodes[c].next
+	if o.len == 0: o.append(str("<span style=\"font-size:0.75rem;color:var(--text-muted)\">", adl::tx("settings.admin.no_themes")[..], "</span>")[..])
+	page::fill(l, o[..])
+	page::attr(l, "data-loaded", if ok { "1" } else { "0" })
+	dtsel(s, d, root, ok)
+	dom::DIRTY = 1
+published(s core::Srv&) byte[>..]:
+	sd json::Doc ~= json::Doc{}
+	sr, se := json::parse(s.settings[..], sd)
+	if sr >= 0: core::gs(sd, sr, "published_themes") else: str("")
+picked() byte[>..]:
+	o byte[>..] ~= []
+	l := page::el("admin-theme-list")
+	if l == 0 || page::el("admin-theme-list") == 0 || dom::attrv(l, "data-loaded") != "1": return o
+	n ~= dom::step(l, l)
+	while n != 0:
+		if dom::NODES[n].tag != 0 && dom::tagname(n) == "input" && dom::hasattr(n, "checked"): o.append(str(if o.len > 0 { "," } else { "" }, core::jq(dom::attrv(n, "data-file"))[..])[..])
+		n = dom::step(n, l)
+	o
+open(s core::Srv&):
+	TV.clear()
+	TV.append(published(s)[..])
+	fetch(s)
+step(s core::Srv&):
+	if TQ.len > 0 && net::http_pump(TQ[0]) != net::HTTP_PENDING:
+		tb byte[>..] ~= []
+		tb.append(TQ[0].body[..])
+		TQ.clear()
+		render(s, tb[..])
+	pv := published(s)
+	if page::el("admin-theme-list") != 0 && dom::attrv(page::el("admin-theme-list"), "data-loaded") == "1" && pv[..] != TV[..]:
+		TV.clear()
+		TV.append(pv[..])
+		fetch(s)

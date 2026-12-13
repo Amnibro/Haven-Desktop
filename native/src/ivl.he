@@ -1,0 +1,244 @@
+namespace ivl
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use vmsg
+use mlg
+use mem
+use look
+use abk
+use adl
+use modals
+use gfx
+use json
+LJ byte[>..] ~= []
+LG ~= 0
+SEEN ~= -1
+ORIGIN byte[>..] ~= []
+OQ net::Http[>..] ~= []
+il(k const byte[:]) byte[>..]: page::tr(str("settings.admin.invite_links.", k)[..])
+cap(s core::Srv&) int:
+	m ~= vmsg::me(s)
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.settings[..], d)
+	t := core::gs(d, root, "max_invite_uses")
+	v, ok := parse_int(t[..])
+	if ok && v > 0 && !m.admin && !vmsg::has(m, "manage_server"): return v
+	0
+origin(s core::Srv&) byte[>..]:
+	o byte[>..] ~= []
+	o.append(if ORIGIN.len > 0 { ORIGIN[..] } else { s.base[..] })
+	c ~= o.len
+	while c > 0 && (o[c - 1] as int) == 47: c -= 1
+	str(o[0..c])
+publics(s core::Srv&, out int[>..]&):
+	for i s.chans.len:
+		if s.chans[i].dm || s.chans[i].parent != 0 || s.chans[i].priv: continue
+		d json::Doc ~= json::Doc{}
+		root, e := json::parse(s.chans[i].js[..], d)
+		cv := core::gs(d, root, "code_visibility")
+		if cv[..] != "private": out.push(i)
+checks(s core::Srv&, cls const byte[:], every bool, ids int[>..]&) byte[>..]:
+	list int[>..] ~= []
+	publics(s, list)
+	o byte[>..] ~= []
+	if list.len == 0: o.append(str("<p class=\"muted-text\" style=\"margin:4px 0;font-size:0.85rem\">", vfmt::e(il("no_public_channels")[..])[..], "</p>")[..])
+	for k list.len:
+		i := list[k]
+		on ~= every
+		for j ids.len: if ids[j] == s.chans[i].id: on = true
+		mark := if on { str(" checked") } else { str("") }
+		o.append(str("<label style=\"display:flex;align-items:center;gap:6px;padding:3px 4px;font-size:0.85rem\"><input type=\"checkbox\" class=\"", cls, "\" data-cid=\"", s.chans[i].id, "\"", mark[..], "> <span>#", vfmt::e(s.chans[i].name[..])[..], "</span></label>")[..])
+	o
+btn(act const byte[:], text const byte[:], extra const byte[:]) byte[>..]: str("<button class=\"btn-sm\" data-act=\"", act, "\"", extra, ">", vfmt::e(text)[..], "</button>")
+card(s core::Srv&, d json::Doc&, c int, base const byte[:], top int) byte[>..]:
+	id := core::gi(d, c, "id")
+	code := core::gs(d, c, "code")
+	on := core::gb(d, c, "enabled") || core::gi(d, c, "enabled") != 0
+	gone := core::gb(d, c, "is_expired") || core::gi(d, c, "is_expired") != 0
+	uses := core::gi(d, c, "use_count")
+	mx := core::gi(d, c, "max_uses")
+	state := if !on { str("disabled|var(--text-muted)") } else if mx > 0 && uses >= mx { str("used|var(--text-secondary,#9498b3)") } else if gone { str("expired|var(--danger,#e84a4a)") } else { str("active|var(--green,#43b581)") }
+	ids int[>..] ~= []
+	k ~= core::kids(d, json::member(d, c, "channels"))
+	while k >= 0:
+		v, ok := json::as_i64(d, k)
+		if ok: ids.push(v as int)
+		k = d.nodes[k].next
+	count := page::t1(if ids.len == 1 { "settings.admin.invite_links.channel_one" } else { "settings.admin.invite_links.channel_other" }, "count", str(ids.len)[..])
+	used := if mx > 0 { str(uses, " / ", mx) } else { str(uses) }
+	ex := core::gs(d, c, "expires_at")
+	expiry := if ex.len > 0 { mlg::tm(ex[..]) } else { il("never") }
+	lb := core::gs(d, c, "label")
+	name := if lb.len > 0 { vfmt::e(lb[..]) } else { str("<em style=\"opacity:.6\">", vfmt::e(il("no_label")[..])[..], "</em>") }
+	link := str(base, "/?invite=", code[..])
+	dated := if ex.len > 0 { str(expiry[..]) } else { str("") }
+	o byte[>..] ~= []
+	o.append(str("<div class=\"invite-code-card\" data-id=\"", id, "\" data-on=\"", if on { 1 } else { 0 }, "\" data-code=\"", vfmt::e(code[..])[..], "\" data-link=\"", vfmt::e(link[..])[..], "\" data-date=\"", vfmt::e(dated[..])[..], "\" style=\"border:1px solid var(--border);border-radius:8px;padding:10px\">")[..])
+	o.append(str("<div style=\"display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap\"><div style=\"font-weight:600\">", name[..], " &nbsp;<code style=\"font-size:.85rem\">", vfmt::e(code[..])[..], "</code></div><div style=\"font-size:.8rem\"><span style=\"color:", look::fld(state[..], 1), "\">● ", vfmt::e(il(look::fld(state[..], 0))[..])[..], "</span></div></div>")[..])
+	o.append(str("<div style=\"display:flex;align-items:center;gap:6px;margin-top:6px\"><input type=\"text\" readonly value=\"", vfmt::e(link[..])[..], "\" class=\"settings-text-input\" style=\"flex:1;min-width:0;font-size:.8rem\">", btn("copy", "📋", "")[..], "</div>")[..])
+	o.append(str("<div style=\"font-size:.8rem;opacity:.8;margin-top:6px;display:flex;gap:12px;flex-wrap:wrap\"><span>", vfmt::e(il("grants")[..])[..], " ", vfmt::e(count[..])[..], "</span><span>", vfmt::e(il("uses")[..])[..], " ", used[..], "</span><span>", vfmt::e(il("expires")[..])[..], " ", vfmt::e(expiry[..])[..], "</span></div>")[..])
+	o.append(str("<div style=\"display:flex;gap:4px;margin-top:8px;flex-wrap:wrap\">", btn("toggle", il(if on { "disable" } else { "enable" })[..], "")[..], btn("edit", page::tr("msg_toolbar.edit")[..], "")[..], btn("delete", page::tr("msg_toolbar.delete")[..], "")[..], btn("copy_card", "✉️", " style=\"margin-left:auto\"")[..], "</div>")[..])
+	o.append(str("<div class=\"invite-code-editor\" style=\"display:none;margin-top:10px;padding-top:8px;border-top:1px dashed var(--border)\"><h6 style=\"margin:0 0 4px;font-size:.8rem;font-weight:600\">", vfmt::e(il("channels_granted")[..])[..], "</h6><div class=\"invite-edit-channels\" style=\"max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:6px\">", checks(s, "invite-edit-channel-cb", false, ids)[..], "</div>")[..])
+	o.append(str("<div style=\"display:flex;gap:4px;margin-top:4px\">", btn("edit-all", il("select_all")[..], "")[..], btn("edit-none", il("select_none")[..], "")[..], "</div><label class=\"select-row\" style=\"margin-top:8px\"><span>", vfmt::e(il("max_uses")[..])[..], "</span><input type=\"number\" min=\"", if top > 0 { 1 } else { 0 }, "\" max=\"", if top > 0 { top } else { 100000 }, "\" value=\"", mx, "\" class=\"settings-number-input invite-edit-max\"></label>")[..])
+	o.append(str("<label class=\"select-row\" style=\"margin-top:4px\"><span>", vfmt::e(il("reset_expiry")[..])[..], "</span><select class=\"settings-number-input invite-edit-expiry\" style=\"width:6.5rem\">")[..])
+	for ln split("-1|keep_current\n0|never\n1|after_hour\n24|after_day\n168|after_7_days\n720|after_30_days", '\n'):
+		pick := if look::fld(ln, 0) == "-1" { str(" selected") } else { str("") }
+		o.append(str("<option value=\"", look::fld(ln, 0), "\"", pick[..], ">", vfmt::e(il(look::fld(ln, 1))[..])[..], "</option>")[..])
+	o.append(str("</select></label><div style=\"display:flex;gap:4px;margin-top:8px\"><button class=\"btn-sm btn-accent\" data-act=\"save\">", vfmt::e(il("save_changes")[..])[..], "</button>", btn("cancel", page::tr("modals.common.cancel")[..], "")[..], "</div></div></div>")[..])
+	o
+render(s core::Srv&):
+	host := page::el("invite-codes-list")
+	if host == 0: return
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(LJ[..], d)
+	base := origin(s)
+	top := cap(s)
+	o byte[>..] ~= []
+	total ~= 0
+	live ~= 0
+	local := starts_with(base[..], "http://localhost") || starts_with(base[..], "http://127.0.0.1") || starts_with(base[..], "http://[::1]")
+	c ~= core::kids(d, root)
+	if c >= 0 && ORIGIN.len == 0 && local: o.append(str("<p class=\"settings-hint invite-local-hint\" style=\"margin:0 0 8px\">", vfmt::e(il("local_address_hint")[..])[..], "</p>")[..])
+	while c >= 0:
+		o.append(card(s, d, c, base[..], top)[..])
+		total += 1
+		if (core::gb(d, c, "enabled") || core::gi(d, c, "enabled") != 0) && !(core::gb(d, c, "is_expired") || core::gi(d, c, "is_expired") != 0): live += 1
+		c = d.nodes[c].next
+	if total == 0: o.append(str("<p class=\"muted-text\" style=\"margin:4px 0;font-size:0.85rem\">", vfmt::e(il("none")[..])[..], "</p>")[..])
+	page::fill(host, o[..])
+	cn := page::el("invite-links-count")
+	if cn == 0: return
+	half := page::t1("settings.admin.invite_links.count", "active", str(live)[..])
+	text := if total > 0 { page::sub(half[..], "total", str(total)[..]) } else { str("") }
+	page::text(cn, text[..])
+fresh(s core::Srv&, whole bool):
+	h := page::el("invite-new-channels")
+	none int[>..] ~= []
+	if h != 0: page::fill(h, checks(s, "invite-new-channel-cb", true, none)[..])
+	top := cap(s)
+	mu := page::el("invite-new-maxuses")
+	if mu != 0:
+		page::attr(mu, "min", str(if top > 0 { 1 } else { 0 })[..])
+		page::attr(mu, "max", str(if top > 0 { top } else { 100000 })[..])
+		hin::setvalue(mu, "1")
+	if !whole: return
+	hin::setvalue(page::el("invite-new-label"), "")
+	hin::setvalue(page::el("invite-new-slug"), "")
+	hin::setvalue(page::el("invite-new-expiry"), "720")
+open(s core::Srv&):
+	if page::el("invite-links-modal") == 0: return
+	m ~= vmsg::me(s)
+	if !m.admin && !vmsg::has(m, "manage_server") && !vmsg::has(m, "invite_users"): core::note(s, page::tr("settings.admin.invite_links_no_permission")[..]); return
+	fresh(s, false)
+	SEEN = -1
+	net::sio_emit(s.ss[0], "get-invite-codes", "")
+	OQ.clear()
+	OQ.push(net::http_start("GET", str(s.base[..], "/api/connection-address")[..], abk::hdr(s, false)[..], ""))
+	modal::open("invite-links-modal")
+marks(root int, cls const byte[:], out int[>..]&):
+	list int[>..] ~= []
+	modal::all(root, cls, list)
+	for i list.len:
+		if !dom::hasattr(list[i], "checked"): continue
+		v, ok := parse_int(dom::attrv(list[i], "data-cid"))
+		if ok: out.push(v)
+tick(root int, cls const byte[:], on bool):
+	list int[>..] ~= []
+	modal::all(root, cls, list)
+	for i list.len:
+		if on: page::attr(list[i], "checked", "")
+		else: page::noattr(list[i], "checked")
+arr(ids int[>..]&) byte[>..]:
+	o byte[>..] ~= []
+	o.push('[')
+	for i ids.len:
+		if i > 0: o.push(',')
+		o.append(str(ids[i])[..])
+	o.push(']')
+	o
+num(n int, def int) int:
+	t := hin::value(n)
+	v, ok := parse_int(t[..])
+	if ok { v } else { def }
+first(root int, cls const byte[:]) int:
+	list int[>..] ~= []
+	modal::all(root, cls, list)
+	if list.len > 0 { list[0] } else { 0 }
+create(s core::Srv&):
+	picked int[>..] ~= []
+	marks(page::el("invite-new-channels"), "invite-new-channel-cb", picked)
+	lv := hin::value(page::el("invite-new-label"))
+	lb := vfmt::trim(lv[..])
+	sv := hin::value(page::el("invite-new-slug"))
+	sl := vfmt::trim(sv[..])
+	tail := if sl.len > 0 { str(",\"code\":", core::jq(sl[..])[..]) } else { str("") }
+	body := str("{\"label\":", core::jq(lb[..])[..], ",\"channels\":", arr(picked)[..], ",\"maxUses\":", num(page::el("invite-new-maxuses"), 1))
+	net::sio_emit(s.ss[0], "create-invite-code", str(body[..], ",\"expiresInHours\":", num(page::el("invite-new-expiry"), 720), tail[..], "}")[..])
+	fresh(s, true)
+save(s core::Srv&, cd int, id int):
+	picked int[>..] ~= []
+	marks(cd, "invite-edit-channel-cb", picked)
+	h := num(first(cd, "invite-edit-expiry"), -1)
+	tail := if h >= 0 { str(",\"expiresInHours\":", h) } else { str("") }
+	net::sio_emit(s.ss[0], "update-invite-code", str("{\"id\":", id, ",\"channels\":", arr(picked)[..], ",\"maxUses\":", num(first(cd, "invite-edit-max"), 0), tail[..], "}")[..])
+remove(s core::Srv&, id const byte[:]): net::sio_emit(s.ss[0], "delete-invite-code", str("{\"id\":", id, "}")[..])
+mail(s core::Srv&, cd int):
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.settings[..], d)
+	nm := core::gs(d, root, "server_name")
+	brand := if nm.len > 0 { str(nm[..]) } else { str("Haven") }
+	date := dom::attrv(cd, "data-date")
+	until := if date.len > 0 { str(" ", page::t1("settings.admin.invite_links.card_expires", "date", date)[..]) } else { str("") }
+	hello := page::t1("settings.admin.invite_links.card_invited", "server", brand[..])
+	join := page::t1("settings.admin.invite_links.card_join", "server", brand[..])
+	gfx::set_clipboard(str(hello[..], " ", il("card_register")[..], " ", join[..], ": ", dom::attrv(cd, "data-link"), until[..])[..])
+	core::note(s, il("email_card_copied")[..])
+act(s core::Srv&, n int) bool:
+	b := dom::up_attr(n, "data-act")
+	cd := dom::up_cls(n, "invite-code-card")
+	if b == 0 || cd == 0: return false
+	id, ok := parse_int(dom::attrv(cd, "data-id"))
+	what := dom::attrv(b, "data-act")
+	if what == "copy": gfx::set_clipboard(dom::attrv(cd, "data-link")); core::note(s, il("copied")[..])
+	else if what == "copy_card": mail(s, cd)
+	else if what == "toggle": net::sio_emit(s.ss[0], "update-invite-code", str("{\"id\":", id, ",\"enabled\":", str(if dom::attrv(cd, "data-on") == "1" { "false" } else { "true" })[..], "}")[..])
+	else if what == "delete": mem::askfor(str("ivdel|", id)[..], page::tr("modals.common.confirm")[..], page::t1("settings.admin.invite_links.delete_confirm", "code", dom::attrv(cd, "data-code"))[..], page::tr("msg_toolbar.delete")[..], true, false, "")
+	else if what == "edit" || what == "cancel":
+		ed := first(cd, "invite-code-editor")
+		show := what == "edit" && !dom::hasattr(ed, "data-open")
+		if show: page::attr(ed, "data-open", "1")
+		else: page::noattr(ed, "data-open")
+		page::setstyle(ed, "display", if show { "block" } else { "none" })
+	else if what == "edit-all" || what == "edit-none": tick(cd, "invite-edit-channel-cb", what == "edit-all")
+	else if what == "save": save(s, cd, id)
+	true
+click(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "btn-sm")
+	if adl::hit(n, b, "open-invite-links-btn") || dom::up_cls(n, "btn-invite-popout") != 0 || adl::hit(n, b, "aml-view-invite-btn"): open(s); return true
+	if adl::hit(n, b, "close-invite-links-btn"): modal::close("invite-links-modal"); return true
+	if adl::hit(n, b, "invite-new-channels-all"): tick(page::el("invite-new-channels"), "invite-new-channel-cb", true); return true
+	if adl::hit(n, b, "invite-new-channels-none"): tick(page::el("invite-new-channels"), "invite-new-channel-cb", false); return true
+	if adl::hit(n, b, "invite-create-btn"): create(s); return true
+	act(s, n)
+event(nm const byte[:], d json::Doc&, a int):
+	if nm != "invite-codes-list": return
+	LJ.clear()
+	LJ.append(core::node(d, a)[..])
+	LG += 1
+step(s core::Srv&):
+	if OQ.len > 0 && net::http_pump(OQ[0]) != net::HTTP_PENDING:
+		body byte[>..] ~= []
+		body.append(OQ[0].body[..])
+		OQ.clear()
+		d json::Doc ~= json::Doc{}
+		root, e := json::parse(body[..], d)
+		u := core::gs(d, root, "url")
+		ORIGIN.clear()
+		ORIGIN.append(u[..])
+		if LJ.len > 0: LG += 1
+	if LG > 0 && SEEN != LG && page::el("invite-codes-list") != 0:
+		SEEN = LG
+		render(s)

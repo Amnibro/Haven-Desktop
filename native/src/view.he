@@ -1,0 +1,754 @@
+namespace view
+use core
+use usr
+use vfmt
+use vmsg
+use tstamp
+use page
+use hv_dom
+use hv_style
+use alg
+use look
+use lprev
+use hv_input
+use prefs
+use cty
+use cview
+use hv_layout
+use modals
+use dmm
+use frm
+use org
+use json
+use os
+PROBE ~= 0
+FOLD byte[>..][>..] ~= []
+LAST byte[>..][>..] ~= []
+SHOWN byte[>..] ~= []
+CAT byte[>..] ~= []
+folded(key const byte[:]) bool:
+	for i FOLD.len: if FOLD[i][..] == key: return true
+	false
+fold(key const byte[:]):
+	for i FOLD.len:
+		if FOLD[i][..] == key:
+			remove_at(FOLD, i)
+			return
+	FOLD.push(vfmt::cp(key))
+put(slot int, id const byte[:], html const byte[:]) bool:
+	while LAST.len <= slot: LAST.push(vfmt::cp(""))
+	if LAST[slot][..] == html: return false
+	LAST[slot] = vfmt::cp(html)
+	page::fill(page::el(id), html)
+	true
+forget():
+	LAST.clear()
+	SHOWN.clear()
+redo(slot int):
+	if slot < LAST.len: LAST[slot].clear()
+reset():
+	forget()
+	CAT.clear()
+	PROBE = 0
+recursive seek(n int, key const byte[:], val const byte[:]) int:
+	if n == 0 || dom::NODES[n].tag == 0: return 0
+	if dom::attrv(n, key) == val: return n
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		r := seek(c, key, val)
+		if r != 0: return r
+		c = dom::NODES[c].next as int
+	0
+message(id int) int:
+	if id <= 0 { 0 } else { seek(page::el("messages"), "data-msg-id", str(id)[..]) }
+tr(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
+jn(d json::Doc&, n int, k const byte[:]) int: core::gi(d, n, k)
+before(a const byte[:], b const byte[:]) bool:
+	x := vfmt::lower(a)
+	y := vfmt::lower(b)
+	for i min(x.len, y.len): if x[i] != y[i]: return x[i] < y[i]
+	x.len < y.len
+struct Row { k int = 0, pos int = 0, id int = 0, latest int = 0, sort int = 0, cat byte[>..] = [], name byte[>..] = [] }
+row(s core::Srv&, k int) Row:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.chans[k].js[..], d)
+	Row{k: k, pos: s.chans[k].pos, id: s.chans[k].id, latest: jn(d, root, "latestMessageId"), sort: jn(d, root, "sort_alphabetical"), cat: s.chans[k].cat, name: s.chans[k].name}
+rank(mode int, a Row&, b Row&) bool:
+	if mode == 1: return before(a.name[..], b.name[..])
+	if mode == 2: return a.id > b.id
+	if mode == 3: return a.id < b.id
+	if mode == 4: return a.latest > b.latest
+	if a.pos != b.pos: return a.pos < b.pos
+	before(a.name[..], b.name[..])
+modeof(name const byte[:]) int: if name == "alpha" { 1 } else if name == "created" { 2 } else if name == "oldest" { 3 } else if name == "dynamic" { 4 } else { 0 }
+order(list Row[>..]&, mode int, catsort const byte[:], untaggedlast bool):
+	for i 1..list.len:
+		j ~= i
+		while j > 0 && ahead(list[j], list[j - 1], mode, catsort, untaggedlast):
+			t := copy(list[j])
+			list[j] = copy(list[j - 1])
+			list[j - 1] = t
+			j -= 1
+ahead(a Row&, b Row&, mode int, catsort const byte[:], untaggedlast bool) bool:
+	x := vfmt::lower(a.cat[..])
+	y := vfmt::lower(b.cat[..])
+	if x[..] != y[..]:
+		if x.len == 0: return !untaggedlast
+		if y.len == 0: return untaggedlast
+		return if catsort == "za" { before(b.cat[..], a.cat[..]) } else { before(a.cat[..], b.cat[..]) }
+	rank(mode, a, b)
+mayvoice(s core::Srv&, w vmsg::Me&) bool: vmsg::has(w, "use_voice")
+shush(s core::Srv&) bool:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.settings[..], d)
+	r >= 0 && core::gs(d, r, "hide_disabled_channel_badges")[..] == "true"
+item(s core::Srv&, k int, sub bool, parent int, w vmsg::Me&, kids bool, hide bool, tag const byte[:], cat const byte[:], pcode const byte[:]) byte[>..]:
+	let c .= s.chans[k]
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(c.js[..], d)
+	ann := c.notify[..] == "announcement"
+	mark := if sub { if c.priv { "🔒" } else { "↳" } } else if jn(d, root, "is_temp_voice") != 0 { "🔊" } else if core::gs(d, root, "expires_at").len > 0 { "⏱️" } else if ann { "📢" } else if jn(d, root, "is_overview") != 0 { "🏠" } else if jn(d, root, "is_calendar") != 0 { "📅" } else if jn(d, root, "is_bracket") != 0 { "🏆" } else if jn(d, root, "is_docs") != 0 { "📄" } else if c.forum { "🗂️" } else if jn(d, root, "is_nsfw") != 0 { "🔞" } else if c.enc { "🛡️" } else { "#" }
+	if c.code[..] != s.cur[..] && core::coded(s, 1, c.code[..]): return str("")
+	badges byte[>..] ~= []
+	kind := jn(d, root, "type_id")
+	if kind != 0: badges.append(cty::badge(kind)[..])
+	off := badges.len == 0 && !shush(s)
+	if !sub:
+		if off && json::member(d, root, "streams_enabled") >= 0 && jn(d, root, "streams_enabled") == 0: badges.append(str("<span class=\"ch-disabled-badge\" title=\"", tr("channels.screen_share_not_allowed")[..], "\">🖥️</span>")[..])
+		if off && json::member(d, root, "music_enabled") >= 0 && jn(d, root, "music_enabled") == 0: badges.append(str("<span class=\"ch-disabled-badge\" title=\"", tr("channels.music_not_allowed")[..], "\">🎵</span>")[..])
+		slow := jn(d, root, "slow_mode_interval")
+		if slow > 0: badges.append(str("<span title=\"", vfmt::e(page::t1("channels.slow_mode_title", "seconds", str(slow)[..])[..])[..], "\" style=\"opacity:0.5;font-size:0.65rem\">🐢</span>")[..])
+		if jn(d, root, "cleanup_exempt") == 1: badges.append(str("<span title=\"", tr("channels.cleanup_exempt_title")[..], "\" style=\"opacity:0.5;font-size:0.65rem\">🛡️</span>")[..])
+	if core::coded(s, 0, c.code[..]): badges.append(str("<span class=\"ch-disabled-badge\" title=\"", tr("channels.muted_unsubscribed")[..], "\">🔕</span>")[..])
+	o byte[>..] ~= []
+	o.append(str("<div class=\"channel-item", if sub { " sub-channel-item" } else { "" }, if c.priv { " private-channel" } else { "" }, if c.code[..] == s.cur[..] { " active" } else { "" }, "\" data-code=\"", vfmt::e(c.code[..])[..], "\"")[..])
+	if sub: o.append(str(" data-parent-id=\"", parent, "\" data-parent-code=\"", vfmt::e(pcode)[..], "\"")[..])
+	if tag.len > 0: o.append(str(" data-sub-tag=\"", vfmt::e(tag)[..], "\"")[..])
+	if cat.len > 0: o.append(str(if sub { " data-cat-sub-group=\"" } else { " data-cat-group=\"" }, vfmt::e(cat)[..], "\"")[..])
+	o.append(" draggable=\"true\"")
+	if hide: o.append(" style=\"display:none\"")
+	o.push('>')
+	if kids: o.append(str("<span class=\"channel-collapse-arrow", if folded(str("sub:", c.code)[..]) { " collapsed" } else { "" }, "\" title=\"", tr("channels.expand_collapse")[..], "\">▾</span>")[..])
+	o.append(str("<span class=\"channel-hash\">", mark, "</span><span class=\"channel-name\">", vfmt::e(c.name[..])[..], "</span>")[..])
+	if badges.len > 0: o.append(str("<span class=\"channel-indicators\" style=\"margin-left:auto;display:flex;gap:2px;align-items:center;flex-shrink:0\">", badges[..], "</span>")[..])
+	live := core::in_call(s) && s.call[0].code[..] == c.code[..]
+	if c.voice && mayvoice(s, w):
+		label := if live { tr("voice.disconnect") } else { tr("voice.join_ctx") }
+		o.append(str("<button type=\"button\" class=\"channel-join-voice", if live { " is-live is-leave" } else { "" }, "\" data-join-voice=\"", vfmt::e(c.code[..])[..], "\" title=\"", label[..], "\" aria-label=\"", label[..], "\">", if live { "📞" } else { "🎤" }, "</button>")[..])
+	o.append(str("<button class=\"channel-more-btn\" title=\"", tr("channels.channel_options")[..], "\">⋯</button>")[..])
+	if c.unread > 0 && c.code[..] != s.cur[..]: o.append(str("<span class=\"channel-badge", if ann { " announcement-badge" } else { "" }, "\">", if c.unread > 99 { str("99+") } else { str(c.unread) }, "</span>")[..])
+	o.append("</div>")
+	o
+channels(s core::Srv&) byte[>..]:
+	w ~= vmsg::me(s)
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.settings[..], d)
+	mode := modeof(core::gs(d, root, "channel_sort_mode")[..])
+	catsort := core::gs(d, root, "channel_cat_sort")
+	parents Row[>..] ~= []
+	subs Row[>..] ~= []
+	for i s.chans.len:
+		if s.chans[i].dm: continue
+		if s.chans[i].parent != 0: subs.push(row(s, i))
+		else if core::subshows(s, i): parents.push(row(s, i))
+	order(parents, mode, catsort[..], true)
+	cats byte[>..][>..] ~= []
+	for i parents.len:
+		seen ~= false
+		for k cats.len: if vfmt::lower(cats[k][..])[..] == vfmt::lower(parents[i].cat[..])[..]: seen = true
+		if !seen: cats.push(vfmt::cp(parents[i].cat[..]))
+	for i 1..cats.len:
+		j ~= i
+		while j > 0 && (cats[j].len == 0 || (cats[j - 1].len > 0 && (if catsort[..] == "za" { before(cats[j - 1][..], cats[j][..]) } else { before(cats[j][..], cats[j - 1][..]) }))):
+			t := copy(cats[j])
+			cats[j] = copy(cats[j - 1])
+			cats[j - 1] = t
+			j -= 1
+	mine := prefs::get(s, "ctl.category-layout-select", "")
+	tabs := mine[..] == "tabs" || (mine[..] != "list" && core::gs(d, root, "category_layout") == "tabs")
+	sj := str(core::gs(d, root, "category_short_names"))
+	sd json::Doc ~= json::Doc{}
+	sr, se := json::parse(sj[..], sd)
+	heads byte[>..] ~= []
+	o byte[>..] ~= []
+	for c cats.len:
+		key := str("cat:", vfmt::lower(cats[c][..]))
+		shut := cats[c].len > 0 && folded(key[..])
+		if cats[c].len > 0:
+			total ~= 0
+			for i parents.len:
+				if vfmt::lower(parents[i].cat[..])[..] != vfmt::lower(cats[c][..])[..]: continue
+				total += s.chans[parents[i].k].unread
+				for x subs.len: if s.chans[subs[x].k].parent == parents[i].id: total += s.chans[subs[x].k].unread
+			bubble := if shut && total > 0 { str("<span class=\"channel-badge channel-badge-bubble cat-unread-badge\" style=\"margin-left:auto\">", if total > 99 { str("99+") } else { str(total) }, "</span>") } else { str("") }
+			short := if shut && sr >= 0 { str(core::gs(sd, sr, vfmt::lower(cats[c][..])[..])) } else { str("") }
+			shown := if short.len > 0 { vfmt::cp(short[..]) } else { vfmt::cp(cats[c][..]) }
+			title := if short.len > 0 { vfmt::e(cats[c][..]) } else { str("") }
+			head := str("<h5 class=\"section-label category-label cat-pill\" data-category=\"", vfmt::e(cats[c][..])[..], "\" title=\"", title[..], "\" style=\"padding:10px 12px 4px;font-size:0.7rem;text-transform:uppercase;letter-spacing:0.05em;opacity:0.5;user-select:none;cursor:pointer;display:flex;align-items:center;gap:4px\" data-short-name-menu=\"1\" draggable=\"true\"><span class=\"cat-collapse-arrow", if shut { " collapsed" } else { "" }, "\">▾</span><span class=\"cat-name\">", vfmt::e(shown[..])[..], "</span>", bubble[..], "</h5>")
+			if tabs: heads.append(head[..])
+			else: o.append(head[..])
+		for i parents.len:
+			if vfmt::lower(parents[i].cat[..])[..] != vfmt::lower(cats[c][..])[..]: continue
+			kids Row[>..] ~= []
+			for x subs.len: if s.chans[subs[x].k].parent == parents[i].id: kids.push(subs[x])
+			order(kids, parents[i].sort, "az", true)
+			let p .= s.chans[parents[i].k]
+			none byte[>..] ~= []
+			o.append(item(s, parents[i].k, false, 0, w, kids.len > 0, shut, none[..], cats[c][..], none[..])[..])
+			tagged ~= false
+			for x kids.len: if kids[x].cat.len > 0: tagged = true
+			last byte[>..] ~= []
+			for x kids.len:
+				tag := if kids[x].cat.len > 0 { vfmt::cp(kids[x].cat[..]) } else { page::tr("channels.untagged") }
+				tkey := str("tag:", p.code, ":", tag)
+				gone := shut || folded(str("sub:", p.code)[..])
+				if tagged && (x == 0 || vfmt::lower(kids[x].cat[..])[..] != vfmt::lower(last[..])[..]):
+					o.append(str("<div class=\"sub-channel-item sub-tag-label\" data-parent-id=\"", parents[i].id, "\" data-parent-code=\"", vfmt::e(p.code[..])[..], "\" data-tag-name=\"", vfmt::e(tag[..])[..], "\" style=\"padding:4px 12px 2px 28px;font-size:0.65rem;text-transform:uppercase;letter-spacing:0.05em;opacity:0.35;user-select:none;font-weight:600;cursor:pointer;display:", if gone { "none" } else { "flex" }, ";align-items:center;gap:4px\"><span class=\"cat-collapse-arrow", if folded(tkey[..]) { " collapsed" } else { "" }, "\">▾</span><span>", vfmt::e(tag[..])[..], "</span></div>")[..])
+				last = vfmt::cp(kids[x].cat[..])
+				o.append(item(s, kids[x].k, true, parents[i].id, w, false, gone || (tagged && folded(tkey[..])), if tagged { tag[..] } else { none[..] }, cats[c][..], p.code[..])[..])
+	if tabs && heads.len > 0: o = str("<div class=\"category-tabs\">", heads[..], "</div>", o[..])
+	o
+dms(s core::Srv&) byte[>..]:
+	ord := org::dm_list(s)
+	marks := dmm::codes(s)
+	front ~= 0
+	for m marks:
+		for i front..ord.len:
+			if s.chans[ord[i]].code[..] != m[..]: continue
+			t := ord[i]
+			j ~= i
+			while j > front:
+				ord[j] = ord[j - 1]
+				j -= 1
+			ord[front] = t
+			front += 1
+			break
+	o byte[>..] ~= []
+	for i ord.len:
+		let c .= s.chans[ord[i]]
+		o.append(str("<div class=\"channel-item dm-item", if i < front { " dm-pinned" } else { "" }, if c.code[..] == s.cur[..] { " active" } else { "" }, "\" data-code=\"", vfmt::e(c.code[..])[..], "\" draggable=\"true\"><span class=\"channel-hash\">", if c.group { "👥" } else { "@" }, "</span><span class=\"channel-name\">", vfmt::e(c.name[..])[..], "</span>", if i < front { str("<span class=\"dm-pin-mark\" title=\"", tr("channels.dm_pinned_mark")[..], "\">📌</span>") } else { str("") }, if c.unread > 0 && c.code[..] != s.cur[..] { str("<span class=\"channel-badge\">", if c.unread > 99 { str("99+") } else { str(c.unread) }, "</span>") } else { str("") }, "<button class=\"channel-more-btn dm-more-btn\" title=\"", tr("channels.more_options")[..], "\">⋯</button></div>")[..])
+	o
+dmunread(s core::Srv&) int:
+	n ~= 0
+	for i s.chans.len: if s.chans[i].dm && s.chans[i].code[..] != s.cur[..]: n += s.chans[i].unread
+	n
+struct Who { i int = 0, on bool = true, level int = 0, name byte[>..] = [] }
+rowfor(s core::Srv&, u int, w vmsg::Me&, icons bool, after bool) byte[>..]:
+	let p .= s.users[u]
+	shown := usr::nick(s, p.id, p.name[..])
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(p.js[..], d)
+	role := json::member(d, root, "role")
+	online := json::member(d, root, "online") < 0 || core::gb(d, root, "online")
+	status := core::gs(d, root, "status")
+	dot := if !online || status[..] == "invisible" { " offline" } else if status[..] == "away" { " away" } else if status[..] == "dnd" { " dnd" } else { "" }
+	tone := vmsg::tint(p.name[..])
+	shape := core::gs(d, root, "avatarShape")
+	cls := str("avatar-", if shape.len > 0 { vfmt::e(shape[..]) } else { vfmt::cp("circle") })
+	letter := vmsg::initial(p.name[..])
+	pic := if p.avatar.len > 0 { str("<img class=\"user-item-avatar user-item-avatar-img ", cls[..], "\" data-animate=\"trigger\" src=\"", vfmt::e(p.avatar[..])[..], "\" alt=\"", letter[..], "\"><div class=\"user-item-avatar ", cls[..], "\" style=\"background-color:", tone, ";display:none\">", letter[..], "</div>") } else { str("<div class=\"user-item-avatar ", cls[..], "\" style=\"background-color:", tone, "\">", letter[..], "</div>") }
+	color byte[>..] ~= []
+	badge byte[>..] ~= []
+	art byte[>..] ~= []
+	if core::obj(d, role):
+		color = vmsg::safecolor(core::gs(d, role, "color")[..], "var(--text-muted)")
+		badge = str("<span class=\"user-role-badge\" style=\"color:", color[..], "\" title=\"", vfmt::e(core::gs(d, role, "name")[..])[..], "\">", vfmt::e(core::gs(d, role, "name")[..])[..], "</span>")
+		icon := core::gs(d, role, "icon")
+		if icons && icon.len > 0: art = str("<img class=\"role-icon\" src=\"", vfmt::e(icon[..])[..], "\" alt=\"\" title=\"", vfmt::e(core::gs(d, role, "name")[..])[..], "\">")
+	extra := if core::gb(d, root, "isGuest") { str("<span class=\"user-role-badge guest-badge\" style=\"color:#888;border:1px solid #555\" title=\"", tr("users.guest_hint")[..], "\">", tr("users.guest_badge")[..], "</span>") } else if p.bot { str("<span class=\"bot-badge\">BOT</span>") } else { str("") }
+	subline := if p.act.len > 0 { str("<span class=\"user-status-text\">", vfmt::e(p.act[..])[..], "</span>") } else if p.text.len > 0 { str("<span class=\"user-status-text\" title=\"", vfmt::e(p.text[..])[..], "\">", vfmt::e(p.text[..])[..], "</span>") } else { str("") }
+	score ~= core::gi(d, root, "highScore")
+	lb json::Doc ~= json::Doc{}
+	lr := alg::top(s.hsc[..], lb)
+	lc ~= if s.hsc.len > 0 { core::kids(lb, lr) } else { -1 }
+	while lc >= 0:
+		score = if core::gi(lb, lc, "user_id") == p.id && core::gi(lb, lc, "score") > score { core::gi(lb, lc, "score") } else { score }
+		lc = lb.nodes[lc].next
+	mine := p.id == w.id
+	hon := page::el("hide-other-scores")
+	hoo := look::spval(s, "hide_score_badge", false)
+	showscore := score > 0 && (hon == 0 || !dom::hasattr(hon, "checked") || mine) && !(mine && hoo[..] == "1")
+	badgescore := if showscore { str("<span class=\"user-score-badge\" title=\"", vfmt::e(page::t1("users.flappy_score_title", "score", str(score)[..])[..])[..], "\">🚢", score, "</span>") } else { str("") }
+	gear := p.id != w.id && (w.admin || w.level >= 25 || vmsg::has(w, "promote_user") || vmsg::has(w, "ban_user"))
+	o byte[>..] ~= []
+	o.append(str("<div class=\"user-item", if online { "" } else { " offline" }, if subline.len > 0 { " has-sub" } else { "" }, "\" data-user-id=\"", p.id, "\"><div class=\"user-avatar-wrapper\">", pic[..], "<span class=\"user-status-dot", dot, "\"></span></div><div class=\"user-item-text\"><div class=\"user-item-line\">")[..])
+	if !after: o.append(art[..])
+	o.append(str("<span class=\"user-item-name\"", if color.len > 0 { str(" style=\"color:", color, "\"") } else { str("") }, ">", vfmt::e(shown[..])[..], "</span>")[..])
+	if after: o.append(art[..])
+	o.append(badge[..])
+	o.append(extra[..])
+	o.append("</div>")
+	if subline.len > 0: o.append(str("<div class=\"user-item-sub\">", subline[..], "</div>")[..])
+	o.append(str("</div>", badgescore[..], "<div class=\"user-admin-actions\"><button class=\"user-action-btn user-dm-btn\" data-dm-uid=\"", p.id, "\" title=\"", if p.id == w.id { tr("users.notes_to_self_hint") } else { tr("users.direct_message") }, "\">", if p.id == w.id { "📝" } else { "💬" }, "</button>", if gear { str("<button class=\"user-action-btn user-gear-btn\" data-uid=\"", p.id, "\" data-uname=\"", vfmt::e(p.name[..]), "\" title=\"", tr("users.more_actions"), "\">⚙️</button>") } else { str("") }, "</div></div>")[..])
+	o
+QUERY byte[>..] ~= []
+sought(s core::Srv&):
+	field := page::el("user-search")
+	if field == 0: return
+	q := vfmt::lower(vfmt::trim(hin::value(field)[..])[..])
+	if q[..] == QUERY[..]: return
+	QUERY = vfmt::cp(q[..])
+	page::setstyle(page::el("user-search-clear"), "display", if q.len > 0 { "" } else { "none" })
+	put(2, "online-users", members(s)[..])
+members(s core::Srv&) byte[>..]:
+	if s.users.len == 0: return str("<p class=\"muted-text\">", tr("users.no_one_here")[..], "</p>")
+	w ~= vmsg::me(s)
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.settings[..], d)
+	icons := core::gs(d, root, "role_icon_sidebar")[..] != "false"
+	after := core::gs(d, root, "role_icon_after_name")[..] == "true"
+	list Who[>..] ~= []
+	for i s.users.len:
+		u json::Doc ~= json::Doc{}
+		ur, ue := json::parse(s.users[i].js[..], u)
+		if QUERY.len > 0 && find(vfmt::lower(s.users[i].name[..])[..], QUERY[..]) < 0: continue
+		list.push(Who{i: i, on: json::member(u, ur, "online") < 0 || core::gb(u, ur, "online"), level: core::gi(u, json::member(u, ur, "role"), "level"), name: s.users[i].name})
+	for i 1..list.len:
+		j ~= i
+		while j > 0 && higher(list[j], list[j - 1]):
+			t := copy(list[j])
+			list[j] = copy(list[j - 1])
+			list[j - 1] = t
+			j -= 1
+	online ~= 0
+	for i list.len: if list[i].on: online += 1
+	o byte[>..] ~= []
+	if online > 0:
+		o.append(str("<div class=\"user-group-label\">", vfmt::e(page::t1("users.online_count", "count", str(online)[..])[..])[..], "</div>")[..])
+		for i list.len: if list[i].on: o.append(rowfor(s, list[i].i, w, icons, after)[..])
+	if list.len > online:
+		o.append(str("<div class=\"user-group-label\">", vfmt::e(page::t1("users.offline_count", "count", str(list.len - online)[..])[..])[..], "</div>")[..])
+		for i list.len: if !list[i].on: o.append(rowfor(s, list[i].i, w, icons, after)[..])
+	o
+higher(a Who&, b Who&) bool:
+	if a.on != b.on: return a.on
+	if a.level != b.level: return a.level > b.level
+	before(a.name[..], b.name[..])
+title(s core::Srv&, k int) byte[>..]:
+	if k < 0: return page::tr("header.select_channel")
+	let c .= s.chans[k]
+	if c.dm: return str(if c.group { "👥 " } else { "@ " }, c.name)
+	str(if c.enc { "🛡️ " } else { "# " }, c.name)
+show(id const byte[:], on bool, display const byte[:]):
+	n := page::el(id)
+	if n != 0: page::setstyle(n, "display", if on { display } else { "none" })
+say(id const byte[:], value const byte[:]): page::text(page::el(id), value)
+header(s core::Srv&, w vmsg::Me&):
+	k := core::find_chan(s, s.cur[..])
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(if k >= 0 { s.chans[k].js[..] } else { "" }, d)
+	dm := k >= 0 && s.chans[k].dm
+	enc := k >= 0 && s.chans[k].enc && !dm
+	say("channel-header-name", title(s, k)[..])
+	shown ~= core::gs(d, root, "display_code")
+	if shown.len == 0: shown = vfmt::cp(s.cur[..])
+	masked := shown[..] == "••••••••"
+	say("channel-code-display", if dm || k < 0 { "" } else { shown[..] })
+	show("copy-code-btn", !dm && !masked && k >= 0, "inline-flex")
+	show("channel-code-settings-btn", !dm && k >= 0 && (w.admin || core::gb(d, root, "canManageSettings")), "inline-flex")
+	show("search-toggle-btn", !enc, "")
+	show("gallery-toggle-btn", !dm && !enc, "")
+	show("threads-toggle-btn", !dm && !enc, "")
+	show("move-select-btn", !dm && (w.admin || w.level >= 25 || vmsg::has(w, "move_messages")), "inline-flex")
+	show("burn-btn", dm, "inline-flex")
+	show("burn-divider", dm, "inline-block")
+	show("read-only-note", !dm && k >= 0 && core::gi(d, root, "read_only") == 1 && (w.admin || core::gb(d, root, "canOverrideReadOnly")) && !(json::member(d, root, "text_enabled") >= 0 && core::gi(d, root, "text_enabled") == 0 && json::member(d, root, "media_enabled") >= 0 && core::gi(d, root, "media_enabled") == 0), "")
+	arm := !dm && vmsg::has(w, "send_self_destruct")
+	show("self-destruct-btn", arm, "")
+	show("self-destruct-divider", arm, "")
+	topic(s, k, dm, w)
+	box := page::el("message-input")
+	if box != 0:
+		forum := k >= 0 && s.chans[k].forum
+		hint := if forum { page::tr("app.messages.placeholder_forum") } else if dm && !s.chans[k].group { page::t1("app.messages.placeholder_dm", "name", s.chans[k].name[..]) } else if dm { page::tr("app.messages.placeholder_dm_group") } else { page::tr("header.message_placeholder_commands") }
+		page::attr(box, "placeholder", hint[..])
+		page::attr(box, "data-submit", "1")
+	say("status-channel", if k < 0 { "—" } else { s.chans[k].name[..] })
+topic(s core::Srv&, k int, dm bool, w vmsg::Me&):
+	bar ~= page::el("channel-topic-bar")
+	if bar == 0:
+		head ~= page::el("channel-header-name")
+		while head != 0 && !dom::iscls(head, "channel-header"): head = dom::NODES[head].up as int
+		if head == 0: return
+		fresh := dom::element("div")
+		page::attr(fresh, "id", "channel-topic-bar")
+		dom::cls(fresh, "channel-topic-bar", true)
+		dom::before(dom::NODES[head].up as int, fresh, dom::NODES[head].next as int)
+		page::fill(fresh, "<span class=\"channel-topic-text\"></span><button type=\"button\" class=\"channel-topic-toggle\"></button>")
+		bar = fresh
+	hidden := k < 0 || dm || s.chans[k].forum
+	text := if hidden { vfmt::cp("") } else { vfmt::cp(s.chans[k].topic[..]) }
+	edit := w.admin || vmsg::has(w, "set_channel_topic")
+	if hidden || (text.len == 0 && !edit):
+		page::setstyle(bar, "display", "none")
+		return
+	page::setstyle(bar, "display", "")
+	inner := dom::NODES[bar].first as int
+	page::text(inner, (if text.len > 0 { copy(text) } else { page::tr("channels.topic_placeholder") })[..])
+	page::setstyle(bar, "color", if text.len > 0 { "" } else { "var(--text-muted)" })
+	page::cls(bar, "collapsed", folded("topic"))
+	page::setstyle(bar, "cursor", if edit { "pointer" } else { "default" })
+	page::setstyle(bar, "opacity", if text.len > 0 { "1" } else { "" })
+	page::attr(bar, "title", (if text.len == 0 { vfmt::cp("") } else if edit { page::tr("channels.topic_edit_hint") } else { text })[..])
+	toggle := dom::NODES[inner].next as int
+	if toggle == 0: return
+	page::text(toggle, if folded("topic") { "▾" } else { "▴" })
+	label := page::tr(if folded("topic") { "channels.topic_bar_show" } else { "channels.topic_bar_hide" })
+	page::attr(toggle, "title", label[..])
+	page::attr(toggle, "aria-label", label[..])
+typing(s core::Srv&):
+	names byte[>..][>..] ~= []
+	for i s.typers.len: if names.len < 3: names.push(vfmt::cp(s.typers[i].name[..]))
+	text := if s.typers.len == 0 { vfmt::cp("") } else if s.typers.len == 1 { page::t1("users.typing", "name", names[0][..]) } else if s.typers.len == 2 { page::sub(page::t1("users.typing_two", "first", names[0][..])[..], "second", names[1][..]) } else { page::tr("users.typing_many") }
+	say("typing-indicator", text[..])
+userbar(s core::Srv&):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.info[..], d)
+	shown ~= core::gs(d, root, "displayName")
+	if shown.len == 0: shown = vfmt::cp(s.me[..])
+	say("current-user", shown[..])
+	say("login-name", str("@", s.me)[..])
+	pic := core::gs(d, root, "avatar")
+	shape := core::gs(d, root, "avatarShape")
+	face := page::el("user-bar-face")
+	if face != 0:
+		page::cls(face, "avatar-circle", shape.len == 0 || shape[..] == "circle")
+		inner := if pic.len > 0 { str("<img src=\"", vfmt::e(pic[..])[..], "\" data-animate=\"trigger\" alt=\"\">") } else { str(vmsg::initial(s.me[..])[..]) }
+		back := if pic.len > 0 { str("") } else { str(vmsg::tint(s.me[..])) }
+		page::setstyle(face, "background-color", back[..])
+		put(5, "user-bar-face", inner[..])
+status(s core::Srv&):
+	live := s.st == core::S_LIVE
+	led := page::el("status-server-led")
+	if led != 0: page::cls(led, "on", live)
+	say("status-server-text", (if live { page::tr("app.status.connected") } else { page::tr("app.status.disconnected") })[..])
+	say("status-ping", (if s.pgm >= 0 { str(s.pgm) } else { vfmt::cp("--") })[..])
+	online ~= 0
+	for i s.users.len: if s.users[i].on: online += 1
+	say("status-online-count", str(online)[..])
+	t := time() as int
+	l := (tstamp::localsecs(t) % 86400 + 86400) % 86400
+	ch := l / 3600
+	h12 := tstamp::PICKED && !tstamp::H24
+	say("status-clock", str(tstamp::two(if !h12 { ch } else if ch % 12 == 0 { 12 } else { ch % 12 })[..], ":", tstamp::two(l / 60 % 60)[..], ":", tstamp::two(l % 60)[..], if !h12 { "" } else if ch < 12 { " AM" } else { " PM" })[..])
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.info[..], d)
+	ver := core::gs(d, root, "version")
+	if ver.len > 0: say("status-version", str("v", ver)[..])
+names(s core::Srv&):
+	vfmt::PEOPLE.clear(); vfmt::ROLES.clear(); vfmt::ROOMS.clear(); vfmt::EMOTES.clear()
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.info[..], d)
+	mine ~= vfmt::cp(",")
+	vfmt::SELF.clear(); vfmt::SELFID = s.uid
+	if root >= 0:
+		vfmt::SELF = core::gs(d, root, "username")
+		r ~= core::kids(d, json::member(d, root, "roles"))
+		while r >= 0:
+			mine.append(str(core::gi(d, r, "id"), ",")[..])
+			r = d.nodes[r].next
+	md json::Doc ~= json::Doc{}
+	mr, me := json::parse(s.mem[..], md)
+	m ~= if mr >= 0 { core::kids(md, mr) } else { -1 }
+	while m >= 0:
+		login := core::gs(md, m, "loginName"); shown := core::gs(md, m, "username"); id := core::gi(md, m, "id")
+		if login.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: vfmt::cp(login[..]), to: if shown.len > 0 { vfmt::cp(shown[..]) } else { vfmt::cp(login[..]) }, id: id})
+		if shown.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: vfmt::cp(shown[..]), to: vfmt::cp(""), id: id})
+		m = md.nodes[m].next
+	if vfmt::SELF.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: vfmt::cp(vfmt::SELF[..]), to: vfmt::cp(""), id: 0})
+	rd json::Doc ~= json::Doc{}
+	rr, re := json::parse(s.roles[..], rd)
+	r ~= if rr >= 0 { core::kids(rd, rr) } else { -1 }
+	while r >= 0:
+		name := core::gs(rd, r, "name")
+		off := json::member(rd, r, "mentionable")
+		if name.len > 0 && (off < 0 || core::gi(rd, r, "mentionable") != 0 || core::gb(rd, r, "mentionable")):
+			c1 := vmsg::safecolor(core::gs(rd, r, "color")[..], ""); c2 := vmsg::safecolor(core::gs(rd, r, "color2")[..], "")
+			text ~= str("@", vfmt::e(name[..])[..])
+			if c1.len > 0 && c2.len > 0: text = str("<span class=\"role-gradient", if core::gi(rd, r, "color_shimmer") != 0 || core::gb(rd, r, "color_shimmer") { " role-shimmer" } else { "" }, "\" style=\"--role-c1:", c1[..], ";--role-c2:", c2[..], "\">@", vfmt::e(name[..])[..], "</span>")
+			style ~= vfmt::cp("")
+			if c1.len > 0: style = str(" style=\"--role-color:", c1[..], "\"")
+			held := find(mine[..], str(",", core::gi(rd, r, "id"), ",")[..]) >= 0
+			vfmt::ROLES.push(vfmt::Names{name: vfmt::cp(name[..]), to: str("<span class=\"mention mention-role", if held { " mention-self" } else { "" }, "\"", style[..], ">", text[..], "</span>"), id: 0})
+		r = rd.nodes[r].next
+	for i s.chans.len:
+		if !s.chans[i].dm && s.chans[i].name.len > 0: vfmt::ROOMS.push(vfmt::Names{name: vfmt::cp(s.chans[i].name[..]), to: vfmt::cp(s.chans[i].code[..]), id: 0})
+	for i s.chans.len:
+		cd json::Doc ~= json::Doc{}
+		cr, ce := json::parse(s.chans[i].js[..], cd)
+		if cr < 0 || s.chans[i].dm: continue
+		old := core::gs(cd, cr, "former_names")
+		od json::Doc ~= json::Doc{}
+		oroot, oe := json::parse(old[..], od)
+		f ~= if old.len > 0 && oroot >= 0 { core::kids(od, oroot) } else { -1 }
+		while f >= 0:
+			was, ok := json::as_string(od, f)
+			if ok: vfmt::ROOMS.push(vfmt::Names{name: vfmt::cp(was), to: vfmt::cp(s.chans[i].code[..]), id: 1})
+			f = od.nodes[f].next
+	ed json::Doc ~= json::Doc{}
+	er, ee := json::parse(s.emj[..], ed)
+	x ~= if er >= 0 { core::kids(ed, json::member(ed, er, "emojis")) } else { -1 }
+	while x >= 0:
+		vfmt::EMOTES.push(vfmt::Names{name: core::gs(ed, x, "name"), to: core::gs(ed, x, "url"), id: 0})
+		x = ed.nodes[x].next
+htmlel() int:
+	c ~= dom::NODES[page::ROOT].first as int
+	while c != 0:
+		if dom::name(dom::NODES[c].tag as int) == "html": return c
+		c = dom::NODES[c].next as int
+	page::ROOT
+recursive region(n int, name const byte[:]) int:
+	if n == 0: return 0
+	if dom::attrv(n, "data-haven-region") == name: return n
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		r := region(c, name)
+		if r != 0: return r
+		c = dom::NODES[c].next as int
+	0
+recursive classed(n int, name const byte[:]) int:
+	if n == 0: return 0
+	if dom::iscls(n, name): return n
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		r := classed(c, name)
+		if r != 0: return r
+		c = dom::NODES[c].next as int
+	0
+move(n int, parent int, at int):
+	if n == 0 || parent == 0: return
+	dom::detach(n)
+	dom::before(parent, n, at)
+made(tag const byte[:], id const byte[:], class const byte[:], html const byte[:]) int:
+	n := dom::element(tag)
+	if id.len > 0: page::attr(n, "id", id)
+	if class.len > 0: page::attr(n, "class", class)
+	page::fill(n, html)
+	n
+compact():
+	rail := region(page::ROOT, "server-rail")
+	nav := region(page::ROOT, "navigation-sidebar")
+	acct := region(page::ROOT, "account")
+	foot := region(page::ROOT, "sidebar-footer")
+	acts := region(page::ROOT, "sidebar-actions")
+	vs := region(page::ROOT, "voice-settings")
+	vc := region(page::ROOT, "voice-controls")
+	if rail == 0 || nav == 0 || acct == 0 || foot == 0 || acts == 0: return
+	move(rail, nav, dom::NODES[nav].first as int)
+	move(acct, foot, acts)
+	move(vs, foot, acct)
+	move(vc, foot, acct)
+	if vc != 0:
+		for pair ["position=static !important", "top=auto !important", "right=auto !important", "bottom=auto !important", "left=auto !important", "width=auto !important", "max-width=none !important", "transform=none !important", "z-index=auto !important", "border=0 !important", "border-radius=0 !important", "box-shadow=none !important", "overflow=auto hidden !important", "resize=none !important"]:
+			k := find(pair, "=")
+			page::setstyle(vc, pair[0..k], pair[k + 1..pair.len])
+	dom::DIRTY = 1
+account(s core::Srv&):
+	acct := region(page::ROOT, "account")
+	names := classed(acct, "user-names")
+	if acct == 0 || names == 0 || page::el("user-status-btn") != 0: return
+	label := tr("app.profile.set_status")
+	page::more(names, str("<button type=\"button\" id=\"user-bar-status-text\" class=\"user-bar-status-text is-empty\" title=\"", label[..], "\" aria-label=\"", label[..], "\">", label[..], "</button>")[..])
+	btn := made("button", "user-status-btn", "status-picker-btn", "<span id=\"user-status-dot\" class=\"user-dot status-picker-dot\"></span>")
+	page::attr(btn, "type", "button")
+	page::attr(btn, "title", label[..])
+	dom::before(dom::NODES[names].up as int, btn, dom::NODES[names].next as int)
+	dom::DIRTY = 1
+body() int:
+	h := htmlel()
+	b ~= dom::NODES[h].first as int
+	while b != 0 && (dom::NODES[b].tag == 0 || dom::tagname(b) != "body"): b = dom::NODES[b].next as int
+	if b == 0 { h } else { b }
+linear(v real) real: if v <= 0.04045 { v / 12.92 } else { pow((v + 0.055) / 1.055, 2.4) }
+scheme():
+	if PROBE == 0:
+		PROBE = dom::element("span")
+		page::attr(PROBE, "data-haven-color-probe", "")
+		page::attr(PROBE, "style", "display:none;color:var(--bg-primary)")
+		dom::before(body(), PROBE, 0)
+		dom::DIRTY = 1
+		return
+	if PROBE >= style::STY.len: return
+	c := style::STY[PROBE].color as int
+	if ((c >> 24) & 255) < 128: return
+	lum := 0.2126 * linear((c & 255) as real / 255.0) + 0.7152 * linear(((c >> 8) & 255) as real / 255.0) + 0.0722 * linear(((c >> 16) & 255) as real / 255.0)
+	want := if (lum + 0.05) / 0.05 > 1.05 / (lum + 0.05) { "light" } else { "dark" }
+	if dom::attrv(htmlel(), "data-color-scheme") != want:
+		page::attr(htmlel(), "data-color-scheme", want)
+		dom::DIRTY = 1
+rootel(s core::Srv&):
+	root := htmlel()
+	for pair ["data-toggle-style=switch", "data-density=cozy", "data-haven-density=cozy", "data-channel-scroll=separate", "data-text-size=100", "data-emoji-style=system", "data-toolbaricons=mono", "data-icon-pack=mono", "data-desktop-app=1", "data-roledisplay=colored-name", "data-official-style=text", "data-color-scheme=dark", "data-compact-layout=1", "data-compact-layout-desktop=1"]:
+		k := find(pair, "=")
+		page::attr(root, pair[0..k], pair[k + 1..pair.len])
+theme(s core::Srv&):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.pref[..], d)
+	t := core::gs(d, root, "theme")
+	if t.len > 0 && !starts_with(t[..], "file:"): page::attr(htmlel(), "data-theme", t[..])
+section(s core::Srv&, which const byte[:], flip bool):
+	body := page::el(str(which, "-section-body")[..])
+	if body == 0: return
+	key := str("haven_", which, "_collapsed")
+	shut ~= prefs::get(s, key[..], "0")[..] == "1"
+	if flip:
+		shut = !shut
+		prefs::set(s, key[..], if shut { "1" } else { "0" })
+	page::cls(body, "collapsed", shut)
+	page::cls(page::el(str(which, "-section-arrow")[..]), "collapsed", shut)
+startup(s core::Srv&, w vmsg::Me&):
+	rootel(s)
+	lprev::apply(s)
+	show("no-channel-msg", false, "")
+	show("message-area", true, "flex")
+	show("header-actions-box", true, "flex")
+	show("sidebar-members-btn", true, "")
+	show("user-search-wrap", true, "")
+	for which ["join", "create"]: section(s, which, false)
+	show("sidebar-invite-panel", true, "block")
+	show("search-filter-btn", true, "")
+	show("status-url-item", false, "")
+	bar := page::el("status-bar")
+	if bar != 0: page::setstyle(bar, "display", "flex")
+	show("admin-controls", w.admin || vmsg::has(w, "create_channel"), "block")
+	show("organize-channels-btn", w.admin || vmsg::has(w, "manage_channels"), "")
+	compact()
+	account(s)
+	templates()
+	tog := page::el("sidebar-toggle-btn")
+	if tog != 0: page::setstyle(tog, "right", "260px")
+templates():
+	o byte[>..] ~= []
+	for pair ["chat=💬", "announcements=📢", "forum=🗂️", "team=🔒", "event=🎉", "slow=🐢", "text_only=📝"]:
+		k := find(pair, "=")
+		key := pair[0..k]
+		o.append(str("<option value=\"b:", key, "\"", if key == "chat" { " selected" } else { "" }, ">", pair[k + 1..pair.len], " ", tr(str("app.sidebar.templates.", key)[..])[..], "</option>")[..])
+	page::fill(page::el("new-channel-template"), o[..])
+composer(s core::Srv&, k int, w vmsg::Me&):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.chans[k].js[..], d)
+	textoff := json::member(d, root, "text_enabled") >= 0 && core::gi(d, root, "text_enabled") == 0
+	mediaoff := json::member(d, root, "media_enabled") >= 0 && core::gi(d, root, "media_enabled") == 0
+	ro := s.chans[k].ro && !w.admin && !core::gb(d, root, "canOverrideReadOnly")
+	own := !s.chans[k].dm && s.chans[k].mode >= 1
+	area := page::el("message-input-area")
+	if area == 0: return
+	page::setstyle(area, "display", if ro || own || textoff && mediaoff { "none" } else { "" })
+	page::cls(area, "media-only", textoff && !mediaoff)
+	for id ["message-input", "emoji-btn", "gif-btn", "poll-btn", "time-btn", "time-divider"]: show(id, !textoff, "")
+	show("send-btn", !(textoff && mediaoff), "")
+	show("upload-btn", !mediaoff, "")
+	divs int[>..] ~= []
+	modal::all(area, "input-actions-divider", divs)
+	for i min(3, divs.len): page::setstyle(divs[i], "display", if i == 0 && (textoff || mediaoff) || i > 0 && textoff { "none" } else { "" })
+extras(s core::Srv&, w vmsg::Me&):
+	k := core::find_chan(s, s.cur[..])
+	dm := k >= 0 && s.chans[k].dm
+	if k >= 0: composer(s, k, w)
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.info[..], d)
+	can := !dm && vmsg::has(w, "highlight_messages")
+	show("highlight-btn", can, "")
+	show("highlight-divider", can, "")
+	armed := can && core::gb(d, root, "officialMode")
+	area := page::el("message-input-area")
+	if area != 0:
+		page::cls(area, "official-armed", armed)
+		page::attr(area, "data-official-label", page::tr("app.input_bar.official_label")[..])
+	hb := page::el("highlight-btn")
+	if hb != 0: page::cls(hb, "active", armed)
+	pins ~= false
+	for i s.msgs.len: if s.msgs[i].pinned: pins = true
+	pb := page::el("pinned-toggle-btn")
+	if pb != 0: page::cls(pb, "has-pins", pins)
+	pd json::Doc ~= json::Doc{}
+	pr, pe := json::parse(s.pref[..], pd)
+	show("android-beta-banner", s.pref.len > 0 && core::gs(pd, pr, "android_banner_seen")[..] != "true" && core::gs(pd, pr, "promo_seen_android")[..] != "true", "inline-flex")
+	sd json::Doc ~= json::Doc{}
+	sr, se := json::parse(s.settings[..], sd)
+	name ~= core::gs(sd, sr, "server_name")
+	if name.len == 0: name = core::gs(sd, sr, "server_name_effective")
+	if name.len == 0: name = vfmt::cp("HAVEN")
+	brand := classed(page::ROOT, "brand-text")
+	if brand != 0 && s.settings.len > 0: page::text(brand, name[..])
+	if s.settings.len > 0: banner(s, sd, sr)
+bnum(v const byte[:], lo int, hi int, def int) int:
+	n, ok := parse_int(v)
+	if !ok || v.len == 0: return def
+	max(lo, min(n, hi))
+banner(s core::Srv&, d json::Doc&, root int):
+	url := core::gs(d, root, "server_banner")
+	dh := bnum(core::gs(d, root, "banner_default_height")[..], 80, 400, 180)
+	dy := bnum(core::gs(d, root, "banner_default_offset")[..], 0, 100, 0)
+	h := bnum(prefs::get(s, "ctl.banner-height-slider", "")[..], 80, 400, dh)
+	y := bnum(prefs::get(s, "ctl.banner-offset-slider", "")[..], 0, 100, dy)
+	mode := prefs::get(s, "ctl.banner-header-mode", "full")
+	box := page::el("server-banner-display")
+	img := page::el("server-banner-img")
+	main := classed(page::ROOT, "main")
+	if box != 0 && img != 0:
+		page::attr(img, "src", url[..])
+		page::attr(box, "style", if url.len > 0 { str("height:", h, "px") } else { str("display:none") })
+		page::attr(img, "style", str("object-position:center ", y, "%"))
+	if main != 0:
+		page::cls(main, "has-banner", url.len > 0)
+		page::cls(main, "banner-mode-shaded", url.len > 0 && mode[..] == "shaded")
+		page::cls(main, "banner-mode-minimal", url.len > 0 && mode[..] == "minimal")
+		page::cls(main, "banner-mode-transparent", url.len > 0 && mode[..] == "transparent")
+	for id split("section-banner-display", ' '):
+		sec := page::el(id)
+		if sec != 0: page::setstyle(sec, "display", if url.len > 0 { "" } else { "none" })
+		nav := seek(page::ROOT, "data-target", id)
+		if nav != 0: page::setstyle(nav, "display", if url.len > 0 { "" } else { "none" })
+	for ln split("banner-height-slider|banner-height-value|px\nbanner-offset-slider|banner-offset-value|%", '\n'):
+		sl := page::el(look::fld(ln, 0))
+		n := if look::fld(ln, 2) == "px" { h } else { y }
+		if sl != 0 && hin::DOWN != sl: hin::setvalue(sl, str(n)[..])
+		lb := page::el(look::fld(ln, 1))
+		if lb != 0: page::text(lb, str(n, look::fld(ln, 2))[..])
+	sel := page::el("banner-header-mode")
+	if sel != 0: hin::setvalue(sel, mode[..])
+chat(s core::Srv&):
+	m := cview::mode(s)
+	box := page::el("messages")
+	own := m >= 1 && m <= 5
+	page::STICK = if own { 0 } else { box }
+	if CAT[..] != s.cur[..]:
+		CAT = vfmt::cp(s.cur[..])
+		page::STUCK = true
+		if own: layout::scroll(box, 0.0, 0.0)
+	for cl ["calendar-view", "bracket-view", "docs-view", "overview-view"]: page::cls(box, cl, cl == cview::cls(m))
+	page::cls(box, "forum-view", m == 1)
+	if m == 1: put(3, "messages", frm::html(s)[..])
+	else if own: put(3, "messages", cview::html(s)[..])
+	else: put(3, "messages", vmsg::list(s)[..])
+sync(s core::Srv&):
+	w ~= vmsg::me(s)
+	names(s)
+	if SHOWN.len == 0:
+		SHOWN.push(1)
+		startup(s, w)
+	theme(s)
+	put(0, "channel-list", channels(s)[..])
+	has ~= false
+	for i s.chans.len: if s.chans[i].parent != 0 && !s.chans[i].dm: has = true
+	show("sub-channel-panel-btn", has, "")
+	put(1, "dm-list", dms(s)[..])
+	badge := page::el("dm-unread-badge")
+	if badge != 0:
+		n := dmunread(s)
+		page::text(badge, str(n)[..])
+		page::setstyle(badge, "display", if n > 0 { "" } else { "none" })
+	put(2, "online-users", members(s)[..])
+	header(s, w)
+	typing(s)
+	userbar(s)
+	status(s)
+	extras(s, w)
+	chat(s)
+	home := page::el("home-server")
+	if home != 0:
+		d json::Doc ~= json::Doc{}
+		root, err := json::parse(s.settings[..], d)
+		name := core::gs(d, root, "server_name")
+		if name.len > 0: page::attr(home, "title", name[..])

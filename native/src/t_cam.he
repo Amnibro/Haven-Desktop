@@ -1,0 +1,11 @@
+use cam
+use os
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+main():
+	s cam::Src ~= cam::Src{}; t0 := clock(); n ~= 0; kind := if envs("HN_KIND").len > 0 { (envs("HN_KIND")[0] as int) - 48 } else { 3 }; ok := cam::open(s, kind, envs("HN_DIR")[..]); sum ~= 0
+	while clock() - t0 < (if kind == 3 { 0.5 } else { 7.0 }) && n < 12:
+		if cam::grab(s, clock()): n += 1
+		sleep_ms(10)
+	for i min(s.px.len, 40000) { sum += s.px[i] as int }
+	print(if ok && n >= 2 && s.w >= 2 && s.h >= 2 && s.px.len == s.w * s.h * 4 && sum > 0 { "PASS" } else { "FAIL" }, " source ", kind, " gives frames: n=", n, " ", s.w, "x", s.h, " open=", ok, " bad=", s.bad)
+	cam::close(s)

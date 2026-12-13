@@ -1,0 +1,1488 @@
+namespace app
+use lang
+use core
+use sheet
+use defs
+use md
+use emo
+use snd
+use langs
+use shell
+use gif
+use proc
+use input_hook
+use codec.wav
+use os
+use gfx
+use ui
+use json
+use net.tcp
+use net.tls
+use net.http
+use gfx.codec_png
+use gfx.codec_jpeg
+use gfx.codec_webp
+RAIL := 68.0
+SIDE := 248.0
+WHO := 208.0
+BAR := 58.0
+STRIP := 24.0
+LH := 21.0
+PW := 400.0
+PT := 220.0
+CAP := 4000
+struct Pic { url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false }
+struct Get { h net::Http[>..] = [], body byte[>..] = [], st int = 0, key byte[>..] = [] }
+struct Prev { url byte[>..] = [], title byte[>..] = [], desc byte[>..] = [], site byte[>..] = [], img byte[>..] = [], st int = 0, pic bool = false }
+struct Art { mp int = 0, mfd int = -1, mer int = -1, mst int = 0, mtid byte[>..] = [], msrc byte[>..] = [], mh net::Http[>..] = [], mp0 real = 0.0, mfed int = 0, mbuf byte[>..] = [], mend bool = false, mdone bool = false, mgot bool = false, mout uint = 0, yp int = 0, yfd int = -1, yer int = -1, ybuf byte[>..] = [], mt0 real = 0.0, msec int = -1, sbh net::Http[>..] = [], sbf net::Http[>..] = [], sbn byte[>..][>..] = [], sbu byte[>..][>..] = [], sbv int[>..] = [], sbst int = 0, sbq int = -1, sbl f32 = 1.0, sbpg int = 0, sbpl f32[>..] = [], f md::Fonts = md::Fonts{}, em emo::Atlas = emo::Atlas{}, pics Pic[>..] = [], ph net::Http[>..] = [], pi int = -1, gh net::Http[>..] = [], gm byte[>..] = [], bsel int = 0, bcid byte[>..] = [], bopt byte[>..] = [], bpick int[>..] = [], bmin int = 1, bmax int = 1, fno int = 0, lid int[>..] = [], lfr int[>..][>..] = [], cn byte[>..][>..] = [], cu byte[>..][>..] = [], ch net::Http[>..] = [], cfor int = -1, tt gfx::Texture[>..] = [], tk int[>..] = [], tw int[>..] = [], th int[>..] = [], tn int[>..] = [], sh sheet::View = sheet::View{}, ek Get = Get{}, stk Get = Get{}, gf Get = Get{}, bc Get = Get{}, mt Get = Get{}, mtok byte[>..] = [], mprox bool = false, pv Prev[>..] = [], pg Get = Get{}, pn int = -1, ee byte[>..][>..] = [], kw byte[>..][>..] = [] }
+struct App { rping bool = true, gh int = 0, ghk byte[>..] = [], foc bool = true, musw bool = false, mvol int = 70, mbox byte[>..] = [], ml int = 0, sbw bool = false, sbvol int = 100, srv core::Srv[>..] = [], at int = 0, url byte[>..] = [], user byte[>..] = [], pass byte[>..] = [], mask byte[>..] = [], box byte[>..] = [], ul int = 0, nl int = 0, pl int = 0, bl int = 0, form bool = false, fs ui::Scroll = ui::Scroll{0, 0}, sig int = -1, w f32 = 0.0, h f32 = 0.0, keep bool = true, menu int = 0, mset bool = false, mx f32 = 0.0, my f32 = 0.0, reply int = 0, edit int = 0, idle int = 3, lx f32 = 0.0, ly f32 = 0.0, rs int = -1, pick bool = false, all bool = false, drawn int = 0, last ui::Rect = ui::Rect{0.0, 0.0, 0.0, 0.0}, focus int = 0, r0 ui::Rect = ui::Rect{0.0, 0.0, 0.0, 0.0}, r1 ui::Rect = ui::Rect{0.0, 0.0, 0.0, 0.0}, r2 ui::Rect = ui::Rect{0.0, 0.0, 0.0, 0.0}, r3 ui::Rect = ui::Rect{0.0, 0.0, 0.0, 0.0}, r4 ui::Rect = ui::Rect{0.0, 0.0, 0.0, 0.0}, find byte[>..] = [], fl int = 0, tbox byte[>..] = [], tl int = 0, ps ui::Scroll = ui::Scroll{0, 0}, quiet bool = false, todo int = 0, ring int = 0, send bool = false, conf bool = false, bye bool = false, ss ui::Scroll = ui::Scroll{0, 0}, ws ui::Scroll = ui::Scroll{0, 0}, pk int = 0, pkfor int = 0, pq byte[>..] = [], pql int = 0, pks ui::Scroll = ui::Scroll{0, 0}, plus bool = false, sel int = 0, prof int = 0, pfq int = 0, pickfor int = 0, out byte[>..] = [], outl int = 0, tools bool = false, ask int = 0, askid int = 0, fold byte[>..] = [], fdn int = 0, fm int = 0, agree bool = false, pwin int = 0, p2 byte[>..] = [], m2 byte[>..] = [], p3 byte[>..] = [], m3 byte[>..] = [], p2l int = 0, p3l int = 0, x1 byte[>..] = [], x2 byte[>..] = [], x1l int = 0, x2l int = 0, vwin bool = false, vptt bool = false, vkey byte[>..] = [], vmode int = 1, vsens int = 10, vout int = 100, vec bool = false, vlis bool = false, vmj bool = false, vdin byte[>..] = [], vdout byte[>..] = [], vcap bool = false, vdirty bool = false, twin bool = false, rgbt real = 0.0, sst uint = 0, slast real = 0.0, sall bool = false, scue bool = true, svol int = 50, sn int[>..] = [], swin bool = false, lang byte[>..] = [], tray bool = false, hid bool = false, wake real = 0.0, badge int = -1, notray bool = false, hstart bool = false, askt byte[>..] = [] }
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+skin ~= 0
+SKN ~= 36
+GRAB byte[>..] ~= []
+GO byte[>..] ~= []
+SLO ~= 0x191a22
+SHI ~= 0xe6e7ee
+SAC ~= 0x7c6cff
+SLT ~= false
+HUE ~= 250
+SAT ~= 70
+VAL ~= 100
+sname(i int) const byte[:]:
+	n := "Haven,Midnight,Forest,Sunset,Rose,Light,Paper,Abyss,Bloodborne,Chapel,Cloudy,CRT,Cyberpunk,Dark Souls,Daylight,Discord,Dracula,Elden Ring,Fallout,FFX,Gospel,Halo,Ice,Lemonade,LOTR,Matrix,Midnight Purple,Minecraft,Nord,Scripture,Strawberry,Tron,Win95,Zelda,Custom,RGB"; k ~= 0; at ~= 0
+	for j n.len:
+		if n[j] != ',': continue
+		if k == i: return n[at..j]
+		k += 1; at = j + 1
+	n[at..n.len]
+hsv(h int, s int, v int) int:
+	k := (h % 360 + 360) % 360; f := k % 60; hi := k / 60; vv := v * 255 / 100; p := vv * (100 - s) / 100; q := vv * (6000 - s * f) / 6000; t := vv * (6000 - s * (60 - f)) / 6000
+	r := if hi == 0 || hi == 5 { vv } else if hi == 1 { q } else if hi == 4 { t } else { p }; g := if hi == 1 || hi == 2 { vv } else if hi == 0 { t } else if hi == 3 { q } else { p }; b := if hi == 3 || hi == 4 { vv } else if hi == 2 { t } else if hi == 5 { q } else { p }
+	(r << 16) | (g << 8) | b
+reskin():
+	lo := [0x191a22, 0x07080c, 0x0f1712, 0x1a1212, 0x1a1219, 0xffffff, 0xf7f1e3, 0x040810, 0x0a0000, 0x0e0c18, 0xf5f7fa, 0x080808, 0x0a0a12, 0x0c0a08, 0xfaf8f5, 0x2b2d31, 0x16171f, 0x08080e, 0x0a0e08, 0x080e1a, 0xf5f0e8, 0x0a150a, 0x0a1520, 0xfffbe6, 0x1a1510, 0x0a0a0a, 0x0d0a1a, 0x1a1a1a, 0x2e3440, 0x1a1610, 0xfff0f4, 0x0a1018, 0xbfbfbf, 0x0a120a]; hi := [0xe6e7ee, 0xdfe3ee, 0xe2ebe2, 0xf0e4dc, 0xf1e4ec, 0x1c1d24, 0x2b2620, 0xc8d8f0, 0xf0d0d0, 0xe0d8f0, 0x1e2a3a, 0xffb000, 0xf0e6ff, 0xd8ccb0, 0x2c2418, 0xf2f3f5, 0xf8f8f2, 0xe0d8c8, 0x14fe17, 0xd0e4f0, 0x2a2018, 0xd4e0c8, 0xd8f0ff, 0x3a2d10, 0xe8dcc8, 0x00ff41, 0xe8e0f0, 0xe8e8e8, 0xeceff4, 0xe8dcc8, 0x3c121d, 0xd4f6ff, 0x000000, 0xd8e8d0]; ac := [0x7c6cff, 0x5aa2ff, 0x4fbf7a, 0xff8a4c, 0xf06aa7, 0x5b4be0, 0xb5651d, 0x1a5aff, 0xcc0020, 0x8a5cf0, 0x5b7fc7, 0xffb000, 0xff2d6f, 0xc8a84e, 0xd47f30, 0x5865f2, 0xbd93f9, 0xd4a832, 0x14fe17, 0x40a8e0, 0x8b2032, 0xd4a020, 0x00d4ff, 0xc82a74, 0xd4a844, 0x00ff41, 0x8a5cf6, 0x55bb55, 0x88c0d0, 0xc8a84c, 0xc3102f, 0x6fecff, 0x000080, 0x44bb44]; n := SKN - 2; own := skin == n; h := if own { HUE } else { ((clock() * 24.0) as int) % 360 }
+	if skin < n: SLO = lo[skin]; SHI = hi[skin]; SAC = ac[skin]
+	if skin >= n: SAC = hsv(h, if own { SAT } else { 70 }, if own { VAL } else { 100 }); SLO = hsv(h, 30, 9); SHI = 0xe6e7ee
+	SLT = (((SLO >> 16) & 255) * 3 + ((SLO >> 8) & 255) * 7 + (SLO & 255)) / 11 > 128
+mix(a int, b int, t f32) int: u := 1.0 - t; r := (((a >> 16) & 255) as f32) * u + (((b >> 16) & 255) as f32) * t; g := (((a >> 8) & 255) as f32) * u + (((b >> 8) & 255) as f32) * t; l := ((a & 255) as f32) * u + ((b & 255) as f32) * t; ((r as int) << 16) | ((g as int) << 8) | (l as int)
+tone(v int) int:
+	if skin == 0 || v == 0xffffff: return v
+	lo := SLO; hi := SHI; ac := SAC
+	r := (v >> 16) & 255; g := (v >> 8) & 255; b := v & 255; mx := max(r, max(g, b)); mn := min(r, min(g, b)); lum := (r * 3 + g * 7 + b) / 11
+	if v == 0x7c6cff: return ac
+	if v == 0x8f81ff: return mix(ac, 0xffffff, 0.14)
+	if v == 0xcfc9ff: return mix(ac, hi, 0.7)
+	if v == 0x3b3570 || v == 0x34306b: return mix(ac, lo, 0.7)
+	if mx - mn > 44: return if SLT { mix(v, 0x000000, 0.37) } else { v }
+	mix(lo, hi, clamp(((lum - 20) as f32) / 211.0, 0.0, 1.0))
+col(v int) ui::Color: w := tone(v); ui::rgb((w >> 16) & 255, (w >> 8) & 255, w & 255)
+b01(b bool) int: if b { 1 } else { 0 }
+snl(a App&) byte[>..]:
+	o byte[>..] ~= []
+	for i a.sn.len { o.append(str(if i > 0 { "," } else { "" }, a.sn[i])[..]) }
+	o
+sdef(a App&):
+	if a.sn.len == 7: return
+	a.sn.clear()
+	for v [0, 8, 4, 1, 1, 2, 0]: a.sn.push(v)
+cue(a App&, ev const byte[:]):
+	k := if ev == "message" { 0 } else if ev == "sent" { 1 } else if ev == "mention" { 2 } else if ev == "reply" { 3 } else if ev == "join" { 4 } else if ev == "leave" { 5 } else if ev == "dm" { 0 } else { -1 }; sdef(a)
+	if a.svol == 0 || a.quiet && k >= 0 && k != 1 || ev == "message" && !a.sall || k < 0 && !a.scue: return
+	name := if k >= 0 { snd::pick(a.sn[k]) } else { ev }
+	if name.len == 0: return
+	if a.sst == 0: rtc::a_init(0x10 as! u32); a.sst = rtc::speaker()
+	snd::play(a.sst, name, (a.svol as f32) / 100.0); a.slast = clock()
+prefs(a App&, put bool):
+	p := str(dir(), "/settings.json"); b byte[>..] ~= []; d json::Doc ~= json::Doc{}; o byte[>..] ~= []
+	if put:
+		o.append(str("{\"skin\":", skin, ",\"hue\":", HUE, ",\"sall\":", b01(a.sall), ",\"scue\":", b01(a.scue), ",\"svol\":", a.svol, ",\"sn\":[", snl(a), "],\"lang\":\"", a.lang, "\",\"tray\":", b01(a.tray), ",\"rping\":", b01(a.rping), ",\"sat\":", SAT, ",\"val\":", VAL, ",\"quiet\":", b01(a.quiet), ",\"ptt\":", b01(a.vptt), ",\"noise\":", a.vmode, ",\"sens\":", a.vsens, ",\"vol\":", a.vout, ",\"echo\":", b01(a.vec), ",\"listen\":", b01(a.vlis), ",\"mutejoin\":", b01(a.vmj), ",\"key\":")[..]); json::format_string(o, a.vkey[..]); o.append(",\"mic\":"); json::format_string(o, a.vdin[..]); o.append(",\"speaker\":"); json::format_string(o, a.vdout[..]); o.append(",\"fold\":"); json::format_string(o, a.fold[0..a.fdn]); o.push('}')
+		make_dir(dir()[..]); write_file_atomic(p[..], o[..]); return
+	if !read_file(p[..], b): return
+	root, e := json::parse(b[..], d)
+	if root < 0: return
+	skin = clamp(core::gi(d, root, "skin"), 0, SKN - 1); HUE = if json::member(d, root, "hue") >= 0 { clamp(core::gi(d, root, "hue"), 0, 359) } else { HUE }; SAT = if json::member(d, root, "sat") >= 0 { clamp(core::gi(d, root, "sat"), 0, 100) } else { SAT }; VAL = if json::member(d, root, "val") >= 0 { clamp(core::gi(d, root, "val"), 20, 100) } else { VAL }; a.quiet = core::gi(d, root, "quiet") == 1; a.vptt = core::gi(d, root, "ptt") == 1; a.vec = core::gi(d, root, "echo") == 1; a.vlis = core::gi(d, root, "listen") == 1; a.vmj = core::gi(d, root, "mutejoin") == 1
+	fs := core::gs(d, root, "fold"); a.fdn = min(fs.len, a.fold.len)
+	for z a.fdn { a.fold[z] = fs[z] }
+	if json::member(d, root, "noise") >= 0: a.vmode = clamp(core::gi(d, root, "noise"), 0, 2); a.vsens = clamp(core::gi(d, root, "sens"), 0, 100); a.vout = clamp(core::gi(d, root, "vol"), 0, 200)
+	a.sall = core::gi(d, root, "sall") == 1; a.scue = json::member(d, root, "scue") < 0 || core::gi(d, root, "scue") == 1; a.svol = if json::member(d, root, "svol") >= 0 { clamp(core::gi(d, root, "svol"), 0, 100) } else { 50 }; sv ~= core::kids(d, json::member(d, root, "sn")); a.sn.clear()
+	while sv >= 0: n, ok := parse_int(json::text_of(d, sv)); a.sn.push(clamp(n, 0, 10)); sv = d.nodes[sv].next
+	a.tray = core::gi(d, root, "tray") == 1; a.rping = json::member(d, root, "rping") < 0 || core::gi(d, root, "rping") == 1; a.lang = core::gs(d, root, "lang"); lang::load(langs::table(a.lang[..]))
+	a.vkey = core::gs(d, root, "key"); a.vdin = core::gs(d, root, "mic"); a.vdout = core::gs(d, root, "speaker")
+dir() byte[>..]:
+	d := envs("HN_DIR")
+	if d.len > 0: return d
+	if os_kind() == 1: return str(envs("HOME"), "/Library/Application Support/Haven")
+	if os_kind() == 2:
+		ap := envs("APPDATA")
+		return if ap.len > 0 { str(ap, "/Haven") } else { str(envs("HOME"), "/AppData/Roaming/Haven") }
+	str(envs("HOME"), "/.config/haven-native")
+theme(c ui::Context):
+	t ui::Color[>..] ~= []; reskin()
+	for v [0xe6e7ee, 0x1e1f29, 0x191a22, 0x2c2e3b, 0x2c2e3b, 0x3a3d4f, 0x7c6cff, 0x2c2e3b, 0x3a3d4f, 0x7c6cff, 0x191a22, 0x34364a, 0x2c2e3b, 0x7c6cff, 0x8f81ff, 0x8f81ff, 0x2c2e3b, 0x282a36, 0xe6e7ee, 0x2c2e3b, 0x2c2e3b, 0x7c6cff, 0xff5c7a, 0x1e1f29, 0x3a3d4f, 0x4a4e66, 0x4a4e66, 0x191a22, 0x2c2e3b, 0x7c6cff, 0x8f81ff, 0x8f81ff]: t.push(col(v))
+	ui::style_from_table(c, t[..])
+save(a App&):
+	o byte[>..] ~= []; o.push('[')
+	for i a.srv.len:
+		if a.srv[i].token.len == 0 && a.srv[i].base.len == 0: continue
+		if o.len > 1: o.push(',')
+		o.append("{\"url\":"); json::format_string(o, a.srv[i].base[..]); o.append(",\"name\":"); json::format_string(o, a.srv[i].alias[..]); o.append(",\"token\":"); json::format_string(o, a.srv[i].token[..]); o.append(",\"vols\":[")
+		for j a.srv[i].vols.len { o.append(str(if j > 0 { "," } else { "" }, a.srv[i].vols[j])[..]) }
+		o.append("]}")
+	o.push(']'); d := dir(); p := str(d[..], "/servers.json"); make_dir(d[..])
+	if os_kind() != 2: proc::capture_simple(["chmod", "700", d[..]], 2000)
+	write_file_atomic(p[..], o[..])
+	if os_kind() != 2: proc::capture_simple(["chmod", "600", p[..]], 2000)
+load(a App&):
+	b byte[>..] ~= []; d json::Doc ~= json::Doc{}; prefs(a, false)
+	if !read_file(str(dir(), "/servers.json")[..], b): return
+	root, e := json::parse(b[..], d); c ~= if root < 0 { -1 } else { d.nodes[root].first }
+	while c >= 0:
+		a.srv.push(core::Srv{alias: core::gs(d, c, "name"), base: core::gs(d, c, "url"), token: core::gs(d, c, "token")}); a.srv[a.srv.len - 1].kdir = dir(); v ~= core::kids(d, json::member(d, c, "vols"))
+		while v >= 0: n, ok := parse_int(json::text_of(d, v)); a.srv[a.srv.len - 1].vols.push(n); v = d.nodes[v].next
+		c = d.nodes[c].next
+	for i a.srv.len:
+		if a.srv[i].token.len > 0 && a.at == 0 && a.srv[0].token.len == 0: a.at = i
+host(u const byte[:]) const byte[:]: i := find(u, "://"); if i < 0 { u } else { u[i + 3..u.len] }
+clock12(at int) byte[>..]: t := at + utc_offset(at); m := (t % 86400 + 86400) % 86400 / 60; h := m / 60; str(if h % 12 == 0 { 12 } else { h % 12 }, if m % 60 < 10 { ":0" } else { ":" }, m % 60, if h < 12 { " AM" } else { " PM" })
+wrap(f ui::Font, t const byte[:], w f32, out int[>..]&):
+	out.clear(); ls ~= 0; x f32 ~= 0.0; i ~= 0; sp := ui::text_width(f, " ")
+	while i < t.len:
+		if t[i] == '\n': out.push(ls); out.push(i); i += 1; ls = i; x = 0.0; continue
+		if t[i] == ' ': x += sp; i += 1; continue
+		j ~= i
+		while j < t.len && t[j] != ' ' && t[j] != '\n': j += 1
+		ww := ui::text_width(f, t[i..j])
+		if x + ww > w && x > 0.0: out.push(ls); out.push(i); ls = i; x = 0.0
+		if ww > w:
+			k ~= i
+			while k < j && ui::text_width(f, t[ls..k + 1]) <= w: k += 1
+			k = if k == ls { ls + 1 } else { k }; out.push(ls); out.push(k); ls = k; i = k; x = 0.0; continue
+		x += ww; i = j
+	if ls < t.len || out.len == 0: out.push(ls); out.push(t.len)
+joined(s core::Srv&, i int) bool: i > 0 && s.msgs[i].uid == s.msgs[i - 1].uid && s.msgs[i].at - s.msgs[i - 1].at < 300
+tint(uid int) ui::Color: p := [0x7c6cff, 0x4fd1c5, 0xf6ad55, 0xfc8181, 0x63b3ed, 0xb794f4, 0x68d391]; col(p[(uid % 7 + 7) % 7])
+whow(s core::Srv&) f32: if s.smode == 0 { WHO } else { 340.0 }
+LPOP ~= -1000000.0
+popok(s core::Srv&) bool:
+	v := prefs::get(s, "ctl.notif-popup-cooldown", "0")
+	if v[..] == "-1": return false
+	ms := prefs::get(s, "ctl.notif-popup-custom-minutes", "10")
+	mins, mok := parse_int(ms[..])
+	n, ok := parse_int(v[..])
+	wait := if v[..] == "custom" { max(1, min(1440, mins)) * 60000 } else { n }
+	if wait <= 0: return true
+	if clock() - LPOP < (wait as real) / 1000.0: return false
+	LPOP = clock()
+	true
+notify(a App&):
+	for i a.srv.len:
+		k ~= 0
+		while k + 2 < a.srv[i].alerts.len:
+			if !a.quiet && (!gfx::focused() || i != a.at || a.srv[i].alerts[k + 2][..] == "0") && popok(a.srv[i]):
+				shell::NOTES += 1
+				if os_kind() == 0: proc::spawn(["notify-send", "-a", "Haven", "--", a.srv[i].alerts[k][..], a.srv[i].alerts[k + 1][..]], "")
+				else if os_kind() == 1: proc::spawn(["osascript", "-e", "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run", a.srv[i].alerts[k][..], a.srv[i].alerts[k + 1][..]], "")
+			k += 3
+		a.srv[i].alerts.clear()
+inside(p float2, r ui::Rect) bool: p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
+open_url(s core::Srv&, u const byte[:]):
+	if core::is_sealed(u) || md::starts(u, "/uploads/"): GRAB.clear(); GRAB.append(u); return
+	lc byte[>..] ~= []
+	if core::link_of(s, u, lc) >= 0: GO.clear(); GO.append(u); return
+	if !(md::starts(u, "/") || md::starts(u, "http://") || md::starts(u, "https://")): return
+	o byte[>..] ~= []; o.append(if md::starts(u, "/") { s.base[..] } else { "" })
+	for i u.len:
+		if u[i] > 32 && u[i] < 127: o.push(u[i])
+	if !(md::starts(o[..], "http://") || md::starts(o[..], "https://")): return
+	if os_kind() == 1: proc::spawn(["open", o[..]], ""); return
+	if os_kind() == 2:
+		for i o.len:
+			c := o[i]
+			if c == '"' || c == '&' || c == '|' || c == '<' || c == '>' || c == '^' || c == '%' || c == '`': return
+		run_command(str("cmd /c start \"\" \"", o[..], "\"")[..])
+		return
+	proc::spawn(["xdg-open", "--", o[..]], "")
+decode(b const byte[:], px byte[>..]&, sz int[>..]&) bool:
+	if b.len < 16: return false
+	if (b[0] as int) == 137: w, h, ok := codec_png::decode(b, px); sz.push(w); sz.push(h); return ok
+	if (b[0] as int) == 255: w, h, ok := codec_jpeg::decode(b, px); sz.push(w); sz.push(h); return ok
+	if b[0] == 'R': w, h, ok := codec_webp::decode(b, px); sz.push(w); sz.push(h); return ok
+	if b[0] == 'G': w, h, ok := gif::decode(b, px); sz.push(w); sz.push(h); return ok
+	false
+pic_of(g Art&, url const byte[:]) int:
+	k ~= -1; old ~= 0
+	for i g.pics.len { if g.pics[i].url[..] == url { k = i } }
+	if k >= 0: g.pics[k].used = g.fno; return k
+	for i g.pics.len { if g.pics[i].used < g.pics[old].used { old = i } }
+	if g.pics.len >= 147 && old != g.pi: gfx::release(g.pics[old].tex); remove_at(g.pics, old); g.pi -= if g.pi > old { 1 } else { 0 }
+	u byte[>..] ~= []; u.append(url); g.pics.push(Pic{url: u, used: g.fno}); g.pics.len - 1
+ava_of(g Art&, url const byte[:]) int: k := pic_of(g, url); g.pics[k].small = true; k
+ncol(s core::Srv&, uid int) ui::Color: k := core::find_user(s, uid); if k >= 0 && s.users[k].color != 0 { col(s.users[k].color) } else { tint(uid) }
+mine_in(d json::Doc&, vn int, uid int) bool:
+	c ~= core::kids(d, vn)
+	while c >= 0:
+		if core::gi(d, c, "user_id") == uid: return true
+		c = d.nodes[c].next
+	false
+poll(c ui::Context, g Art&, s core::Srv&, m core::Msg&, x f32, y f32, w f32, can bool) f32:
+	d json::Doc ~= json::Doc{}; root, e := json::parse(m.poll[..], d); vd json::Doc ~= json::Doc{}; vr, e2 := json::parse(m.pv[..], vd); uv := vr >= 0; vs := json::member(d, root, "votes"); yy ~= y + 4.0; mp := gfx::mouse_pos(); tot ~= 0; pw := min(w, 430.0); hit ~= -1; had ~= false; n := json::count(d, json::member(d, root, "options"))
+	for i n { key := str(i); tot += if uv { json::count(vd, json::member(vd, vr, key[..])) } else { json::count(d, json::member(d, vs, key[..])) } }
+	for i n:
+		o := json::element(d, json::member(d, root, "options"), i); key := str(i); vn := if uv { json::member(vd, vr, key[..]) } else { json::member(d, vs, key[..]) }; cnt := if uv { json::count(vd, vn) } else { json::count(d, vn) }; mine := if uv { mine_in(vd, vn, s.uid) } else { mine_in(d, vn, s.uid) }
+		tx := if json::kind(d, o) == json::K_STR { sheet::txt(d, o, false) } else { core::gs(d, o, "text") }; r := ui::rect(x, yy, pw, 28.0); on := can && inside(mp, r); bg := col(if on { 0x34364a } else { 0x2c2e3b }); cs := str(cnt)
+		ui::fill_rect(c, r, 7.0, bg)
+		if cnt > 0 && tot > 0: ui::fill_rect(c, ui::rect(x, yy, pw * (cnt as f32) / (tot as f32), 28.0), 7.0, col(if mine { 0x3b3570 } else { 0x3a3d4f }))
+		ui::draw_text(c, ui::rect(x + 10.0, yy + 4.0, pw - 70.0, LH), tx[..], if mine { g.f.b } else { g.f.r }, bg, col(0xe6e7ee)); ui::draw_text(c, ui::rect(x + pw - 44.0, yy + 4.0, 40.0, LH), cs[..], g.f.r, bg, col(0xa9adc0))
+		if on && gfx::mouse_released(1): hit = i; had = mine
+		yy += 32.0
+	if hit >= 0: core::vote(s, m.id, hit, !had)
+	yy - y + 4.0
+pic_done(g Art&, s core::Srv&):
+	px byte[>..] ~= []; small byte[>..] ~= []; sz int[>..] ~= []; pl byte[>..] ~= []; i := g.pi; enc := core::is_sealed(g.pics[i].url[..]); dok := g.ph[0].status == 200 && (!enc || core::blob_get(s, g.pics[i].url[..], g.ph[0].body[..], pl)); ok := dok && decode(if enc { pl[..] } else { g.ph[0].body[..] }, px, sz) && sz[0] > 0 && sz[1] > 0
+	g.ph.clear(); g.pi = -1; g.pics[i].st = 3
+	if !ok: return
+	bw := if g.pics[i].small { 72.0 } else { PW }; bh := if g.pics[i].small { 72.0 } else { PT }; f := min(1.0, min(bw / sz[0] as f32, bh / sz[1] as f32)); w := max(1, (sz[0] as f32 * f) as int); h := max(1, (sz[1] as f32 * f) as int)
+	if f < 1.0: emo::shrink(px[..], sz[0], sz[1], w, h, small)
+	g.pics[i].tex = gfx::texture2d(w, h); gfx::update_texture(g.pics[i].tex, if f < 1.0 { small[..] } else { px[..] }); g.pics[i].w = w; g.pics[i].h = h; g.pics[i].st = 2
+go_link(s core::Srv&): gl := copy(GO); GO.clear(); core::follow(s, gl[..])
+sb_decode(data const byte[:], dir const byte[:], o f32[>..]&):
+	if data.len > 12 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F':
+		w := codec::wav_decode(data); ch := max(1, w.channels); n := w.samples.len / ch; step := (w.rate as real) / 48000.0; m := if step > 0.0 { min(((n as real) / step) as int, 1440000) } else { 0 }
+		if !w.ok || n == 0: return
+		for i m:
+			q := min(n - 1, ((i as real) * step) as int); v f32 ~= 0.0
+			for k ch { v += w.samples[q * ch + k] }
+			o.push(v / (ch as f32))
+		return
+	src := str(dir, "/sound.in"); raw := str(dir, "/sound.raw"); b byte[>..] ~= []
+	write_file_atomic(src[..], data); proc::capture_simple(["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-y", "-i", src[..], "-t", "30", "-ac", "1", "-ar", "48000", "-f", "s16le", raw[..]], 15000)
+	if read_file(raw[..], b):
+		for i b.len / 2 { v := (b[i * 2] as int) | ((b[i * 2 + 1] as int) << 8); o.push(((if v >= 32768 { v - 65536 } else { v }) as f32) / 32768.0) }
+	delete_file(src[..]); delete_file(raw[..])
+sb_step(g Art&, s core::Srv&, open bool):
+	if g.sbh.len > 0 && net::http_pump(g.sbh[0]) != net::HTTP_PENDING:
+		d json::Doc ~= json::Doc{}; root, e := json::parse(g.sbh[0].body[..], d); w ~= core::kids(d, json::member(d, root, "sounds")); g.sbn.clear(); g.sbu.clear(); g.sbv.clear()
+		while w >= 0: g.sbn.push(core::gs(d, w, "name")); g.sbu.push(core::gs(d, w, "url")); g.sbv.push(if json::member(d, w, "volume") >= 0 { core::gi(d, w, "volume") } else { 100 }); w = d.nodes[w].next
+		g.sbh.clear(); g.sbst = 2
+	if open && g.sbst == 0 && s.st == core::S_LIVE: g.sbst = 1; g.sbh.push(net::http_start("GET", str(s.base, "/api/sounds")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
+	if g.sbf.len > 0 && net::http_pump(g.sbf[0]) != net::HTTP_PENDING:
+		pcm f32[>..] ~= []; dir := if s.kdir.len > 0 { copy(s.kdir) } else { str("/tmp") }; good := g.sbf[0].status == 200
+		if good: sb_decode(g.sbf[0].body[..], dir[..], pcm)
+		g.sbf.clear()
+		if pcm.len == 0: core::note(s, lang::t("That sound could not be played")); return
+		ns := prefs::get(s, "ctl.notif-volume", "50"); ms := prefs::get(s, "ctl.soundboard-master-volume", "100")
+		nv, nok := parse_int(ns[..]); mv, mok := parse_int(ms[..])
+		nf := (nv as f32) / 100.0
+		level := g.sbl * (mv as f32) / 100.0
+		lv := if nf * nf > 1.0 { level } else { nf * nf * level }
+		if core::in_call(s):
+			vc := copy(pcm)
+			for i vc.len { vc[i] = vc[i] * 0.7 * level }
+			rtc::sb_put(s.call[0], vc[..])
+		for i pcm.len { pcm[i] = pcm[i] * lv }
+		g.sbpl = copy(pcm)
+	if s.sbreq.len > 0 && g.sbq < 0 && g.sbf.len == 0:
+		k ~= -1
+		for i g.sbu.len: if g.sbu[i][..] == s.sbreq[0][..]: k = i
+		if k < 0:
+			k = g.sbu.len
+			g.sbn.push(str(""))
+			g.sbu.push(copy(s.sbreq[0]))
+			g.sbv.push(100)
+		g.sbq = k
+		s.sbreq.clear()
+	if g.sbq >= 0 && g.sbf.len == 0:
+		q := g.sbq; g.sbq = -1; ck := if core::in_call(s) { core::find_chan(s, s.call[0].code[..]) } else { -1 }
+		if q >= g.sbu.len: return
+		if ck >= 0 && s.chans[ck].nosb: core::note(s, lang::t("The soundboard is turned off in this channel")); return
+		u := copy(g.sbu[q]); g.sbl = (g.sbv[q] as f32) / 100.0
+		if u.len < 2 || u[0] != '/' || find(u[..], "..") >= 0: return
+		g.sbf.push(net::http_start("GET", str(s.base, u)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
+mmss(t real) byte[>..]: v := max(0, t as int); str(v / 60, ":", if v % 60 < 10 { "0" } else { "" }, v % 60)
+mus_kill(g Art&):
+	if g.mp > 0: proc::kill(g.mp, 9); xc, xo := proc::wait(g.mp, true)
+	proc::close_fd(g.mfd); proc::close_fd(g.mer); g.mp = 0; g.mfd = -1; g.mer = -1; g.mbuf.clear()
+yt_kill(g Art&):
+	if g.yp > 0: proc::kill(g.yp, 9); xc, xo := proc::wait(g.yp, true)
+	proc::close_fd(g.yfd); proc::close_fd(g.yer); g.yp = 0; g.yfd = -1; g.yer = -1; g.ybuf.clear()
+mus_site(u const byte[:]) bool:
+	h byte[>..] ~= []; a := find(u, "://"); i ~= a + 3
+	if a < 0 || !(md::starts(u, "https://") || md::starts(u, "http://")): return false
+	for k u.len: if u[k] <= 32 || u[k] >= 127: return false
+	j ~= i
+	while j < u.len && u[j] != '/' && u[j] != '?' && u[j] != '#':
+		if u[j] == '@' || u[j] == '\\': return false
+		j += 1
+	while i < j && u[i] != ':': h.push(if u[i] >= 'A' && u[i] <= 'Z' { (u[i] + 32) as! byte } else { u[i] }); i += 1
+	h[..] == "youtube.com" || h[..] == "youtu.be" || h[..] == "soundcloud.com" || core::ends(h[..], ".youtube.com") || core::ends(h[..], ".soundcloud.com")
+mus_ext(u const byte[:]) byte[>..]:
+	o byte[>..] ~= []; d ~= u.len - 1
+	while d > 0 && u[d] != '.' && u[d] != '/': d -= 1
+	if d <= 0 || u[d] != '.' || u.len - d > 7: return str("bin")
+	for i u.len - d - 1 { ch := u[d + 1 + i]; if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') { o.push(ch) } }
+	if o.len > 0 { o } else { str("bin") }
+mus_num(t const byte[:]) real:
+	v ~= 0.0; sc ~= 0.0
+	for i t.len:
+		ch := t[i]
+		if ch == '.' && sc == 0.0: sc = 0.1; continue
+		if ch < '0' || ch > '9': break
+		if sc == 0.0: v = v * 10.0 + ((ch as int) - 48) as real
+		if sc > 0.0: v += (((ch as int) - 48) as real) * sc; sc = sc * 0.1
+	v
+mus_open(g Art&, pos real):
+	mus_kill(g); ps := core::fx(pos); p, o, e := proc::spawn_pipes(["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,https,http,tcp,tls,crypto", "-ss", ps[..], "-i", g.msrc[..], "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"], "", [])
+	g.mp = if p > 0 { p } else { 0 }; g.mfd = o; g.mer = e; g.mp0 = pos; g.mfed = 0; g.mend = p <= 0; g.mgot = false; g.mdone = false; g.mt0 = clock()
+mus_step(g Art&, s core::Srv&, vol f32):
+	if !core::in_call(s) || !s.mus.on:
+		if g.mst != 0 && g.mout != 0: rtc::a_clear(g.mout)
+		if g.mst != 0: mus_kill(g); yt_kill(g); g.mh.clear(); g.mst = 0; g.mtid.clear()
+		return
+	if g.mst == 0 || g.mtid[..] != s.mus.tid[..]:
+		mus_kill(g); yt_kill(g); g.mh.clear(); g.mtid = copy(s.mus.tid); g.mdone = false; g.mend = false; g.msrc.clear(); u := copy(s.mus.url); g.mst = 4; s.rev += 1
+		if g.mout != 0: rtc::a_clear(g.mout)
+		if md::starts(u[..], "/uploads/") && find(u[..], "..") < 0 && find(u[..], "'") < 0: g.mst = 1; g.mh.push(net::http_start("GET", str(s.base, u)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
+		if g.mst == 4 && mus_site(u[..]):
+			yp, yo, ye := proc::spawn_pipes(["yt-dlp", "-f", "bestaudio", "-g", "--no-playlist", "--", u[..]], "", [])
+			if yp > 0: g.yp = yp; g.yfd = yo; g.yer = ye; g.mst = 2; g.mt0 = clock()
+	if g.mst == 1 && g.mh.len > 0 && net::http_pump(g.mh[0]) != net::HTTP_PENDING:
+		good := g.mh[0].status == 200 && g.mh[0].body.len > 0; path := str(dir(), "/music.", mus_ext(s.mus.url[..]))
+		if good: make_dir(dir()[..]); write_file_atomic(path[..], g.mh[0].body[..]); g.msrc = copy(path)
+		g.mh.clear(); g.mst = if good { 3 } else { 4 }; s.rev += 1
+		if good && s.mus.dur <= 0.0:
+			pr := proc::capture_simple(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path[..]], 4000); dv := mus_num(pr.stdout[..])
+			if dv > 0.0: s.mus.dur = dv
+	if g.mst == 2:
+		junk byte[>..] ~= []; r := proc::read_fd(g.yfd, g.ybuf); proc::read_fd(g.yer, junk)
+		if r == 0 || r == -2 || g.ybuf.len > 8192 || clock() - g.mt0 > 40.0:
+			n ~= 0; line byte[>..] ~= []
+			while n < g.ybuf.len && g.ybuf[n] != 10 && g.ybuf[n] != 13: line.push(g.ybuf[n]); n += 1
+			good := md::starts(line[..], "https://") || md::starts(line[..], "http://")
+			yt_kill(g); g.mst = if good { 3 } else { 4 }; s.rev += 1
+			if good: g.msrc = copy(line)
+	if g.mst != 3: return
+	p := core::mus_pos(s)
+	if !s.mus.play:
+		if g.mp > 0 && g.mout != 0: rtc::a_clear(g.mout)
+		if g.mp > 0 || g.mend: mus_kill(g); g.mend = false
+		return
+	have ~= g.mp0 + (g.mfed as real) / 48000.0; fresh := g.mp == 0 && !g.mend
+	if g.mout == 0: rtc::a_init(0x10 as! u32); g.mout = rtc::speaker()
+	if fresh || have > p + 2.0 || (p - have > 20.0 && !g.mend):
+		if !fresh && g.mout != 0: rtc::a_clear(g.mout)
+		mus_open(g, p); have = p
+	if !g.mend:
+		junk byte[>..] ~= []; proc::read_fd(g.mer, junk); lag := ((p - have) * 48000.0) as int; want := clamp(((p + 0.35 - have) * 48000.0) as int, 0, 480000); r ~= 1
+		while r > 0 && g.mbuf.len < want * 2: r = proc::read_fd(g.mfd, g.mbuf)
+		n := min(want, g.mbuf.len / 2); skip := if lag > 24000 { min(n, lag) } else { 0 }; pcm f32[>..] ~= []
+		for i n - skip { k := (skip + i) * 2; v := (g.mbuf[k] as int) | ((g.mbuf[k + 1] as int) << 8); pcm.push((((if v >= 32768 { v - 65536 } else { v }) as f32) / 32768.0) * vol) }
+		if pcm.len > 0 && (rtc::a_queued(g.mout) as int) < 384000: rtc::a_put(g.mout, bytes_of(pcm[..]))
+		if n > 0:
+			rest byte[>..] ~= []; rest.append(g.mbuf[n * 2..g.mbuf.len]); g.mbuf = copy(rest); g.mgot = true; g.mfed += n
+		if r == 0 || r == -2: g.mend = true
+		if !g.mgot && !g.mend && clock() - g.mt0 > 30.0: g.mend = true
+	end := g.mp0 + (g.mfed as real) / 48000.0
+	if g.mend && !g.mgot && g.mp0 < 1.0: mus_kill(g); g.mst = 4; s.rev += 1; return
+	if g.mend && !g.mdone && g.mbuf.len < 2 && (p >= end - 0.2 || (s.mus.dur > 0.0 && p >= s.mus.dur - 0.05)):
+		g.mdone = true
+		if s.mus.dur <= 0.0: s.mus.dur = end
+		core::mus_done(s, false, max(end, s.mus.dur))
+mus_go(a App&, t const byte[:]):
+	if !core::in_call(a.srv[a.at]): core::note(a.srv[a.at], lang::t("Join a call first to share music")); return
+	u byte[>..] ~= []; u.append(t); b := copy(a.srv[a.at].base)
+	if u.len > b.len + 9 && md::starts(u[..], b[..]) && md::starts(u[b.len..u.len], "/uploads/"):
+		pth byte[>..] ~= []; pth.append(u[b.len..u.len]); u = copy(pth)
+	if md::starts(u[..], "http://") || md::starts(u[..], "https://") || md::starts(u[..], "/uploads/"): core::mus_share(a.srv[a.at], u[..], ""); return
+	core::mus_search(a.srv[a.at], u[..])
+slash(a App&, tx const byte[:]) bool:
+	if tx.len < 2 || tx[0] != '/' || a.edit > 0: return false
+	sp ~= 1
+	while sp < tx.len && tx[sp] != ' ' && tx[sp] != '\n': sp += 1
+	ar ~= sp
+	while ar < tx.len && tx[ar] == ' ': ar += 1
+	cmd byte[>..] ~= []; arg byte[>..] ~= []; cmd.append(tx[1..sp]); arg.append(tx[ar..tx.len])
+	if cmd[..] == "clear": a.srv[a.at].msgs.clear(); a.srv[a.at].rev += 1; return true
+	if cmd[..] == "nick" && arg.len > 0: core::rename(a.srv[a.at], arg[..]); return true
+	if cmd[..] == "poll": a.ask = 4; return true
+	if cmd[..] == "schedule": a.ask = 5; a.askt = arg; return true
+	if cmd[..] == "time" && arg.len == 0: a.ask = 6; return true
+	if cmd[..] == "rolemenu": core::role_menu(a.srv[a.at], arg[..]); return true
+	if cmd[..] == "gif" && arg.len > 0:
+		a.pk = 3; a.pkfor = 0; a.pql = min(arg.len, a.pq.len)
+		for i a.pql { a.pq[i] = arg[i] }
+		return true
+	if cmd[..] == "play":
+		a.musw = true
+		if arg.len > 0: mus_go(a, arg[..])
+		return true
+	false
+muswin(c ui::Context, g Art&, a App&, W f32, H f32):
+	if !ui::begin(c, lang::t("Music"), ui::rect((W - 560.0) / 2.0, (H - 640.0) / 2.0, 560.0, 640.0), (ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_MOVABLE) as int): ui::end(c); return
+	inc := core::in_call(a.srv[a.at]); on := inc && a.srv[a.at].mus.on; vol f32 ~= a.mvol as f32; go ~= false; qn := if inc { a.srv[a.at].mus.q.len } else { 0 }; rn := a.srv[a.at].mus.res.len; rm ~= -1; pickr ~= -1; up ~= -1
+	if !inc: ui::layout_row_dynamic(c, 24.0, 1); ui::label(c, lang::t("Join a call to listen together"), ui::TEXT_LEFT as int)
+	if inc && !on: ui::layout_row_dynamic(c, 24.0, 1); ui::label(c, lang::t("Nothing is playing. Share a link or search below."), ui::TEXT_LEFT as int)
+	if on:
+		p := core::mus_pos(a.srv[a.at]); d := a.srv[a.at].mus.dur; pv f32 ~= p as f32; pl := a.srv[a.at].mus.play
+		l2 := str(lang::t("Shared by"), " ", a.srv[a.at].mus.by, "   ", mmss(p), if d > 0.0 { " / " } else { "" }, if d > 0.0 { mmss(d) } else { str("") }, "   ", if pl { lang::t("Playing") } else { lang::t("Paused") })
+		ui::layout_row_dynamic(c, 24.0, 1); ui::label(c, a.srv[a.at].mus.title[..], ui::TEXT_LEFT as int)
+		ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, l2[..], ui::TEXT_LEFT as int)
+		if g.mst == 1 || g.mst == 2: ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, lang::t("Getting the track ready"), ui::TEXT_LEFT as int)
+		if g.mst == 4:
+			ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, lang::t("This track cannot play here. YouTube and SoundCloud need yt-dlp installed."), ui::TEXT_LEFT as int)
+			ui::layout_row_dynamic(c, 30.0, 1)
+			if ui::button_label(c, lang::t("Open in browser")): ou := copy(a.srv[a.at].mus.url); open_url(a.srv[a.at], ou[..])
+		ui::layout_row_dynamic(c, 32.0, 3)
+		if ui::button_label(c, if pl { lang::t("Pause") } else { lang::t("Play") }): core::mus_ctl(a.srv[a.at], !pl)
+		if ui::button_label(c, lang::t("Skip")): core::mus_done(a.srv[a.at], true, 0.0)
+		if ui::button_label(c, lang::t("Stop")): core::mus_stop(a.srv[a.at])
+		if d > 0.0:
+			ui::layout_row_dynamic(c, 22.0, 1)
+			if ui::slider_float(c, 0.0, pv, d as f32, 1.0): core::mus_seek(a.srv[a.at], pv as real)
+	ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, str(lang::t("Music volume"), ": ", a.mvol)[..], ui::TEXT_LEFT as int)
+	ui::layout_row_dynamic(c, 22.0, 1)
+	if ui::slider_float(c, 0.0, vol, 100.0, 5.0): a.mvol = vol as int
+	if qn > 0:
+		ui::layout_row_dynamic(c, 20.0, 2); ui::label(c, str(lang::t("Up next"), ": ", qn)[..], ui::TEXT_LEFT as int)
+		if ui::button_label(c, lang::t("Shuffle")) && qn > 1: core::mus_shuffle(a.srv[a.at])
+		for i min(qn, 4):
+			ql := str(a.srv[a.at].mus.q[i].title, "  (", a.srv[a.at].mus.q[i].by, ")"); ui::layout_row_dynamic(c, 28.0, 3); ui::label(c, ql[..], ui::TEXT_LEFT as int)
+			if ui::button_label(c, lang::t("Move up")) && i > 0: up = i
+			if ui::button_label(c, lang::t("Remove")): rm = i
+	if up > 0: core::mus_up(a.srv[a.at], up)
+	if rm >= 0 && rm < a.srv[a.at].mus.q.len: rid := copy(a.srv[a.at].mus.q[rm].id); core::mus_rm(a.srv[a.at], rid[..])
+	ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, lang::t("A link, a file on this server, or words to search"), ui::TEXT_LEFT as int)
+	ui::layout_row_dynamic(c, 32.0, 1); ui::edit_string(c, (ui::EDIT_FIELD | ui::EDIT_SIG_ENTER) as int, a.mbox[..], a.ml, ui::FILTER_DEFAULT as int)
+	ui::layout_row_dynamic(c, 32.0, 2)
+	if ui::button_label(c, lang::t("Share or search")): go = true
+	if ui::button_label(c, lang::t("Close")): a.musw = false
+	if (go || gfx::key_pressed("Return")) && a.ml > 0: t byte[>..] ~= []; t.append(a.mbox[0..a.ml]); a.ml = 0; mus_go(a, t[..])
+	if a.srv[a.at].mus.sst == 1: ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, lang::t("Searching"), ui::TEXT_LEFT as int)
+	if a.srv[a.at].mus.sst == 2 && rn == 0: ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, lang::t("Nothing found"), ui::TEXT_LEFT as int)
+	for i min(rn, 5):
+		rl := str(a.srv[a.at].mus.res[i].title, "  (", a.srv[a.at].mus.res[i].by, ")"); ui::layout_row_dynamic(c, 30.0, 1)
+		if ui::button_label(c, rl[..]): pickr = i
+	if pickr >= 0 && pickr < a.srv[a.at].mus.res.len:
+		pu := str("https://www.youtube.com/watch?v=", a.srv[a.at].mus.res[pickr].id); pt := copy(a.srv[a.at].mus.res[pickr].title); core::mus_share(a.srv[a.at], pu[..], pt[..]); a.srv[a.at].mus.res.clear(); a.srv[a.at].mus.sst = 0
+	ui::end(c)
+sbwin(c ui::Context, g Art&, a App&, W f32, H f32):
+	if !ui::begin(c, lang::t("Soundboard"), ui::rect((W - 520.0) / 2.0, (H - 470.0) / 2.0, 520.0, 470.0), (ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_MOVABLE) as int): ui::end(c); return
+	vol f32 ~= a.sbvol as f32; per := 15; pages := max(1, (g.sbn.len + per - 1) / per); g.sbpg = clamp(g.sbpg, 0, pages - 1)
+	ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, str(lang::t("Soundboard volume"), ": ", a.sbvol)[..], ui::TEXT_LEFT as int)
+	ui::layout_row_dynamic(c, 22.0, 1)
+	if ui::slider_float(c, 0.0, vol, 100.0, 5.0): a.sbvol = vol as int
+	if g.sbst < 2: ui::layout_row_dynamic(c, 24.0, 1); ui::label(c, lang::t("Loading sounds"), ui::TEXT_LEFT as int)
+	if g.sbst == 2 && g.sbn.len == 0: ui::layout_row_dynamic(c, 24.0, 1); ui::label(c, lang::t("This server has no sounds yet"), ui::TEXT_LEFT as int)
+	for r 5:
+		ui::layout_row_dynamic(c, 44.0, 3)
+		for k 3:
+			i := g.sbpg * per + r * 3 + k
+			if i >= g.sbn.len: ui::label(c, "", ui::TEXT_LEFT as int); continue
+			if ui::button_label(c, g.sbn[i][..]): g.sbq = i
+	ui::layout_row_dynamic(c, 32.0, 3)
+	if ui::button_label(c, lang::t("Back")): g.sbpg = max(0, g.sbpg - 1)
+	ui::label(c, str(g.sbpg + 1, " / ", pages)[..], ui::TEXT_CENTERED as int)
+	if ui::button_label(c, lang::t("Next")): g.sbpg = min(pages - 1, g.sbpg + 1)
+	ui::layout_row_dynamic(c, 32.0, 2)
+	if ui::button_label(c, lang::t("Refresh")): g.sbst = 0
+	if ui::button_label(c, lang::t("Close")): a.sbw = false
+	ui::end(c)
+dl_name(raw const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i raw.len:
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-': o.push(c)
+	if o.len == 0 || o[0] == '.' || find(o[..], "..") >= 0: return str("haven-download.bin")
+	o
+grab_step(g Art&, s core::Srv&) bool:
+	if g.gh.len > 0:
+		if net::http_pump(g.gh[0]) == net::HTTP_PENDING: return true
+		pl byte[>..] ~= []; hm byte[>..] ~= []; env("HOME", hm); nm := dl_name(core::up_name(g.gm[..])[..]); good := g.gh[0].status == 200 && core::blob_get(s, g.gm[..], g.gh[0].body[..], pl); dir := str(hm, "/Downloads"); path ~= str(dir, "/", nm); probe byte[>..] ~= []; n ~= 1
+		g.gh.clear(); g.gm.clear()
+		if !good: core::note(s, lang::t("That file could not be opened")); return true
+		make_dir(dir[..])
+		while read_file(path[..], probe) && n < 999: probe.clear(); path = str(dir, "/", n, "-", nm); n += 1
+		write_file_atomic(path[..], pl[..]); core::note(s, str(lang::t("Saved to Downloads:"), " ", nm)[..]); return true
+	if GRAB.len == 0 || s.st != core::S_LIVE: return false
+	g.gm.clear(); g.gm.append(GRAB[..]); GRAB.clear(); pu := core::up_path(g.gm[..])
+	if !md::starts(pu[..], "/uploads/") || find(pu[..], "..") >= 0 || find(pu[..], "'") >= 0: g.gm.clear(); return false
+	g.gh.push(net::http_start("GET", str(s.base, pu)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); true
+pic_step(g Art&, s core::Srv&) bool:
+	if g.ph.len > 0:
+		if net::http_pump(g.ph[0]) == net::HTTP_PENDING: return false
+		pic_done(g, s); return true
+	k ~= -1
+	for i g.pics.len { if g.pics[i].st == 0 && g.pics[i].used + 3 >= g.fno && k < 0 && !(g.mt.st != 2 && md::starts(g.pics[i].url[..], "http")) { k = i } }
+	if k < 0 || s.st != core::S_LIVE: return false
+	pu := core::up_path(g.pics[k].url[..]); ext := md::starts(pu[..], "http"); u := if !ext { str(s.base, pu) } else if g.mprox { str(s.base, "/api/media-proxy?url=", urlenc(g.pics[k].url[..]), "&mt=", g.mtok) } else { copy(g.pics[k].url) }
+	hd := if ext && !g.mprox { str("") } else { str("Authorization: Bearer ", s.token, "\r\n") }
+	g.pics[k].st = 1; g.pi = k; g.ph.push(net::http_start("GET", u[..], hd[..], "")); true
+link_of(t const byte[:]) const byte[:]:
+	i := find(t, "https://"); j := if i < 0 { find(t, "http://") } else { i }; e ~= max(j, 0)
+	while j >= 0 && e < t.len && t[e] > 32 && t[e] != ')' && t[e] != '>' && t[e] != '|': e += 1
+	if j < 0 { "" } else { t[j..e] }
+prev_of(g Art&, url const byte[:]) int:
+	for i g.pv.len:
+		if g.pv[i].url[..] == url: return i
+	if g.pv.len >= 77 && g.pn < 0: g.pv.clear()
+	g.pv.push(Prev{url: sheet::own(url), pic: core::is_pic(url)}); g.pv.len - 1
+prev_h(g Art&, m core::Msg&) f32:
+	u := link_of(m.text[..])
+	if u.len == 0 || core::is_pic(m.text[..]): return 0.0
+	k := prev_of(g, u)
+	if g.pv[k].pic { 232.0 } else if g.pv[k].st == 2 && g.pv[k].title.len > 0 { if g.pv[k].img.len > 0 || g.pv[k].desc.len > 0 { 88.0 } else { 66.0 } } else { 0.0 }
+prev_step(g Art&, s core::Srv&) bool:
+	d json::Doc ~= json::Doc{}; k ~= -1
+	if g.pn >= 0:
+		path := str("/api/link-preview?url=", urlenc(g.pv[g.pn].url[..]))
+		if !fetch(g.pg, s, path[..]): return false
+		root, e := json::parse(g.pg.body[..], d); i := g.pn; g.pn = -1; g.pv[i].st = 2
+		g.pv[i].title = sheet::own(sheet::clip(core::gs(d, root, "title")[..], 110)); g.pv[i].desc = sheet::own(sheet::clip(core::gs(d, root, "description")[..], 150)); g.pv[i].site = core::first(core::gs(d, root, "siteName"), core::gs(d, root, "site"), sheet::own(host(g.pv[i].url[..]))); g.pv[i].img = core::first(core::gs(d, root, "image"), core::gs(d, root, "thumbnail"), str("")); return true
+	for i g.pv.len { if g.pv[i].st == 0 && !g.pv[i].pic && k < 0 { k = i } }
+	if k < 0 || s.st != core::S_LIVE: return false
+	g.pv[k].st = 1; g.pn = k; path := str("/api/link-preview?url=", urlenc(g.pv[k].url[..])); fetch(g.pg, s, path[..]); false
+prev(c ui::Context, g Art&, s core::Srv&, m core::Msg&, x f32, y f32, w f32, can bool) f32:
+	u := link_of(m.text[..])
+	if u.len == 0 || core::is_pic(m.text[..]): return 0.0
+	k := prev_of(g, u); hasi := g.pv[k].img.len > 0; h := if hasi || g.pv[k].desc.len > 0 { 84.0 } else { 62.0 }; pw := min(w, 520.0); r := ui::rect(x, y + 2.0, pw, h); bg := col(0x282a36); tx := x + 14.0 + (if hasi { 80.0 } else { 0.0 }); mp := gfx::mouse_pos()
+	if g.pv[k].pic: picture(c, g, s, u, x, y, can); return 232.0
+	if g.pv[k].st != 2 || g.pv[k].title.len == 0: return 0.0
+	ui::fill_rect(c, r, 7.0, bg); ui::fill_rect(c, ui::rect(x, y + 2.0, 3.0, h), 1.0, col(0x7c6cff)); i := if hasi { ava_of(g, g.pv[k].img[..]) } else { -1 }
+	if i >= 0 && g.pics[i].st == 2: ui::draw_image(c, ui::rect(x + 10.0, y + 8.0, g.pics[i].w as f32, g.pics[i].h as f32), ui::image_id(g.pics[i].tex.id), col(0xffffff))
+	ui::draw_text(c, ui::rect(tx, y + 5.0, pw - (tx - x) - 8.0, LH), g.pv[k].site[..], g.f.r, bg, col(0x8b8fa3)); ui::draw_text(c, ui::rect(tx, y + 23.0, pw - (tx - x) - 8.0, LH), g.pv[k].title[..], g.f.b, bg, col(0x6cb4ff))
+	if h > 80.0: ui::draw_text(c, ui::rect(tx, y + 43.0, pw - (tx - x) - 8.0, LH), g.pv[k].desc[..], g.f.r, bg, col(0xa9adc0))
+	if can && inside(mp, r) && gfx::mouse_released(1): open_url(s, u)
+	h + 4.0
+cust(g Art&, name const byte[:]) int:
+	k ~= -1
+	for i g.cn.len { if g.cn[i][..] == name { k = i } }
+	k
+cust_step(g Art&, s core::Srv&, at int) bool:
+	b byte[>..] ~= []; d json::Doc ~= json::Doc{}
+	if g.ch.len == 0 && (g.cfor == at || s.st != core::S_LIVE): return false
+	if g.ch.len == 0: g.cfor = at; g.ch.push(net::http_start("GET", str(s.base, "/api/emojis")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); return false
+	if net::http_pump(g.ch[0]) == net::HTTP_PENDING: return false
+	b.append(g.ch[0].body[..]); g.ch.clear(); g.cn.clear(); g.cu.clear(); md::names.clear()
+	root, e := json::parse(b[..], d); n ~= if root >= 0 { core::kids(d, json::member(d, root, "emojis")) } else { -1 }
+	while n >= 0: g.cn.push(core::gs(d, n, "name")); g.cu.push(core::gs(d, n, "url")); md::names.append(str(":", core::gs(d, n, "name"), ":")[..]); n = d.nodes[n].next
+	true
+quick(q int) const byte[:]: if q == 0 { "👍" } else if q == 1 { "❤" } else if q == 2 { "😂" } else if q == 3 { "🎉" } else if q == 4 { "😮" } else if q == 5 { "😢" } else { "🔥" }
+glyph(g Art&, e const byte[:]) int: if e.len > 0 { emo::get(g.em, md::cpat(e, 0, e.len)) } else { -1 }
+slot(g Art&, m core::Msg&) int: if m.fk < g.lid.len && g.lid[m.fk] == m.id { m.fk } else { -1 }
+embed_msg(m core::Msg&, d json::Doc&, e int, k int) core::Msg: core::Msg{id: if m.id > 0 { 0 - (m.id * 10 + k + 1) } else { m.id * 10 - k - 1 }, text: core::embed_text(d, e)}
+parts_h(g Art&, m core::Msg&, tw f32) f32:
+	if m.parts.len == 0: return 0.0
+	d json::Doc ~= json::Doc{}; root, er := json::parse(m.parts[..], d); es := json::member(d, root, "embeds"); e ~= if es < 0 { -1 } else { d.nodes[es].first }; k ~= 0; h f32 ~= 0.0
+	while e >= 0: t ~= embed_msg(m, d, e, k); measure(g, t, min(tw, 520.0) - 24.0); h += t.th + 22.0; k += 1; e = d.nodes[e].next
+	h + 36.0 * (json::count(d, json::member(d, root, "components")) as f32)
+pick_open(g Art&, d json::Doc&, b int, mid int):
+	os := json::member(d, b, "options"); g.bsel = mid; g.bcid = core::gs(d, b, "custom_id"); g.bopt = core::node(d, os); g.bmin = if json::member(d, b, "min_values") >= 0 { core::gi(d, b, "min_values") } else { 1 }; g.bmax = max(1, core::gi(d, b, "max_values")); g.bpick.clear()
+	for z json::count(d, os) { g.bpick.push(0) }
+parts(c ui::Context, a App&, g Art&, s core::Srv&, m core::Msg&, x f32, yy f32, tw f32, can bool) f32:
+	if m.parts.len == 0: return 0.0
+	d json::Doc ~= json::Doc{}; root, er := json::parse(m.parts[..], d); es := json::member(d, root, "embeds"); e ~= if es < 0 { -1 } else { d.nodes[es].first }; k ~= 0; y ~= yy; mp := gfx::mouse_pos(); w := min(tw, 520.0); rw := json::member(d, root, "components"); r ~= if rw < 0 { -1 } else { d.nodes[rw].first }; up := gfx::mouse_released(1) && a.menu == 0 && g.bsel == 0
+	while e >= 0:
+		t ~= embed_msg(m, d, e, k); measure(g, t, w - 24.0); cl := core::gi(d, e, "color")
+		ui::fill_rect(c, ui::rect(x, y + 4.0, w, t.th + 16.0), 5.0, col(0x23242f)); ui::fill_rect(c, ui::rect(x, y + 4.0, 4.0, t.th + 16.0), 2.0, col(if cl > 0 { cl } else { 0x4a4e66 })); paint(c, g, s, t, x + 14.0, y + 12.0, can); y += t.th + 22.0; k += 1; e = d.nodes[e].next
+	while r >= 0:
+		bs := json::member(d, r, "components"); b ~= if bs < 0 { -1 } else { d.nodes[bs].first }; bx ~= x
+		while b >= 0:
+			ty := core::gi(d, b, "type"); st := core::gi(d, b, "style"); dis := core::gb(d, b, "disabled"); lb := core::gs(d, b, "label"); ph := core::gs(d, b, "placeholder"); en := core::gs(d, json::member(d, b, "emoji"), "name"); txt := if ty == 3 { if ph.len > 0 { ph } else { str(lang::t("Choose")) } } else if lb.len > 0 { lb } else { en }
+			bw := if ty == 3 { min(w, 320.0) } else { max(64.0, ui::text_width(g.f.r, txt[..]) + 26.0) }; rc := ui::rect(bx, y + 4.0, bw, 28.0); on := can && !dis && inside(mp, rc); bc := if ty == 3 { 0x16171e } else if st == 1 { 0x5865f2 } else if st == 3 { 0x2d7d46 } else if st == 4 { 0xb33a3a } else { 0x3a3d4e }
+			ui::fill_rect(c, rc, 5.0, col(if on { bc + 0x0a0a0a } else { bc })); ui::draw_text(c, ui::rect(bx + 13.0, y + 8.0, bw - 20.0, LH), txt[..], g.f.r, col(bc), col(if dis { 0x8b8fa3 } else { 0xffffff }))
+			if on && up && ty == 2 && st == 5: open_url(s, core::gs(d, b, "url")[..])
+			if on && up && ty == 2 && st != 5: core::bot_click(s, m.id, core::gs(d, b, "custom_id")[..], "")
+			if on && up && ty == 3: pick_open(g, d, b, m.id)
+			bx += bw + 7.0; b = d.nodes[b].next
+		y += 36.0; r = d.nodes[r].next
+	y - yy
+picker(c ui::Context, g Art&, s core::Srv&, W f32, H f32):
+	d json::Doc ~= json::Doc{}; root, er := json::parse(g.bopt[..], d); n := json::count(d, root); o ~= if root < 0 { -1 } else { d.nodes[root].first }; i ~= 0; h := min(H - 80.0, 118.0 + 34.0 * (n as f32)); r := ui::rect((W - 400.0) / 2.0, (H - h) / 2.0, 400.0, h); send ~= false; shut ~= false; vals byte[>..] ~= []; cnt ~= 0
+	if ui::begin(c, lang::t("Choose"), r, (ui::WINDOW_BORDER | ui::WINDOW_TITLE) as int):
+		ui::layout_row_dynamic(c, 30.0, 1)
+		while o >= 0:
+			on := i < g.bpick.len && g.bpick[i] == 1; ds := core::gs(d, o, "description"); lb := str(if g.bmax > 1 { if on { "[x] " } else { "[ ] " } } else { "" }, core::gs(d, o, "label"), if ds.len > 0 { "  -  " } else { "" }, ds)
+			if ui::button_label(c, lb[..]) && i < g.bpick.len: g.bpick[i] = if on { 0 } else { 1 }; send = g.bmax <= 1
+			cnt += if i < g.bpick.len && g.bpick[i] == 1 { 1 } else { 0 }; i += 1; o = d.nodes[o].next
+		ui::layout_row_dynamic(c, 30.0, 2)
+		if g.bmax > 1 && ui::button_label(c, lang::t("Done")) && cnt >= g.bmin && cnt <= g.bmax: send = true
+		if ui::button_label(c, lang::t("Cancel")): shut = true
+	ui::end(c)
+	if send:
+		o = if root < 0 { -1 } else { d.nodes[root].first }; i = 0; vals.push('[')
+		while o >= 0:
+			if i < g.bpick.len && g.bpick[i] == 1: vals.append(if vals.len > 1 { "," } else { "" }); json::format_string(vals, core::gs(d, o, "value")[..])
+			i += 1; o = d.nodes[o].next
+		vals.push(']'); core::bot_click(s, g.bsel, g.bcid[..], vals[..])
+	if send || shut || gfx::key_pressed("Escape"): g.bsel = 0
+safe(t const byte[:]) bool:
+	k ~= true
+	for i t.len { c := t[i] as int; if c == 39 || c == 34 || c == 92 || c == 124 || c == 36 || c < 32 { k = false } }
+	k
+plainl(t const byte[:]) byte[>..]: o byte[>..] ~= []; for i t.len { c := t[i] as int; o.push(if c == 39 || c == 34 || c == 92 || c == 124 || c == 36 || c == 44 || c == 58 || c < 32 { ' ' } else { t[i] }) } o
+bot_form(g Art&, s core::Srv&):
+	d json::Doc ~= json::Doc{}; root, er := json::parse(s.form[..], d); fid := core::node(d, json::member(d, root, "formId")); t0 := plainl(core::gs(d, root, "title")[..]); ti := if t0.len > 0 { t0 } else { str("Form") }; rs := json::member(d, root, "components"); r ~= if rs < 0 { -1 } else { d.nodes[rs].first }; tpl byte[>..] ~= []; fl byte[>..] ~= []; k ~= 0; good ~= json::member(d, root, "sealed") < 0 && json::member(d, root, "sealedFor") < 0 && fid.len > 0 && safe(core::gs(d, root, "formId")[..]); keys := "abcde"
+	while r >= 0:
+		cs := json::member(d, r, "components"); b := if cs < 0 { -1 } else { d.nodes[cs].first }; cid := core::gs(d, b, "custom_id")
+		if b >= 0 && core::gi(d, b, "type") == 4 && k < 5:
+			good = good && safe(cid[..]); tpl.append(if k > 0 { "," } else { "" }); tpl.append("{'custom_id':'"); tpl.append(cid[..]); tpl.append("','value':'$q"); tpl.push(keys[k]); tpl.append("'}")
+			fl.append(if k > 0 { "," } else { "" }); fl.push('q'); fl.push(keys[k]); fl.append(":t:"); fl.append(plainl(core::gs(d, b, "label")[..])[..]); fl.append(if core::gb(d, b, "required") { " *" } else { "" }); k += 1
+		r = d.nodes[r].next
+	s.form.clear()
+	if !good || k == 0: core::note(s, lang::t("This bot form can only be filled in on the web app")); return
+	text := str("S|Bot|", ti, "||||\nA|Send|submit-bot-modal|{'formId':", fid, ",'fields':[", tpl, "]}|", fl, "\n"); sheet::load(g.sh, text[..]); sheet::open(g.sh, s, ti[..], ""); g.sh.act = g.sh.acts.len - 1
+measure(g Art&, m core::Msg&, tw f32):
+	fr int[>..] ~= []; th := md::layout(g.f, m.text[..], tw, fr); k := slot(g, m)
+	if k < 0 && g.lid.len > 700: g.lid.clear(); g.lfr.clear()
+	if k >= 0: g.lfr[k] = fr
+	if k < 0: g.lid.push(m.id); g.lfr.push(fr); m.fk = g.lid.len - 1
+	m.th = th; m.h = m.th + (if m.reply > 0 { 20.0 } else { 0.0 }) + (if m.re.len > 0 { 30.0 } else { 0.0 }) + (if m.tc > 0 || m.topic { 22.0 } else { 0.0 }) + (if m.poll.len > 0 { 8.0 + 32.0 * (core::poll_n(m) as f32) } else { 0.0 }) + prev_h(g, m) + parts_h(g, m, tw); m.hw = tw
+picture(c ui::Context, g Art&, s core::Srv&, u const byte[:], x f32, y f32, can bool):
+	i := pic_of(g, u); sp := md::starts(u, "spoiler-img:") && !g.pics[i].show; hit := can && inside(gfx::mouse_pos(), ui::rect(x, y + 2.0, if g.pics[i].st == 2 { g.pics[i].w as f32 } else { 240.0 }, if g.pics[i].st == 2 { g.pics[i].h as f32 } else { 150.0 })) && gfx::mouse_released(1); ok := g.pics[i].st == 2; r := if ok { ui::rect(x, y + 2.0, g.pics[i].w as f32, g.pics[i].h as f32) } else { ui::rect(x, y + 2.0, 240.0, 150.0) }
+	if ok && !sp: ui::draw_image(c, r, ui::image_id(g.pics[i].tex.id), col(0xffffff))
+	if ok && sp: ui::fill_rect(c, r, 7.0, col(0x1c1d26)); ui::draw_text(c, ui::rect(x + 14.0, y + (g.pics[i].h as f32) / 2.0 - 8.0, 220.0, LH), lang::t("Spoiler: click to show"), g.f.r, col(0x1c1d26), col(0x8b8fa3))
+	if !ok: ui::fill_rect(c, r, 7.0, col(0x2c2e3b)); ui::draw_text(c, ui::rect(x + 14.0, y + 64.0, 220.0, LH), if g.pics[i].st == 3 { "This picture could not be shown" } else { "Loading picture..." }, g.f.r, col(0x2c2e3b), col(0x8b8fa3))
+	if hit && sp: g.pics[i].show = true
+	if hit && !sp: open_url(s, u)
+paint(c ui::Context, g Art&, s core::Srv&, m core::Msg&, x f32, y f32, can bool):
+	t := m.text[..]; k ~= 0; mp := gfx::mouse_pos(); z := slot(g, m); n := if z < 0 { 0 } else { g.lfr[z].len }
+	while k < n:
+		fx := x + g.lfr[z][k] as f32; fy := y + g.lfr[z][k + 1] as f32; p := g.lfr[z][k + 2]; q := g.lfr[z][k + 3]; st := g.lfr[z][k + 4]; la := g.lfr[z][k + 5]; lb := g.lfr[z][k + 6]; k += 7
+		if (st & md::P) != 0: picture(c, g, s, t[p..q], fx, fy, can); continue
+		if (st & md::E) != 0:
+			ci := if (st & md::U) != 0 { cust(g, t[p..q]) } else { -1 }; cu byte[>..] ~= []
+			if ci >= 0: cu.append(g.cu[ci][..])
+			pk := if ci >= 0 { pic_of(g, cu[..]) } else { -1 }
+			if pk >= 0 && g.pics[pk].st == 2: pw := g.pics[pk].w as f32; ph := g.pics[pk].h as f32; pf := 20.0 / max(pw, ph); ui::draw_image(c, ui::rect(fx + 1.0 + (20.0 - pw * pf) / 2.0, fy + (20.0 - ph * pf) / 2.0, pw * pf, ph * pf), ui::image_id(g.pics[pk].tex.id), col(0xffffff))
+			sl := if (st & md::U) != 0 { -1 } else { glyph(g, t[p..q]) }
+			if sl >= 0: ui::draw_image(c, ui::rect(fx + 1.0, fy, 20.0, 20.0), emo::image(g.em, sl), col(0xffffff))
+			continue
+		ft := md::pick(g.f, st); w := ui::text_width(ft, t[p..q]); r := ui::rect(fx, fy, w + 2.0, LH); hov := can && inside(mp, r); code := (st & (md::C | md::K)) != 0; men := (st & md::M) != 0; link := (st & md::L) != 0
+		fg := col(if link { 0x6cb4ff } else if code { 0xe8c07a } else if men { 0xcfc9ff } else if (st & md::Q) != 0 { 0xa9adc0 } else { 0xe6e7ee }); bg := col(if code { 0x13141a } else if men { 0x34306b } else { 0x1e1f29 })
+		if code || men: ui::fill_rect(c, ui::rect(fx - 2.0, fy, w + 4.0, LH), 3.0, bg)
+		if (st & md::Q) != 0: ui::fill_rect(c, ui::rect(x - 10.0, fy, 3.0, LH), 1.0, col(0x4a4e66))
+		ui::draw_text(c, r, t[p..q], ft, bg, fg)
+		if (st & md::S) != 0: ui::fill_rect(c, ui::rect(fx, fy + 11.0, w, 1.0), 0.0, fg)
+		if link && hov: ui::fill_rect(c, ui::rect(fx, fy + 19.0, w, 1.0), 0.0, fg)
+		if (st & md::H) != 0 && !hov: ui::fill_rect(c, r, 3.0, col(0x3a3d4f))
+		if link && hov && gfx::mouse_released(1): open_url(s, t[la..lb])
+row(c ui::Context, a App&, g Art&, s core::Srv&, m core::Msg&, b ui::Rect, h f32, j bool, can bool):
+	f := g.f.r; mp := gfx::mouse_pos(); y ~= b.y; x := b.x + 54.0; all := ui::rect(b.x, b.y, b.w, h + 4.0); hov := can && inside(mp, all); cx ~= x; bg := col(0x1e1f29)
+	if hov || a.menu == m.id: ui::fill_rect(c, all, 0.0, col(0x232430))
+	if hov && gfx::mouse_pressed(3): a.menu = m.id; a.mx = mp.x; a.my = mp.y; a.mset = true
+	if !j:
+		nw := ui::text_width(g.f.b, m.user[..]); y += 8.0
+		av := if m.avatar.len > 0 { ava_of(g, m.avatar[..]) } else { -1 }
+		if av >= 0 && g.pics[av].st == 2: ui::draw_image(c, ui::rect(b.x + 6.0, y, 34.0, 34.0), ui::image_id(g.pics[av].tex.id), col(0xffffff))
+		if av < 0 || g.pics[av].st != 2: ui::fill_rect(c, ui::rect(b.x + 6.0, y, 34.0, 34.0), 17.0, tint(m.uid)); ui::draw_text(c, ui::rect(b.x + 17.0, y + 7.0, 20.0, LH), m.user[0..min(1, m.user.len)], g.f.b, tint(m.uid), col(0x13141a))
+		if can && gfx::mouse_released(1) && (inside(mp, ui::rect(b.x + 6.0, y, 34.0, 34.0)) || inside(mp, ui::rect(x, y, nw + 2.0, LH))) && !m.hook: a.pfq = m.uid
+		ui::draw_text(c, ui::rect(x, y, nw + 2.0, LH), m.user[..], g.f.b, bg, ncol(s, m.uid)); ui::draw_text(c, ui::rect(x + 10.0 + nw, y, 250.0, LH), str(clock12(m.at), if m.edited { "  (edited)" } else { "" }, if m.pinned { "  pinned" } else { "" }, if m.cname.len > 0 { "  #" } else { "" }, m.cname)[..], f, bg, col(0x8b8fa3)); y += 20.0
+	if m.reply > 0:
+		e ~= 0
+		while e < m.rtext.len && e < 70 && m.rtext[e] != '\n': e += 1
+		while e > 0 && e < m.rtext.len && ((m.rtext[e] as int) & 192) == 128: e -= 1
+		ui::fill_rect(c, ui::rect(x, y + 3.0, 2.0, 14.0), 1.0, col(0x4a4e66)); ui::draw_text(c, ui::rect(x + 8.0, y - 1.0, b.w - 70.0, LH), str(m.rname, ":  ", m.rtext[0..e])[..], g.f.i, bg, col(0x8b8fa3)); y += 20.0
+		if can && a.menu == 0 && inside(mp, ui::rect(x, y - 21.0, b.w - 70.0, 20.0)) && gfx::mouse_released(1): core::jump(s, m.reply)
+	paint(c, g, s, m, x, y, can); y += m.th
+	if m.poll.len > 0: y += poll(c, g, s, m, x, y, b.w - 70.0, can)
+	y += prev(c, g, s, m, x, y, b.w - 70.0, can)
+	y += parts(c, a, g, s, m, x, y, b.w - 70.0, can)
+	if m.tc > 0 || m.topic:
+		tl := if m.tc == 0 { str("Open topic") } else { str(m.tc, if m.tc == 1 { " reply in thread" } else { " replies in thread" }) }; tr := ui::rect(x, y + 1.0, ui::text_width(f, tl[..]) + 4.0, LH); ton := can && inside(mp, tr)
+		ui::draw_text(c, tr, tl[..], f, bg, col(if ton { 0x9cc8ff } else { 0x6cb4ff })); y += 22.0
+		if ton && gfx::mouse_released(1): a.todo = m.id
+	for r m.re.len:
+		cnt := str(m.re[r].n); cw := 34.0 + ui::text_width(f, cnt[..]); rc := ui::rect(cx, y + 4.0, cw, 24.0); on := can && inside(mp, rc); sl := glyph(g, m.re[r].emoji[..]); cb := col(if m.re[r].mine { 0x3b3570 } else if on { 0x34364a } else { 0x2c2e3b })
+		ui::fill_rect(c, rc, 12.0, cb)
+		if sl >= 0: ui::draw_image(c, ui::rect(cx + 7.0, y + 7.0, 18.0, 18.0), emo::image(g.em, sl), col(0xffffff))
+		ui::draw_text(c, ui::rect(cx + 27.0, y + 5.0, cw - 28.0, LH), cnt[..], f, cb, col(0xe6e7ee)); cx += cw + 7.0
+		if on && gfx::mouse_released(1): core::react(s, m.id, m.re[r].emoji[..], !m.re[r].mine)
+menu(c ui::Context, a App&, g Art&, s core::Srv&, W f32, H f32):
+	k := core::find_msg(s, a.menu)
+	if k < 0: a.menu = 0; return
+	id := a.menu; mine := s.msgs[k].uid == s.uid; hh := if mine { 354.0 } else { 287.0 }; r := ui::rect(min(a.mx, W - 257.0), min(a.my, H - hh - 8.0), 250.0, hh); a.mx = r.x; a.my = r.y
+	if a.mset: ui::window_set_bounds(c, "menu", r); a.mset = false
+	if ui::begin(c, lang::t("menu"), r, (ui::WINDOW_BORDER | ui::WINDOW_NO_SCROLLBAR) as int):
+		ui::layout_row_dynamic(c, 28.0, 7)
+		for q 7:
+			e := quick(q); sl := glyph(g, e); had ~= false
+			for z s.msgs[k].re.len { if s.msgs[k].re[z].emoji[..] == e && s.msgs[k].re[z].mine { had = true } }
+			if (if sl >= 0 { ui::button_image(c, emo::image(g.em, sl)) } else { ui::button_label(c, "+") }): core::react(s, id, e, !had); a.menu = 0
+		ui::layout_row_dynamic(c, 30.0, 1)
+		if ui::button_label(c, lang::t("Reply")): a.reply = id; a.edit = 0; a.menu = 0
+		if ui::button_label(c, lang::t("Copy text")): gfx::set_clipboard(s.msgs[k].text[..]); a.menu = 0
+		if ui::button_label(c, lang::t("Thread")): a.todo = id; a.menu = 0
+		if ui::button_label(c, lang::t("React with any emoji")): a.pk = 1; a.pkfor = id; a.menu = 0
+		if ui::button_label(c, lang::t("More")): a.ask = 3; a.askid = id; a.menu = 0
+		if ui::button_label(c, if s.msgs[k].pinned { lang::t("Unpin") } else { lang::t("Pin") }): core::pin(s, id, !s.msgs[k].pinned); a.menu = 0
+		if mine && ui::button_label(c, lang::t("Edit")):
+			a.bl = min(s.msgs[k].text.len, CAP); a.edit = id; a.reply = 0; a.menu = 0
+			for z a.bl: a.box[z] = s.msgs[k].text[z]
+		if mine && ui::button_label(c, lang::t("Delete")): core::erase(s, id); a.menu = 0
+		if ui::button_label(c, lang::t("Copy link")): gfx::set_clipboard(str(s.base, "/app.html?channel=", s.cur, "&message=", id)[..]); a.menu = 0
+	ui::end(c)
+	if (gfx::mouse_pressed(1) && !inside(gfx::mouse_pos(), r)) || gfx::key_pressed("Escape"): a.menu = 0
+masked(c ui::Context, label const byte[:], p byte[:], m byte[:], n int&) int:
+	old := n; ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, label, ui::TEXT_LEFT as int)
+	for i n: m[i] = '*'
+	ui::layout_row_dynamic(c, 32.0, 1); r := ui::edit_string(c, (ui::EDIT_FIELD | ui::EDIT_SIG_ENTER) as int, m, n, ui::FILTER_DEFAULT as int)
+	for i n - old: p[old + i] = m[old + i]
+	r
+fld(c ui::Context, label const byte[:], b byte[:], n int&) int: ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, label, ui::TEXT_LEFT as int); ui::layout_row_dynamic(c, 32.0, 1); ui::edit_string(c, (ui::EDIT_FIELD | ui::EDIT_SIG_ENTER) as int, b, n, ui::FILTER_DEFAULT as int)
+wipe(a App&):
+	for i a.pass.len { a.pass[i] = 0; a.mask[i] = 0; a.p2[i] = 0; a.m2[i] = 0; a.p3[i] = 0; a.m3[i] = 0 }
+	a.pl = 0; a.p2l = 0; a.p3l = 0; a.x1l = 0; a.x2l = 0
+sign_form(c ui::Context, a App&, W f32, H f32):
+	has := a.srv.len > 0; st := if has && a.srv[a.at].chal.len > 0 { 4 } else if has && a.srv[a.at].hold.len > 0 { 5 } else { a.fm }; hh := if st == 1 { 572.0 } else if st == 3 { 470.0 } else if st == 4 { 270.0 } else if st == 5 { 350.0 } else if st == 2 { 340.0 } else { 370.0 }; r ~= 0; back ~= false
+	if !ui::begin(c, lang::t("Sign in"), ui::rect((W - 440.0) / 2.0, (H - hh) / 2.0, 440.0, hh), (ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_NO_SCROLLBAR) as int): ui::end(c); return
+	ui::window_set_bounds(c, "Sign in", ui::rect((W - 440.0) / 2.0, (H - hh) / 2.0, 440.0, hh)); busy := has && a.srv[a.at].st == core::S_LOGIN
+	ui::layout_row_dynamic(c, 22.0, 1); ui::label(c, sheet::cut(lang::t("Sign in to a Haven server|Create an account|Join as a guest|Reset your password with a recovery code|Two-step sign-in|An admin reset your password"), st, '|'), ui::TEXT_LEFT as int)
+	if st < 4: fld(c, lang::t("Server address"), a.url[..], a.ul); r |= fld(c, lang::t("Username"), a.user[..], a.nl)
+	if st == 0 || st == 1: r |= masked(c, lang::t("Password"), a.pass[..], a.mask[..], a.pl)
+	if st == 1: r |= fld(c, lang::t("Invite code (if you have one)"), a.x1[..], a.x1l); r |= fld(c, lang::t("Registration token (if the server asks)"), a.x2[..], a.x2l)
+	if st == 3: r |= fld(c, lang::t("Recovery code"), a.x1[..], a.x1l); r |= masked(c, lang::t("New password"), a.pass[..], a.mask[..], a.pl)
+	if st == 4: r |= fld(c, lang::t("Code from your authenticator app or a backup code"), a.x1[..], a.x1l)
+	if st == 5: r |= masked(c, lang::t("Your original password (keeps your encrypted messages)"), a.pass[..], a.mask[..], a.pl); r |= masked(c, lang::t("Or choose a new password"), a.p2[..], a.m2[..], a.p2l)
+	if st == 1 || st == 2: ui::layout_row_dynamic(c, 26.0, 1); ui::checkbox_label(c, lang::t("I accept this server's terms and am old enough"), a.agree)
+	ui::layout_row_dynamic(c, 36.0, 1)
+	go := ui::button_label(c, if busy { lang::t("Working...") } else { sheet::cut(lang::t("Sign In|Create account|Join|Reset password|Verify|Continue"), st, '|') }) || (r & 16) != 0
+	ok := !busy && (st >= 4 || (a.ul > 0 && a.nl > 0)) && ((st != 0 && st != 1 && st != 3) || a.pl > 0) && ((st != 1 && st != 2) || a.agree) && ((st != 3 && st != 4) || a.x1l > 0) && (st != 5 || a.pl > 0 || a.p2l >= 8)
+	if go && ok:
+		u byte[>..] ~= []; u.append(if find(a.url[0..a.ul], "://") < 0 { "https://" } else { "" }); u.append(a.url[0..a.ul])
+		if st < 4 && (a.srv.len == 0 || a.srv[a.at].token.len > 0): a.srv.push(core::Srv{}); a.at = a.srv.len - 1; a.srv[a.at].kdir = dir()
+		nu byte[>..] ~= []; nu.append(if st == 5 { a.pass[0..a.pl] } else { a.user[0..a.nl] }); np byte[>..] ~= []; np.append(if st == 5 { a.p2[0..a.p2l] } else { a.pass[0..a.pl] }); ex byte[>..] ~= []; ex.append(a.x1[0..a.x1l])
+		if st == 1: ex.append("\n"); ex.append(a.x2[0..a.x2l])
+		core::auth(a.srv[a.at], u[..], st, nu[..], np[..], ex[..])
+		for i np.len { np[i] = 0 }
+		if st == 5: for i nu.len { nu[i] = 0 }
+		wipe(a)
+	ui::layout_row_dynamic(c, 40.0, 1)
+	if has && a.srv[a.at].err.len > 0: ui::label_colored_wrap(c, a.srv[a.at].err[..], col(if find(a.srv[a.at].err[..], "Password reset") == 0 || st >= 4 { 0x9fd6a8 } else { 0xff5c7a }))
+	if st == 0: ui::layout_row_dynamic(c, 28.0, 3)
+	if st == 0 && ui::button_label(c, lang::t("Create account")): a.fm = 1
+	if st == 0 && ui::button_label(c, lang::t("Guest")): a.fm = 2
+	if st == 0 && ui::button_label(c, lang::t("Forgot password")): a.fm = 3
+	if st != 0: ui::layout_row_dynamic(c, 28.0, 1); back = ui::button_label(c, if st >= 4 { lang::t("Cancel") } else { lang::t("Back to sign in") })
+	if back: a.fm = 0; wipe(a)
+	if back && st >= 4: a.srv[a.at].chal.clear(); a.srv[a.at].hold.clear(); a.srv[a.at].err.clear()
+	ui::end(c)
+ringwin(c ui::Context, a App&, s core::Srv&, W f32):
+	if !ui::begin(c, lang::t("Incoming call"), ui::rect((W - 360.0) / 2.0, 60.0, 360.0, 130.0), (ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_NO_SCROLLBAR) as int): ui::end(c); return
+	ui::layout_row_dynamic(c, 26.0, 1); ui::label(c, str(s.rwho, lang::t(" is calling you"))[..], ui::TEXT_LEFT as int); ui::layout_row_dynamic(c, 36.0, 2)
+	if ui::button_label(c, lang::t("Answer")): a.ring = 4
+	if ui::button_label(c, lang::t("Decline")): a.ring = 5
+	ui::end(c)
+passwin(c ui::Context, a App&, s core::Srv&, W f32, H f32):
+	keep ~= true; r ~= 0; cu byte[>..] ~= []; nw byte[>..] ~= []
+	if !ui::begin(c, lang::t("Change password"), ui::rect((W - 440.0) / 2.0, (H - 372.0) / 2.0, 440.0, 372.0), (ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_MOVABLE | ui::WINDOW_NO_SCROLLBAR) as int): ui::end(c); return
+	r |= masked(c, lang::t("Current password"), a.pass[..], a.mask[..], a.pl); r |= masked(c, lang::t("New password"), a.p2[..], a.m2[..], a.p2l); r |= masked(c, lang::t("New password again"), a.p3[..], a.m3[..], a.p3l)
+	same := a.p2l == a.p3l && a.p2[0..a.p2l] == a.p3[0..a.p3l]
+	ui::layout_row_dynamic(c, 40.0, 1); ui::label_colored_wrap(c, if a.p2l > 0 && a.p2l < 8 { lang::t("The new password needs at least 8 characters") } else if a.p3l > 0 && !same { lang::t("The two new passwords are different") } else { lang::t("Your encrypted messages stay readable: the same keys are saved under the new password.") }, col(if (a.p2l > 0 && a.p2l < 8) || (a.p3l > 0 && !same) { 0xff5c7a } else { 0x9aa0ad }))
+	ui::layout_row_dynamic(c, 36.0, 2)
+	go := (ui::button_label(c, lang::t("Change password")) || (r & 16) != 0) && a.pl > 0 && a.p2l >= 8 && same
+	if ui::button_label(c, lang::t("Cancel")) || gfx::key_pressed("Escape"): keep = false
+	ui::end(c)
+	if go: cu.append(a.pass[0..a.pl]); nw.append(a.p2[0..a.p2l])
+	if go || !keep: wipe(a); a.pwin = 0
+	if go: core::repass(s, cu[..], nw[..])
+	for i cu.len { cu[i] = 0 }
+	for i nw.len { nw[i] = 0 }
+pane(c ui::Context, name const byte[:], r ui::Rect, bg int) bool:
+	ui::layout_space_push(c, r); on := ui::group_begin(c, name, ui::WINDOW_NO_SCROLLBAR as int)
+	if on: ui::fill_rect(c, r, 0.0, col(bg))
+	on
+rail(c ui::Context, a App&, g Art&, H f32):
+	if !pane(c, "rail", ui::rect(0.0, 0.0, RAIL, H), 0x13141a): return
+	for i a.srv.len:
+		h := host(a.srv[i].base[..]); ui::layout_row_dynamic(c, 44.0, 1); b := ui::widget_bounds(c)
+		if ui::button_label(c, h[0..min(h.len, 2)]): a.at = i; a.form = a.srv[i].token.len == 0
+		if core::unread(a.srv[i]) > 0: ui::fill_circle(c, ui::rect(b.x + b.w - 15.0, b.y + 4.0, 11.0, 11.0), col(0xff5c7a))
+	ui::layout_row_dynamic(c, 44.0, 1)
+	if ui::button_label(c, "+"): a.form = !a.form; a.conf = false
+	ui::layout_row_dynamic(c, 44.0, 1); gb := ui::widget_bounds(c); sl := glyph(g, "⚙"); a.r3 = gb
+	if ui::button_label(c, if sl >= 0 { "" } else { lang::t("Set") }): a.conf = !a.conf; a.form = false
+	if sl >= 0: ui::draw_image(c, ui::rect(gb.x + (gb.w - 24.0) / 2.0, gb.y + (gb.h - 24.0) / 2.0, 24.0, 24.0), emo::image(g.em, sl), col(0xffffff))
+	ui::group_end(c)
+vid(c ui::Context, g Art&, s core::Srv&, W f32, H f32):
+	ts int[>..] ~= []; core::tiles(s, ts); hid ~= 0
+	for i s.vst.len { hid += if s.vst[i].hidec || (s.vst[i].hide && s.vst[i].scron) { 1 } else { 0 } }
+	if ts.len == 0 && hid == 0:
+		for e g.tt.len { gfx::release(g.tt[e]) }
+		g.tt.clear(); g.tk.clear(); g.tw.clear(); g.th.clear(); g.tn.clear(); return
+	for q ts.len:
+		i := ts[q] / 8; j := ts[q] % 8; key := s.call[0].peers[i].id * 8 + j; z ~= -1; w := s.call[0].peers[i].vs[j].w; h := s.call[0].peers[i].vs[j].h; n := s.call[0].peers[i].vs[j].n
+		for e g.tk.len { if g.tk[e] == key { z = e } }
+		if z < 0: g.tk.push(key); g.tt.push(gfx::texture2d(w, h)); g.tw.push(w); g.th.push(h); g.tn.push(-1); z = g.tk.len - 1
+		if w != g.tw[z] || h != g.th[z]: gfx::release(g.tt[z]); g.tt[z] = gfx::texture2d(w, h); g.tw[z] = w; g.th[z] = h; g.tn[z] = -1
+		if n != g.tn[z]: gfx::update_texture(g.tt[z], s.call[0].peers[i].vs[j].rgba[..]); g.tn[z] = n
+	if ui::begin(c, lang::t("Video"), ui::rect(W - 700.0, 60.0, 660.0, 420.0 + (if hid > 0 { 34.0 } else { 0.0 })), (ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_MOVABLE | ui::WINDOW_SCALABLE | ui::WINDOW_NO_SCROLLBAR) as int):
+		cols := if ts.len <= 1 { 1 } else if ts.len <= 4 { 2 } else { 3 }; rows := max(1, (ts.len + cols - 1) / cols); rh := 352.0 / (rows as f32) - 34.0; q ~= 0
+		while q < ts.len:
+			ui::layout_row_dynamic(c, rh, cols)
+			for x cols:
+				b := ui::widget_bounds(c); ui::label(c, "", ui::TEXT_LEFT as int)
+				if q + x < ts.len:
+					i := ts[q + x] / 8; j := ts[q + x] % 8; key := s.call[0].peers[i].id * 8 + j; z ~= 0
+					for e g.tk.len { if g.tk[e] == key { z = e } }
+					w := g.tw[z] as f32; h := g.th[z] as f32; f := min(b.w / w, b.h / h)
+					ui::draw_image(c, ui::rect(b.x + (b.w - w * f) / 2.0, b.y + (b.h - h * f) / 2.0, w * f, h * f), ui::image_id(g.tt[z].id), col(0xffffff))
+			ui::layout_row_dynamic(c, 28.0, cols)
+			for x cols:
+				if q + x >= ts.len: ui::label(c, "", ui::TEXT_LEFT as int); continue
+				i := ts[q + x] / 8; j := ts[q + x] % 8; kd := core::tile_kind(s, i, j); pid := s.call[0].peers[i].id; vk := core::vst_find(s, pid)
+				cap := str(lang::t("Hide"), ": ", core::tile_name(s, pid, kd), if kd == 2 && vk >= 0 && s.vst[vk].view.len > 0 { str("  ", lang::t("Watching"), ": ", s.vst[vk].view) } else { str("") })
+				if ui::button_label(c, cap[..]): core::tile_set(s, pid, kd, true)
+			q += cols
+		if hid > 0:
+			ui::layout_row_dynamic(c, 28.0, min(hid, 3)); shown ~= 0
+			for i s.vst.len:
+				if s.vst[i].hide && s.vst[i].scron && shown < 3 { shown += 1; if ui::button_label(c, str(lang::t("Show"), ": ", core::tile_name(s, s.vst[i].id, 2))[..]) { core::tile_set(s, s.vst[i].id, 2, false) } }
+				if s.vst[i].hidec && shown < 3 { shown += 1; if ui::button_label(c, str(lang::t("Show"), ": ", core::tile_name(s, s.vst[i].id, 1))[..]) { core::tile_set(s, s.vst[i].id, 1, false) } }
+	ui::end(c)
+pkey(a App&) byte[>..]: if a.vkey.len > 0 { copy(a.vkey) } else { str("Right Ctrl") }
+accel(k const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i k.len { if k[i] != ' ' { o.push(if k[i] >= 'A' && k[i] <= 'Z' { ((k[i] as int) + 32) as! byte } else { k[i] }) } }
+	if find(o[..], "ctrl") >= 0 { str("Ctrl") } else if find(o[..], "shift") >= 0 { str("Shift") } else if find(o[..], "alt") >= 0 { str("Alt") } else if find(o[..], "gui") >= 0 { str("Meta") } else { o }
+hook(a App&, want bool) bool:
+	vd byte[>..] ~= []; env("SDL_VIDEO_DRIVER", vd)
+	if want && a.gh == 0: a.gh = if vd[..] != "offscreen" && input_hook::start_mode(true) { 1 } else { -1 }; a.ghk.clear()
+	if !want && a.gh != 0:
+		if a.gh == 1: input_hook::stop(); input_hook::clear()
+		a.gh = 0
+	if a.gh != 1: return false
+	pk := pkey(a)
+	if pk[..] != a.ghk[..]: input_hook::clear(); ac := accel(pk[..]); input_hook::bind("ptt", ac[..], true); a.ghk = copy(pk)
+	input_hook::pump(); input_hook::held(0)
+nmode(i int) const byte[:]: if i == 0 { lang::t("Off") } else if i == 1 { lang::t("Gate") } else { lang::t("Suppress") }
+cyc(rec bool, cur const byte[:]) byte[>..]:
+	ids int[>..] ~= []; all := rtc::devs(rec, ids); at ~= 0; hit ~= false; o byte[>..] ~= []
+	for i all.len:
+		if all[i] != 10: continue
+		if hit || cur.len == 0: o.append(all[at..i]); return o
+		hit = all[at..i] == cur; at = i + 1
+	o
+vapply(a App&):
+	di := copy(a.vdin); dn := copy(a.vdout)
+	if a.srv.len > 0: core::call_cfg(a.srv[a.at], a.vptt, a.vmode, a.vsens, a.vout, a.vec, a.vlis, di[..], dn[..])
+voicewin(c ui::Context, a App&, W f32, H f32):
+	if !ui::begin(c, lang::t("Voice"), ui::rect((W - 480.0) / 2.0, (H - 644.0) / 2.0, 480.0, 644.0), (ui::WINDOW_BORDER | ui::WINDOW_TITLE) as int): ui::end(c); return
+	live := a.srv.len > 0 && core::in_call(a.srv[a.at]); ch ~= false; sens f32 ~= a.vsens as f32; out f32 ~= a.vout as f32; lv ~= 0; kick ~= 0; vset ~= 0; vv ~= 0; act ~= 0; rt f32[>..] ~= []; rt.push(0.44); rt.push(0.36); rt.push(0.2); nd byte[>..] ~= []
+	if live:
+		ui::layout_row_dynamic(c, 32.0, 2); lv = min(100, (a.srv[a.at].call[0].lvl * 500.0) as int)
+		if ui::button_label(c, if a.srv[a.at].call[0].mute { lang::t("Unmute") } else { lang::t("Mute") }): act = 3
+		if ui::button_label(c, if a.srv[a.at].call[0].deaf { lang::t("Undeafen") } else { lang::t("Deafen") }): act = 7
+		ui::layout_row_dynamic(c, 32.0, 2)
+		if ui::button_label(c, if a.srv[a.at].call[0].vid == 1 { lang::t("Stop camera") } else { lang::t("Camera") }): act = 8
+		mv := core::my_view(a.srv[a.at]); mvn ~= if mv.len > 0 { 1 } else { 0 }
+		for i mv.len { mvn += if mv[i] == ',' { 1 } else { 0 } }
+		sl := if a.srv[a.at].call[0].vid == 2 && mvn > 0 { str(lang::t("Stop sharing"), " (", mvn, " ", lang::t("watching"), ")") } else if a.srv[a.at].call[0].vid == 2 { str(lang::t("Stop sharing")) } else { str(lang::t("Share screen")) }
+		if ui::button_label(c, sl[..]): act = 9
+		ui::layout_row_dynamic(c, 32.0, 2)
+		if ui::button_label(c, lang::t("Soundboard")): a.sbw = true
+		if ui::button_label(c, if a.srv[a.at].mus.on { lang::t("Music (playing)") } else { lang::t("Music") }): a.musw = true
+		ui::layout_row_dynamic(c, 20.0, 1); ui::label_colored(c, if a.srv[a.at].call[0].listen { lang::t("Listening only: your mic is off") } else if a.srv[a.at].call[0].talk { lang::t("Your mic: sending") } else if a.srv[a.at].call[0].mute { lang::t("Your mic: muted") } else { lang::t("Your mic: quiet") }, ui::TEXT_LEFT as int, col(if a.srv[a.at].call[0].talk { 0x68d391 } else { 0x8b8fa3 }))
+		ui::layout_row_dynamic(c, 14.0, 1); ui::progress(c, lv, 100, false)
+	ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, lang::t("Background noise"), ui::TEXT_LEFT as int)
+	ui::layout_row_dynamic(c, 32.0, 3)
+	for i 3 { if ui::button_label(c, if i == a.vmode { str("[ ", nmode(i), " ]") } else { str(nmode(i)) }) { a.vmode = i; ch = true } }
+	if a.vmode == 1:
+		ui::layout_row_dynamic(c, 20.0, 1); ui::label_colored(c, str(lang::t("Gate level "), a.vsens, lang::t(". Sound quieter than this is not sent."))[..], ui::TEXT_LEFT as int, col(0x8b8fa3))
+		ui::layout_row_dynamic(c, 22.0, 1)
+		if ui::slider_float(c, 0.0, sens, 100.0, 1.0): a.vsens = sens as int; ch = true
+	ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, str(lang::t("Call volume "), a.vout, "%")[..], ui::TEXT_LEFT as int)
+	ui::layout_row_dynamic(c, 22.0, 1)
+	if ui::slider_float(c, 0.0, out, 200.0, 5.0): a.vout = out as int; ch = true
+	ui::layout_row_dynamic(c, 32.0, 2)
+	if ui::button_label(c, if a.vptt { lang::t("Push to talk: on") } else { lang::t("Push to talk: off") }): a.vptt = !a.vptt; ch = true
+	if ui::button_label(c, if a.vcap { str(lang::t("Press a key")) } else { str(lang::t("Key: "), pkey(a)) }): a.vcap = !a.vcap
+	if a.vptt && a.gh != 0: ui::layout_row_dynamic(c, 18.0, 1); ui::label_colored(c, if a.gh == 1 { lang::t("Your key works while other apps are in front") } else { lang::t("Your key works only while Haven is in front") }, ui::TEXT_LEFT as int, col(0x8a8f98))
+	ui::layout_row_dynamic(c, 32.0, 3)
+	if ui::button_label(c, if a.vec { lang::t("Echo cancel: on") } else { lang::t("Echo cancel: off") }): a.vec = !a.vec; ch = true
+	if ui::button_label(c, if a.vlis { lang::t("Listen only: on") } else { lang::t("Listen only: off") }): a.vlis = !a.vlis; ch = true
+	if ui::button_label(c, if a.vmj { lang::t("Join muted: on") } else { lang::t("Join muted: off") }): a.vmj = !a.vmj; ch = true
+	ui::layout_row_dynamic(c, 32.0, 1)
+	if ui::button_label(c, str(lang::t("Microphone: "), if a.vdin.len > 0 { a.vdin[..] } else { lang::t("system default") })): nd = cyc(true, a.vdin[..]); a.vdin = copy(nd); ch = true
+	if ui::button_label(c, str(lang::t("Speakers: "), if a.vdout.len > 0 { a.vdout[..] } else { lang::t("system default") })): nd = cyc(false, a.vdout[..]); a.vdout = copy(nd); ch = true
+	if live && a.srv[a.at].vu.len > 0:
+		ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, lang::t("In this call"), ui::TEXT_LEFT as int)
+		for i a.srv[a.at].vu.len:
+			id := a.srv[a.at].vu[i].id; me := id == a.srv[a.at].uid; talk := core::talking(a.srv[a.at], i); v f32 ~= core::vol_of(a.srv[a.at], id) as f32
+			ui::layout_row(c, ui::DYNAMIC as int, 28.0, rt[..]); ui::label_colored(c, str(a.srv[a.at].vu[i].name, if a.srv[a.at].vu[i].lost { lang::t(" (connection trouble)") } else if a.srv[a.at].vu[i].deaf { lang::t(" (deafened)") } else if a.srv[a.at].vu[i].mute { lang::t(" (muted)") } else { "" })[..], ui::TEXT_LEFT as int, col(if talk { 0x68d391 } else { 0xd8d9e4 }))
+			if me: ui::label_colored(c, lang::t("you"), ui::TEXT_LEFT as int, col(0x8b8fa3)); ui::label(c, "", ui::TEXT_LEFT as int); continue
+			if ui::slider_float(c, 0.0, v, 200.0, 5.0): vset = id; vv = v as int
+			if ui::button_label(c, lang::t("Remove")): kick = id
+	ui::layout_row_dynamic(c, 32.0, 1)
+	if ui::button_label(c, lang::t("Close")): a.vwin = false; a.vcap = false
+	ui::end(c)
+	if vset > 0: core::call_vol(a.srv[a.at], vset, vv); a.vdirty = true
+	if kick > 0: core::call_kick(a.srv[a.at], kick)
+	if act > 0: a.ring = act
+	if ch: a.vdirty = true; vapply(a)
+	if live: a.idle = 3
+lname(code const byte[:]) const byte[:]: if code == "de" { "Deutsch" } else if code == "es" { "Español" } else if code == "fr" { "Français" } else if code == "pl" { "Polski" } else if code == "pt" { "Português" } else if code == "ru" { "Русский" } else if code == "uk" { "Українська" } else { "English" }
+lnext(code const byte[:]) byte[>..]:
+	all := langs::codes(); at ~= 0; hit ~= code.len == 0; o byte[>..] ~= []
+	for i all.len + 1:
+		if i < all.len && all[i] != ',': continue
+		if hit && at > 0: o.append(all[at..i]); return o
+		hit = hit || all[at..i] == code; at = i + 1
+	o
+sevn(i int) const byte[:]: if i == 0 { lang::t("New message") } else if i == 1 { lang::t("Message sent") } else if i == 2 { lang::t("Mention") } else if i == 3 { lang::t("Reply") } else if i == 4 { lang::t("Someone joins your call") } else { lang::t("Someone leaves your call") }
+soundwin(c ui::Context, a App&, W f32, H f32):
+	if !ui::begin(c, lang::t("Sounds"), ui::rect((W - 470.0) / 2.0, (H - 470.0) / 2.0, 470.0, 470.0), (ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_NO_SCROLLBAR) as int): ui::end(c); return
+	v f32 ~= a.svol as f32; ch ~= false; hear ~= -1; sdef(a)
+	ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, str(lang::t("Volume "), a.svol, "%")[..], ui::TEXT_LEFT as int)
+	ui::layout_row_dynamic(c, 22.0, 1)
+	if ui::slider_float(c, 0.0, v, 100.0, 5.0): a.svol = v as int; ch = true
+	ui::layout_row_dynamic(c, 32.0, 2)
+	if ui::button_label(c, if a.sall { lang::t("Every message: on") } else { lang::t("Every message: off") }): a.sall = !a.sall; ch = true
+	if ui::button_label(c, if a.scue { lang::t("Call actions: on") } else { lang::t("Call actions: off") }): a.scue = !a.scue; ch = true
+	ui::layout_row_dynamic(c, 20.0, 1); ui::label_colored(c, lang::t("Mentions and direct messages always make a sound. Click a sound to change it."), ui::TEXT_LEFT as int, col(0x8b8fa3))
+	ui::layout_row_dynamic(c, 32.0, 2)
+	for i 7 - 1:
+		ui::label(c, sevn(i), ui::TEXT_LEFT as int); nm := snd::pick(a.sn[i])
+		if ui::button_label(c, if nm.len > 0 { nm } else { lang::t("none") }): a.sn[i] = if a.sn[i] == 5 { 7 } else if a.sn[i] >= 10 { 0 } else { a.sn[i] + 1 }; hear = i; ch = true
+	ui::layout_row_dynamic(c, 32.0, 1)
+	ui::layout_row_dynamic(c, 32.0, 2)
+	if ui::button_label(c, lang::t("Soundboard")): a.sbw = true; a.swin = false
+	if ui::button_label(c, lang::t("Close")): a.swin = false
+	ui::end(c)
+	if hear >= 0 && snd::pick(a.sn[hear]).len > 0:
+		if a.sst == 0: rtc::a_init(0x10 as! u32); a.sst = rtc::speaker()
+		snd::play(a.sst, snd::pick(a.sn[hear]), (a.svol as f32) / 100.0); a.slast = clock()
+	if ch: a.vdirty = true
+themewin(c ui::Context, a App&, W f32, H f32):
+	if !ui::begin(c, lang::t("Themes"), ui::rect((W - 540.0) / 2.0, (H - 560.0) / 2.0, 540.0, 560.0), (ui::WINDOW_BORDER | ui::WINDOW_TITLE) as int): ui::end(c); return
+	was := skin; h f32 ~= HUE as f32; s f32 ~= SAT as f32; v f32 ~= VAL as f32; ch ~= false
+	ui::layout_row_dynamic(c, 32.0, 4)
+	for i SKN { if ui::button_label(c, if i == skin { str("[ ", sname(i), " ]") } else { str(sname(i)) }) { skin = i } }
+	if skin == SKN - 2:
+		ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, lang::t("Your color: hue, strength, brightness"), ui::TEXT_LEFT as int)
+		ui::layout_row_dynamic(c, 22.0, 1)
+		if ui::slider_float(c, 0.0, h, 359.0, 1.0): HUE = h as int; ch = true
+		if ui::slider_float(c, 0.0, s, 100.0, 1.0): SAT = s as int; ch = true
+		if ui::slider_float(c, 20.0, v, 100.0, 1.0): VAL = v as int; ch = true
+	ui::layout_row_dynamic(c, 32.0, 1)
+	if ui::button_label(c, lang::t("Close")): a.twin = false
+	ui::end(c)
+	if skin != was || ch: theme(c); a.vdirty = true; a.idle = 3
+settings(c ui::Context, a App&, W f32, H f32):
+	if !ui::begin(c, lang::t("Settings"), ui::rect((W - 470.0) / 2.0, (H - 590.0) / 2.0, 470.0, 590.0), (ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_NO_SCROLLBAR) as int): ui::end(c); return
+	live := a.srv.len > 0 && a.srv[a.at].token.len > 0; was := skin; ks := if live { a.srv[a.at].kstate } else { 0 }
+	ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, lang::t("Theme"), ui::TEXT_LEFT as int)
+	ui::layout_row_dynamic(c, 32.0, 1)
+	if ui::button_label(c, str(lang::t("Theme: "), sname(skin), lang::t(". Click to change."))): a.twin = true; a.conf = false
+	ui::layout_row_dynamic(c, 7.0, 1); ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, lang::t("Notifications"), ui::TEXT_LEFT as int)
+	ui::layout_row_dynamic(c, 32.0, 1)
+	if ui::button_label(c, if a.quiet { lang::t("Off. Click to turn on.") } else { lang::t("On. Click to turn off.") }): a.quiet = !a.quiet; prefs(a, true)
+	ui::layout_row_dynamic(c, 7.0, 1); ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, lang::t("This server"), ui::TEXT_LEFT as int)
+	ui::layout_row_dynamic(c, 22.0, 1); ui::label_colored(c, if live { str(a.srv[a.at].me, " on ", host(a.srv[a.at].base[..])) } else { str(lang::t("Not signed in")) }, ui::TEXT_LEFT as int, col(0x8b8fa3))
+	ui::layout_row_dynamic(c, 22.0, 1); ui::label_colored(c, if ks == 1 { lang::t("Encrypted messages: ready") } else if ks == 2 { lang::t("Encrypted messages: this account has no key backup yet") } else if ks == 3 { lang::t("Encrypted messages: locked until you sign in with your password") } else { lang::t("Encrypted messages: checking") }, ui::TEXT_LEFT as int, col(0x8b8fa3))
+	ui::layout_row_dynamic(c, 32.0, 2)
+	if ui::button_label(c, lang::t("Sign out")) && live: a.bye = true
+	if ui::button_label(c, lang::t("Add a server")): a.srv.push(core::Srv{}); a.at = a.srv.len - 1; a.srv[a.at].kdir = dir(); a.form = true; a.conf = false
+	ui::layout_row_dynamic(c, 7.0, 1); ui::layout_row_dynamic(c, 32.0, 1)
+	if ui::button_label(c, str(lname(a.lang[..]), lang::t("  (Language)"))): nl := lnext(a.lang[..]); a.lang = copy(nl); lang::load(langs::table(a.lang[..])); a.vdirty = true; a.idle = 3
+	if ui::button_label(c, lang::t(if a.tray { lang::t("Closing the window keeps Haven in the tray: on") } else { lang::t("Closing the window keeps Haven in the tray: off") })): a.tray = !a.tray; a.vdirty = true
+	if ui::button_label(c, if a.rping { lang::t("Replies notify the person you answer: on") } else { lang::t("Replies notify the person you answer: off") }): a.rping = !a.rping; a.vdirty = true
+	if a.srv.len > 0 && a.srv[a.at].pgm >= 0: ui::label_colored(c, str(lang::t("Server reply time: "), a.srv[a.at].pgm, " ms")[..], ui::TEXT_LEFT as int, col(0x8a8f98))
+	if ui::button_label(c, lang::t(if shell::auto_on() { lang::t("Start with the computer: on") } else { lang::t("Start with the computer: off") })): shell::auto_set(!shell::auto_on())
+	if ui::button_label(c, lang::t("Voice and call settings")): a.vwin = true; a.conf = false
+	if ui::button_label(c, lang::t("Sounds")): a.swin = true; a.conf = false
+	if ui::button_label(c, lang::t("Close")): a.conf = false
+	if skin != was: theme(c); prefs(a, true); a.idle = 3
+	ui::end(c)
+fold(a App&, cat const byte[:], flip bool) bool:
+	key := str("\n", cat, "\n"); k := find(a.fold[0..a.fdn], key[..])
+	if !flip: return k >= 0
+	if k < 0 && a.fdn + key.len > a.fold.len: return false
+	if k < 0:
+		for z key.len { a.fold[a.fdn + z] = key[z] }
+		a.fdn += key.len; return true
+	for z a.fdn - k - key.len { a.fold[k + z] = a.fold[k + key.len + z] }
+	a.fdn -= key.len; false
+chan_row(c ui::Context, s core::Srv&, i int, ind int, mp float2, hid int&, to int&):
+	on ~= s.chans[i].code[..] == s.cur[..]; ui::layout_row_dynamic(c, 28.0, 1); cb := ui::widget_bounds(c); md := s.chans[i].mode; k ~= 0
+	t := str(if ind > 0 { "      " } else { "" }, if s.chans[i].dm { "@  " } else { "#  " }, s.chans[i].name, if md == 1 { "   forum" } else if md == 2 { "   calendar" } else if md == 3 { "   bracket" } else if md == 4 { "   docs" } else if md == 5 { "   overview" } else { "" }, if s.chans[i].unread > 0 { str("   (", s.chans[i].unread, ")") } else { str("") }, if s.chans[i].ment > 0 { str("  @", s.chans[i].ment) } else { str("") })
+	if inside(mp, cb) && gfx::mouse_pressed(3): hid = s.chans[i].id
+	if ui::selectable_label(c, t[..], ui::TEXT_LEFT as int, on) && s.chans[i].code[..] != s.cur[..]: to = i
+	while s.chans[i].vc > 0 && sheet::cut(s.chans[i].vn[..], k, ',').len > 0: ui::layout_row_dynamic(c, 20.0, 1); ui::label_colored(c, str("            ", trim(sheet::cut(s.chans[i].vn[..], k, ',')))[..], ui::TEXT_LEFT as int, col(0x68d391)); k += 1
+side(c ui::Context, a App&, s core::Srv&, H f32):
+	ui::layout_space_push(c, ui::rect(RAIL, 0.0, SIDE, H))
+	if !ui::group_scrolled_begin(c, a.ss, "side", 0): return
+	ui::fill_rect(c, ui::rect(RAIL, 0.0, SIDE, H), 0.0, col(0x191a22))
+	st := if s.st == core::S_LIVE { str("Signed in as ", s.me) } else if s.st == core::S_LINK { str("Connecting...") } else { str("Offline, retrying") }; cat byte[>..] ~= []
+	ui::layout_row_dynamic(c, 24.0, 1); ui::label(c, host(s.base[..]), ui::TEXT_LEFT as int)
+	ui::layout_row_dynamic(c, 18.0, 1); ui::label_colored(c, st[..], ui::TEXT_LEFT as int, col(if s.st == core::S_LIVE { 0x68d391 } else { 0xf6ad55 }))
+	ui::layout_row_dynamic(c, 28.0, 1); mp := gfx::mouse_pos(); hid ~= 0; to ~= -1
+	if ui::button_label(c, lang::t("Server tools")): a.tools = true
+	ui::layout_row_dynamic(c, 26.0, 1); ui::label_colored(c, lang::t("CHANNELS"), ui::TEXT_LEFT as int, col(0x8b8fa3))
+	for i s.chans.len:
+		if s.chans[i].dm || (s.chans[i].parent != 0 && core::has_id(s, s.chans[i].parent)): continue
+		if s.chans[i].cat[..] != cat[..]:
+			cat = copy(s.chans[i].cat)
+			if cat.len > 0:
+				ui::layout_row_dynamic(c, 24.0, 1); hb := ui::widget_bounds(c); ui::label_colored(c, str(if fold(a, cat[..], false) { "+ " } else { "- " }, upper(cat[..]))[..], ui::TEXT_LEFT as int, col(0x8b8fa3)); ct := copy(cat)
+				if inside(mp, hb) && gfx::mouse_released(1) && a.menu == 0 && !a.form: fold(a, ct[..], true); a.vdirty = true
+		shut := cat.len > 0 && fold(a, cat[..], false)
+		if shut && s.chans[i].code[..] != s.cur[..] && s.chans[i].unread == 0: continue
+		chan_row(c, s, i, 0, mp, hid, to)
+		for j s.chans.len { if s.chans[j].parent == s.chans[i].id && !s.chans[j].dm && (!shut || s.chans[j].unread > 0 || s.chans[j].code[..] == s.cur[..]) { chan_row(c, s, j, 1, mp, hid, to) } }
+	ui::layout_row_dynamic(c, 26.0, 1); ui::label_colored(c, lang::t("DIRECT MESSAGES"), ui::TEXT_LEFT as int, col(0x8b8fa3))
+	for i s.chans.len { if s.chans[i].dm { chan_row(c, s, i, 0, mp, hid, to) } }
+	a.ss = ui::group_scrolled_end(c)
+	if hid > 0 && !a.form && a.menu == 0: a.ask = 2; a.askid = hid
+	code byte[>..] ~= []; tx byte[>..] ~= []; nd byte[>..] ~= []; k := core::find_chan(s, s.cur[..])
+	if to < 0: return
+	code.append(s.chans[to].code[..]); tx.append(a.box[0..a.bl]); nd.append(s.chans[to].draft[..]); a.bl = min(nd.len, CAP); a.edit = 0; a.reply = 0
+	for z a.bl { a.box[z] = nd[z] }
+	if k >= 0: s.chans[k].draft = tx
+	core::enter(s, code[..])
+who(c ui::Context, a App&, g Art&, s core::Srv&, W f32, H f32):
+	to ~= 0; mp := gfx::mouse_pos(); ask ~= 0; ui::layout_space_push(c, ui::rect(W - WHO, 0.0, WHO, H))
+	if !ui::group_scrolled_begin(c, a.ws, "who", 0): return
+	ui::fill_rect(c, ui::rect(W - WHO, 0.0, WHO, H), 0.0, col(0x191a22))
+	for pass 2:
+		n ~= 0
+		for i s.users.len { if s.users[i].on == (pass == 0) { n += 1 } }
+		if n == 0: continue
+		ui::layout_row_dynamic(c, 26.0, 1); ui::label_colored(c, str(if pass == 0 { lang::t("ONLINE  ") } else { lang::t("OFFLINE  ") }, n)[..], ui::TEXT_LEFT as int, col(0x8b8fa3))
+		for i s.users.len:
+			if s.users[i].on != (pass == 0): continue
+			ui::layout_row_dynamic(c, 24.0, 1); b := ui::widget_bounds(c); ui::label(c, "", ui::TEXT_LEFT as int); u := s.users[i].status[..]
+			ui::fill_circle(c, ui::rect(b.x + 4.0, b.y + 8.0, 9.0, 9.0), col(if !s.users[i].on { 0x5d6074 } else if u == "dnd" { 0xff5c7a } else if u == "away" || u == "idle" { 0xf6ad55 } else { 0x68d391 }))
+			line := str(s.users[i].name, if s.users[i].bot { "   BOT" } else { "" }, if s.users[i].act.len > 0 { "   " } else { "" }, s.users[i].act, if s.users[i].text.len > 0 { "   " } else { "" }, s.users[i].text)
+			ui::draw_text(c, ui::rect(b.x + 20.0, b.y + 1.0, b.w - 24.0, LH), sheet::clip(line[..], 60), g.f.r, col(0x191a22), if s.users[i].on { ncol(s, s.users[i].id) } else { col(0x5d6074) })
+			if !a.form && a.menu == 0 && a.prof == 0 && inside(mp, b) && gfx::mouse_released(1): to = s.users[i].id
+			if !a.form && a.menu == 0 && inside(mp, b) && gfx::mouse_pressed(3): ask = s.users[i].id
+	a.ws = ui::group_scrolled_end(c)
+	if ask > 0: a.ask = 1; a.askid = ask
+	if to > 0: a.pfq = to
+panel(c ui::Context, a App&, g Art&, s core::Srv&, W f32, H f32):
+	pw := whow(s); x := W - pw; go ~= -1; mp := gfx::mouse_pos(); lh := H - 46.0 - (if s.smode == 3 { BAR } else { 0.0 }); box := ui::rect(x, 46.0, pw, lh); can := a.menu == 0 && !a.form && inside(mp, box); rt f32[>..] ~= []; rt.push(0.72); rt.push(0.28); shut ~= false; tw := pw - 96.0
+	if pane(c, "ptitle", ui::rect(x, 0.0, pw, 46.0), 0x191a22):
+		ui::layout_row(c, ui::DYNAMIC as int, 30.0, rt[..]); ui::label(c, s.stitle[..], ui::TEXT_LEFT as int); shut = ui::button_label(c, lang::t("Close")); ui::group_end(c)
+	ui::layout_space_push(c, box)
+	if ui::group_scrolled_begin(c, a.ps, "plist", 0):
+		for i s.side.len:
+			if s.side[i].hw != tw || slot(g, s.side[i]) < 0: measure(g, s.side[i], tw)
+			h := s.side[i].h + 30.0; ui::layout_row_dynamic(c, h, 1); b := ui::widget_bounds(c); ui::label(c, "", ui::TEXT_LEFT as int)
+			if b.y + h >= 40.0 && b.y <= H: row(c, a, g, s, s.side[i], b, h, false, can)
+			if can && s.smode == 1 && inside(mp, ui::rect(b.x, b.y, b.w, h)) && gfx::mouse_released(1): go = i
+		a.ps = ui::group_scrolled_end(c)
+	if s.smode == 3 && pane(c, "tbar", ui::rect(x, H - BAR, pw, BAR), 0x191a22):
+		ui::layout_row_dynamic(c, 38.0, 1); a.r2 = ui::widget_bounds(c)
+		if a.focus == 2 && !a.form && a.menu == 0: ui::edit_focus(c, ui::EDIT_FIELD as int)
+		r := ui::edit_string(c, (ui::EDIT_FIELD | ui::EDIT_SIG_ENTER) as int, a.tbox[..], a.tl, ui::FILTER_DEFAULT as int)
+		if (r & 16) != 0 && a.tl > 0 && core::thread_say(s, a.tbox[0..a.tl]): a.tl = 0
+		ui::group_end(c)
+	code byte[>..] ~= []; a.focus = if shut { 0 } else { a.focus }
+	if go >= 0: code.append(s.side[go].chan[..])
+	if go >= 0 && code.len > 0 && code[..] != s.cur[..]: core::enter(s, code[..])
+	if shut: core::panel(s, 0, "", 0)
+feed(c ui::Context, a App&, g Art&, s core::Srv&, W f32, H f32):
+	x := RAIL + SIDE; w := W - x - whow(s); k := core::find_chan(s, s.cur[..]); rt f32[>..] ~= []; inc := core::in_call(s); mine := inc && k >= 0 && s.call[0].code[..] == s.chans[max(k, 0)].code[..]; tw := if inc { 610.0 } else { 420.0 }; rt.push(if inc { 0.31 } else { 0.45 }); rt.push(if inc { 0.11 } else { 0.16 }); rt.push(if inc { 0.14 } else { 0.21 }); rt.push(if inc { 0.16 } else { 0.18 }); rt.push(if inc { 0.12 } else { 0.16 }); rt.push(0.12); act ~= 0; q byte[>..] ~= []; q.append(a.find[0..a.fl]); vh := H - 46.0 - barh(a) - STRIP; box := ui::rect(x, 46.0, w, vh); can := a.menu == 0 && !a.form && inside(gfx::mouse_pos(), box)
+	lk := core::lock(s); lt := if lk == 1 { "     End-to-end encrypted" } else if lk == 2 { "     Not encrypted: this person has no key yet" } else { "     Locked: sign in again with your password to read and send encrypted messages" }
+	t := if k >= 0 && lk > 0 { str("@  ", s.chans[k].name, lt) } else if k >= 0 && s.chans[k].vc > 0 { str("#  ", s.chans[k].name, "     In the call: ", s.chans[k].vn) } else if k >= 0 && s.chans[k].forum { str("Forum  ", s.chans[k].name, "     Each post is a topic. Open its thread to reply.") } else if k >= 0 { str("#  ", s.chans[k].name, if s.chans[k].topic.len > 0 { "     " } else { "" }, s.chans[k].topic) } else { str("No channel yet") }
+	if pane(c, "head", ui::rect(x, 0.0, w - tw, 46.0), 0x1e1f29): ui::layout_row_dynamic(c, 30.0, 1); ui::label(c, t[..], ui::TEXT_LEFT as int); ui::group_end(c)
+	if pane(c, "tools", ui::rect(x + w - tw, 0.0, tw, 46.0), 0x1e1f29):
+		ui::layout_row(c, ui::DYNAMIC as int, 30.0, rt[..]); a.r1 = ui::widget_bounds(c)
+		if a.focus == 1 && !a.form && a.menu == 0: ui::edit_focus(c, ui::EDIT_FIELD as int)
+		r := ui::edit_string(c, (ui::EDIT_FIELD | ui::EDIT_SIG_ENTER) as int, a.find[..], a.fl, ui::FILTER_DEFAULT as int)
+		q.clear(); q.append(a.find[0..a.fl]); act = if (r & 16) != 0 && a.fl > 0 { 1 } else { 0 }
+		if ui::button_label(c, lang::t("Pins")): act = 2
+		if ui::button_label(c, lang::t("People")): act = 3
+		a.r4 = ui::widget_bounds(c)
+		if ui::button_label(c, if mine { lang::t("Leave call") } else { lang::t("Join call") }) && k >= 0: a.ring = if mine { 2 } else { 1 }
+		if inc && ui::button_label(c, if s.call[0].mute { lang::t("Unmute") } else { lang::t("Mute") }): a.ring = 3
+		if inc && ui::button_label(c, lang::t("Voice")): a.vwin = true
+		ui::group_end(c)
+	ui::layout_space_push(c, box)
+	if !ui::group_scrolled_begin(c, a.fs, "feed", 0): return
+	tw := w - 96.0; total f32 ~= 0.0; lift f32 ~= 0.0; jy f32 ~= -1.0; view := a.fs.y as f32
+	for i s.msgs.len:
+		if s.msgs[i].hw != tw || slot(g, s.msgs[i]) < 0: measure(g, s.msgs[i], tw)
+		j := joined(s, i); h := s.msgs[i].h + (if j { 2.0 } else { 30.0 }); ui::layout_row_dynamic(c, h, 1); b := ui::widget_bounds(c); ui::label(c, "", ui::TEXT_LEFT as int)
+		jy = if s.jump > 0 && s.msgs[i].id == s.jump { total } else { jy }; lift += if i < s.pre { h + 4.0 } else { 0.0 }; total += h + 4.0
+		if s.msgs[i].id == s.lit && clock() - s.litat < 2.5 && b.y + h >= 40.0 && b.y <= H: ui::fill_rect(c, ui::rect(b.x, b.y, 4.0, h + 2.0), 2.0, col(0xf0b232)); a.idle = 3
+		if b.y + h >= 40.0 && b.y <= H: row(c, a, g, s, s.msgs[i], b, h, j, can)
+		if i == s.msgs.len - 1: a.last = b
+	rc := core::receipt(s)
+	if rc > 0: ui::layout_row_dynamic(c, 16.0, 1); ui::label_colored(c, if rc == 3 { lang::t("Seen") } else if rc == 2 { lang::t("Delivered") } else { lang::t("Sent") }, ui::TEXT_RIGHT as int, col(0x8a8f98)); total += 20.0
+	a.fs = ui::group_scrolled_end(c); top := max(0.0, total - vh + 12.0)
+	if gfx::mouse_wheel() > 0.0 && ui::input_is_mouse_hovering_rect(c, box): s.bottom = false
+	if view >= top - 30.0 && gfx::mouse_wheel() <= 0.0 && !s.mid: s.bottom = true
+	if s.mid && view >= top - 30.0 && total > vh && jy < 0.0: core::newer(s)
+	if s.pre > 0: a.fs.y = (view + lift) as u32; s.pre = 0
+	if s.bottom: a.fs.y = top as u32
+	if jy >= 0.0: a.fs.y = max(0.0, min(top, jy - vh / 3.0)) as u32; s.bottom = false; s.lit = s.jump; s.litat = clock(); s.jump = 0; a.idle = 3
+	if view <= 1.0 && !s.bottom && total > vh && jy < 0.0: core::older(s)
+	if act == 1: core::search(s, q[..])
+	if act == 2: core::pins(s)
+	if act == 3: core::panel(s, 0, "", 0)
+pick_file(a App&, many bool = false):
+	p := str(dir(), "/pick"); delete_file(p[..]); delete_file(str(p, ".ok")[..])
+	if os_kind() == 1:
+		sc := if many { "osascript -e 'set fs to choose file with multiple selections allowed' -e 'set o to \"\"' -e 'repeat with f in fs' -e 'set o to o & POSIX path of f & linefeed' -e 'end repeat' -e 'return o' > \"$1\" 2>/dev/null; touch \"$1.ok\"" } else { "osascript -e 'POSIX path of (choose file)' > \"$1\" 2>/dev/null; touch \"$1.ok\"" }
+		proc::spawn(["sh", "-c", sc, "_", p[..]], ""); a.pick = true; return
+	if os_kind() == 2:
+		ps := str("Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.OpenFileDialog;$d.Multiselect=", if many { "$true" } else { "$false" }, ";if($d.ShowDialog()-eq'OK'){($d.FileNames-join\"`n\")|Set-Content -NoNewline -Encoding UTF8 '", p[..], "'};Set-Content '", p[..], ".ok' '1'")
+		run_command(str("powershell -NoProfile -STA -Command \"", ps[..], "\"")[..]); a.pick = true; return
+	sh := if many { "(kdialog --getopenfilename \"$HOME\" --multiple --separate-output 2>/dev/null || zenity --file-selection --multiple --separator=\"\n\" 2>/dev/null) > \"$1\"; touch \"$1.ok\"" } else { "(kdialog --getopenfilename \"$HOME\" 2>/dev/null || zenity --file-selection 2>/dev/null) > \"$1\"; touch \"$1.ok\"" }
+	proc::spawn(["sh", "-c", sh, "_", p[..]], ""); a.pick = true
+paste(a App&):
+	p := str(dir(), "/pick"); a.pickfor = 0; a.pick = true; delete_file(p[..]); delete_file(str(p, ".ok")[..])
+	proc::spawn(["sh", "-c", "if wl-paste -l 2>/dev/null | grep -qx image/png; then wl-paste -t image/png > \"$1.png\" && printf '%s.png\n' \"$1\" > \"$1\"; elif xclip -selection clipboard -t TARGETS -o 2>/dev/null | grep -qx image/png; then xclip -selection clipboard -t TARGETS -o >/dev/null && xclip -selection clipboard -t image/png -o > \"$1.png\" && printf '%s.png\n' \"$1\" > \"$1\"; fi; touch \"$1.ok\"", "_", p[..]], "")
+picked(a App&, s core::Srv&):
+	b byte[>..] ~= []; p := str(dir(), "/pick"); n ~= 0
+	if !read_file(str(p, ".ok")[..], b): return
+	a.pick = false; b.clear(); read_file(p[..], b)
+	while n < b.len && b[n] != '\n': n += 1
+	if a.pickfor >= 6:
+		for ln split(b[..], '\n'):
+			if ln.len > 0: s.fpick.push(str(a.pickfor, "|", ln))
+		return
+	if n > 0 && a.pickfor == 0: core::upload(s, b[0..n])
+	if n > 0 && a.pickfor == 3: core::upload_as(s, b[0..n], str("#", s.pip[..])[..])
+	if n > 0 && a.pickfor < 0: core::upload_as(s, b[0..n], str("@", s.sparent)[..])
+	if n > 0 && (a.pickfor == 4 || a.pickfor == 5):
+		picked_path byte[>..] ~= []; picked_path.append(b[0..n])
+		if a.pickfor == 4: s.ficon.push(picked_path)
+		else: s.fbanner.push(picked_path)
+	if n > 0 && a.pickfor == 1: core::upload_as(s, b[0..n], "/api/upload-avatar")
+	if n > 0 && a.pickfor == 2: core::upload_as(s, b[0..n], "/api/upload-banner")
+status(a App&, s core::Srv&) byte[>..]:
+	k := core::find_msg(s, a.reply); n := s.typers.len
+	if s.note.len > 0: return s.note
+	if a.edit > 0: return str("Editing your message. Enter saves it, Esc cancels.")
+	if k >= 0: return str("Replying to ", s.msgs[k].user, ". Esc cancels.")
+	if s.up.len > 0 || s.upq.len > 0: return str(lang::t("Uploading"), " ", s.upn, "  ", core::up_pct(s), "%")
+	if core::in_call(s) && n == 0: return core::call_text(s)
+	if n == 1 { str(s.typers[0].name, " is typing...") } else if n == 2 { str(s.typers[0].name, " and ", s.typers[1].name, " are typing...") } else if n > 2 { str("Several people are typing...") } else { str("") }
+profile(c ui::Context, a App&, g Art&, s core::Srv&, W f32, H f32):
+	d json::Doc ~= json::Doc{}; root, e := json::parse(s.pr[..], d); me := a.prof == s.uid; w := 400.0; h := 480.0; keep ~= true; dm ~= false; bg := col(0x1e1f29); id := a.prof; go byte[>..] ~= []
+	if ui::begin(c, lang::t("Profile"), ui::rect((W - w) / 2.0, (H - h) / 2.0, w, h), (ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_MOVABLE | ui::WINDOW_NO_SCROLLBAR) as int):
+		if root < 0: ui::layout_row_dynamic(c, 24.0, 1); ui::label(c, lang::t("Loading..."), ui::TEXT_LEFT as int)
+		if root >= 0:
+			av := core::gs(d, root, "avatar"); un := core::gs(d, root, "username"); nm := core::first(core::gs(d, root, "displayName"), un, str("")); st := str(if core::gb(d, root, "online") { core::first(core::gs(d, root, "status"), str("online"), str("")) } else { str("offline") }, if core::gs(d, root, "statusText").len > 0 { "   " } else { "" }, core::gs(d, root, "statusText")); rl byte[>..] ~= []; bd byte[>..] ~= []; r ~= core::kids(d, json::member(d, root, "roles")); bg2 ~= core::kids(d, json::member(d, root, "badges")); lk ~= core::kids(d, json::member(d, root, "profileLinks"))
+			ui::layout_row_dynamic(c, 84.0, 1); b := ui::widget_bounds(c); ui::label(c, "", ui::TEXT_LEFT as int); i := if av.len > 0 { ava_of(g, av[..]) } else { -1 }
+			if i >= 0 && g.pics[i].st == 2: ui::draw_image(c, ui::rect(b.x + 4.0, b.y + 4.0, 72.0, 72.0), ui::image_id(g.pics[i].tex.id), col(0xffffff))
+			if i < 0 || g.pics[i].st != 2: ui::fill_rect(c, ui::rect(b.x + 4.0, b.y + 4.0, 72.0, 72.0), 36.0, tint(id)); ui::draw_text(c, ui::rect(b.x + 33.0, b.y + 30.0, 20.0, LH), nm[0..min(1, nm.len)], g.f.b, tint(id), col(0x13141a))
+			ui::draw_text(c, ui::rect(b.x + 92.0, b.y + 8.0, b.w - 96.0, LH), nm[..], g.f.b, bg, ncol(s, id)); ui::draw_text(c, ui::rect(b.x + 92.0, b.y + 30.0, b.w - 96.0, LH), str("@", un)[..], g.f.r, bg, col(0x8b8fa3)); ui::draw_text(c, ui::rect(b.x + 92.0, b.y + 52.0, b.w - 96.0, LH), sheet::clip(st[..], 70), g.f.i, bg, col(0xa9adc0))
+			while r >= 0: rl.append(if rl.len > 0 { ", " } else { "" }); rl.append(core::gs(d, r, "name")[..]); r = d.nodes[r].next
+			while bg2 >= 0: bd.append(if bd.len > 0 { ", " } else { "" }); bd.append(core::gs(d, bg2, "name")[..]); bg2 = d.nodes[bg2].next
+			if rl.len > 0: ui::layout_row_dynamic(c, 22.0, 1); ui::label(c, sheet::clip(str(lang::t("Roles: "), rl)[..], 90), ui::TEXT_LEFT as int)
+			if bd.len > 0: ui::layout_row_dynamic(c, 22.0, 1); ui::label(c, sheet::clip(str(lang::t("Badges: "), bd)[..], 90), ui::TEXT_LEFT as int)
+			if core::gs(d, json::member(d, root, "activity"), "name").len > 0: ui::layout_row_dynamic(c, 22.0, 1); ui::label(c, sheet::clip(str(lang::t("Now: "), core::gs(d, json::member(d, root, lang::t("activity")), lang::t("name")))[..], 90), ui::TEXT_LEFT as int)
+			if core::gs(d, root, "birthday").len > 0: ui::layout_row_dynamic(c, 22.0, 1); ui::label(c, str(lang::t("Birthday: "), core::gs(d, root, lang::t("birthday")))[..], ui::TEXT_LEFT as int)
+			if core::gs(d, root, "createdAt").len >= 10: ui::layout_row_dynamic(c, 22.0, 1); ui::label(c, str(lang::t("Joined: "), core::gs(d, root, lang::t("createdAt"))[0..10])[..], ui::TEXT_LEFT as int)
+			if core::gs(d, root, "bio").len > 0: ui::layout_row_dynamic(c, 66.0, 1); ui::label_wrap(c, sheet::clip(core::gs(d, root, "bio")[..], 400))
+			while lk >= 0:
+				lu := core::first(core::gs(d, lk, "url"), sheet::txt(d, lk, false), str("")); ui::layout_row_dynamic(c, 26.0, 1)
+				if lu.len > 0 && ui::button_label(c, sheet::clip(lu[..], 60)): go = lu
+				lk = d.nodes[lk].next
+		ui::layout_row_dynamic(c, 30.0, 3)
+		if !me && ui::button_label(c, lang::t("Message")): dm = true
+		if !me && ui::button_label(c, lang::t("More")): a.ask = 1; a.askid = id
+		if me && ui::button_label(c, lang::t("Change picture")) && !a.pick: a.pickfor = 1; pick_file(a)
+		if me && ui::button_label(c, lang::t("Edit profile")): a.ask = 7
+		if ui::button_label(c, lang::t("Close")): keep = false
+	ui::end(c)
+	if !keep || dm || a.ask > 0: a.prof = 0
+	if go.len > 0: open_url(s, go[..])
+	if dm: core::dm(s, id)
+barh(a App&) f32: n ~= 0; for i a.bl { n += if a.box[i] == '\n' { 1 } else { 0 } } BAR + (min(n, 7 - 1) as f32) * LH
+fetch(q Get&, s core::Srv&, path const byte[:]) bool:
+	if q.st != 0 && q.key[..] == path && q.h.len == 0: return false
+	if q.h.len == 0: q.key.clear(); q.key.append(path); q.body.clear(); q.st = 1; q.h.push(net::http_start("GET", str(s.base, path)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); return false
+	if net::http_pump(q.h[0]) == net::HTTP_PENDING: return false
+	q.body.append(q.h[0].body[..]); q.h.clear(); q.st = 2; true
+urlenc(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []; hx := "0123456789ABCDEF"
+	for i t.len:
+		ch := t[i]; safe := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.'
+		if safe: o.push(ch); continue
+		o.push('%'); o.push(hx[(ch as int) >> 4]); o.push(hx[(ch as int) & 15])
+	o
+token(a App&) int:
+	i ~= a.bl
+	while i > 0 && (md::word(a.box[i - 1]) || a.box[i - 1] == '-' || a.box[i - 1] == '.'): i -= 1
+	if i == 1 && a.box[0] == '/': return 0
+	if i > 0 && (a.box[i - 1] == '@' || a.box[i - 1] == '#' || a.box[i - 1] == ':') && (i == 1 || a.box[i - 2] == ' ' || a.box[i - 2] == '\n') && (a.bl - i >= 1 || a.box[i - 1] != ':'): return i - 1
+	-1
+cands(a App&, g Art&, s core::Srv&, out byte[>..][>..]&):
+	k := token(a); d json::Doc ~= json::Doc{}
+	if k < 0: return
+	pre := sheet::low(a.box[k + 1..a.bl]); kind := a.box[k]
+	if kind == '@' { for i s.users.len { if out.len < 7 && md::starts(sheet::low(s.users[i].name[..])[..], pre[..]) { out.push(str("@", s.users[i].name, " ")) } } }
+	if kind == '#' { for i s.chans.len { if out.len < 7 && !s.chans[i].dm && md::starts(sheet::low(s.chans[i].name[..])[..], pre[..]) { out.push(str("#", s.chans[i].name, " ")) } } }
+	if kind == ':' { for i g.cn.len { if out.len < 7 && md::starts(sheet::low(g.cn[i][..])[..], pre[..]) { out.push(str(":", g.cn[i], ": ")) } } }
+	key := str(" ", pre)
+	if kind == ':' && pre.len >= 2 && g.ee.len == 0 && g.ek.body.len > 0:
+		er, ee := json::parse(g.ek.body[..], d); m ~= core::kids(d, er)
+		while m >= 0: kv, ko := json::as_string(d, m); g.ee.push(sheet::own(json::name_of(d, m))); g.kw.push(str(" ", kv)); m = d.nodes[m].next
+	if kind == ':' && pre.len >= 2:
+		for i g.ee.len:
+			f := if out.len < 7 { find(g.kw[i][..], key[..]) } else { -1 }; e ~= f + 1
+			while f >= 0 && e < g.kw[i].len && g.kw[i][e] != ' ': e += 1
+			if f >= 0: out.push(str(g.ee[i], " \t", g.kw[i][f + 1..e]))
+	if kind != '/': return
+	root, e2 := json::parse(g.bc.body[..], d); r ~= core::kids(d, sheet::rows(d, root, "commands"))
+	for w ["shrug", "tableflip", "unflip", "me", "gif", "poll", "spoiler", "nick", "clear", "play", "schedule", "rolemenu"] { if out.len < 7 && md::starts(w, pre[..]) { out.push(str("/", w, " ")) } }
+	while r >= 0:
+		nm := sheet::low(core::first(core::gs(d, r, "name"), core::gs(d, r, "command"), str(""))[..])
+		if out.len < 7 && nm.len > 0 && md::starts(nm[..], pre[..]): out.push(str("/", nm, " "))
+		r = d.nodes[r].next
+auto(c ui::Context, a App&, g Art&, s core::Srv&, W f32, H f32):
+	cs byte[>..][>..] ~= []; cands(a, g, s, cs); k := token(a); pickd ~= -1; x := RAIL + SIDE + 52.0; h := (cs.len as f32) * 30.0 + 14.0
+	if cs.len == 0 || k < 0 || a.menu != 0 || a.form: a.sel = 0; return
+	a.sel = if gfx::key_pressed("Down") { (a.sel + 1) % cs.len } else if gfx::key_pressed("Up") { (a.sel + cs.len - 1) % cs.len } else { min(a.sel, cs.len - 1) }
+	if ui::begin(c, lang::t("auto"), ui::rect(x, H - barh(a) - STRIP - h - 4.0, 320.0, h), (ui::WINDOW_BORDER | ui::WINDOW_NO_SCROLLBAR) as int):
+		ui::window_set_bounds(c, "auto", ui::rect(x, H - barh(a) - STRIP - h - 4.0, 320.0, h))
+		for i cs.len:
+			on ~= i == a.sel; ui::layout_row_dynamic(c, 26.0, 1); tb := find(cs[i][..], "\t"); lab := if tb >= 0 { str("        :", cs[i][tb + 1..cs[i].len], ":") } else { str(cs[i]) }; rb := ui::widget_bounds(c)
+			if ui::selectable_label(c, lab[..], ui::TEXT_LEFT as int, on): pickd = i
+			sl := if tb >= 0 { glyph(g, cs[i][0..tb]) } else { -1 }
+			if sl >= 0: ui::draw_image(c, ui::rect(rb.x + 7.0, rb.y + 3.0, 20.0, 20.0), emo::image(g.em, sl), col(0xffffff))
+	ui::end(c)
+	if gfx::key_pressed("Tab"): pickd = a.sel
+	if pickd < 0 || k + cs[pickd].len >= CAP: return
+	tb2 := find(cs[pickd][..], "\t"); pn := if tb2 >= 0 { tb2 } else { cs[pickd].len }
+	for z pn { a.box[k + z] = cs[pickd][z] }
+	a.bl = k + pn; a.sel = 0; a.idle = 3
+grid(c ui::Context, a App&, g Art&, s core::Srv&, q Get&, key const byte[:]):
+	d json::Doc ~= json::Doc{}; root, e := json::parse(q.body[..], d); r ~= core::kids(d, sheet::rows(d, root, key)); n ~= 0; mp := gfx::mouse_pos(); er := core::gs(d, root, "error")
+	if q.st != 2: ui::layout_row_dynamic(c, 24.0, 1); ui::label(c, lang::t("Loading..."), ui::TEXT_LEFT as int)
+	if q.st == 2 && r < 0: ui::layout_row_dynamic(c, 24.0, 1); ui::label(c, if er.len > 0 { er[..] } else { lang::t("Nothing here yet") }, ui::TEXT_LEFT as int)
+	while r >= 0 && n < 60:
+		if n % 5 == 0: ui::layout_row_dynamic(c, 84.0, 5)
+		b := ui::widget_bounds(c); ui::label(c, "", ui::TEXT_LEFT as int); pv := core::first(core::gs(d, r, "preview"), core::gs(d, r, "thumb"), core::first(core::gs(d, r, "url"), core::gs(d, r, "path"), core::gs(d, r, "src"))); full := core::first(core::gs(d, r, "url"), core::gs(d, r, "full"), pv); n += 1
+		i := if pv.len > 0 { ava_of(g, pv[..]) } else { -1 }
+		if i >= 0 && g.pics[i].st == 2: pw := g.pics[i].w as f32; ph := g.pics[i].h as f32; ui::draw_image(c, ui::rect(b.x + (b.w - pw) / 2.0, b.y + (b.h - ph) / 2.0, pw, ph), ui::image_id(g.pics[i].tex.id), col(0xffffff))
+		if i < 0 || g.pics[i].st != 2: ui::fill_rect(c, ui::rect(b.x + 4.0, b.y + 4.0, b.w - 8.0, b.h - 8.0), 7.0, col(0x2c2e3b))
+		if inside(mp, b) && gfx::mouse_released(1) && full.len < a.out.len:
+			a.outl = full.len; a.pk = 0
+			for z full.len { a.out[z] = full[z] }
+		r = d.nodes[r].next
+picker(c ui::Context, a App&, g Art&, s core::Srv&, W f32, H f32):
+	w := 480.0; h := 440.0; r := ui::rect(RAIL + SIDE + 60.0, max(8.0, H - barh(a) - STRIP - h - 8.0), w, h); d json::Doc ~= json::Doc{}; ins byte[>..] ~= []; was := a.pk; ql := sheet::low(a.pq[0..a.pql]); shown ~= 0
+	if !ui::begin(c, lang::t("Pick"), r, (ui::WINDOW_BORDER | ui::WINDOW_NO_SCROLLBAR) as int): ui::end(c); return
+	ui::layout_row_dynamic(c, 30.0, 4)
+	if ui::button_label(c, if a.pk == 1 { lang::t("[ Emoji ]") } else { lang::t("Emoji") }): a.pk = 1
+	if ui::button_label(c, if a.pk == 2 { lang::t("[ Stickers ]") } else { lang::t("Stickers") }) && a.pkfor == 0: a.pk = 2
+	if ui::button_label(c, if a.pk == 3 { lang::t("[ GIFs ]") } else { lang::t("GIFs") }) && a.pkfor == 0: a.pk = 3
+	if ui::button_label(c, lang::t("Close")): a.pk = 0
+	ui::layout_row_dynamic(c, 30.0, 1); ui::edit_string(c, ui::EDIT_FIELD as int, a.pq[..], a.pql, ui::FILTER_DEFAULT as int)
+	ui::layout_row_dynamic(c, h - 104.0, 1)
+	if ui::group_scrolled_begin(c, a.pks, "pk", 0):
+		if was == 1:
+			root, e := json::parse(g.ek.body[..], d); m ~= core::kids(d, root)
+			if g.ek.st != 2: ui::layout_row_dynamic(c, 24.0, 1); ui::label(c, lang::t("Loading..."), ui::TEXT_LEFT as int)
+			while m >= 0 && shown < 126:
+				nm := json::name_of(d, m); kw := sheet::txt(d, m, false); one := nm.len > 0 && (md::clen(nm[0]) == nm.len || md::clen(nm[0]) + 3 == nm.len); sl := if one && (ql.len == 0 || find(kw[..], ql[..]) >= 0) { glyph(g, nm[0..md::clen(nm[0])]) } else { -1 }
+				if sl >= 0 && shown % 9 == 0: ui::layout_row_dynamic(c, 44.0, 9)
+				if sl >= 0: shown += 1
+				if sl >= 0 && ui::button_image(c, emo::image(g.em, sl)): ins.append(nm)
+				m = d.nodes[m].next
+		if was == 2: grid(c, a, g, s, g.stk, "stickers")
+		if was == 3: grid(c, a, g, s, g.gf, "results")
+		a.pks = ui::group_scrolled_end(c)
+	ui::end(c)
+	if ins.len > 0 && a.pkfor > 0: core::react(s, a.pkfor, ins[..], true); a.pk = 0
+	if ins.len > 0 && a.pkfor == 0 && a.bl + ins.len < CAP:
+		for z ins.len { a.box[a.bl + z] = ins[z] }
+		a.bl += ins.len
+	if a.pk == 0: a.pkfor = 0; a.pql = 0
+plusmenu(c ui::Context, a App&, H f32):
+	r := ui::rect(RAIL + SIDE + 4.0, H - barh(a) - STRIP - 150.0, 250.0, 146.0)
+	if ui::begin(c, lang::t("plus"), r, (ui::WINDOW_BORDER | ui::WINDOW_NO_SCROLLBAR) as int):
+		ui::window_set_bounds(c, "plus", r); ui::layout_row_dynamic(c, 30.0, 1)
+		if ui::button_label(c, lang::t("Upload a file")) && !a.pick: a.pickfor = 0; pick_file(a); a.plus = false
+		if ui::button_label(c, lang::t("Emoji, stickers and GIFs")): a.pk = 1; a.pkfor = 0; a.plus = false
+		if ui::button_label(c, lang::t("New poll")): a.ask = 4; a.plus = false
+		if ui::button_label(c, lang::t("Schedule a message")): a.ask = 5; a.plus = false
+	ui::end(c)
+	if (gfx::mouse_pressed(1) && !inside(gfx::mouse_pos(), r) && !inside(gfx::mouse_pos(), ui::rect(RAIL + SIDE, H - barh(a), 52.0, barh(a)))) || gfx::key_pressed("Escape"): a.plus = false
+compose(c ui::Context, a App&, g Art&, s core::Srv&, W f32, H f32):
+	bh := barh(a); x := RAIL + SIDE; w := W - x - whow(s); y := H - bh; st := status(a, s); old := a.bl; busy := token(a) >= 0
+	if pane(c, "strip", ui::rect(x, y - STRIP, w, STRIP), 0x1e1f29): ui::draw_text(c, ui::rect(x + 14.0, y - STRIP + 1.0, w - 28.0, LH), st[..], g.f.i, col(0x1e1f29), col(if s.note.len > 0 { 0xff5c7a } else { 0x8b8fa3 })); ui::group_end(c)
+	if pane(c, "plus", ui::rect(x, y, 52.0, bh), 0x1e1f29):
+		ui::layout_row_dynamic(c, 38.0, 1)
+		if ui::button_label(c, "+"): a.plus = !a.plus
+		ui::group_end(c)
+	if !pane(c, "bar", ui::rect(x + 52.0, y, w - 52.0, bh), 0x1e1f29): return
+	ui::layout_row_dynamic(c, bh - 20.0, 1); a.r0 = ui::widget_bounds(c)
+	if a.focus == 0 && !a.form && a.menu == 0 && a.pk == 0: ui::edit_focus(c, ui::EDIT_FIELD as int)
+	r := ui::edit_string(c, (ui::EDIT_FIELD | ui::EDIT_SIG_ENTER | ui::EDIT_MULTILINE | ui::EDIT_CTRL_ENTER_NEWLINE) as int, a.box[..], a.bl, ui::FILTER_DEFAULT as int)
+	if a.bl != old && a.bl > 0: core::typing(s)
+	a.send = (r & 16) != 0 && a.bl > 0
+	if gfx::key_pressed("Escape") && (a.edit > 0 || a.reply > 0): a.bl = if a.edit > 0 { 0 } else { a.bl }; a.edit = 0; a.reply = 0
+	ui::group_end(c)
+line(b const byte[:], k const byte[:]) const byte[:]: i := find(b, k); e ~= i; while i >= 0 && e < b.len && b[e] != '\n' { e += 1 } if i < 0 { "" } else { b[i..e] }
+rss(tag const byte[:]):
+	b byte[>..] ~= []; r byte[>..] ~= []; read_file("/proc/self/status", b); read_file("/proc/self/smaps_rollup", r)
+	print(tag, " ", line(b[..], "VmRSS:"), " ", line(r[..], "Pss:"), " ", line(r[..], "Pss_Anon:")); flush_stdout()
+alive(a App&) bool:
+	ok := gfx::frame(); un ~= 0; off := envs("SDL_VIDEO_DRIVER")[..] == "offscreen" || envs("HN_SHOT").len > 0; w byte[>..] ~= []
+	if a.tray && !a.notray && !off && shell::TR == 0: a.notray = !shell::tray("Haven")
+	if !a.tray && shell::TR != 0: shell::drop()
+	act := shell::poll()
+	for i a.srv.len { un += core::unread(a.srv[i]) }
+	if un != a.badge: a.badge = un; tt := if un > 0 { str("(", un, ") Haven") } else { str("Haven") }; gfx::set_title(tt[..]); shell::badge(un, tt[..])
+	if a.hstart && shell::TR != 0: a.hstart = false; shell::hide(); a.hid = true
+	if clock() - a.wake > 1.0: a.wake = clock(); w = shell::woke(dir()[..])
+	if act == 1 || w.len > 0: shell::show(); a.hid = false; a.idle = 3
+	wk ~= -1
+	for i a.srv.len { if wk < 0 && core::follow(a.srv[i], w[..]) { wk = i } }
+	if wk >= 0: a.at = wk
+	if starts_with(w[..], "http") && wk < 0:
+		a.srv.push(core::Srv{}); a.at = a.srv.len - 1; a.srv[a.at].kdir = dir(); a.form = true; a.conf = false; a.ul = min(w.len, 255)
+		for i a.ul { a.url[i] = w[i] }
+	if act == 2 && a.srv.len > 0 && core::in_call(a.srv[a.at]): a.ring = 3
+	if act == 4 && a.srv.len > 0 && core::in_call(a.srv[a.at]): core::call_deafen(a.srv[a.at])
+	if act == 5 && a.srv.len > 0 && core::in_call(a.srv[a.at]): core::call_leave(a.srv[a.at])
+	if act == 3: return false
+	if !ok && a.tray && shell::TR != 0: gfx::QUIT = false; shell::hide(); a.hid = true; return true
+	ok
+signed(a App&) bool: a.srv.len > 0 && a.srv[a.at].token.len > 0
+step(a App&, g Art&, n int) int:
+	sig ~= 0; rv ~= a.srv.len; drops := gfx::dropped_files()
+	for i a.srv.len: core::pump(a.srv[i]); sig += a.srv[i].token.len * (i + 1) + a.srv[i].tv * 31; rv += a.srv[i].rev * 7 + a.srv[i].st
+	if sig != a.sig && a.keep: save(a)
+	a.sig = sig; a.at = if a.at >= a.srv.len { 0 } else { a.at }; g.fno = n
+	live := signed(a)
+	if live && pic_step(g, a.srv[a.at]): a.idle = 3
+	if live && grab_step(g, a.srv[a.at]): a.idle = 3
+	if live: sb_step(g, a.srv[a.at], a.sbw)
+	if live: mus_step(g, a.srv[a.at], (a.mvol as f32) / 100.0)
+	for i a.srv.len { a.srv[i].rp = a.rping }
+	if gfx::focused() != a.foc:
+		a.foc = gfx::focused()
+		for i a.srv.len { core::focus(a.srv[i], a.foc) }
+	if g.sbpl.len > 0:
+		if a.sst == 0: rtc::a_init(0x10 as! u32); a.sst = rtc::speaker()
+		rtc::a_put(a.sst, bytes_of(g.sbpl[..])); a.slast = clock() + (g.sbpl.len as real) / 48000.0; g.sbpl.clear()
+	if live && GO.len > 0: go_link(a.srv[a.at]); a.idle = 3
+	if live && cust_step(g, a.srv[a.at], a.at):
+		a.idle = 3
+		for i a.srv[a.at].msgs.len { a.srv[a.at].msgs[i].hw = 0.0 }
+	notify(a)
+	if live && sheet::step(g.sh, a.srv[a.at]): a.idle = 3
+	if live && a.pick && n % 20 == 0: picked(a, a.srv[a.at])
+	if live { for i drops.len { core::upload(a.srv[a.at], drops[i][..]) } }
+	rv
+tail(a App&, g Art&):
+	live := signed(a)
+	if live && a.pk == 1 && fetch(g.ek, a.srv[a.at], "/emoji-keywords.json"): a.idle = 3
+	if live && a.pk == 2 && fetch(g.stk, a.srv[a.at], "/api/stickers"): a.idle = 3
+	gp := if a.pql > 0 { str("/api/gif/search?q=", urlenc(a.pq[0..a.pql])) } else { str("/api/gif/trending") }
+	if live && a.pk == 3 && fetch(g.gf, a.srv[a.at], gp[..]): a.idle = 3
+	if live && fetch(g.bc, a.srv[a.at], "/api/bot-commands"): a.idle = 3
+	if live && fetch(g.mt, a.srv[a.at], "/api/media-token"): md0 json::Doc ~= json::Doc{}; mr, me := json::parse(g.mt.body[..], md0); g.mtok = core::gs(md0, mr, "token"); g.mprox = core::gb(md0, mr, "enabled"); a.idle = 3
+	if live && prev_step(g, a.srv[a.at]):
+		a.idle = 3
+		for i a.srv[a.at].msgs.len { a.srv[a.at].msgs[i].hw = 0.0 }
+	if live && a.outl > 0: ot := sheet::own(a.out[0..a.outl]); a.outl = 0; core::say(a.srv[a.at], ot[..], 0)
+	if live && a.pfq > 0: a.prof = a.pfq; core::profile(a.srv[a.at], a.pfq)
+	a.pfq = 0
+	if live && a.send:
+		tx byte[>..] ~= []; tx.append(a.box[0..a.bl]); ok := if slash(a, tx[..]) { true } else if a.edit > 0 { core::edit(a.srv[a.at], a.edit, tx[..]) } else { core::say(a.srv[a.at], tx[..], a.reply) }
+		if ok: a.bl = 0; a.reply = 0; a.edit = 0; a.srv[a.at].bottom = true
+	a.send = false
+	rc byte[>..] ~= []; jn := a.ring == 1 || a.ring == 4
+	if live && jn: vapply(a)
+	if live && a.ring == 7: core::call_deafen(a.srv[a.at])
+	if live && a.ring == 8: core::call_video(a.srv[a.at], 1)
+	if live && a.ring == 9: core::call_video(a.srv[a.at], 2)
+	if live && a.ring == 4: rc.append(a.srv[a.at].rcode[..]); a.srv[a.at].rcode.clear(); core::enter(a.srv[a.at], rc[..]); core::call_join(a.srv[a.at], 0.0, false)
+	if live && a.ring == 5: core::decline(a.srv[a.at])
+	if live && a.ring == 1: core::call_join(a.srv[a.at], 0.0, false)
+	if live && jn && a.vmj && core::in_call(a.srv[a.at]) && !a.srv[a.at].call[0].mute: core::call_mute(a.srv[a.at])
+	if a.vdirty && !gfx::mouse_down(1): a.vdirty = false; prefs(a, true); save(a)
+	if live && a.ring == 2: core::call_leave(a.srv[a.at])
+	if live && a.ring == 3: core::call_mute(a.srv[a.at])
+	a.ring = 0
+	a.todo = 0
+	if a.sst != 0 && clock() - a.slast > 3.0 && !(a.srv.len > 0 && core::in_call(a.srv[a.at])): rtc::a_destroy(a.sst); a.sst = 0 as uint
+	if a.bye && a.srv.len > 0: core::leave(a.srv[a.at]); remove_at(a.srv, a.at); a.at = 0; a.conf = false; a.menu = 0
+	a.bye = false
+tick(c ui::Context, a App&, g Art&, n int) bool:
+	sz := gfx::screen_size(); W := sz.x as f32; H := sz.y as f32; mp := gfx::mouse_pos()
+	rv := step(a, g, n)
+	gk := hook(a, signed(a) && a.vptt && core::in_call(a.srv[a.at]))
+	if signed(a) && core::in_call(a.srv[a.at]): a.srv[a.at].call[0].hold = gk || gfx::key_down(pkey(a)[..])
+	live := signed(a)
+	if live && a.musw && a.srv[a.at].mus.on && a.srv[a.at].mus.play && (clock() as int) != g.msec: g.msec = clock() as int; a.idle = 3
+	if gfx::mouse_pressed(1): a.focus = if inside(mp, a.r1) { 1 } else if inside(mp, a.r2) { 2 } else if inside(mp, a.r0) { 0 } else { a.focus }
+	if live && !a.pick && !a.form && a.pwin == 0 && g.sh.def < 0 && (gfx::key_down("Left Ctrl") || gfx::key_down("Right Ctrl")) && gfx::key_pressed("V"): paste(a)
+	if live && token(a) >= 0 && a.box[token(a)] == ':' && fetch(g.ek, a.srv[a.at], "/emoji-keywords.json"): a.idle = 3
+	if a.all || gfx::events().len > 0 || mp.x != a.lx || mp.y != a.ly || gfx::mouse_wheel() != 0.0 || gfx::mouse_down(1) || W != a.w || H != a.h || rv != a.rs: a.idle = 3
+	a.lx = mp.x; a.ly = mp.y; a.rs = rv
+	if a.idle <= 0: sleep_ms(if live && core::in_call(a.srv[a.at]) { 4 } else { 30 }); return false
+	a.idle -= 1; a.drawn += 1
+	if a.srv.len == 0 || (!live && a.srv[a.at].st != core::S_LOGIN) || a.srv[a.at].st == core::S_AUTH: a.form = true
+	if live && a.srv[a.at].st == core::S_LIVE && a.form && a.pl == 0 && a.nl > 0: a.form = false; a.nl = 0; a.ul = 0; a.fm = 0
+	ui::input_from_gfx(c)
+	if (W != a.w || H != a.h) && a.w > 0.0: ui::window_set_bounds(c, "app", ui::rect(0.0, 0.0, W, H)); ui::window_set_bounds(c, "Sign in", ui::rect((W - 420.0) / 2.0, (H - 330.0) / 2.0, 420.0, 330.0)); ui::window_set_bounds(c, "Settings", ui::rect((W - 470.0) / 2.0, (H - 400.0) / 2.0, 470.0, 400.0))
+	a.w = W; a.h = H; st ~= ui::style(c); st.window.padding = float2{0.0, 0.0}; ui::set_style(c, st)
+	if ui::begin(c, lang::t("app"), ui::rect(0.0, 0.0, W, H), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int):
+		ui::layout_space_begin(c, ui::STATIC as int, H, 14); rail(c, a, g, H)
+		if live: side(c, a, a.srv[a.at], H); feed(c, a, g, a.srv[a.at], W, H); compose(c, a, g, a.srv[a.at], W, H)
+		if live && a.srv[a.at].smode == 0: who(c, a, g, a.srv[a.at], W, H)
+		if live && a.srv[a.at].smode != 0: panel(c, a, g, a.srv[a.at], W, H)
+		ui::layout_space_end(c)
+	ui::end(c); st.window.padding = float2{7.0, 7.0}; ui::set_style(c, st)
+	if live && a.menu != 0: menu(c, a, g, a.srv[a.at], W, H)
+	if live && g.bsel != 0: picker(c, g, a.srv[a.at], W, H)
+	if live && a.srv[a.at].form.len > 0: bot_form(g, a.srv[a.at])
+	if live && a.todo > 0: core::thread(a.srv[a.at], a.todo); a.focus = 2
+	if live && !a.form: auto(c, a, g, a.srv[a.at], W, H)
+	if live && a.plus && !a.form: plusmenu(c, a, H)
+	if live && a.pk > 0 && !a.form: picker(c, a, g, a.srv[a.at], W, H)
+	for i a.srv.len:
+		for k a.srv[i].cues.len { ev := copy(a.srv[i].cues[k]); bar := find(ev[..], "|"); cv := if bar >= 0 { ev[0..bar] } else { ev[..] }; cue(a, cv) }
+		a.srv[i].cues.clear()
+	tail(a, g)
+	if live && a.prof > 0 && !a.form: profile(c, a, g, a.srv[a.at], W, H)
+	if live && a.srv[a.at].rcode.len > 0 && !a.form: ringwin(c, a, a.srv[a.at], W)
+	if a.vcap:
+		for i 228:
+			kn := gfx::key_name(i + 4)
+			if kn.len > 0 && gfx::key_pressed(kn[..]): a.vkey = copy(kn); a.vcap = false; a.vdirty = true; vapply(a)
+	if live && a.ask > 0: cj := core::ctx_of(a.srv[a.at], a.ask, a.askid); sheet::open(g.sh, a.srv[a.at], if a.ask == 1 { "Member" } else if a.ask == 2 { "This channel" } else if a.ask == 4 { "Poll" } else if a.ask == 5 { "Scheduled messages" } else if a.ask == 7 { "My profile" } else { "Message" }, cj[..]); a.tools = false
+	a.ask = 0
+	if live && a.tools && !a.form: tk := sheet::index(c, g.sh, a.srv[a.at], W, H); a.tools = tk
+	sp := sheet::special(g.sh)
+	if sp == 1: wipe(a); a.pwin = 1
+	if sp == 2 && a.srv.len > 0: open_url(a.srv[a.at], "/")
+	if live && g.sh.def >= 0 && !a.form: sheet::draw(c, g.sh, a.srv[a.at], W, H)
+	if live && a.pwin == 1 && !a.form: passwin(c, a, a.srv[a.at], W, H)
+	if a.form: sign_form(c, a, W, H)
+	if a.conf && !a.form: settings(c, a, W, H)
+	if a.vwin && !a.form: voicewin(c, a, W, H)
+	if a.twin && !a.form: themewin(c, a, W, H)
+	if a.swin && !a.form: soundwin(c, a, W, H)
+	if a.sbw && !a.form: sbwin(c, g, a, W, H)
+	if a.musw && !a.form: muswin(c, g, a, W, H)
+	if skin == SKN - 1 && clock() - a.rgbt > 0.25: a.rgbt = clock(); theme(c); a.idle = 3
+	if live && core::in_call(a.srv[a.at]): vid(c, g, a.srv[a.at], W, H)
+	ui::render(c, gfx::screen()); emo::rest(g.em); true
+font(at ui::FontAtlas, keep byte[>..][>..]&, name const byte[:], px f32) ui::Font:
+	t byte[>..] ~= []; d := envs("HN_FONTS"); p := str(if d.len > 0 { d } else { str("/usr/share/fonts/noto") }, "/", name)
+	if !read_file(p[..], t): return ui::add_default_font(at, px)
+	keep.push(t); ui::add_font_from_memory(at, keep[keep.len - 1][..], px)
+prepare():
+	d := dir(); hm := envs("HOME")
+	if os_kind() == 1: make_dir(str(hm, "/Library")[..]); make_dir(str(hm, "/Library/Application Support")[..]); make_dir(str(hm, "/Library/Caches")[..])
+	else if os_kind() == 2: ap := envs("APPDATA"); if ap.len > 0: make_dir(ap[..])
+	else: make_dir(str(hm, "/.config")[..]); make_dir(str(hm, "/.cache")[..])
+	make_dir(d[..])
+	if os_kind() != 2: proc::capture_simple(["chmod", "700", d[..]], 2000)
+start(a App&, g Art&) ui::Context:
+	prepare()
+	a.mbox.resize(512, 0); a.url.resize(256, 0); a.user.resize(64, 0); a.pass.resize(128, 0); a.mask.resize(128, 0); a.p2.resize(128, 0); a.m2.resize(128, 0); a.p3.resize(128, 0); a.m3.resize(128, 0); a.x1.resize(128, 0); a.fold.resize(700, 0); a.x2.resize(128, 0); a.box.resize(CAP, 0); a.find.resize(200, 0); a.tbox.resize(CAP, 0); a.pq.resize(96, 0); a.out.resize(700, 0); a.quiet = a.quiet || envs("HN_QUIET").len > 0; at := ui::create_font_atlas(); keep byte[>..][>..] ~= []; e := envs("HN_EMOJI"); h := envs("XDG_CACHE_HOME")
+	r := font(at, keep, "NotoSans-Regular.ttf", 17.0); g.f = md::Fonts{r: r, b: font(at, keep, "NotoSans-Bold.ttf", 17.0), i: font(at, keep, "NotoSans-Italic.ttf", 17.0), m: font(at, keep, "NotoSansMono-Regular.ttf", 15.0)}
+	def_em := if os_kind() == 1 { str("/System/Library/Fonts/Apple Color Emoji.ttc") } else if os_kind() == 2 { str("C:/Windows/Fonts/seguiemj.ttf") } else { str("/usr/share/fonts/noto/NotoColorEmoji.ttf") }
+	croot := if h.len > 0 { h } else if os_kind() == 1 { str(envs("HOME"), "/Library/Caches") } else if os_kind() == 2 { str(dir(), "/cache") } else { str(envs("HOME"), "/.cache") }
+	g.em.path = if e.len > 0 { e } else { def_em }; g.em.dir = str(croot, "/haven-native-emoji")
+	ui::bake(at); c := ui::create_context(r); theme(c); sheet::load(g.sh, defs::text()[..]); c

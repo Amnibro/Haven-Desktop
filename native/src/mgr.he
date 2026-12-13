@@ -1,0 +1,767 @@
+namespace mgr
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use abk
+use adl
+use adc
+use alg
+use ntf
+use sbx
+use view
+use prefs
+use vmsg
+use modals
+use look
+use json
+EL net::Http[>..] ~= []
+SL net::Http[>..] ~= []
+PL net::Http[>..] ~= []
+OPS net::Http[>..] ~= []
+STK byte[>..] ~= []
+PKS byte[>..] ~= []
+OPNOTE byte[>..] ~= []
+WAIT ~= 0
+COUNT ~= -1
+NL net::Http[>..] ~= []
+UL net::Http[>..] ~= []
+SND byte[>..] ~= []
+PREF byte[>..] ~= []
+SF byte[>..] ~= []
+LAST byte[>..][>..] ~= []
+SH ~= false
+SM ~= false
+PF byte[>..] ~= []
+QS byte[>..] ~= []
+REC byte[>..] ~= []
+DSRC byte[>..] ~= []
+SOWN byte[>..] ~= []
+DX ~= 0.0
+DY ~= 0.0
+HOST ~= 0
+MOVED ~= false
+NEED ~= false
+APPLY ~= false
+pairs() const byte[:]: "assign-msg-sound|notif-msg-sound\nassign-sent-sound|notif-sent-sound\nassign-mention-sound|notif-mention-sound\nassign-join-sound|notif-join-sound\nassign-leave-sound|notif-leave-sound"
+get(s core::Srv&, path const byte[:], out net::Http[>..]&):
+	out.clear()
+	out.push(net::http_start("GET", str(s.base[..], path)[..], abk::hdr(s, false)[..], ""))
+send(s core::Srv&, method const byte[:], path const byte[:], body const byte[:], done const byte[:]):
+	OPS.clear()
+	OPNOTE.clear()
+	OPNOTE.append(done)
+	OPS.push(net::http_start(method, str(s.base[..], path)[..], abk::hdr(s, body.len > 0)[..], body))
+limit(s core::Srv&, key const byte[:], def int) int:
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.settings[..], d)
+	t := core::gs(d, root, key)
+	v, ok := parse_int(t[..])
+	if ok && v > 0 { v } else { def }
+emojis(s core::Srv&): get(s, "/api/emojis", EL)
+stickers(s core::Srv&):
+	get(s, "/api/stickers", SL)
+	get(s, "/api/sticker-packs", PL)
+bin(name const byte[:]) byte[>..]: str("<button class=\"btn-xs ", name, "\" title=\"", vfmt::e(page::tr("media_runtime.delete")[..])[..], "\" data-name=\"")
+emojilist(body const byte[:]):
+	host := page::el("custom-emojis-list")
+	if host == 0: return
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(body, d)
+	o byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, root, "emojis"))
+	while c >= 0:
+		name := core::gs(d, c, "name")
+		url := core::gs(d, c, "url")
+		nm := vfmt::e(name[..])
+		o.append(str("<div class=\"custom-sound-item\"><img src=\"", vfmt::e(url[..])[..], "\" alt=\":", nm[..], ":\" class=\"custom-emoji-preview\" style=\"width:24px;height:24px;vertical-align:middle;margin-right:6px\"> <span class=\"custom-sound-name\">:", nm[..], ":</span> ", bin("emoji-delete-btn")[..], nm[..], "\">&#x1F5D1;</button></div>")[..])
+		c = d.nodes[c].next
+	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("modals.emoji_mgmt.no_emojis")[..])[..], "</p>")[..])
+	page::fill(host, o[..])
+stickerlist():
+	host := page::el("stickers-list")
+	if host == 0 || STK.len == 0: return
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(STK[..], d)
+	pd json::Doc ~= json::Doc{}
+	proot, pe := json::parse(PKS[..], pd)
+	names byte[>..][>..] ~= []
+	rows byte[>..][>..] ~= []
+	counts int[>..] ~= []
+	c ~= core::kids(d, json::member(d, root, "stickers"))
+	while c >= 0:
+		pack := core::gs(d, c, "pack_name")
+		label := if pack.len > 0 { str(pack[..]) } else { page::tr("media_runtime.sticker.general_pack") }
+		k ~= -1
+		for i names.len: if names[i][..] == label[..]: k = i
+		if k < 0:
+			k = names.len
+			nb byte[>..] ~= []
+			nb.append(label[..])
+			names.push(nb)
+			eb byte[>..] ~= []
+			rows.push(eb)
+			counts.push(0)
+		name := core::gs(d, c, "name")
+		still := core::gs(d, c, "still")
+		url := if still.len > 0 { str(still[..]) } else { core::gs(d, c, "url") }
+		nm := vfmt::e(name[..])
+		rows[k].append(str("<div class=\"sticker-admin-tile\" title=\":", nm[..], ":\"><img src=\"", vfmt::e(url[..])[..], "\" alt=\":", nm[..], ":\"><span class=\"sticker-admin-name\">", nm[..], "</span>", bin("sticker-delete-btn")[..], nm[..], "\">&#x1F5D1;</button></div>")[..])
+		counts[k] += 1
+		c = d.nodes[c].next
+	o byte[>..] ~= []
+	used int[>..] ~= []
+	p ~= core::kids(pd, json::member(pd, proot, "packs"))
+	while p >= 0:
+		pn := core::gs(pd, p, "name")
+		for i names.len:
+			if names[i][..] == pn[..]:
+				used.push(i)
+				break
+		p = pd.nodes[p].next
+	rank := alg::sorted(names)
+	for r rank.len:
+		i := rank[r]
+		seen ~= false
+		for u used.len: if used[u] == i: seen = true
+		if !seen: used.push(i)
+	for u used.len:
+		i := used[u]
+		o.append(str("<div class=\"sticker-pack-group\" style=\"margin-top:10px\"><div style=\"font-size:0.75rem;font-weight:600;margin-bottom:4px;color:var(--text-secondary)\">", vfmt::e(names[i][..])[..], " <span class=\"muted-text\" style=\"font-weight:400\">· ", counts[i], "</span></div><div class=\"sticker-admin-grid\">", rows[i][..], "</div></div>")[..])
+	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("modals.sticker_mgmt.no_stickers")[..])[..], "</p>")[..])
+	page::fill(host, o[..])
+packlist():
+	box := page::el("sticker-packs-admin")
+	list := page::el("sticker-packs-list")
+	if box == 0 || list == 0: return
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(PKS[..], d)
+	o byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, root, "packs"))
+	while c >= 0:
+		on := core::gb(d, c, "enabled") || core::gi(d, c, "enabled") != 0
+		icon := core::gs(d, c, "icon")
+		name := core::gs(d, c, "name")
+		id := core::gs(d, c, "id")
+		missing := core::gi(d, c, "missing")
+		off := if on { str("") } else { str(" off") }
+		mark := if on { str(" checked") } else { str("") }
+		pic := if icon.len > 0 { str("<img src=\"", vfmt::e(icon[..])[..], "\" alt=\"\">") } else { str("<span style=\"width:2.25rem\"></span>") }
+		half := page::t1("modals.sticker_mgmt.builtin_count", "count", str(core::gi(d, c, "count"))[..])
+		line := page::sub(half[..], "total", str(core::gi(d, c, "total"))[..])
+		back := if missing > 0 { str("<button class=\"btn-xs sticker-pack-restore\" data-pack=\"", vfmt::e(id[..])[..], "\">", vfmt::e(page::t1("modals.sticker_mgmt.builtin_restore", "count", str(missing)[..])[..])[..], "</button>") } else { str("") }
+		o.append(str("<div class=\"sticker-pack-admin-row", off[..], "\">", pic[..], " <span class=\"sticker-pack-admin-text\"><span class=\"sticker-pack-admin-name\">", vfmt::e(name[..])[..], "</span><span class=\"sticker-pack-admin-count\">", vfmt::e(line[..])[..], "</span></span>", back[..], "<label class=\"checkbox-row\" style=\"display:flex;align-items:center;gap:6px;cursor:pointer;font-size:0.75rem\"><input type=\"checkbox\" class=\"sticker-pack-toggle\" data-pack=\"", vfmt::e(id[..])[..], "\"", mark[..], "> <span>", vfmt::e(page::tr("modals.sticker_mgmt.builtin_show")[..])[..], "</span></label></div>")[..])
+		c = d.nodes[c].next
+	page::setstyle(box, "display", if o.len > 0 { "block" } else { "none" })
+	page::fill(list, o[..])
+show(s core::Srv&, id const byte[:]):
+	modal::open(id)
+	for key split("emoji-bulk-input|emoji-bulk-label|sticker-bulk-input|sticker-bulk-label|", '|'):
+		n := page::el(key)
+		if n == 0: continue
+		if key == "emoji-bulk-input": page::attr(dom::NODES[n].up as int, "id", "emoji-bulk-label")
+		if key == "sticker-bulk-input": page::attr(dom::NODES[n].up as int, "id", "sticker-bulk-label")
+	adc::files(s)
+picked(s core::Srv&, kind const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i s.fpick.len:
+		k := find(s.fpick[i][..], "|")
+		if k > 0 && s.fpick[i][0..k] == kind:
+			o.clear()
+			o.append(s.fpick[i][k + 1..s.fpick[i].len])
+	o
+forget(s core::Srv&, kind const byte[:]):
+	for i s.fpick.len:
+		k := find(s.fpick[i][..], "|")
+		if k > 0 && s.fpick[i][0..k] == kind: s.fpick[i].clear()
+base(path const byte[:]) byte[>..]:
+	c ~= path.len
+	while c > 0 && (path[c - 1] as int) != 47: c -= 1
+	str(path[c..path.len])
+fits(s core::Srv&, path const byte[:], key const byte[:], def int, over const byte[:]) bool:
+	f byte[>..] ~= []
+	if !read_file(path, f): return false
+	max := limit(s, key, def)
+	if f.len <= max * 1024: return true
+	core::note(s, page::t1(over, "max", str(max)[..])[..])
+	false
+emojiup(s core::Srv&):
+	p := picked(s, "6")
+	nv := hin::value(page::el("emoji-name-input"))
+	name := vfmt::trim(nv[..])
+	if p.len == 0: core::note(s, page::tr("media_runtime.emoji.choose_file")[..]); return
+	if name.len == 0: core::note(s, page::tr("media_runtime.emoji.enter_name")[..]); return
+	if !fits(s, p[..], "max_emoji_kb", 256, "media_runtime.emoji.too_large"): return
+	core::upload_as(s, p[..], str("/api/upload-emoji\tname=", name[..])[..])
+	forget(s, "6")
+	adc::files(s)
+	hin::setvalue(page::el("emoji-name-input"), "")
+	WAIT = 1
+stickerup(s core::Srv&):
+	p := picked(s, "7")
+	nv := hin::value(page::el("sticker-name-input"))
+	name := vfmt::trim(nv[..])
+	pv := hin::value(page::el("sticker-pack-input"))
+	pack := vfmt::trim(pv[..])
+	if p.len == 0: core::note(s, page::tr("media_runtime.sticker.choose_file")[..]); return
+	if !fits(s, p[..], "max_sticker_kb", 1024, "media_runtime.sticker.too_large"): return
+	route byte[>..] ~= []
+	route.append("/api/upload-sticker")
+	if name.len > 0: route.append(str("\tname=", name[..])[..])
+	if pack.len > 0: route.append(str("\tpack_name=", pack[..])[..])
+	core::upload_as(s, p[..], route[..])
+	forget(s, "7")
+	adc::files(s)
+	hin::setvalue(page::el("sticker-name-input"), "")
+	WAIT = 2
+bulk(s core::Srv&):
+	pv := hin::value(page::el("sticker-pack-input"))
+	pack := vfmt::trim(pv[..])
+	for i s.fpick.len:
+		k := find(s.fpick[i][..], "|")
+		if k <= 0: continue
+		kind byte[>..] ~= []
+		kind.append(s.fpick[i][0..k])
+		if kind[..] != "9" && kind[..] != "10": continue
+		p byte[>..] ~= []
+		p.append(s.fpick[i][k + 1..s.fpick[i].len])
+		s.fpick[i].clear()
+		if kind[..] == "9":
+			if fits(s, p[..], "max_emoji_kb", 256, "media_runtime.all_files_too_large"): core::upload_as(s, p[..], "/api/upload-emojis"); WAIT = 1
+		else if fits(s, p[..], "max_sticker_kb", 1024, "media_runtime.all_files_too_large"):
+			tail := if pack.len > 0 { str("\tpack_name=", pack[..]) } else { str("") }
+			core::upload_as(s, p[..], str("/api/upload-stickers", tail[..])[..])
+			WAIT = 2
+click(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "btn-sm")
+	x := dom::up_cls(n, "btn-xs")
+	if soundclick(s, n): return true
+	if adl::hit(n, b, "open-emoji-manager-btn"): show(s, "emoji-modal"); emojis(s); return true
+	if adl::hit(n, b, "open-sticker-manager-btn"): show(s, "sticker-modal"); stickers(s); return true
+	if adl::hit(n, b, "close-emoji-modal-btn"): modal::close("emoji-modal"); return true
+	if adl::hit(n, b, "close-sticker-modal-btn"): modal::close("sticker-modal"); return true
+	if adl::hit(n, b, "emoji-upload-btn"): emojiup(s); return true
+	if adl::hit(n, b, "sticker-upload-btn"): stickerup(s); return true
+	if x == 0: return false
+	if dom::iscls(x, "emoji-delete-btn"): send(s, "DELETE", str("/api/emojis/", abk::enc(dom::attrv(x, "data-name"))[..])[..], "", page::t1("media_runtime.emoji.deleted", "name", dom::attrv(x, "data-name"))[..])
+	else if dom::iscls(x, "sticker-delete-btn"): send(s, "DELETE", str("/api/stickers/", abk::enc(dom::attrv(x, "data-name"))[..])[..], "", "")
+	else if dom::iscls(x, "sticker-pack-restore"): send(s, "POST", str("/api/sticker-packs/", abk::enc(dom::attrv(x, "data-pack"))[..], "/restore")[..], "", "")
+	else: return false
+	true
+changed(s core::Srv&, n int):
+	if dom::attrv(n, "id") == "soundboard-sidebar-mode" || dom::attrv(n, "id") == "soundboard-sidebar-mode-settings":
+		on := str(if dom::hasattr(n, "checked") { "1" } else { "0" })
+		prefs::set(s, "sb.sidebar", on[..])
+		prefs::set(s, "sb.hidden", "0")
+		if on[..] == "1": modal::close("sound-modal")
+		sbx::apply(s)
+		if SND.len == 0: sounds(s)
+		else: side(s)
+		return
+	if dom::iscls(n, "sound-volume-input"):
+		row := dom::up_cls(n, "custom-sound-item")
+		v := hin::value(n)
+		o int[>..] ~= []
+		m ~= dom::step(row, row)
+		while m != 0:
+			if dom::NODES[m].tag != 0 && dom::tagname(m) == "output": o.push(m)
+			m = dom::step(m, row)
+		if o.len > 0: page::text(o[0], str(v[..], "%")[..])
+		if hin::SLIDE == 0: send(s, "PUT", str("/api/sounds/", abk::enc(dom::attrv(n, "data-name"))[..], "/volume")[..], str("{\"volume\":", v[..], "}")[..], "")
+		return
+	if dom::iscls(n, "custom-sound-name-input"):
+		row := dom::up_cls(n, "custom-sound-item")
+		v := hin::value(n)
+		fresh := vfmt::trim(v[..])
+		old := dom::attrv(row, "data-name")
+		if fresh.len > 0 && fresh[..] != old: send(s, "PATCH", str("/api/sounds/", abk::enc(old)[..])[..], str("{\"newName\":", core::jq(fresh[..])[..], "}")[..], "")
+		else: soundlist()
+		return
+	if !dom::iscls(n, "sticker-pack-toggle"): return
+	on := str(if dom::hasattr(n, "checked") { "true" } else { "false" })
+	send(s, "PUT", str("/api/sticker-packs/", abk::enc(dom::attrv(n, "data-pack"))[..])[..], str("{\"enabled\":", on[..], "}")[..], "")
+sounds(s core::Srv&):
+	get(s, "/api/sounds", NL)
+	get(s, "/api/user-sound-prefs", UL)
+ms(k const byte[:]) byte[>..]: page::tr(str("modals.sound_manager.", k)[..])
+pref(name const byte[:], key const byte[:]) int:
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(PREF[..], d)
+	one := json::member(d, json::member(d, root, "prefs"), name)
+	if one < 0: return -1
+	if key == "hidden": return if core::gb(d, one, "hidden") { 1 } else { 0 }
+	v := core::node(d, json::member(d, one, key))
+	if v.len == 0: return -1
+	core::gi(d, one, key)
+rows(out byte[>..][>..]&, urls byte[>..][>..]&, vols int[>..]&, built int[>..]&):
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(SND[..], d)
+	c ~= core::kids(d, json::member(d, root, "sounds"))
+	while c >= 0:
+		nm := core::gs(d, c, "name")
+		u := core::gs(d, c, "url")
+		out.push(nm)
+		urls.push(u)
+		vols.push(if json::member(d, c, "volume") >= 0 { core::gi(d, c, "volume") } else { 100 })
+		built.push(if core::gb(d, c, "builtin") || core::gi(d, c, "builtin") != 0 { 1 } else { 0 })
+		c = d.nodes[c].next
+order(names byte[>..][>..]&) int[>..]:
+	out int[>..] ~= []
+	rank int[>..] ~= []
+	for i names.len:
+		o := pref(names[i][..], "customOrder")
+		r := if o < 0 { 1000000 + i } else { o * 1000 + i }
+		at ~= 0
+		while at < rank.len && rank[at] <= r: at += 1
+		out.push(0)
+		rank.push(0)
+		j ~= out.len - 1
+		while j > at:
+			out[j] = out[j - 1]
+			rank[j] = rank[j - 1]
+			j -= 1
+		out[at] = i
+		rank[at] = r
+	out
+picks(q const byte[:], group int, eye bool, n int&) byte[>..]:
+	names byte[>..][>..] ~= []
+	urls byte[>..][>..] ~= []
+	vols int[>..] ~= []
+	built int[>..] ~= []
+	rows(names, urls, vols, built)
+	seq := order(names)
+	want := vfmt::lower(q)
+	o byte[>..] ~= []
+	n = 0
+	for k seq.len:
+		i := seq[k]
+		if group >= 0 && built[i] != group: continue
+		hid := pref(names[i][..], "hidden") == 1
+		low := vfmt::lower(names[i][..])
+		if (want.len > 0 && find(low[..], want[..]) < 0) || (hid && !SH): continue
+		o.append(sbx::button(names[i][..], urls[i][..], hid, REC[..], eye)[..])
+		n += 1
+	o
+empty(q const byte[:]) byte[>..]: str("<p class=\"muted-text\" style=\"grid-column:1/-1\">", vfmt::e(page::tr(if q.len > 0 { "media_runtime.sound.no_matches" } else { "modals.sound_manager.no_sounds" })[..])[..], "</p>")
+fillgrid(host int, q const byte[:]):
+	if host == 0 || SND.len == 0: return
+	n ~= 0
+	o ~= picks(q, -1, true, n)
+	if n == 0: o = empty(q)
+	dom::cls(host, "list-mode", SM && n > 0)
+	page::fill(host, o[..])
+side(s core::Srv&):
+	host := page::el("sb-sidebar-grid")
+	if host == 0 || SND.len == 0: return
+	o byte[>..] ~= []
+	total ~= 0
+	for g 2:
+		n ~= 0
+		part := picks(QS[..], g, false, n)
+		total += n
+		if n == 0: continue
+		key := str(if g == 0 { "custom" } else { "builtin" })
+		label := str(if g == 0 { "Custom" } else { "Built-in" })
+		state := prefs::get(s, str("sb.open.", key[..])[..], "1")
+		shown := str(if state[..] == "0" { "" } else { " open" })
+		o.append(str("<details class=\"sb-sidebar-group\" data-open-key=\"", key[..], "\"", shown[..], "><summary class=\"sb-sidebar-group-label\">", label[..], " <span class=\"sb-sidebar-group-count\">", n, "</span></summary><div class=\"sb-sidebar-group-body\">", part[..], "</div></details>")[..])
+	if total == 0: o = empty(QS[..])
+	page::fill(host, o[..])
+grid(s core::Srv&):
+	fillgrid(page::el("soundboard-grid"), SF[..])
+	if sbx::PIP != 0: fillgrid(view::seek(sbx::PIP, "id", "sb-pip-grid"), PF[..])
+	side(s)
+item(nm const byte[:], url const byte[:], vol int, custom bool) byte[>..]:
+	n := vfmt::e(nm)
+	ren := if custom { str("<button class=\"btn-xs sound-rename-btn\" data-name=\"", n[..], "\" title=\"", vfmt::e(ms("rename_btn")[..])[..], "\">&#x270F;</button> ") } else { str("") }
+	str("<div class=\"custom-sound-item\" data-name=\"", n[..], "\" data-url=\"", vfmt::e(url)[..], "\"><span class=\"custom-sound-name\">", n[..], "</span> <label class=\"sound-volume\" title=\"", vfmt::e(ms("volume_hint")[..])[..], "\">🔉<input type=\"range\" class=\"sound-volume-input\" min=\"0\" max=\"100\" step=\"5\" value=\"", vol, "\" data-name=\"", n[..], "\"><output>", vol, "%</output></label> <button class=\"btn-xs sound-preview-btn\" title=\"", vfmt::e(ms("preview_btn")[..])[..], "\">&#x25B6;</button> ", ren[..], "<button class=\"btn-xs sound-delete-btn\" data-name=\"", n[..], "\" title=\"", vfmt::e(ms("delete_btn")[..])[..], "\">&#x1F5D1;</button></div>")
+soundlist():
+	host := page::el("custom-sounds-list")
+	if host == 0 || SND.len == 0: return
+	names byte[>..][>..] ~= []
+	urls byte[>..][>..] ~= []
+	vols int[>..] ~= []
+	built int[>..] ~= []
+	rows(names, urls, vols, built)
+	own byte[>..] ~= []
+	pre byte[>..] ~= []
+	for i names.len:
+		if built[i] == 1: pre.append(item(names[i][..], urls[i][..], vols[i], false)[..])
+		else: own.append(item(names[i][..], urls[i][..], vols[i], true)[..])
+	o byte[>..] ~= []
+	if own.len > 0: o.append(str("<details class=\"sound-section\" open><summary class=\"sound-section-label\">", vfmt::e(ms("group_custom")[..])[..], "</summary>", own[..], "</details>")[..])
+	if pre.len > 0: o.append(str("<details class=\"sound-section\"><summary class=\"sound-section-label\">", vfmt::e(ms("group_builtin")[..])[..], "</summary>", pre[..], "</details>")[..])
+	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(ms("no_custom_sounds")[..])[..], "</p>")[..])
+	page::fill(host, o[..])
+option(v const byte[:], t const byte[:], cur const byte[:]) byte[>..]:
+	pick := if v == cur { str(" selected") } else { str("") }
+	str("<option value=\"", vfmt::e(v)[..], "\"", pick[..], ">", vfmt::e(t)[..], "</option>")
+assign():
+	names byte[>..][>..] ~= []
+	urls byte[>..][>..] ~= []
+	vols int[>..] ~= []
+	built int[>..] ~= []
+	rows(names, urls, vols, built)
+	LAST.clear()
+	for ln split(pairs(), '\n'):
+		sel := page::el(look::fld(ln, 0))
+		cur := hin::value(page::el(look::fld(ln, 1)))
+		kept byte[>..] ~= []
+		kept.append(cur[..])
+		LAST.push(kept)
+		if sel == 0: continue
+		o byte[>..] ~= []
+		o.append("<optgroup label=\"🔊 Built-in\">")
+		for t split("ping|Ping\nchime|Chime\nblip|Blip\nbell|Bell\ndrop|Drop\nalert|Alert\nchord|Chord\nswoosh|Swoosh", '\n'): o.append(option(look::fld(t, 0), look::fld(t, 1), cur[..])[..])
+		o.append(option("none", page::tr("media_runtime.none")[..], cur[..])[..])
+		o.append("</optgroup>")
+		for g 2:
+			part byte[>..] ~= []
+			for i names.len:
+				if built[i] == (1 - g): part.append(option(str("custom:", names[i][..])[..], names[i][..], cur[..])[..])
+			if part.len > 0: o.append(str("<optgroup label=\"", vfmt::e(ms(if g == 0 { "group_builtin" } else { "group_custom" })[..])[..], "\">", part[..], "</optgroup>")[..])
+		page::fill(sel, o[..])
+		hin::setvalue(sel, cur[..])
+tab(name const byte[:]):
+	list int[>..] ~= []
+	modal::all(page::el("sound-modal"), "sound-tab", list)
+	for i list.len:
+		on := if dom::attrv(list[i], "data-tab") == name { str(" active") } else { str("") }
+		extra := if dom::attrv(list[i], "data-tab") == "manage" { str(" sound-tab-admin") } else { str("") }
+		page::attr(list[i], "class", str("sound-tab", on[..], extra[..])[..])
+	for t split("soundboard|assign|manage", '|'):
+		n := page::el(str("sound-tab-", t)[..])
+		if n != 0: page::attr(n, "class", if t == name { "sound-tab-content active" } else { "sound-tab-content" })
+opensounds(s core::Srv&, first const byte[:]):
+	if first == "soundboard" && sbx::mode(s):
+		sidetoggle(s)
+		return
+	if first == "soundboard" && sbx::PIP != 0: return
+	show(s, "sound-modal")
+	m ~= vmsg::me(s)
+	list int[>..] ~= []
+	modal::all(page::el("sound-modal"), "sound-tab-admin", list)
+	for i list.len: page::setstyle(list[i], "display", if m.admin || vmsg::has(m, "manage_soundboard") { "" } else { "none" })
+	tab(first)
+	SND.clear()
+	sounds(s)
+play(s core::Srv&, url const byte[:]):
+	u byte[>..] ~= []
+	u.append(url)
+	s.sbreq.clear()
+	s.sbreq.push(u)
+soundup(s core::Srv&):
+	p := picked(s, "8")
+	nv := hin::value(page::el("sound-name-input"))
+	name := vfmt::trim(nv[..])
+	if p.len == 0: core::note(s, page::tr("media_runtime.sound.choose_file")[..]); return
+	if name.len == 0: core::note(s, page::tr("media_runtime.sound.enter_name")[..]); return
+	if !fits(s, p[..], "max_sound_kb", 1024, "media_runtime.sound.too_large"): return
+	core::upload_as(s, p[..], str("/api/upload-sound\tname=", name[..])[..])
+	forget(s, "8")
+	adc::files(s)
+	hin::setvalue(page::el("sound-name-input"), "")
+	WAIT = 3
+entry(d json::Doc&, at int, k const byte[:], seq byte[>..][>..]&, flip const byte[:], o byte[>..]&):
+	hid ~= at >= 0 && core::gb(d, at, "hidden")
+	if k == flip: hid = !hid
+	pos ~= -1
+	for i seq.len: if seq[i][..] == k: pos = i
+	ord byte[>..] ~= []
+	if pos >= 0: ord.append(str(pos)[..])
+	else if at >= 0:
+		v := core::node(d, json::member(d, at, "customOrder"))
+		ord.append(v[..])
+	if o.len > 0: o.push(',')
+	flag := str(if hid { "true" } else { "false" })
+	o.append(str(core::jq(k)[..], ":{\"hidden\":", flag[..])[..])
+	if ord.len > 0: o.append(str(",\"customOrder\":", ord[..])[..])
+	o.push('}')
+saveprefs(s core::Srv&, seq byte[>..][>..]&, flip const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(PREF[..], d)
+	all := json::member(d, root, "prefs")
+	o byte[>..] ~= []
+	c ~= core::kids(d, all)
+	while c >= 0:
+		entry(d, c, json::name_of(d, c), seq, flip, o)
+		c = d.nodes[c].next
+	for i seq.len: if json::member(d, all, seq[i][..]) < 0: entry(d, -1, seq[i][..], seq, flip, o)
+	if flip.len > 0 && seq.len == 0 && json::member(d, all, flip) < 0: entry(d, -1, flip, seq, flip, o)
+	body := str("{\"prefs\":{", o[..], "}}")
+	PREF.clear()
+	PREF.append(body[..])
+	send(s, "POST", "/api/user-sound-prefs", body[..], "")
+	grid(s)
+hide(s core::Srv&, name const byte[:]):
+	none byte[>..][>..] ~= []
+	saveprefs(s, none, name)
+move(s core::Srv&, from const byte[:], to const byte[:]):
+	names byte[>..][>..] ~= []
+	urls byte[>..][>..] ~= []
+	vols int[>..] ~= []
+	built int[>..] ~= []
+	rows(names, urls, vols, built)
+	seq := order(names)
+	a ~= -1
+	b ~= -1
+	for k seq.len:
+		if names[seq[k]][..] == from: a = k
+		if names[seq[k]][..] == to: b = k
+	if a < 0 || b < 0 || a == b: return
+	list byte[>..][>..] ~= []
+	for k seq.len:
+		if k == a: continue
+		if k == b && a > b:
+			one byte[>..] ~= []
+			one.append(from)
+			list.push(one)
+		kept byte[>..] ~= []
+		kept.append(names[seq[k]][..])
+		list.push(kept)
+		if k == b && a < b:
+			one byte[>..] ~= []
+			one.append(from)
+			list.push(one)
+	saveprefs(s, list, "")
+urlof(name const byte[:]) byte[>..]:
+	names byte[>..][>..] ~= []
+	urls byte[>..][>..] ~= []
+	vols int[>..] ~= []
+	built int[>..] ~= []
+	rows(names, urls, vols, built)
+	o byte[>..] ~= []
+	for i names.len: if names[i][..] == name: o.append(urls[i][..])
+	o
+record(s core::Srv&, name const byte[:]):
+	REC.clear()
+	REC.append(name)
+	core::note(s, page::t1("media_runtime.sound.press_hotkey", "name", name)[..])
+	grid(s)
+key(s core::Srv&, kn const byte[:], ctrl bool, alt bool, shift bool) bool:
+	hk := sbx::combo(kn, ctrl, alt, shift)
+	if REC.len > 0:
+		if hk.len == 0: return true
+		nm byte[>..] ~= []
+		nm.append(REC[..])
+		REC.clear()
+		if kn != "Escape":
+			sbx::bind(s, hk[..], nm[..])
+			told := page::t1("media_runtime.sound.hotkey_set", "hotkey", hk[..])
+			core::note(s, page::sub(told[..], "name", nm[..])[..])
+		grid(s)
+		return true
+	f := hin::FOCUSED
+	if f != 0 && (dom::tagname(f) == "input" || dom::tagname(f) == "textarea" || dom::tagname(f) == "select"): return false
+	if hk.len == 0: return false
+	nm := sbx::find_key(hk[..], false)
+	if nm.len == 0: return false
+	u := urlof(nm[..])
+	if u.len > 0: play(s, u[..])
+	false
+reorder(s core::Srv&):
+	d := hin::DOWN
+	mx := hin::MX / hin::SC
+	my := hin::MY / hin::SC
+	if d != 0:
+		tile := dom::up_cls(d, "soundboard-btn")
+		if tile == 0 || dom::up_cls(d, "sb-hide-btn") != 0 || dom::up_cls(d, "sb-hotkey-set") != 0 || dom::up_cls(d, "sb-hotkey-clear") != 0: return
+		if DSRC.len == 0:
+			DSRC.append(dom::attrv(tile, "data-name"))
+			DX = mx
+			DY = my
+			HOST = dom::NODES[tile].up as int
+			MOVED = false
+			return
+		if (mx - DX) * (mx - DX) + (my - DY) * (my - DY) > 49.0: MOVED = true
+		if MOVED: dom::cls(tile, "sb-dragging", true)
+		return
+	if DSRC.len == 0: return
+	to byte[>..] ~= []
+	if MOVED && HOST != 0:
+		c ~= dom::NODES[HOST].first as int
+		while c != 0:
+			if dom::NODES[c].tag != 0:
+				r := modal::rectof(c)
+				if mx >= (r[0] as real) && mx <= (r[2] as real) && my >= (r[1] as real) && my <= (r[3] as real): to.append(dom::attrv(c, "data-name"))
+			c = dom::NODES[c].next as int
+	from byte[>..] ~= []
+	from.append(DSRC[..])
+	DSRC.clear()
+	if !MOVED: return
+	MOVED = false
+	if to.len > 0 && to[..] != from[..]: move(s, from[..], to[..])
+	else: grid(s)
+sidetoggle(s core::Srv&):
+	now := str(if sbx::showing(s) { "1" } else { "0" })
+	prefs::set(s, "sb.hidden", now[..])
+	sbx::apply(s)
+	if SND.len == 0: sounds(s)
+	else: side(s)
+live(s core::Srv&):
+	if SOWN[..] != s.base[..]:
+		SOWN.clear()
+		SOWN.append(s.base[..])
+		SND.clear()
+		PREF.clear()
+		REC.clear()
+		sbx::unpop()
+		sbx::load(s)
+		NEED = true
+		APPLY = true
+	if APPLY && page::el("sb-sidebar-panel") != 0:
+		APPLY = false
+		sbx::apply(s)
+	if NEED && s.st == core::S_LIVE:
+		NEED = false
+		if sbx::HK.len > 0 || sbx::mode(s): sounds(s)
+	sbx::drag()
+	sbx::resize(s)
+	sbx::place(s)
+	reorder(s)
+	if sbx::PIP != 0:
+		box := view::seek(sbx::PIP, "id", "sb-pip-search")
+		v := hin::value(box)
+		if v[..] != PF[..]:
+			PF.clear()
+			PF.append(v[..])
+			grid(s)
+	if page::el("sb-sidebar-search") != 0:
+		v := hin::value(page::el("sb-sidebar-search"))
+		if v[..] != QS[..]:
+			QS.clear()
+			QS.append(v[..])
+			side(s)
+soundclick(s core::Srv&, n int) bool:
+	if adl::hit(n, dom::up_cls(n, "btn-sm"), "open-sound-manager-btn"): opensounds(s, "manage"); return true
+	if adl::hit(n, dom::up_cls(n, "btn-sm"), "open-sound-manager-user-btn"): opensounds(s, "soundboard"); return true
+	if adl::hit(n, dom::up_cls(n, "btn-sm"), "close-sound-modal-btn"): modal::close("sound-modal"); return true
+	t := dom::up_cls(n, "sound-tab")
+	if t != 0: tab(dom::attrv(t, "data-tab")); return true
+	if adl::hit(n, dom::up_cls(n, "btn-sm"), "sound-upload-btn"): soundup(s); return true
+	eye := dom::up_cls(n, "sb-hide-btn")
+	if eye != 0: hide(s, dom::attrv(eye, "data-sound")); return true
+	seth := dom::up_cls(n, "sb-hotkey-set")
+	if seth != 0:
+		record(s, dom::attrv(seth, "data-sound"))
+		return true
+	clr := dom::up_cls(n, "sb-hotkey-clear")
+	if clr != 0:
+		sbx::bind(s, "", dom::attrv(clr, "data-sound"))
+		core::note(s, page::t1("media_runtime.sound.hotkey_removed", "name", dom::attrv(clr, "data-sound"))[..])
+		grid(s)
+		return true
+	pb := dom::up_cls(n, "music-pip-btn")
+	if pb != 0 && dom::attrv(pb, "id") == "sb-pip-close":
+		sbx::unpop()
+		return true
+	if pb != 0 && dom::attrv(pb, "id") == "sb-pip-popin":
+		sbx::unpop()
+		opensounds(s, "soundboard")
+		return true
+	if adl::hit(n, dom::up_cls(n, "btn-sm"), "soundboard-popout-btn") || adl::hit(n, dom::up_cls(n, "icon-btn"), "soundboard-popout-btn") || adl::hit(n, dom::up_cls(n, "btn-xs"), "soundboard-popout-btn"):
+		if !sbx::unpop():
+			modal::close("sound-modal")
+			sbx::pop()
+			grid(s)
+		return true
+	if adl::hit(n, dom::up_cls(n, "sb-sidebar-toggle-btn"), "sb-sidebar-toggle-btn"):
+		sidetoggle(s)
+		return true
+	fold := dom::up_cls(n, "sb-sidebar-group-label")
+	if fold != 0:
+		box := dom::up_cls(n, "sb-sidebar-group")
+		now := str(if dom::hasattr(box, "open") { "0" } else { "1" })
+		prefs::set(s, str("sb.open.", dom::attrv(box, "data-open-key"))[..], now[..])
+		return false
+	tile := dom::up_cls(n, "soundboard-btn")
+	if tile != 0:
+		if !MOVED: play(s, dom::attrv(tile, "data-url"))
+		return true
+	x := dom::up_cls(n, "btn-xs")
+	row := dom::up_cls(n, "custom-sound-item")
+	if x == 0 || row == 0: return false
+	if dom::iscls(x, "sound-preview-btn"): play(s, dom::attrv(row, "data-url"))
+	else if dom::iscls(x, "sound-delete-btn"): send(s, "DELETE", str("/api/sounds/", abk::enc(dom::attrv(row, "data-name"))[..])[..], "", page::t1("media_runtime.sound.deleted", "name", dom::attrv(row, "data-name"))[..])
+	else if dom::iscls(x, "sound-rename-btn"):
+		list int[>..] ~= []
+		modal::all(row, "custom-sound-name", list)
+		if list.len == 0: return true
+		page::fill(list[0], str("<input type=\"text\" maxlength=\"30\" class=\"custom-sound-name-input\" data-submit=\"1\" value=\"", vfmt::e(dom::attrv(row, "data-name"))[..], "\">")[..])
+		inp int[>..] ~= []
+		modal::all(row, "custom-sound-name-input", inp)
+		if inp.len > 0: hin::focus(inp[0], false)
+	else: return false
+	true
+done(h net::Http[>..]&, out byte[>..]&) bool:
+	if h.len == 0 || net::http_pump(h[0]) == net::HTTP_PENDING: return false
+	if h[0].status == 200: out.append(h[0].body[..])
+	h.clear()
+	true
+step(s core::Srv&):
+	live(s)
+	nb byte[>..] ~= []
+	if done(NL, nb):
+		SND.clear()
+		SND.append(nb[..])
+		grid(s)
+		soundlist()
+		assign()
+	ub byte[>..] ~= []
+	if done(UL, ub):
+		PREF.clear()
+		PREF.append(ub[..])
+		grid(s)
+	if SND.len > 0 && page::el("soundboard-search") != 0:
+		q := hin::value(page::el("soundboard-search"))
+		hidden := dom::hasattr(page::el("soundboard-show-hidden"), "checked")
+		listy := dom::hasattr(page::el("soundboard-list-mode"), "checked")
+		if q[..] != SF[..] || hidden != SH || listy != SM:
+			SF.clear()
+			SF.append(q[..])
+			SH = hidden
+			SM = listy
+			grid(s)
+		i ~= 0
+		for ln split(pairs(), '\n'):
+			sel := page::el(look::fld(ln, 0))
+			if sel != 0 && i < LAST.len:
+				v := hin::value(sel)
+				if v.len > 0 && v[..] != LAST[i][..]:
+					LAST[i].clear()
+					LAST[i].append(v[..])
+					hin::setvalue(page::el(look::fld(ln, 1)), v[..])
+					prefs::set(s, str("ctl.", look::fld(ln, 1))[..], v[..])
+			i += 1
+	total := s.ficon.len + s.fbanner.len + s.fpick.len
+	if total != COUNT:
+		COUNT = total
+		bulk(s)
+		adc::files(s)
+	a byte[>..] ~= []
+	if done(EL, a): emojilist(a[..])
+	t byte[>..] ~= []
+	if done(SL, t):
+		STK.clear()
+		STK.append(t[..])
+		stickerlist()
+	p byte[>..] ~= []
+	if done(PL, p):
+		PKS.clear()
+		PKS.append(p[..])
+		packlist()
+		stickerlist()
+	if OPS.len > 0 && net::http_pump(OPS[0]) != net::HTTP_PENDING:
+		ok := OPS[0].status == 200
+		OPS.clear()
+		if !ok: core::note(s, page::tr("media_runtime.delete_failed")[..])
+		else if OPNOTE.len > 0: core::note(s, OPNOTE[..])
+		if page::el("custom-emojis-list") != 0: emojis(s)
+		stickers(s)
+		if SND.len > 0: get(s, "/api/sounds", NL)
+	if WAIT > 0 && s.upq.len == 0 && s.up.len == 0:
+		if WAIT == 1: emojis(s)
+		else if WAIT == 2: stickers(s)
+		else: sounds(s)
+		WAIT = 0

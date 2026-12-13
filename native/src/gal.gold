@@ -1,0 +1,481 @@
+into gal.he
+lang he
+namespace gal
+use std, json
+
+```he
+use core
+use page
+use hv_dom
+use hv_input
+use vmsg
+use vfmt
+use tstamp
+use lbox
+use modals
+use panels
+TABS ~= ["photos", "videos", "audios", "files", "links"]
+OPEN ~= false
+TAB byte[>..] ~= []
+SORT byte[>..] ~= []
+SHAPE byte[>..] ~= []
+TILE ~= 150
+SELM ~= false
+KEYS byte[>..] ~= []
+WANT byte[>..] ~= []
+GEN ~= -1
+TF byte[>..] ~= []
+POP ~= 0
+PQ byte[>..] ~= []
+PRES byte[>..] ~= []
+PA ~= -1
+PAQ byte[>..] ~= []
+PGEN ~= 0
+PSHOWN ~= -1
+DA ~= -1
+PT ~= 0.0
+PSENT ~= true
+LOADED ~= false
+SHAPES ~= ["square", "square-fit", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16"]
+ratio(k const byte[:]) byte[>..]:
+	c := find(k, ":")
+	if c >= 0: return str(k[0..c], " / ", k[c + 1..])
+	str("1 / 1")
+vpath(s core::Srv&) byte[>..]: str(s.kdir[..], "/gallery-view-", s.uid)
+vsave(s core::Srv&): write_file_atomic(vpath(s)[..], str(SORT[..], "\n", TILE, "\n", SHAPE[..])[..])
+vload(s core::Srv&):
+	if LOADED: return
+	LOADED = true
+	b byte[>..] ~= []
+	read_file(vpath(s)[..], b)
+	p1 := find(b[..], "\n")
+	rest := if p1 >= 0 { str(b[p1 + 1..]) } else { str("") }
+	p2 := find(rest[..], "\n")
+	srt := if p1 >= 0 { str(b[0..p1]) } else { str("") }
+	px, ok := parse_int(if p2 >= 0 { rest[0..p2] } else { rest[..] })
+	shp := if p2 >= 0 { str(rest[p2 + 1..]) } else { str("") }
+	SORT.clear(); SORT.append(if srt.len > 0 { srt[..] } else { "date-desc" })
+	TILE = if ok && px >= 72 && px <= 360 { px } else { 150 }
+	SHAPE.clear(); SHAPE.append("square")
+	for i SHAPES.len: if SHAPES[i] == shp[..]: SHAPE.clear(); SHAPE.append(shp[..])
+fsize(n int) byte[>..]:
+	if n <= 0: return str("")
+	if n < 1024: return str(n, " B")
+	if n < 1048576:
+		x := (n * 10 + 512) / 1024
+		return str(x / 10, ".", x % 10, " KB")
+	if n < 1073741824:
+		x := (n * 10 + 524288) / 1048576
+		return str(x / 10, ".", x % 10, " MB")
+	x := (n * 100 + 536870912) / 1073741824
+	str(x / 100, ".", tstamp::two(x % 100)[..], " GB")
+fdate(iso const byte[:]) byte[>..]:
+	t := tstamp::parse_iso(iso)
+	if t <= 0: str("") else: vmsg::datetext(t, true)
+ikey(d json::Doc&, it int) byte[>..]: str(core::gi(d, it, "message_id"), "|", core::gs(d, it, "url")[..])
+chosen(k const byte[:]) bool: find(KEYS[..], str("\n", k, "\n")[..]) >= 0
+flip(k const byte[:]):
+	m := str("\n", k, "\n")
+	at := find(KEYS[..], m[..])
+	if at >= 0:
+		tail := str(KEYS[at + m.len - 1..])
+		head := str(KEYS[0..at])
+		KEYS.clear(); KEYS.append(head[..]); KEYS.append(tail[..])
+	else:
+		if KEYS.len == 0: KEYS.append("\n")
+		KEYS.append(str(k, "\n")[..])
+nsel() int:
+	n ~= 0
+	for i KEYS.len: if KEYS[i] == 10: n += 1
+	if n > 0 { n - 1 } else { 0 }
+less(d json::Doc&, a int, b int) bool:
+	t := SORT[..]
+	if t == "date-asc" || t == "date-desc":
+		x := tstamp::parse_iso(core::gs(d, a, "created_at")[..])
+		y := tstamp::parse_iso(core::gs(d, b, "created_at")[..])
+		return if t == "date-asc" { x < y } else { x > y }
+	if t == "size-asc" || t == "size-desc":
+		x := core::gi(d, a, "size")
+		y := core::gi(d, b, "size")
+		return if t == "size-asc" { x < y } else { x > y }
+	x := vfmt::lower(core::gs(d, a, "name")[..])
+	y := vfmt::lower(core::gs(d, b, "name")[..])
+	if t == "name-asc" { x[..] < y[..] } else { x[..] > y[..] }
+hastag(d json::Doc&, it int, name const byte[:]) bool:
+	c ~= core::kids(d, json::member(d, it, "tags"))
+	while c >= 0:
+		g, ok := json::as_string(d, c)
+		if ok && vfmt::lower(g)[..] == name: return true
+		c = d.nodes[c].next
+	false
+wanted(d json::Doc&, it int) bool:
+	if TF.len == 0: return true
+	for ln split(TF[..], '\n'): if ln.len > 0 && !hastag(d, it, vfmt::lower(ln)[..]): return false
+	true
+ordered(d json::Doc&, root int, tab const byte[:]) int[>..]:
+	o int[>..] ~= []
+	c ~= core::kids(d, json::member(d, root, tab))
+	while c >= 0:
+		if tab == "links" || wanted(d, c): o.push(c)
+		c = d.nodes[c].next
+	i ~= 1
+	while i < o.len:
+		j ~= i
+		while j > 0 && less(d, o[j], o[j - 1]):
+			t := o[j]; o[j] = o[j - 1]; o[j - 1] = t
+			j -= 1
+		i += 1
+	o
+badge(d json::Doc&, it int) byte[>..]:
+	z := fsize(core::gi(d, it, "size"))
+	if z.len > 0 { str("<span class=\"media-size-badge\">", vfmt::e(z[..])[..], "</span>") } else { str("") }
+tags(d json::Doc&, it int) byte[>..]:
+	o byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, it, "tags"))
+	while c >= 0:
+		g, ok := json::as_string(d, c)
+		if ok: o.append(str("<span class=\"media-tile-tag\">", vfmt::e(g)[..], "</span>")[..])
+		c = d.nodes[c].next
+	if o.len > 0 { str("<div class=\"media-tile-tags\">", o[..], "</div>") } else { str("") }
+who(d json::Doc&, it int) byte[>..]: str(vfmt::e(core::gs(d, it, "username")[..])[..], " • ", vfmt::e(fdate(core::gs(d, it, "created_at")[..])[..])[..])
+selbox(d json::Doc&, it int, tab const byte[:]) byte[>..]:
+	if !SELM || tab == "links": return str("")
+	k := ikey(d, it)
+	str("<label class=\"media-select-box\" data-msg-id=\"", core::gi(d, it, "message_id"), "\" data-url=\"", vfmt::e(core::gs(d, it, "url")[..])[..], "\"><input type=\"checkbox\"", if chosen(k[..]) { " checked" } else { "" }, "></label>")
+jump(d json::Doc&, it int) byte[>..]: str("<button class=\"media-grid-jump\" data-action=\"jump\" data-msg-id=\"", core::gi(d, it, "message_id"), "\" title=\"", vfmt::e(page::tr("app.actions.jump_to_message")[..])[..], "\">↗</button>")
+rowjump(d json::Doc&, it int) byte[>..]: str("<button class=\"media-list-jump\" data-action=\"jump\" data-msg-id=\"", core::gi(d, it, "message_id"), "\" title=\"", vfmt::e(page::tr("app.actions.jump_to_message")[..])[..], "\">↗</button>")
+grid(d json::Doc&, root int, tab const byte[:], rows int[>..]) byte[>..]:
+	o byte[>..] ~= []
+	o.append(str("<div class=\"media-gallery-grid", if SELM { " select-mode" } else { "" }, "\">")[..])
+	for i rows.len:
+		it := rows[i]
+		k := ikey(d, it)
+		url := vfmt::e(core::gs(d, it, "url")[..])
+		vid := tab == "videos"
+		pic := if vid { str("<video src=\"", url[..], "\" preload=\"metadata\" muted></video><div class=\"media-grid-play\">▶</div>") } else { str("<img src=\"", url[..], "\" loading=\"lazy\" alt=\"\">") }
+		bd := badge(d, it)
+		bs := if bd.len > 0 { str(" • ", bd[..]) } else { str("") }
+		o.append(str("<div class=\"media-grid-item", if chosen(k[..]) { " selected" } else { "" }, "\" data-url=\"", url[..], "\" data-msg-id=\"", core::gi(d, it, "message_id"), "\" data-action=\"", if vid { "video-lightbox" } else { "lightbox" }, "\" title=\"", who(d, it)[..], "\">", selbox(d, it, tab)[..], pic[..], jump(d, it)[..], "<div class=\"media-grid-meta\">", tags(d, it)[..], "<div class=\"media-grid-date\">", vfmt::e(fdate(core::gs(d, it, "created_at")[..])[..])[..], bs[..], "</div></div></div>")[..])
+	o.append("</div>")
+	o
+list(d json::Doc&, root int, tab const byte[:], rows int[>..]) byte[>..]:
+	o byte[>..] ~= []
+	o.append(str("<div class=\"media-list", if SELM && tab != "links" { " select-mode" } else { "" }, "\">")[..])
+	for i rows.len:
+		it := rows[i]
+		k := ikey(d, it)
+		url := vfmt::e(core::gs(d, it, "url")[..])
+		nm := core::gs(d, it, "name")
+		fu := core::gs(d, it, "url")
+		base := if nm.len > 0 { str(nm[..]) } else { str(fu[last_slash(fu[..])..]) }
+		meta := str("<span class=\"media-list-meta\">", who(d, it)[..], "</span>")
+		if tab == "links":
+			u := core::gs(d, it, "url")
+			h0 := find(u[..], "://")
+			hs := if h0 >= 0 { str(u[h0 + 3..]) } else { str("") }
+			he := find(hs[..], "/")
+			host := if he >= 0 { str(hs[0..he]) } else { str(hs[..]) }
+			o.append(str("<a class=\"media-list-item\" href=\"", url[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\"><div class=\"media-list-icon\">🔗</div><div class=\"media-list-info\"><span class=\"media-list-name\">", vfmt::e(if host.len > 0 { host[..] } else { u[..] })[..], "</span><span class=\"media-list-meta\">", url[..], "</span>", meta[..], "</div>", rowjump(d, it)[..], "</a>")[..])
+		else:
+			au := tab == "audios"
+			plain := SELM || au
+			ref := if plain { str("") } else { str(" href=\"", url[..], "\" download target=\"_blank\" rel=\"noopener\"") }
+			extra := if au { str(vfmt::pill(fu[..], "0:00")[..], "<div style=\"height:6px\"></div>") } else { tags(d, it) }
+			o.append(str(if plain { "<div" } else { "<a" }, " class=\"media-list-item", if chosen(k[..]) { " selected" } else { "" }, "\" data-msg-id=\"", core::gi(d, it, "message_id"), "\" data-url=\"", url[..], "\"", ref[..], ">", selbox(d, it, tab)[..], "<div class=\"media-list-icon\">", if au { "🎵" } else { "📄" }, "</div><div class=\"media-list-info\"><span class=\"media-list-name\">", vfmt::e(base[..])[..], " ", badge(d, it)[..], "</span>", meta[..], extra[..], "</div>", rowjump(d, it)[..], if plain { "</div>" } else { "</a>" })[..])
+	o.append("</div>")
+	o
+last_slash(u const byte[:]) int:
+	k ~= 0
+	for i u.len: if u[i] == 47: k = i + 1
+	k
+empty(key const byte[:]) byte[>..]: str("<div class=\"media-gallery-empty muted-text\">", vfmt::e(page::tr(key)[..])[..], "</div>")
+body(s core::Srv&):
+	b := page::el("media-gallery-body")
+	if b == 0: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.media[..], d)
+	if root < 0 || s.media.len == 0: page::fill(b, empty("media_gallery.loading")[..]); return
+	tab := str(TAB[..])
+	rows := ordered(d, root, tab[..])
+	total ~= 0
+	c ~= core::kids(d, json::member(d, root, tab[..]))
+	while c >= 0:
+		total += 1
+		c = d.nodes[c].next
+	key := if tab[..] == "photos" { "media_gallery.empty_photos" } else if tab[..] == "videos" { "media_gallery.empty_videos" } else if tab[..] == "audios" { "media_gallery.empty_audio" } else if tab[..] == "files" { "media_gallery.empty_files" } else { "media_gallery.empty_links" }
+	html := if total == 0 { empty(key) } else if rows.len == 0 { empty("media_gallery.filter_no_match") } else if tab[..] == "photos" || tab[..] == "videos" { grid(d, root, tab[..], rows) } else { list(d, root, tab[..], rows) }
+	page::fill(b, html[..])
+	dom::DIRTY = 1
+chrome(s core::Srv&):
+	m := page::el("media-gallery-modal")
+	if m == 0: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.media[..], d)
+	for i TABS.len:
+		cnt := page::el(str("media-count-", TABS[i])[..])
+		n ~= 0
+		c ~= if root >= 0 { core::kids(d, json::member(d, root, TABS[i])) } else { -1 }
+		while c >= 0:
+			n += 1
+			c = d.nodes[c].next
+		if cnt != 0: page::text(cnt, str(n)[..])
+	tabs int[>..] ~= []
+	modal::all(m, "media-tab", tabs)
+	for i tabs.len: page::cls(tabs[i], "active", dom::attrv(tabs[i], "data-tab") == TAB[..])
+	page::setstyle(m, "--media-tile", str(TILE, "px")[..])
+	page::setstyle(m, "--media-shape", ratio(SHAPE[..])[..])
+	page::cls(m, "media-shape-fit", SHAPE[..] == "square-fit")
+	wrap := page::el("media-gallery-tile-wrap")
+	if wrap != 0:
+		if TAB[..] == "photos" || TAB[..] == "videos": dom::unset(wrap, "hidden")
+		else: dom::setattr(wrap, "hidden", "")
+	w ~= vmsg::me(s)
+	del := w.admin || vmsg::has(w, "delete_message") || vmsg::has(w, "delete_lower_messages")
+	tag := w.admin || vmsg::has(w, "manage_tags")
+	page::setstyle(page::el("media-gallery-actions"), "display", if del || tag { "" } else { "none" })
+	page::setstyle(page::el("media-gallery-tagmanage"), "display", if SELM && tag && nsel() > 0 { "" } else { "none" })
+	page::text(page::el("media-gallery-select-toggle"), page::tr(if SELM { "media_gallery.cancel_select" } else { "media_gallery.select" })[..])
+	bn := tfcount()
+	page::setstyle(page::el("media-gallery-tagfilter-count"), "display", if bn > 0 { "" } else { "none" })
+	page::text(page::el("media-gallery-tagfilter-count"), str(bn)[..])
+	page::cls(page::el("media-gallery-tagfilter-btn"), "is-active", bn > 0)
+	page::setstyle(page::el("media-gallery-select-all"), "display", if SELM { "" } else { "none" })
+	page::setstyle(page::el("media-gallery-delete"), "display", if SELM && del { "" } else { "none" })
+	page::setstyle(page::el("media-gallery-selection-info"), "display", if SELM { "" } else { "none" })
+	info := if SELM { page::t1("media_gallery.selected", "count", str(nsel())[..]) } else { str("") }
+	page::text(page::el("media-gallery-selection-info"), info[..])
+	if nsel() == 0: dom::setattr(page::el("media-gallery-delete"), "disabled", "")
+	else: dom::unset(page::el("media-gallery-delete"), "disabled")
+	dom::DIRTY = 1
+paint(s core::Srv&):
+	chrome(s)
+	body(s)
+	GEN = s.mediagen
+shapes():
+	sel := page::el("media-gallery-shape")
+	if sel == 0: return
+	o byte[>..] ~= []
+	for i SHAPES.len:
+		k := SHAPES[i]
+		lab := if k == "square" { page::tr("forum.shape_square") } else if k == "square-fit" { page::tr("forum.shape_square_fit") } else if k == "4:3" || k == "3:2" || k == "16:9" { page::t1("forum.shape_wide", "ratio", k) } else { page::t1("forum.shape_tall", "ratio", k) }
+		o.append(str("<option value=\"", k, "\"", if k == SHAPE[..] { " selected" } else { "" }, ">", vfmt::e(lab[..])[..], "</option>")[..])
+	page::fill(sel, o[..])
+tfhas(name const byte[:]) bool:
+	for ln split(TF[..], '\n'): if ln.len > 0 && vfmt::lower(ln)[..] == vfmt::lower(name)[..]: return true
+	false
+tfcount() int:
+	n ~= 0
+	for ln split(TF[..], '\n'): if ln.len > 0: n += 1
+	n
+tfflip(name const byte[:]):
+	nw byte[>..] ~= []
+	found ~= false
+	for ln split(TF[..], '\n'):
+		if ln.len == 0: continue
+		if vfmt::lower(ln)[..] == vfmt::lower(name)[..]: found = true; continue
+		nw.append(str(ln, "\n")[..])
+	if !found: nw.append(str(name, "\n")[..])
+	TF.clear(); TF.append(nw[..])
+plist():
+	l := page::el("mtf-list")
+	if l == 0: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(PRES[..], d)
+	o byte[>..] ~= []
+	if tfcount() > 0: o.append(str("<button type=\"button\" class=\"tag-popup-item tag-popup-create\">", vfmt::e(page::tr("media_gallery.filter_clear")[..])[..], "</button>")[..])
+	c ~= if root >= 0 { core::kids(d, root) } else { -1 }
+	while c >= 0:
+		nm := core::gs(d, c, "name")
+		on := tfhas(nm[..])
+		o.append(str("<button type=\"button\" class=\"tag-popup-item", if on { " is-active" } else { "" }, "\" data-tag=\"", vfmt::e(nm[..])[..], "\">", if on { "✓ " } else { "" }, vfmt::e(nm[..])[..], "</button>")[..])
+		c = d.nodes[c].next
+	if o.len == 0: o.append(str("<div class=\"tag-popup-empty\">", vfmt::e(page::tr("tags.none_yet")[..])[..], "</div>")[..])
+	page::fill(l, o[..])
+	dom::DIRTY = 1
+psearch(s core::Srv&, q const byte[:]):
+	PAQ.clear(); PAQ.append(q)
+	PA = net::sio_call(s.ss[0], "search-upload-tags", str("{\"query\":", core::jq(q)[..], ",\"code\":", core::jq(s.cur[..])[..], "}")[..])
+pclose():
+	if POP != 0: dom::drop(POP)
+	POP = 0
+	dom::DIRTY = 1
+popen(s core::Srv&):
+	pclose()
+	pop := dom::element("div")
+	dom::setattr(pop, "id", "media-tag-filter-popup")
+	dom::setattr(pop, "class", "tag-editor-popup")
+	page::fill(pop, str("<div class=\"tag-editor-head\"><span class=\"tag-editor-title\">", vfmt::e(page::tr("media_gallery.filter_by_tag")[..])[..], "</span><button type=\"button\" class=\"tag-editor-close\" aria-label=\"", vfmt::e(page::tr("modals.common.close")[..])[..], "\">×</button></div><input id=\"mtf-input\" class=\"tag-popup-input\" type=\"text\" autocomplete=\"off\" spellcheck=\"false\" maxlength=\"32\" placeholder=\"", vfmt::e(page::tr("tags.search_placeholder")[..])[..], "\"><div id=\"mtf-list\" class=\"tag-popup-list\"></div>")[..])
+	dom::attach(dom::NODES[page::el("media-gallery-modal")].up as int, pop)
+	POP = pop
+	r := modal::rectof(page::el("media-gallery-tagfilter-btn"))
+	page::setstyle(pop, "left", str(r[0] as int, "px")[..])
+	page::setstyle(pop, "top", str(r[3] as int + 4, "px")[..])
+	PRES.clear(); PQ.clear(); PSENT = true
+	psearch(s, "")
+	hin::focus(page::el("mtf-input"), false)
+	dom::DIRTY = 1
+open(s core::Srv&):
+	m := page::el("media-gallery-modal")
+	if m == 0 || s.cur.len == 0: return
+	vload(s)
+	TAB.clear(); TAB.append("photos")
+	SELM = false
+	KEYS.clear(); TF.clear(); pclose()
+	s.media.clear(); s.mediagen += 1
+	shapes()
+	hin::setvalue(page::el("media-gallery-sort"), SORT[..])
+	hin::setvalue(page::el("media-gallery-tile"), str(TILE)[..])
+	page::setstyle(m, "display", "flex")
+	OPEN = true
+	net::sio_emit(s.ss[0], "get-channel-media", str("{\"code\":", core::jq(s.cur[..])[..], "}")[..])
+	paint(s)
+close():
+	pclose()
+	m := page::el("media-gallery-modal")
+	if m != 0: page::setstyle(m, "display", "none")
+	OPEN = false
+	dom::DIRTY = 1
+take() byte[>..]:
+	w := str(WANT[..])
+	WANT.clear()
+	w
+confirmed(s core::Srv&):
+	mids byte[>..] ~= []
+	per byte[>..] ~= []
+	ids int[>..] ~= []
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.media[..], d)
+	for i TABS.len:
+		c ~= if root >= 0 { core::kids(d, json::member(d, root, TABS[i])) } else { -1 }
+		while c >= 0:
+			k := ikey(d, c)
+			mid := core::gi(d, c, "message_id")
+			if TABS[i] != "links" && chosen(k[..]):
+				seen ~= false
+				for z ids.len: if ids[z] == mid: seen = true
+				if !seen:
+					ids.push(mid)
+					mids.append(str(if mids.len > 0 { "," } else { "" }, mid)[..])
+				u := core::gs(d, c, "url")
+				if starts_with(u[..], "/uploads/"): per.append(str(if per.len > 0 { "," } else { "" }, "\"", mid, "\":[", core::jq(u[..])[..], "]")[..])
+			c = d.nodes[c].next
+	DA = net::sio_call(s.ss[0], "delete-channel-media", str("{\"code\":", core::jq(s.cur[..])[..], ",\"messageIds\":[", mids[..], "],\"attachmentsByMessage\":{", per[..], "}}")[..])
+	chrome(s)
+pick(n int, s core::Srv&):
+	it ~= dom::up_cls(n, "media-grid-item")
+	it = if it != 0 { it } else { dom::up_cls(n, "media-list-item") }
+	if it == 0: return
+	k := str(dom::attrv(it, "data-msg-id"), "|", dom::attrv(it, "data-url"))
+	flip(k[..])
+	on := chosen(k[..])
+	page::cls(it, "selected", on)
+	box := dom::firstcls(it, "media-select-box")
+	cb := if box != 0 { dom::NODES[box].first as int } else { 0 }
+	if cb != 0:
+		if on: dom::setattr(cb, "checked", "")
+		else: dom::unset(cb, "checked")
+	chrome(s)
+every(s core::Srv&, on bool):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.media[..], d)
+	if root < 0 || TAB[..] == "links": return
+	c ~= core::kids(d, json::member(d, root, TAB[..]))
+	all ~= true
+	while c >= 0:
+		k := ikey(d, c)
+		if !chosen(k[..]): all = false
+		c = d.nodes[c].next
+	c = core::kids(d, json::member(d, root, TAB[..]))
+	while c >= 0:
+		k := ikey(d, c)
+		if all == chosen(k[..]): flip(k[..])
+		c = d.nodes[c].next
+	paint(s)
+key(name const byte[:]) bool:
+	if POP != 0 && name == "Escape": pclose(); return true
+	if OPEN && name == "Escape": close(); return true
+	false
+pump(s core::Srv&):
+	b byte[>..] ~= []
+	if PA >= 0 && net::sio_ack(s.ss[0], PA, b):
+		PA = -1
+		d json::Doc ~= json::Doc{}
+		root, err := json::parse(b[..], d)
+		r0 := json::element(d, root, 0)
+		if POP != 0 && hin::value(page::el("mtf-input"))[..] == PAQ[..]: PRES.clear(); PRES.append(core::node(d, json::member(d, r0, "tags"))); plist()
+	if DA >= 0 && net::sio_ack(s.ss[0], DA, b):
+		DA = -1
+		d json::Doc ~= json::Doc{}
+		root, err := json::parse(b[..], d)
+		r0 := json::element(d, root, 0)
+		bad := core::gs(d, r0, "error")
+		dn := core::gi(d, r0, "deleted")
+		sk := core::gi(d, r0, "skipped")
+		failed := if bad.len > 0 { str(bad[..]) } else { page::tr("media_gallery.delete_failed") }
+		if root < 0 || bad.len > 0: panels::toast(failed[..], "error")
+		else:
+			msg := if sk > 0 { page::sub(page::t1("media_gallery.deleted_with_skipped", "deleted", str(dn)[..])[..], "skipped", str(sk)[..]) } else { page::t1("media_gallery.deleted", "count", str(dn)[..]) }
+			panels::toast(msg[..], "info")
+			KEYS.clear(); SELM = false
+			net::sio_emit(s.ss[0], "get-channel-media", str("{\"code\":", core::jq(s.cur[..])[..], "}")[..])
+			paint(s)
+click(s core::Srv&, n int) bool:
+	if n == 0 || !OPEN:
+		if n != 0 && dom::upid(n, "gallery-toggle-btn") != 0: open(s); return true
+		return false
+	m := page::el("media-gallery-modal")
+	tb0 := dom::upid(n, "media-gallery-tagfilter-btn")
+	if POP != 0 && tb0 == 0 && !modal::inside(POP, n): pclose()
+	if POP != 0 && modal::inside(POP, n):
+		if dom::up_cls(n, "tag-editor-close") != 0: pclose(); return true
+		if dom::up_cls(n, "tag-popup-create") != 0: TF.clear(); plist(); paint(s); return true
+		it0 := dom::up_cls(n, "tag-popup-item")
+		if it0 != 0: tfflip(dom::attrv(it0, "data-tag")); plist(); paint(s)
+		return true
+	if tb0 != 0:
+		if POP != 0: pclose()
+		else: popen(s)
+		return true
+	if dom::upid(n, "media-gallery-close") != 0 || n == m: close(); return true
+	if !modal::inside(m, n): return false
+	tb := dom::up_cls(n, "media-tab")
+	if tb != 0:
+		TAB.clear(); TAB.append(dom::attrv(tb, "data-tab"))
+		KEYS.clear()
+		paint(s)
+		return true
+	if dom::upid(n, "media-gallery-select-toggle") != 0: SELM = !SELM; KEYS.clear(); paint(s); return true
+	if dom::upid(n, "media-gallery-select-all") != 0: every(s, true); return true
+	if dom::upid(n, "media-gallery-delete") != 0:
+		if nsel() > 0: WANT.clear(); WANT.append("delete")
+		return true
+	jb ~= dom::up_cls(n, "media-grid-jump")
+	jb = if jb != 0 { jb } else { dom::up_cls(n, "media-list-jump") }
+	if jb != 0:
+		mid, ok := parse_int(str(dom::attrv(jb, "data-msg-id"))[..])
+		close()
+		core::jump(s, mid)
+		return true
+	it ~= dom::up_cls(n, "media-grid-item")
+	it = if it != 0 { it } else { dom::up_cls(n, "media-list-item") }
+	if it != 0 && SELM && TAB[..] != "links": pick(n, s); return true
+	if it != 0 && dom::attrv(it, "data-action") == "lightbox": lbox::open(str(dom::attrv(it, "data-url"))[..], false); return true
+	false
+step(s core::Srv&):
+	pump(s)
+	if !OPEN: return
+	if POP != 0:
+		q := hin::value(page::el("mtf-input"))
+		if q[..] != PQ[..]: PQ.clear(); PQ.append(q[..]); PT = clock(); PSENT = false
+		if !PSENT && clock() - PT > 0.25: PSENT = true; psearch(s, PQ[..])
+	if s.mediagen != GEN: paint(s)
+	srt := hin::value(page::el("media-gallery-sort"))
+	px, ok := parse_int(hin::value(page::el("media-gallery-tile"))[..])
+	shp := hin::value(page::el("media-gallery-shape"))
+	if srt.len > 0 && srt[..] != SORT[..]:
+		SORT.clear(); SORT.append(srt[..]); vsave(s); paint(s)
+	if ok && px != TILE && px >= 72 && px <= 360:
+		TILE = px; vsave(s); chrome(s)
+	if shp.len > 0 && shp[..] != SHAPE[..]:
+		SHAPE.clear(); SHAPE.append(shp[..]); vsave(s); chrome(s)
+```

@@ -1,0 +1,171 @@
+into dtls.he
+lang he
+namespace dtls
+use std, os, crypto.hash, crypto.aead, crypto.ecc, crypto.x509, crypto.rand
+
+```he
+struct Dtls { st int = 0, priv byte[>..] = [], cert byte[>..] = [], cr byte[>..] = [], sr byte[>..] = [], hs byte[>..] = [], out byte[>..][>..] = [], flight byte[>..][>..] = [], pk byte[>..] = [], ms int = 0, rs int = 0, sq0 int = 0, sq1 int = 0, spub byte[>..] = [], peer byte[>..] = [], cookie byte[>..] = [], rb byte[>..] = [], rt int = 0, rl int = 0, master byte[>..] = [], cwk byte[>..] = [], swk byte[>..] = [], civ byte[>..] = [], siv byte[>..] = [], ems bool = false, creq bool = false, srtp bool = false, wenc bool = false, keys byte[>..] = [], last real = 0.0, tries int = 0, err byte[>..] = [], serve bool = false, eph byte[>..] = [], gotc bool = false, gotv bool = false, gotsk bool = false }
+ct_eq(a const byte[:], b const byte[:]) bool:
+	if a.len != b.len: return false
+	d ~= 0
+	for i a.len: d |= (a[i] as int) ^ (b[i] as int)
+	d == 0
+p16(o byte[>..]&, v int): o.push(((v >> 8) & 255) as! byte); o.push((v & 255) as! byte)
+p24(o byte[>..]&, v int): o.push(((v >> 16) & 255) as! byte); p16(o, v)
+g16(b const byte[:], i int) int: ((b[i] as int) << 8) | (b[i + 1] as int)
+g24(b const byte[:], i int) int: ((b[i] as int) << 16) | g16(b, i + 1)
+prf(sec const byte[:], lb const byte[:], seed const byte[:], n int) byte[>..]:
+	sd byte[>..] ~= []; sd.append(lb); sd.append(seed); a ~= copy(sd); o byte[>..] ~= []
+	while o.len < n: a = crypto::hmac(crypto::SHA256, sec, a[..]); m byte[>..] ~= []; m.append(a[..]); m.append(sd[..]); o.append(crypto::hmac(crypto::SHA256, sec, m[..])[..])
+	o.resize(n, 0); o
+fail(d Dtls&, why const byte[:]): d.st = -1; d.err.clear(); d.err.append(why)
+fingerprint(der const byte[:]) byte[>..]:
+	h := crypto::sha256(der); o byte[>..] ~= []; x := "0123456789ABCDEF"
+	for i h.len { if i > 0 { o.push(':') }; o.push(x[(h[i] as int) >> 4]); o.push(x[(h[i] as int) & 15]) }
+	o
+rec(d Dtls&, typ int, body const byte[:]):
+	sq := if d.wenc { d.sq1 } else { d.sq0 }; h byte[>..] ~= []; h.push(typ as! byte); h.push(0xfe); h.push(0xfd); p16(h, if d.wenc { 1 } else { 0 }); p16(h, 0); p16(h, (sq >> 16) & 65535); p16(h, sq & 65535)
+	if !d.wenc: d.sq0 += 1; p16(h, body.len); d.pk.append(h[..]); d.pk.append(body); return
+	d.sq1 += 1; nonce byte[>..] ~= []; nonce.append(d.civ[..]); nonce.append(h[3..11]); aad byte[>..] ~= []; aad.append(h[3..11]); aad.append(h[0..3]); p16(aad, body.len)
+	ct, ok := crypto::aead_seal(crypto::AES_GCM, d.cwk[..], nonce[..], aad[..], body)
+	p16(h, ct.len + 8); d.pk.append(h[..]); d.pk.append(h[3..11]); d.pk.append(ct[..])
+hmsg(d Dtls&, typ int, body const byte[:]):
+	m byte[>..] ~= []; m.push(typ as! byte); p24(m, body.len); p16(m, d.ms); p24(m, 0); p24(m, body.len); m.append(body); d.ms += 1; d.hs.append(m[..]); rec(d, 22, m[..])
+flush(d Dtls&, now real):
+	if d.pk.len == 0: return
+	d.flight.push(copy(d.pk)); d.out.push(copy(d.pk)); d.pk.clear(); d.last = now; d.tries = 0
+hello(d Dtls&, now real):
+	b byte[>..] ~= []; e byte[>..] ~= []; b.push(0xfe); b.push(0xfd); b.append(d.cr[..]); b.push(0); b.push(d.cookie.len as! byte); b.append(d.cookie[..]); p16(b, 2); p16(b, 0xc02b); b.push(1); b.push(0)
+	p16(e, 10); p16(e, 4); p16(e, 2); p16(e, 23); p16(e, 11); p16(e, 2); e.push(1); e.push(0); p16(e, 13); p16(e, 4); p16(e, 2); p16(e, 0x0403); p16(e, 14); p16(e, 5); p16(e, 2); p16(e, 1); e.push(0); p16(e, 23); p16(e, 0); p16(e, 0xff01); p16(e, 1); e.push(0)
+	p16(b, e.len); b.append(e[..]); d.hs.clear(); d.flight.clear(); hmsg(d, 1, b[..]); flush(d, now); d.st = 1
+prep(d Dtls&) bool:
+	d.priv = crypto::ec_generate(crypto::P256); cert, ok := crypto::x509_self_signed("haven", d.priv[..], time_ns() / 1000000000 - 86400, 30); d.cert = cert; d.cr = crypto::random_bytes(32)
+	if !ok: fail(d, "could not make a certificate")
+	ok
+start(d Dtls&, now real) bool:
+	if d.cert.len == 0 && !prep(d): return false
+	if d.serve: d.st = 1; d.last = now; return true
+	hello(d, now); true
+reply(d Dtls&, now real):
+	b byte[>..] ~= []; e byte[>..] ~= []; sd byte[>..] ~= []; kx byte[>..] ~= []; d.sr = crypto::random_bytes(32); d.eph = crypto::ec_generate(crypto::P256); pub, ok := crypto::ec_public(crypto::P256, d.eph[..]); d.flight.clear()
+	b.push(0xfe); b.push(0xfd); b.append(d.sr[..]); b.push(0); p16(b, 0xc02b); b.push(0); p16(e, 0xff01); p16(e, 1); e.push(0); p16(e, 11); p16(e, 2); e.push(1); e.push(0)
+	if d.ems: p16(e, 23); p16(e, 0)
+	if d.srtp: p16(e, 14); p16(e, 5); p16(e, 2); p16(e, 1); e.push(0)
+	p16(b, e.len); b.append(e[..]); hmsg(d, 2, b[..]); b.clear(); p24(b, d.cert.len + 3); p24(b, d.cert.len); b.append(d.cert[..]); hmsg(d, 11, b[..])
+	kx.push(3); p16(kx, 23); kx.push(pub.len as! byte); kx.append(pub[..]); sd.append(d.cr[..]); sd.append(d.sr[..]); sd.append(kx[..])
+	sig, ok2 := crypto::ecdsa_sign_der(crypto::P256, crypto::SHA256, d.priv[..], sd[..]); p16(kx, 0x0403); p16(kx, sig.len); kx.append(sig[..]); hmsg(d, 12, kx[..])
+	b.clear(); b.push(1); b.push(64); p16(b, 2); p16(b, 0x0403); p16(b, 0); hmsg(d, 13, b[..]); hmsg(d, 14, ""); flush(d, now); d.st = 2
+	if !ok || !ok2: fail(d, "key agreement failed")
+greet(d Dtls&, b const byte[:]) bool:
+	k ~= 34; has ~= false
+	if b.len < 38: return false
+	d.cr.clear(); d.cr.append(b[2..34]); k += 1 + (b[k] as int)
+	if k >= b.len: return false
+	k += 1 + (b[k] as int)
+	if k + 2 > b.len: return false
+	cl := g16(b, k); k += 2
+	if k + cl + 1 > b.len: return false
+	for i cl / 2 { has = has || g16(b, k + i * 2) == 0xc02b }
+	k += cl; k += 1 + (b[k] as int)
+	if k + 2 > b.len: return has
+	k += 2
+	while k + 4 <= b.len: et := g16(b, k); d.ems = d.ems || et == 23; d.srtp = d.srtp || et == 14; k += 4 + g16(b, k + 2)
+	has
+secret(d Dtls&, b const byte[:]):
+	pl := b[0] as int; seed byte[>..] ~= []; ks byte[>..] ~= []; seed.append(d.cr[..]); seed.append(d.sr[..]); ks.append(d.sr[..]); ks.append(d.cr[..])
+	if 1 + pl > b.len: fail(d, "key agreement failed"); return
+	pms, ok := crypto::ecdh(crypto::P256, d.eph[..], b[1..1 + pl]); sh := crypto::sha256(d.hs[..])
+	if !ok: fail(d, "key agreement failed"); return
+	d.master = if d.ems { prf(pms[..], "extended master secret", sh[..], 48) } else { prf(pms[..], "master secret", seed[..], 48) }
+	kb := prf(d.master[..], "key expansion", ks[..], 40); d.cwk.clear(); d.cwk.append(kb[16..32]); d.swk.clear(); d.swk.append(kb[0..16]); d.civ.clear(); d.civ.append(kb[36..40]); d.siv.clear(); d.siv.append(kb[32..36])
+finish(d Dtls&, now real):
+	if !d.gotc || !d.gotsk: fail(d, "peer certificate not verified"); return
+	b byte[>..] ~= []; eph := crypto::ec_generate(crypto::P256); pub, ok := crypto::ec_public(crypto::P256, eph[..]); seed byte[>..] ~= []; d.flight.clear()
+	if d.creq: p24(b, d.cert.len + 3); p24(b, d.cert.len); b.append(d.cert[..]); hmsg(d, 11, b[..])
+	b.clear(); b.push(pub.len as! byte); b.append(pub[..]); hmsg(d, 16, b[..])
+	pms, ok2 := crypto::ecdh(crypto::P256, eph[..], d.spub[..])
+	if !ok || !ok2: fail(d, "key agreement failed"); return
+	seed.append(d.cr[..]); seed.append(d.sr[..]); sh := crypto::sha256(d.hs[..])
+	d.master = if d.ems { prf(pms[..], "extended master secret", sh[..], 48) } else { prf(pms[..], "master secret", seed[..], 48) }
+	if d.creq:
+		sig, ok3 := crypto::ecdsa_sign_der(crypto::P256, crypto::SHA256, d.priv[..], d.hs[..]); b.clear(); p16(b, 0x0403); p16(b, sig.len); b.append(sig[..]); hmsg(d, 15, b[..])
+	ks byte[>..] ~= []; ks.append(d.sr[..]); ks.append(d.cr[..]); kb := prf(d.master[..], "key expansion", ks[..], 40)
+	d.cwk.clear(); d.cwk.append(kb[0..16]); d.swk.clear(); d.swk.append(kb[16..32]); d.civ.clear(); d.civ.append(kb[32..36]); d.siv.clear(); d.siv.append(kb[36..40])
+	one byte[>..] ~= []; one.push(1); rec(d, 20, one[..]); d.wenc = true
+	fh := crypto::sha256(d.hs[..]); fin := prf(d.master[..], "client finished", fh[..], 12); hmsg(d, 20, fin[..]); flush(d, now); d.st = 2
+msg(d Dtls&, mt int, b const byte[:], seq int, now real, enc bool):
+	h byte[>..] ~= []; h.push(mt as! byte); p24(h, b.len); p16(h, seq); p24(h, 0); p24(h, b.len)
+	if mt == 3 && b.len >= 3: d.cookie.clear(); d.cookie.append(b[3..min(b.len, 3 + (b[2] as int))]); hello(d, now); return
+	if d.serve && mt == 1:
+		if d.st != 1 || d.sr.len > 0: return
+		if !greet(d, b): fail(d, "no shared cipher"); return
+		d.hs.clear(); d.hs.append(h[..]); d.hs.append(b); reply(d, now); return
+	if d.serve && mt == 15:
+		if !d.gotc: fail(d, "missing peer certificate"); return
+		cert, okc := crypto::x509_parse(d.peer[..])
+		if !okc || b.len < 4 || 4 + g16(b, 2) > b.len || g16(b, 0) != 0x0403 || !crypto::ecdsa_verify_der(crypto::P256, crypto::SHA256, cert.kpub[..], d.hs[..], b[4..4 + g16(b, 2)]): fail(d, "the other side's key signature is wrong"); return
+		d.gotv = true
+	if d.serve && mt == 20:
+		if !enc || !d.gotc || !d.gotv || d.master.len == 0: fail(d, "unauthenticated finish"); return
+		fc := crypto::sha256(d.hs[..]); wc := prf(d.master[..], "client finished", fc[..], 12); sd2 byte[>..] ~= []; sd2.append(d.cr[..]); sd2.append(d.sr[..]); one byte[>..] ~= []; one.push(1)
+		if b.len != 12 || !ct_eq(b, wc[..]): fail(d, "the other side's finish check did not match"); return
+		d.hs.append(h[..]); d.hs.append(b); d.flight.clear(); rec(d, 20, one[..]); d.wenc = true; fs := crypto::sha256(d.hs[..]); fin := prf(d.master[..], "server finished", fs[..], 12); hmsg(d, 20, fin[..]); flush(d, now)
+		d.keys = prf(d.master[..], "EXTRACTOR-dtls_srtp", sd2[..], 60); d.st = 3; return
+	if mt == 20:
+		if !enc || !d.gotc || !d.gotsk || d.master.len == 0: fail(d, "unauthenticated finish"); return
+		fh := crypto::sha256(d.hs[..]); want := prf(d.master[..], "server finished", fh[..], 12); seed byte[>..] ~= []; seed.append(d.cr[..]); seed.append(d.sr[..])
+		if b.len != 12 || !ct_eq(b, want[..]): fail(d, "the other side's finish check did not match"); return
+		d.keys = prf(d.master[..], "EXTRACTOR-dtls_srtp", seed[..], 60); d.st = 3; d.flight.clear(); return
+	d.hs.append(h[..]); d.hs.append(b)
+	if mt == 2 && b.len >= 38:
+		d.sr.clear(); d.sr.append(b[2..34]); k ~= 35 + (b[34] as int)
+		if k + 3 > b.len || g16(b, k) != 0xc02b: fail(d, "no shared cipher"); return
+		k += 5
+		while k + 4 <= b.len: et := g16(b, k); d.ems = d.ems || et == 23; d.srtp = d.srtp || et == 14; k += 4 + g16(b, k + 2)
+	if mt == 11 && b.len >= 6:
+		clen := g24(b, 3)
+		if clen > 0 && 6 + clen <= b.len: d.peer.clear(); d.peer.append(b[6..6 + clen]); d.gotc = true
+	if mt == 12 && b.len >= 8:
+		pl := b[3] as int; k := 4 + pl
+		if !d.gotc || b[0] as int != 3 || g16(b, 1) != 23 || k + 4 > b.len: fail(d, "unsupported key exchange"); return
+		d.spub.clear(); d.spub.append(b[4..k]); sl := g16(b, k + 2); sd byte[>..] ~= []; sd.append(d.cr[..]); sd.append(d.sr[..]); sd.append(b[0..k]); cert, ok := crypto::x509_parse(d.peer[..])
+		if !ok || k + 4 + sl > b.len || g16(b, k) != 0x0403 || !crypto::ecdsa_verify_der(crypto::P256, crypto::SHA256, cert.kpub[..], sd[..], b[k + 4..k + 4 + sl]): fail(d, "the other side's key signature is wrong"); return
+		d.gotsk = true
+	if d.serve && mt == 16 && b.len > 1: secret(d, b)
+	if mt == 13: d.creq = true
+	if mt == 14: finish(d, now)
+shake(d Dtls&, p const byte[:], now real, enc bool):
+	j ~= 0
+	while j + 12 <= p.len && d.st > 0:
+		mt := p[j] as int; n := g24(p, j + 1); seq := g16(p, j + 4); fo := g24(p, j + 6); fl := g24(p, j + 9); a := j + 12; j = a + fl
+		if n > 65536 || fl > 65536: fail(d, "oversized handshake"); return
+		if j <= p.len && d.serve && d.st == 3 && seq < d.rs && now - d.last > 0.3:
+			for i d.flight.len { d.out.push(copy(d.flight[i])) }
+			d.last = now
+		if j > p.len || seq != d.rs: continue
+		if fo == 0: d.rb.clear(); d.rt = mt; d.rl = n
+		if fo != d.rb.len || mt != d.rt || d.rb.len + fl > d.rl: continue
+		d.rb.append(p[a..j])
+		if d.rb.len < d.rl: continue
+		body := copy(d.rb); d.rb.clear(); d.rs += 1; msg(d, mt, body[..], seq, now, enc)
+feed(d Dtls&, pkt const byte[:], now real) byte[>..]:
+	i ~= 0; app byte[>..] ~= []
+	while i + 13 <= pkt.len && d.st > 0:
+		typ := pkt[i] as int; ep := g16(pkt, i + 3); n := g16(pkt, i + 11); a := i + 13; i = a + n
+		if i > pkt.len || typ < 20 || typ > 23: break
+		if ep == 0 && typ == 22: shake(d, pkt[a..i], now, false); continue
+		if ep == 0 && typ == 21 && n >= 2 && pkt[a] as int == 2: fail(d, str("alert ", pkt[a + 1] as int)[..])
+		if ep != 1 || n < 24 || d.swk.len == 0: continue
+		nonce byte[>..] ~= []; nonce.append(d.siv[..]); nonce.append(pkt[a..a + 8]); aad byte[>..] ~= []; aad.append(pkt[i - n - 10..i - n - 2]); aad.append(pkt[i - n - 13..i - n - 10]); p16(aad, n - 24)
+		pt, ok := crypto::aead_open(crypto::AES_GCM, d.swk[..], nonce[..], aad[..], pkt[a + 8..i])
+		if !ok: continue
+		if typ == 22: shake(d, pt[..], now, true)
+		if typ == 23: app.append(pt[..])
+		if typ == 21 && pt.len >= 2 && pt[0] as int == 2: fail(d, str("alert ", pt[1] as int)[..])
+	app
+tick(d Dtls&, now real):
+	if (d.st != 1 && d.st != 2) || now - d.last < 1.0 || d.serve && d.flight.len == 0: return
+	if d.tries >= 7: fail(d, "no answer"); return
+	for i d.flight.len { d.out.push(copy(d.flight[i])) }
+	d.last = now; d.tries += 1
+```

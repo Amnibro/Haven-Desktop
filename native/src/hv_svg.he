@@ -1,0 +1,832 @@
+namespace svg
+use hv_dom
+use hv_style
+use hv_value
+use math
+use vec
+use dictionary
+struct Pt { x real, y real }
+struct Sub { at i32, n i32, closed bool }
+struct Edge { x0 real, y0 real, x1 real, y1 real, d i32 }
+struct Mat { a real, b real, c real, d real, e real, f real }
+struct Pen { fill u32, stroke u32, fg i32, sg i32, sw real, fa real, sa real, op real, cap i32, join i32, miter real, rule i32, vis bool }
+struct Grad { radial bool, user bool, m Mat, x1 real, y1 real, x2 real, y2 real, r real, at i32, n i32 }
+struct Stop { off real, color u32 }
+struct Doc { root i32, css i32, len i32 }
+TAU := 6.283185307179586
+PTS Pt[>..<] ~= []
+SUBS Sub[>..<] ~= []
+LINE Pt[>..<] ~= []
+POLY Pt[>..<] ~= []
+EDGES Edge[>..<] ~= []
+ACT i32[>..<] ~= []
+XS Pt[>..<] ~= []
+COV f32[>..<] ~= []
+MASK f32[>..<] ~= []
+SAVED f32[>..<] ~= []
+MSTACK i32[>..<] ~= []
+PIX f32[>..<] ~= []
+GRADS Grad[>..<] ~= []
+STOPS Stop[>..<] ~= []
+SHEET byte[>..] ~= []
+CKEY i32[>..<] ~= []
+CAT i32[>..<] ~= []
+CLEN i32[>..<] ~= []
+DOCS Doc[>..<] ~= []
+DOCCSS byte[>..] ~= []
+DKEYS ~= dictionary<i32, i32>{}
+W ~= 0
+H ~= 0
+INLINE ~= false
+CUR ~= 0 as u32
+TOP ~= 0
+BUDGET ~= 0
+identity() Mat: Mat{1.0, 0.0, 0.0, 1.0, 0.0, 0.0}
+mul(p Mat, q Mat) Mat: Mat{p.a * q.a + p.c * q.b, p.b * q.a + p.d * q.b, p.a * q.c + p.c * q.d, p.b * q.c + p.d * q.d, p.a * q.e + p.c * q.f + p.e, p.b * q.e + p.d * q.f + p.f}
+inverse(m Mat) Mat:
+	det := m.a * m.d - m.b * m.c
+	if abs(det) < 1.0e-12: return identity()
+	Mat{m.d / det, -m.b / det, -m.c / det, m.a / det, (m.c * m.f - m.d * m.e) / det, (m.b * m.e - m.a * m.f) / det}
+tx(m Mat, p Pt) Pt: Pt{m.a * p.x + m.c * p.y + m.e, m.b * p.x + m.d * p.y + m.f}
+sep(c byte) bool: c == ' ' || c == ',' || c == '\n' || c == '\t' || c == '\r'
+digit(c byte) bool: c >= '0' && c <= '9'
+skip(s const byte[:], i int&):
+	while i < s.len && sep(s[i]): i += 1
+more(s const byte[:], i int&) bool:
+	skip(s, i)
+	i < s.len && (digit(s[i]) || s[i] == '-' || s[i] == '+' || s[i] == '.')
+num(s const byte[:], i int&) real:
+	skip(s, i)
+	neg ~= false
+	if i < s.len && (s[i] == '+' || s[i] == '-'):
+		neg = s[i] == '-'
+		i += 1
+	v ~= 0.0
+	while i < s.len && digit(s[i]):
+		v = v * 10.0 + (s[i] as int - 48)
+		i += 1
+	if i < s.len && s[i] == '.':
+		i += 1
+		f ~= 0.1
+		while i < s.len && digit(s[i]):
+			v += (s[i] as int - 48) * f
+			f *= 0.1
+			i += 1
+	if i + 1 < s.len && (s[i] == 'e' || s[i] == 'E') && (digit(s[i + 1]) || s[i + 1] == '-' || s[i + 1] == '+'):
+		i += 1
+		down := s[i] == '-'
+		if s[i] == '-' || s[i] == '+': i += 1
+		e ~= 0
+		while i < s.len && digit(s[i]):
+			e = e * 10 + (s[i] as int - 48)
+			i += 1
+		for k min(e, 30): v = if down { v / 10.0 } else { v * 10.0 }
+	if neg { -v } else { v }
+arcflag(s const byte[:], i int&) bool:
+	skip(s, i)
+	if i >= s.len: return false
+	c := s[i]
+	i += 1
+	c == '1'
+begin(x real, y real):
+	SUBS.push(Sub{PTS.len as i32, 0, false})
+	point(x, y)
+point(x real, y real):
+	PTS.push(Pt{x, y})
+	let s .= SUBS[SUBS.len - 1]
+	s.n += 1
+seal():
+	if SUBS.len == 0: return
+	let s .= SUBS[SUBS.len - 1]
+	s.closed = true
+cubic(x0 real, y0 real, x1 real, y1 real, x2 real, y2 real, x3 real, y3 real, tol real):
+	ax := x0 - 2.0 * x1 + x2; ay := y0 - 2.0 * y1 + y2
+	bx := x1 - 2.0 * x2 + x3; by := y1 - 2.0 * y2 + y3
+	m := max(sqrt(ax * ax + ay * ay), sqrt(bx * bx + by * by))
+	n := min(max(ceil(sqrt(0.75 * m / tol)) as int, 1), 100)
+	for k 1..n + 1:
+		t := (k as real) / n
+		u := 1.0 - t
+		point(u * u * u * x0 + 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t * x3, u * u * u * y0 + 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t * y3)
+quadratic(x0 real, y0 real, x1 real, y1 real, x2 real, y2 real, tol real):
+	ax := x0 - 2.0 * x1 + x2; ay := y0 - 2.0 * y1 + y2
+	n := min(max(ceil(sqrt(sqrt(ax * ax + ay * ay) / (4.0 * tol))) as int, 1), 100)
+	for k 1..n + 1:
+		t := (k as real) / n
+		u := 1.0 - t
+		point(u * u * x0 + 2.0 * u * t * x1 + t * t * x2, u * u * y0 + 2.0 * u * t * y1 + t * t * y2)
+segments(r real, sweep real, tol real) int:
+	step := 2.0 * acos(max(0.0, 1.0 - tol / max(r, 1.0e-6)))
+	min(max(ceil(abs(sweep) / max(step, 0.01)) as int, 2), 180)
+arc(x1 real, y1 real, rx0 real, ry0 real, rot real, large bool, sweep bool, x2 real, y2 real, tol real):
+	rx ~= abs(rx0); ry ~= abs(ry0)
+	if rx < 1.0e-9 || ry < 1.0e-9 || (x1 == x2 && y1 == y2):
+		point(x2, y2)
+		return
+	ph := rot * TAU / 360.0
+	co := cos(ph); si := sin(ph)
+	px := co * (x1 - x2) / 2.0 + si * (y1 - y2) / 2.0
+	py := -si * (x1 - x2) / 2.0 + co * (y1 - y2) / 2.0
+	lam := px * px / (rx * rx) + py * py / (ry * ry)
+	if lam > 1.0:
+		rx *= sqrt(lam)
+		ry *= sqrt(lam)
+	top := rx * rx * ry * ry - rx * rx * py * py - ry * ry * px * px
+	bot := rx * rx * py * py + ry * ry * px * px
+	coef := sqrt(max(0.0, top / bot)) * (if large == sweep { -1.0 } else { 1.0 })
+	cxp := coef * rx * py / ry; cyp := -coef * ry * px / rx
+	cx := co * cxp - si * cyp + (x1 + x2) / 2.0
+	cy := si * cxp + co * cyp + (y1 + y2) / 2.0
+	a0 := atan2((py - cyp) / ry, (px - cxp) / rx)
+	da ~= atan2((-py - cyp) / ry, (-px - cxp) / rx) - a0
+	if !sweep && da > 0.0: da -= TAU
+	if sweep && da < 0.0: da += TAU
+	n := segments(max(rx, ry), da, tol)
+	for k 1..n:
+		a := a0 + da * k / n
+		point(co * rx * cos(a) - si * ry * sin(a) + cx, si * rx * cos(a) + co * ry * sin(a) + cy)
+	point(x2, y2)
+path(d const byte[:], tol real):
+	i ~= 0
+	cx ~= 0.0; cy ~= 0.0; sx ~= 0.0; sy ~= 0.0; lx ~= 0.0; ly ~= 0.0
+	cmd ~= 0
+	prev ~= 0
+	open ~= false
+	while true:
+		skip(d, i)
+		if i >= d.len: break
+		c := d[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'):
+			cmd = c as int
+			i += 1
+		else if cmd == 0 || cmd == 90 || cmd == 122 || !more(d, i): break
+		rel := cmd >= 97
+		u := if rel { cmd - 32 } else { cmd }
+		ox := if rel { cx } else { 0.0 }
+		oy := if rel { cy } else { 0.0 }
+		if u == 77:
+			cx = ox + num(d, i)
+			cy = oy + num(d, i)
+			begin(cx, cy)
+			open = true
+			sx = cx; sy = cy
+			cmd = if rel { 108 } else { 76 }
+			prev = u
+			continue
+		if u == 90:
+			seal()
+			cx = sx; cy = sy
+			open = false
+			prev = u
+			continue
+		if !open:
+			begin(cx, cy)
+			open = true
+			sx = cx; sy = cy
+		if u == 76:
+			cx = ox + num(d, i)
+			cy = oy + num(d, i)
+			point(cx, cy)
+		else if u == 72:
+			cx = ox + num(d, i)
+			point(cx, cy)
+		else if u == 86:
+			cy = oy + num(d, i)
+			point(cx, cy)
+		else if u == 67 || u == 83:
+			smooth := u == 83
+			follow := prev == 67 || prev == 83
+			x1 ~= if follow { 2.0 * cx - lx } else { cx }
+			y1 ~= if follow { 2.0 * cy - ly } else { cy }
+			if !smooth:
+				x1 = ox + num(d, i)
+				y1 = oy + num(d, i)
+			x2 := ox + num(d, i); y2 := oy + num(d, i)
+			x := ox + num(d, i); y := oy + num(d, i)
+			cubic(cx, cy, x1, y1, x2, y2, x, y, tol)
+			lx = x2; ly = y2; cx = x; cy = y
+		else if u == 81 || u == 84:
+			follow := prev == 81 || prev == 84
+			x1 ~= if follow { 2.0 * cx - lx } else { cx }
+			y1 ~= if follow { 2.0 * cy - ly } else { cy }
+			if u == 81:
+				x1 = ox + num(d, i)
+				y1 = oy + num(d, i)
+			x := ox + num(d, i); y := oy + num(d, i)
+			quadratic(cx, cy, x1, y1, x, y, tol)
+			lx = x1; ly = y1; cx = x; cy = y
+		else if u == 65:
+			rx := num(d, i); ry := num(d, i); rot := num(d, i)
+			large := arcflag(d, i); sweep := arcflag(d, i)
+			x := ox + num(d, i); y := oy + num(d, i)
+			arc(cx, cy, rx, ry, rot, large, sweep, x, y, tol)
+			cx = x; cy = y
+		else: break
+		prev = u
+ellipse(cx real, cy real, rx real, ry real, tol real):
+	if rx <= 0.0 || ry <= 0.0: return
+	n := max(segments(max(rx, ry), TAU, tol), 12)
+	begin(cx + rx, cy)
+	for k 1..n:
+		a := TAU * k / n
+		point(cx + rx * cos(a), cy + ry * sin(a))
+	seal()
+rect(x real, y real, w real, h real, rx real, ry real, tol real):
+	if w <= 0.0 || h <= 0.0: return
+	if rx <= 0.0 || ry <= 0.0:
+		begin(x, y); point(x + w, y); point(x + w, y + h); point(x, y + h)
+		seal()
+		return
+	begin(x + rx, y)
+	point(x + w - rx, y)
+	arc(x + w - rx, y, rx, ry, 0.0, false, true, x + w, y + ry, tol)
+	point(x + w, y + h - ry)
+	arc(x + w, y + h - ry, rx, ry, 0.0, false, true, x + w - rx, y + h, tol)
+	point(x + rx, y + h)
+	arc(x + rx, y + h, rx, ry, 0.0, false, true, x, y + h - ry, tol)
+	point(x, y + ry)
+	arc(x, y + ry, rx, ry, 0.0, false, true, x + rx, y, tol)
+	seal()
+coord(n int, key const byte[:], fallback real) real:
+	v := prop(n, key)
+	if v.len == 0: return fallback
+	i ~= 0
+	x := num(v, i)
+	if i < v.len && v[i] == '%': return x / 100.0
+	x
+shape(n int, tag const byte[:], tol real) bool:
+	if tag == "path": path(dom::attrv(n, "d"), tol)
+	else if tag == "circle":
+		r := coord(n, "r", 0.0)
+		ellipse(coord(n, "cx", 0.0), coord(n, "cy", 0.0), r, r, tol)
+	else if tag == "ellipse": ellipse(coord(n, "cx", 0.0), coord(n, "cy", 0.0), coord(n, "rx", 0.0), coord(n, "ry", 0.0), tol)
+	else if tag == "rect":
+		w := coord(n, "width", 0.0); h := coord(n, "height", 0.0)
+		rx ~= coord(n, "rx", -1.0); ry ~= coord(n, "ry", -1.0)
+		if rx < 0.0: rx = max(ry, 0.0)
+		if ry < 0.0: ry = max(rx, 0.0)
+		rect(coord(n, "x", 0.0), coord(n, "y", 0.0), w, h, min(rx, w / 2.0), min(ry, h / 2.0), tol)
+	else if tag == "line":
+		begin(coord(n, "x1", 0.0), coord(n, "y1", 0.0))
+		point(coord(n, "x2", 0.0), coord(n, "y2", 0.0))
+	else if tag == "polyline" || tag == "polygon":
+		v := dom::attrv(n, "points")
+		i ~= 0
+		first ~= true
+		while more(v, i):
+			x := num(v, i)
+			y := num(v, i)
+			if first: begin(x, y)
+			else: point(x, y)
+			first = false
+		if tag == "polygon": seal()
+	else: return false
+	true
+edge(a Pt, b Pt):
+	if a.y == b.y: return
+	if a.y < b.y: EDGES.push(Edge{a.x, a.y, b.x, b.y, 1})
+	else: EDGES.push(Edge{b.x, b.y, a.x, a.y, -1})
+filledges(m Mat):
+	for s SUBS:
+		if s.n < 2: continue
+		for k s.n: edge(tx(m, PTS[s.at + k]), tx(m, PTS[s.at + (k + 1) % s.n]))
+polyadd(m Mat):
+	n := POLY.len
+	if n < 3: return
+	for k n:
+		q := tx(m, POLY[k])
+		POLY[k] = q
+	area ~= 0.0
+	for k n:
+		a := POLY[k]; b := POLY[(k + 1) % n]
+		area += a.x * b.y - b.x * a.y
+	for k n:
+		a := POLY[k]; b := POLY[(k + 1) % n]
+		if area > 0.0: edge(b, a)
+		else: edge(a, b)
+disc(c Pt, r real, m Mat, sc real):
+	n := min(max((r * sc * TAU / 1.5) as int, 8), 72)
+	POLY.clear()
+	for k n:
+		a := TAU * k / n
+		POLY.push(Pt{c.x + r * cos(a), c.y + r * sin(a)})
+	polyadd(m)
+unit(a Pt, b Pt) Pt:
+	dx := b.x - a.x; dy := b.y - a.y
+	l := sqrt(dx * dx + dy * dy)
+	if l < 1.0e-12: return Pt{1.0, 0.0}
+	Pt{dx / l, dy / l}
+corner(a Pt, v Pt, b Pt, p Pen, m Mat, hw real, sc real):
+	d1 := unit(a, v); d2 := unit(v, b)
+	cr := d1.x * d2.y - d1.y * d2.x
+	dt := d1.x * d2.x + d1.y * d2.y
+	if abs(cr) < 1.0e-4 && dt > 0.0: return
+	if p.join == 1:
+		disc(v, hw, m, sc)
+		return
+	side := if cr > 0.0 { -1.0 } else { 1.0 }
+	n1 := Pt{-d1.y * side, d1.x * side}
+	n2 := Pt{-d2.y * side, d2.x * side}
+	nd := n1.x * n2.x + n1.y * n2.y
+	POLY.clear()
+	POLY.push(v)
+	POLY.push(Pt{v.x + n1.x * hw, v.y + n1.y * hw})
+	if p.join == 0 && 1.0 + nd > 1.0e-6 && sqrt(2.0 / (1.0 + nd)) <= p.miter: POLY.push(Pt{v.x + (n1.x + n2.x) * hw / (1.0 + nd), v.y + (n1.y + n2.y) * hw / (1.0 + nd)})
+	POLY.push(Pt{v.x + n2.x * hw, v.y + n2.y * hw})
+	polyadd(m)
+endcap(e Pt, from Pt, p Pen, m Mat, hw real, sc real):
+	if p.cap == 0: return
+	if p.cap == 1:
+		disc(e, hw, m, sc)
+		return
+	d := unit(from, e)
+	nx := -d.y * hw; ny := d.x * hw
+	POLY.clear()
+	POLY.push(Pt{e.x + nx, e.y + ny})
+	POLY.push(Pt{e.x + nx + d.x * hw, e.y + ny + d.y * hw})
+	POLY.push(Pt{e.x - nx + d.x * hw, e.y - ny + d.y * hw})
+	POLY.push(Pt{e.x - nx, e.y - ny})
+	polyadd(m)
+strokeedges(m Mat, p Pen, sc real):
+	hw := p.sw / 2.0
+	if hw <= 0.0: return
+	for s SUBS:
+		LINE.clear()
+		for k s.n:
+			q := PTS[s.at + k]
+			if LINE.len == 0 || abs(q.x - LINE[LINE.len - 1].x) + abs(q.y - LINE[LINE.len - 1].y) > 1.0e-6: LINE.push(q)
+		if s.closed && LINE.len > 1 && abs(LINE[0].x - LINE[LINE.len - 1].x) + abs(LINE[0].y - LINE[LINE.len - 1].y) <= 1.0e-6: LINE.pop()
+		n := LINE.len
+		if n == 0: continue
+		if n == 1:
+			if p.cap == 1: disc(LINE[0], hw, m, sc)
+			continue
+		closed := s.closed
+		count := if closed { n } else { n - 1 }
+		for k count:
+			a := LINE[k]; b := LINE[(k + 1) % n]
+			d := unit(a, b)
+			nx := -d.y * hw; ny := d.x * hw
+			POLY.clear()
+			POLY.push(Pt{a.x + nx, a.y + ny})
+			POLY.push(Pt{b.x + nx, b.y + ny})
+			POLY.push(Pt{b.x - nx, b.y - ny})
+			POLY.push(Pt{a.x - nx, a.y - ny})
+			polyadd(m)
+		from := if closed { 0 } else { 1 }
+		to := if closed { n } else { n - 1 }
+		for k from..to: corner(LINE[(k + n - 1) % n], LINE[k], LINE[(k + 1) % n], p, m, hw, sc)
+		if !closed:
+			endcap(LINE[0], LINE[1], p, m, hw, sc)
+			endcap(LINE[n - 1], LINE[n - 2], p, m, hw, sc)
+inside(wind int, rule int) bool: if rule == 1 { (wind & 1) != 0 } else { wind != 0 }
+span(row int, a real, b real, v real):
+	if !(a == a) || !(b == b) || row < 0 || row >= H: return
+	lo := max(a, 0.0); hi := min(b, W as real)
+	if hi <= lo: return
+	ia := clamp(lo as int, 0, W); ib := clamp(hi as int, 0, W)
+	if ia >= W: return
+	base := row * W
+	if ia == ib:
+		COV[base + ia] += ((hi - lo) * v) as f32
+		return
+	COV[base + ia] += ((ia + 1 - lo) * v) as f32
+	for k ia + 1..min(ib, W): COV[base + k] += v as f32
+	if ib < W: COV[base + ib] += ((hi - ib) * v) as f32
+raster(rule int):
+	COV.clear()
+	COV.resize(W * H, 0.0 as f32)
+	if EDGES.len == 0: return
+	lo ~= 1.0e9; hi ~= -1.0e9
+	for e EDGES:
+		lo = min(lo, e.y0)
+		hi = max(hi, e.y1)
+	for row max(floor(lo) as int, 0)..min(ceil(hi) as int, H):
+		ACT.clear()
+		for e, i EDGES: if e.y1 > row && e.y0 < row + 1: ACT.push(i as i32)
+		if ACT.len == 0: continue
+		for sample 8:
+			y := row + (sample + 0.5) / 8.0
+			XS.clear()
+			for a ACT:
+				e := EDGES[a]
+				if y >= e.y0 && y < e.y1: XS.push(Pt{e.x0 + (y - e.y0) * (e.x1 - e.x0) / (e.y1 - e.y0), e.d as real})
+			for i 1..XS.len:
+				v := XS[i]
+				j ~= i - 1
+				while j >= 0 && XS[j].x > v.x:
+					XS[j + 1] = XS[j]
+					j -= 1
+				XS[j + 1] = v
+			wind ~= 0
+			x0 ~= 0.0
+			for q XS:
+				was := inside(wind, rule)
+				wind += q.y as int
+				now := inside(wind, rule)
+				if !was && now: x0 = q.x
+				else if was && !now: span(row, x0, q.x, 0.125)
+chan(c u32, k int) real: value::chan(c, k) as real / 255.0
+shade(color u32, k real, grad int, m Mat):
+	g ~= Grad{false, false, identity(), 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0}
+	inv ~= identity()
+	if grad >= 0:
+		g = GRADS[grad]
+		um ~= m
+		if !g.user:
+			x0 ~= 1.0e9; y0 ~= 1.0e9; x1 ~= -1.0e9; y1 ~= -1.0e9
+			for p PTS:
+				x0 = min(x0, p.x); y0 = min(y0, p.y); x1 = max(x1, p.x); y1 = max(y1, p.y)
+			um = mul(m, Mat{max(x1 - x0, 1.0e-6), 0.0, 0.0, max(y1 - y0, 1.0e-6), x0, y0})
+		inv = inverse(mul(um, g.m))
+	masked := MASK.len == W * H
+	for p W * H:
+		c ~= min(COV[p] as real, 1.0)
+		if c <= 0.001: continue
+		if masked: c *= MASK[p]
+		col u32 ~= color
+		if grad >= 0:
+			q := tx(inv, Pt{(p % W) as real + 0.5, (p / W) as real + 0.5})
+			t ~= 0.0
+			if g.radial: t = sqrt((q.x - g.x1) * (q.x - g.x1) + (q.y - g.y1) * (q.y - g.y1)) / max(g.r, 1.0e-9)
+			else:
+				dx := g.x2 - g.x1; dy := g.y2 - g.y1
+				t = ((q.x - g.x1) * dx + (q.y - g.y1) * dy) / max(dx * dx + dy * dy, 1.0e-12)
+			col = along(g, t)
+		sa := chan(col, 3) * k * c
+		if sa <= 0.0: continue
+		at := p * 4
+		PIX[at] = (chan(col, 0) * sa + PIX[at] * (1.0 - sa)) as f32
+		PIX[at + 1] = (chan(col, 1) * sa + PIX[at + 1] * (1.0 - sa)) as f32
+		PIX[at + 2] = (chan(col, 2) * sa + PIX[at + 2] * (1.0 - sa)) as f32
+		PIX[at + 3] = (sa + PIX[at + 3] * (1.0 - sa)) as f32
+along(g Grad, t0 real) u32:
+	if g.n <= 0: return 0 as u32
+	t := min(max(t0, 0.0), 1.0)
+	if t <= STOPS[g.at].off: return STOPS[g.at].color
+	for i g.at + 1..g.at + g.n:
+		b := STOPS[i]
+		if t <= b.off:
+			a := STOPS[i - 1]
+			f := (t - a.off) / max(b.off - a.off, 1.0e-9)
+			return value::rgba((value::chan(a.color, 0) + (value::chan(b.color, 0) - value::chan(a.color, 0)) * f) as int, (value::chan(a.color, 1) + (value::chan(b.color, 1) - value::chan(a.color, 1)) * f) as int, (value::chan(a.color, 2) + (value::chan(b.color, 2) - value::chan(a.color, 2)) * f) as int, (value::chan(a.color, 3) + (value::chan(b.color, 3) - value::chan(a.color, 3)) * f) as int)
+	STOPS[g.at + g.n - 1].color
+declared(decls const byte[:], key const byte[:]) const byte[:]:
+	found ~= decls[0..0]
+	i ~= 0
+	while i < decls.len:
+		a := i
+		while i < decls.len && decls[i] != ';': i += 1
+		part := decls[a..i]
+		i += 1
+		c ~= 0
+		while c < part.len && part[c] != ':': c += 1
+		if c < part.len && trim(part[..c]) == key: found = trim(part[c + 1..])
+	found
+prop(n int, key const byte[:]) const byte[:]:
+	st := dom::attrv(n, "style")
+	if st.len > 0:
+		v := declared(st, key)
+		if v.len > 0: return v
+	N := dom::NODES[n]
+	if CKEY.len > 0:
+		for r CKEY.len:
+			for c N.ca..N.ca + N.cn:
+				if dom::CLS[c] == CKEY[r]:
+					v := declared(SHEET[CAT[r]..CAT[r] + CLEN[r]], key)
+					if v.len > 0: return v
+	dom::attrv(n, key)
+sheet(src const byte[:]):
+	SHEET.clear(); CKEY.clear(); CAT.clear(); CLEN.clear()
+	SHEET.append(src)
+	i ~= 0
+	while i < SHEET.len:
+		a := i
+		while i < SHEET.len && SHEET[i] != '{': i += 1
+		if i >= SHEET.len: break
+		selend := i
+		body := i + 1
+		while i < SHEET.len && SHEET[i] != '}': i += 1
+		len := i - body
+		i += 1
+		j ~= a
+		while j < selend:
+			if SHEET[j] == '.':
+				e ~= j + 1
+				while e < selend && (dom::alpha(SHEET[e]) || digit(SHEET[e]) || SHEET[e] == '-' || SHEET[e] == '_'): e += 1
+				CKEY.push(dom::atom(SHEET[j + 1..e]) as i32)
+				CAT.push(body as i32)
+				CLEN.push(len as i32)
+				j = e
+			else: j += 1
+lookup(root int, id const byte[:]) int:
+	n ~= dom::step(root, root)
+	while n != 0:
+		if dom::NODES[n].tag != 0 && (dom::attrv(n, "id") == id || dom::attrv(n, "data-sid") == id): return n
+		n = dom::step(n, root)
+	0
+hashref(v const byte[:]) const byte[:]:
+	a ~= 0
+	while a < v.len && v[a] != '#': a += 1
+	if a >= v.len: return v[0..0]
+	b ~= a + 1
+	while b < v.len && v[b] != ')' && v[b] != '"' && v[b] != '\'': b += 1
+	v[a + 1..b]
+gradient(root int, id const byte[:]) int:
+	if id.len == 0: return -1
+	g := lookup(root, id)
+	if g == 0: return -1
+	tag := dom::tagname(g)
+	if tag != "linearGradient" && tag != "radialGradient": return -1
+	radial := tag == "radialGradient"
+	t := dom::attrv(g, "gradientTransform")
+	from := STOPS.len
+	src ~= g
+	for hop 4:
+		c ~= dom::NODES[src].first as int
+		while c != 0:
+			if dom::NODES[c].tag != 0 && dom::tagname(c) == "stop":
+				sc := prop(c, "stop-color")
+				col u32 ~= 0xff000000 as u32
+				if sc.len > 0:
+					v, ok := value::color(sc, CUR)
+					if ok: col = v
+				so := prop(c, "stop-opacity")
+				if so.len > 0:
+					i ~= 0
+					col = value::withalpha(col, num(so, i))
+				STOPS.push(Stop{coord(c, "offset", 0.0), col})
+			c = dom::NODES[c].next
+		if STOPS.len > from: break
+		link ~= dom::attrv(src, "href")
+		if link.len == 0: link = dom::attrv(src, "xlink:href")
+		src = lookup(root, hashref(link))
+		if src == 0: break
+	GRADS.push(Grad{radial, dom::attrv(g, "gradientUnits") == "userSpaceOnUse", transform(t), coord(g, if radial { "cx" } else { "x1" }, if radial { 0.5 } else { 0.0 }), coord(g, if radial { "cy" } else { "y1" }, if radial { 0.5 } else { 0.0 }), coord(g, "x2", 1.0), coord(g, "y2", 0.0), coord(g, "r", 0.5), from as i32, (STOPS.len - from) as i32})
+	GRADS.len - 1
+transform(s const byte[:]) Mat:
+	m ~= identity()
+	i ~= 0
+	while i < s.len:
+		skip(s, i)
+		a := i
+		while i < s.len && s[i] != '(': i += 1
+		if i >= s.len: break
+		name := trim(s[a..i])
+		i += 1
+		v real[6] ~= [0.0; 6]
+		n ~= 0
+		while n < 6 && more(s, i):
+			v[n] = num(s, i)
+			n += 1
+		while i < s.len && s[i] != ')': i += 1
+		i += 1
+		t ~= identity()
+		if name == "translate": t = Mat{1.0, 0.0, 0.0, 1.0, v[0], v[1]}
+		else if name == "scale": t = Mat{v[0], 0.0, 0.0, if n > 1 { v[1] } else { v[0] }, 0.0, 0.0}
+		else if name == "rotate":
+			r := v[0] * TAU / 360.0
+			t = Mat{cos(r), sin(r), -sin(r), cos(r), 0.0, 0.0}
+			if n > 2: t = mul(mul(Mat{1.0, 0.0, 0.0, 1.0, v[1], v[2]}, t), Mat{1.0, 0.0, 0.0, 1.0, -v[1], -v[2]})
+		else if name == "matrix": t = Mat{v[0], v[1], v[2], v[3], v[4], v[5]}
+		else if name == "skewX": t = Mat{1.0, 0.0, tan(v[0] * TAU / 360.0), 1.0, 0.0, 0.0}
+		else if name == "skewY": t = Mat{1.0, tan(v[0] * TAU / 360.0), 0.0, 1.0, 0.0, 0.0}
+		m = mul(m, t)
+	m
+paintof(root int, v const byte[:], c u32&, g i32&):
+	if v.len == 0: return
+	if v == "none":
+		c = 0 as u32
+		g = -1
+		return
+	if v == "currentColor" || v == "currentcolor":
+		c = value::CURRENT
+		g = -1
+		return
+	if v.len > 4 && v[..4] == "url(":
+		k := gradient(root, hashref(v))
+		if k >= 0:
+			g = k as i32
+			c = 0xff000000 as u32
+		return
+	x, ok := value::color(v, CUR)
+	if ok:
+		c = x
+		g = -1
+penof(root int, n int, p Pen) Pen:
+	q ~= p
+	styled := INLINE && n < style::STY.len
+	if !styled:
+		paintof(root, prop(n, "fill"), q.fill, q.fg)
+		paintof(root, prop(n, "stroke"), q.stroke, q.sg)
+		if prop(n, "stroke-width").len > 0: q.sw = coord(n, "stroke-width", 1.0)
+		if n != root && prop(n, "opacity").len > 0: q.op *= coord(n, "opacity", 1.0)
+		if prop(n, "display") == "none" || prop(n, "visibility") == "hidden": q.vis = false
+	else:
+		let s .= style::STY[n]
+		q.fill = s.fill
+		q.stroke = s.stroke
+		q.sw = s.strokew
+		if n != root: q.op *= s.opacity
+		q.vis = s.display != style::D_NONE && s.vis == 0
+	if prop(n, "fill-opacity").len > 0: q.fa = coord(n, "fill-opacity", 1.0)
+	if prop(n, "stroke-opacity").len > 0: q.sa = coord(n, "stroke-opacity", 1.0)
+	cap := prop(n, "stroke-linecap")
+	if cap.len > 0: q.cap = if cap == "round" { 1 } else if cap == "square" { 2 } else { 0 }
+	jn := prop(n, "stroke-linejoin")
+	if jn.len > 0: q.join = if jn == "round" { 1 } else if jn == "bevel" { 2 } else { 0 }
+	if prop(n, "stroke-miterlimit").len > 0: q.miter = coord(n, "stroke-miterlimit", 4.0)
+	fr := prop(n, "fill-rule")
+	if fr.len > 0: q.rule = if fr == "evenodd" { 1 } else { 0 }
+	q
+resolve(c u32, n int) u32:
+	if c != value::CURRENT: return c
+	if INLINE && n < style::STY.len: return style::STY[n].color
+	CUR
+draw(n int, tag const byte[:], m Mat, p Pen):
+	sc := sqrt(abs(m.a * m.d - m.b * m.c))
+	if sc <= 0.0: return
+	PTS.clear(); SUBS.clear()
+	if !shape(n, tag, 0.08 / sc): return
+	fill u32 := resolve(p.fill, n)
+	if (value::chan(fill, 3) > 0 || p.fg >= 0) && tag != "line":
+		EDGES.clear()
+		filledges(m)
+		raster(p.rule)
+		shade(fill, p.fa * p.op, p.fg, m)
+	stroke u32 := resolve(p.stroke, n)
+	if (value::chan(stroke, 3) > 0 || p.sg >= 0) && p.sw > 0.0:
+		EDGES.clear()
+		strokeedges(m, p, sc)
+		raster(0)
+		shade(stroke, p.sa * p.op, p.sg, m)
+pushclip(root int, id const byte[:], m Mat) bool:
+	c := lookup(root, id)
+	if c == 0 || dom::tagname(c) != "clipPath": return false
+	EDGES.clear()
+	k ~= dom::NODES[c].first as int
+	while k != 0:
+		if dom::NODES[k].tag != 0:
+			node ~= k
+			if dom::tagname(k) == "use":
+				link ~= dom::attrv(k, "href")
+				if link.len == 0: link = dom::attrv(k, "xlink:href")
+				node = lookup(root, hashref(link))
+			if node != 0:
+				cm := mul(mul(m, transform(dom::attrv(c, "transform"))), transform(dom::attrv(node, "transform")))
+				PTS.clear(); SUBS.clear()
+				if shape(node, dom::tagname(node), 0.08 / max(sqrt(abs(cm.a * cm.d - cm.b * cm.c)), 1.0e-6)): filledges(cm)
+		k = dom::NODES[k].next
+	raster(0)
+	MSTACK.push(MASK.len as i32)
+	SAVED.append(MASK[..])
+	if MASK.len != W * H:
+		MASK.clear()
+		MASK.resize(W * H, 1.0 as f32)
+	for p W * H: MASK[p] = (MASK[p] as real * min(COV[p] as real, 1.0)) as f32
+	true
+popclip():
+	n := MSTACK[MSTACK.len - 1] as int
+	MSTACK.pop()
+	MASK.clear()
+	MASK.append(SAVED[SAVED.len - n..])
+	SAVED.resize(SAVED.len - n, 0.0 as f32)
+container(tag const byte[:]) bool: tag == "g" || tag == "svg" || tag == "a" || tag == "switch"
+unseen(tag const byte[:]) bool: tag == "defs" || tag == "clipPath" || tag == "mask" || tag == "linearGradient" || tag == "radialGradient" || tag == "style" || tag == "title" || tag == "desc" || tag == "metadata" || tag == "marker" || tag == "filter" || tag == "symbol"
+recursive walk(root int, n int, m Mat, p Pen, depth int):
+	if depth > 16 || BUDGET <= 0 || dom::NODES[n].tag == 0: return
+	BUDGET -= 1
+	tag := dom::tagname(n)
+	if unseen(tag): return
+	pen := penof(root, n, p)
+	if !pen.vis: return
+	cur ~= m
+	if n != root:
+		t := prop(n, "transform")
+		if t.len > 0: cur = mul(m, transform(t))
+	clip := prop(n, "clip-path")
+	clipped ~= false
+	if clip.len > 0 && clip != "none": clipped = pushclip(root, hashref(clip), cur)
+	if container(tag):
+		c ~= dom::NODES[n].first as int
+		while c != 0:
+			walk(root, c, cur, pen, depth + 1)
+			c = dom::NODES[c].next
+	else if tag == "use":
+		link ~= dom::attrv(n, "href")
+		if link.len == 0: link = dom::attrv(n, "xlink:href")
+		to := lookup(TOP, hashref(link))
+		if to != 0: walk(root, to, mul(cur, Mat{1.0, 0.0, 0.0, 1.0, coord(n, "x", 0.0), coord(n, "y", 0.0)}), pen, depth + 1)
+	else: draw(n, tag, cur, pen)
+	if clipped: popclip()
+viewbox(root int) float4:
+	v := dom::attrv(root, "viewBox")
+	if v.len == 0: return float4{0.0, 0.0, 0.0, 0.0}
+	i ~= 0
+	x := num(v, i); y := num(v, i); w := num(v, i); h := num(v, i)
+	float4{x as f32, y as f32, w as f32, h as f32}
+side(root int, key const byte[:]) real:
+	v := dom::attrv(root, key)
+	if v.len == 0: return 0.0
+	i ~= 0
+	x := num(v, i)
+	if i < v.len && v[i] == '%': return 0.0
+	x
+natural(root int) real, real:
+	vb := viewbox(root)
+	w ~= side(root, "width"); h ~= side(root, "height")
+	if w <= 0.0 && h > 0.0 && vb.w > 0.0: w = h * vb.z / vb.w
+	if h <= 0.0 && w > 0.0 && vb.z > 0.0: h = w * vb.w / vb.z
+	if w <= 0.0: w = if vb.z > 0.0 { vb.z as real } else { 300.0 }
+	if h <= 0.0: h = if vb.w > 0.0 { vb.w as real } else { 150.0 }
+	return w, h
+render(root int, css const byte[:], w int, h int, inline bool, color u32, out byte[>..]&):
+	W = w; H = h; INLINE = inline; CUR = color; TOP = root; BUDGET = 2048
+	GRADS.clear(); STOPS.clear(); MASK.clear(); MSTACK.clear(); SAVED.clear()
+	sheet(css)
+	PIX.clear()
+	PIX.resize(w * h * 4, 0.0 as f32)
+	vb := viewbox(root)
+	m ~= identity()
+	if vb.z > 0.0 && vb.w > 0.0:
+		sx ~= w as real / (vb.z as real); sy ~= h as real / (vb.w as real)
+		if dom::attrv(root, "preserveAspectRatio") != "none":
+			sx = min(sx, sy)
+			sy = sx
+		m = Mat{sx, 0.0, 0.0, sy, (w - vb.z * sx) / 2.0 - vb.x * sx, (h - vb.w * sy) / 2.0 - vb.y * sy}
+	else:
+		nw, nh := natural(root)
+		s := min(w as real / nw, h as real / nh)
+		m = Mat{s, 0.0, 0.0, s, 0.0, 0.0}
+	walk(root, root, m, Pen{0xff000000, 0, -1, -1, 1.0, 1.0, 1.0, 1.0, 0, 0, 4.0, 0, true}, 0)
+	out.clear()
+	out.resize(w * h * 4, 0 as byte)
+	for p w * h * 4: out[p] = (min(max(PIX[p] as real, 0.0), 1.0) * 255.0 + 0.5) as byte
+solid(d const byte[:], w int, h int, color u32, m Mat, out byte[>..]&):
+	W = w
+	H = h
+	INLINE = false
+	MASK.clear()
+	PIX.clear()
+	PIX.resize(w * h * 4, 0.0 as f32)
+	PTS.clear(); SUBS.clear()
+	path(d, 0.01)
+	EDGES.clear()
+	filledges(m)
+	raster(0)
+	shade(color, 1.0, -1, identity())
+	out.clear()
+	out.resize(w * h * 4, 0 as byte)
+	for p w * h * 4: out[p] = (min(max(PIX[p] as real, 0.0), 1.0) * 255.0 + 0.5) as byte
+mix(h int, v int) int: ((h ^ v) * 1000003) & 0x3ffffffffff
+recursive fingerprint(n int, h int, depth int) int:
+	N := dom::NODES[n]
+	v ~= mix(h, N.tag)
+	for k N.at..N.at + N.an:
+		A := dom::ATTRS[k]
+		v = mix(v, A.name)
+		for c dom::view(A.val): v = mix(v, c as int)
+	if N.tag != 0 && n < style::STY.len:
+		let s .= style::STY[n]
+		v = mix(mix(mix(v, s.fill as int), s.stroke as int), s.color as int)
+		v = mix(mix(mix(v, (s.strokew * 64.0) as int), (s.opacity * 255.0) as int), s.display + 16 * s.vis)
+	if depth < 24:
+		c ~= N.first as int
+		while c != 0:
+			v = fingerprint(c, v, depth + 1)
+			c = dom::NODES[c].next
+	v
+admit(url int, src const byte[:]) bool:
+	host := dom::element("svgfile")
+	before := dom::STYLES.len
+	dom::parse(src, host)
+	root ~= 0
+	n ~= dom::step(host, host)
+	while n != 0:
+		if dom::NODES[n].tag != 0:
+			if root == 0 && dom::tagname(n) == "svg": root = n
+			id := dom::attrv(n, "id")
+			if id.len > 0:
+				keep byte[>..] ~= []
+				keep.append(id)
+				dom::setattr(n, "data-sid", keep[..])
+				dom::unset(n, "id")
+		n = dom::step(n, host)
+	at := DOCCSS.len
+	DOCCSS.append(dom::STYLES[before..])
+	dom::STYLES.resize(before, 0 as byte)
+	if root == 0: return false
+	DOCS.push(Doc{root as i32, at as i32, (DOCCSS.len - at) as i32})
+	DKEYS.insert(url as i32, DOCS.len as i32)
+	true
+docof(url int) int: DKEYS.get(url as i32, 0 as i32) as int
+extent(url int) real, real:
+	k := docof(url)
+	if k <= 0: return 0.0, 0.0
+	return natural(DOCS[k - 1].root)
+bitmapof(url int, w int, h int, out byte[>..]&) bool:
+	k := docof(url)
+	if k <= 0: return false
+	d := DOCS[k - 1]
+	render(d.root, DOCCSS[d.css..d.css + d.len], w, h, false, 0xff000000, out)
+	true

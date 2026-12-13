@@ -1,0 +1,94 @@
+namespace nav
+use core
+use thr
+use dmpip
+use vfmt
+use prefs
+H byte[>..][>..] ~= []
+AT ~= -1
+SEEN byte[>..] ~= []
+SINCE ~= 0.0
+PEND byte[>..] ~= []
+UNTIL ~= 0.0
+SRV byte[>..] ~= []
+field(p const byte[:], k int) byte[>..]:
+	i ~= 0
+	for part split(p, '|'):
+		if i == k: return vfmt::cp(part)
+		i += 1
+	str("")
+thread(s core::Srv&) int: if s.smode == 3 && thr::PCH.len > 0 { s.sparent } else { 0 }
+here(s core::Srv&) byte[>..]: str(s.cur[..], "|", thread(s), "|", s.pip[..])
+off(s core::Srv&) bool:
+	v := prefs::get(s, "ctl.mouse-nav-toggle", "1")
+	v[..] == "0"
+keep(list byte[>..][>..]&):
+	start := if list.len > 50 { list.len - 50 } else { 0 }
+	H.clear()
+	for i start..list.len: H.push(vfmt::cp(list[i][..]))
+	AT = H.len - 1
+forget(d const byte[:]):
+	kept byte[>..][>..] ~= []
+	at ~= 0
+	for i H.len:
+		dm := field(H[i][..], 2)
+		p := str(field(H[i][..], 0)[..], "|", field(H[i][..], 1)[..], "|", if dm[..] == d { str("") } else { vfmt::cp(dm[..]) })
+		if kept.len == 0 || kept[kept.len - 1][..] != p[..]: kept.push(vfmt::cp(p[..]))
+		if i == AT: at = kept.len - 1
+	keep(kept)
+	AT = at
+record(p const byte[:]):
+	if AT >= 0 && H[AT][..] == p: return
+	if AT >= 1 && H[AT - 1][..] == p: AT -= 1; return
+	if AT >= 0 && AT + 1 < H.len && H[AT + 1][..] == p: AT += 1; return
+	if AT >= 0:
+		was := field(H[AT][..], 2)
+		now := field(p, 2)
+		if was.len > 0 && now.len == 0 && field(H[AT][..], 0)[..] == field(p, 0)[..] && field(H[AT][..], 1)[..] == field(p, 1)[..]: forget(was[..]); return
+	kept byte[>..][>..] ~= []
+	for i AT + 1: kept.push(vfmt::cp(H[i][..]))
+	kept.push(vfmt::cp(p))
+	keep(kept)
+target(s core::Srv&, dir int) byte[>..]:
+	while AT + dir >= 0 && AT + dir < H.len:
+		to := AT + dir
+		code := field(H[to][..], 0)
+		if core::find_chan(s, code[..]) >= 0:
+			AT = to
+			PEND.clear(); PEND.append(H[to][..])
+			UNTIL = clock() + 3.0
+			return vfmt::cp(H[to][..])
+		kept byte[>..][>..] ~= []
+		for i H.len: if i != to: kept.push(vfmt::cp(H[i][..]))
+		now := if to < AT { AT - 1 } else { AT }
+		keep(kept)
+		AT = now
+	str("")
+settle(s core::Srv&):
+	t := field(PEND[..], 1)
+	want, ok := parse_int(t[..])
+	code := field(PEND[..], 0)
+	if s.cur[..] != code[..] && clock() < UNTIL: return
+	if want != 0 && core::find_msg(s, want) < 0 && clock() < UNTIL: return
+	if want != 0 && thread(s) != want && core::find_msg(s, want) >= 0: thr::open(s, want)
+	if want == 0 && thread(s) != 0: thr::close(); s.smode = 0; s.sparent = 0
+	dm := field(PEND[..], 2)
+	if dm.len == 0 && s.pip.len > 0: dmpip::close(s)
+	else if dm.len > 0 && dm[..] != s.pip[..] && core::find_chan(s, dm[..]) >= 0: dmpip::open(s, dm[..])
+	PEND.clear()
+	if AT >= 0:
+		p := here(s)
+		H[AT] = vfmt::cp(p[..])
+		SEEN.clear(); SEEN.append(p[..])
+step(s core::Srv&):
+	if SRV[..] != s.base[..]:
+		SRV.clear(); SRV.append(s.base[..])
+		H.clear(); AT = -1; SEEN.clear(); PEND.clear()
+	if s.cur.len == 0: return
+	if PEND.len > 0: settle(s); return
+	p := here(s)
+	if p[..] != SEEN[..]:
+		SEEN.clear(); SEEN.append(p[..])
+		SINCE = clock()
+		return
+	if clock() - SINCE >= 0.12: record(p[..])

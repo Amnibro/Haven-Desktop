@@ -1,0 +1,780 @@
+namespace usr
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use vmsg
+use view
+use modals
+use mem
+use mlg
+use alg
+use rac
+use json
+use gfx
+UO ~= 0
+UK ~= 0
+UU ~= 0
+UN byte[>..] ~= []
+GA int[>..] ~= []
+GH int[>..] ~= []
+GP int[>..] ~= []
+GL ~= -1
+GR ~= -1
+GT ~= 0.0
+GW byte[>..] ~= []
+UX byte[>..] ~= []
+UD byte[>..] ~= []
+UG ~= false
+HQ ~= -1
+SQ ~= -1
+RQ ~= -1
+WQ ~= -1
+PW ~= -1
+BQ ~= -1
+BN byte[>..] ~= []
+BW ~= false
+PD ~= false
+PF ~= false
+NS ~= -1
+NI int[>..] ~= []
+NV byte[>..][>..] ~= []
+BI int[>..] ~= []
+WID ~= -1
+PM ~= 0
+PA ~= false
+PC ~= -1
+PX ~= -1
+PO ~= 0.0
+PQ byte[>..] ~= []
+PI int[>..] ~= []
+PS byte[>..][>..] ~= []
+loaded(s core::Srv&):
+	if s.info.len == NS: return
+	NS = s.info.len
+	NI.clear(); NV.clear(); BI.clear()
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.info[..], d)
+	if root < 0: return
+	c ~= core::kids(d, json::member(d, root, "nicknames"))
+	while c >= 0:
+		iv, ok := parse_int(json::name_of(d, c))
+		sv, ok2 := json::as_string(d, c)
+		if ok && ok2: NI.push(iv); NV.push(str(sv))
+		c = d.nodes[c].next
+	b ~= core::kids(d, json::member(d, root, "blockedUserIds"))
+	while b >= 0:
+		bv, bok := json::as_i64(d, b)
+		if bok: BI.push(bv as int)
+		b = d.nodes[b].next
+nick(s core::Srv&, uid int, fb const byte[:]) byte[>..]:
+	loaded(s)
+	for i NI.len:
+		if NI[i] == uid: return str(NV[i][..])
+	str(fb)
+setnick(s core::Srv&, uid int, v const byte[:]):
+	loaded(s)
+	for i NI.len:
+		if NI[i] == uid: NI[i] = -1
+	if v.len > 0: NI.push(uid); NV.push(str(v))
+	nj := if v.len > 0 { core::jq(v) } else { str("null") }
+	net::sio_emit(s.ss[0], "set-nickname", str("{\"targetId\":", uid, ",\"nickname\":", nj[..], "}")[..])
+	s.rev += 1
+blocked(s core::Srv&, uid int) bool:
+	loaded(s)
+	for i BI.len:
+		if BI[i] == uid: return true
+	false
+mutedids(s core::Srv&) int[>..]:
+	o int[>..] ~= []
+	if s.pref.len == 0:
+		if !PF: PF = true; net::sio_emit(s.ss[0], "get-preferences", "")
+		return o
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.pref[..], d)
+	if root < 0: return o
+	raw := core::gs(d, root, "muted_users")
+	if raw.len == 0: return o
+	d2 json::Doc ~= json::Doc{}
+	r2, e2 := json::parse(raw[..], d2)
+	c ~= core::kids(d2, r2)
+	while c >= 0:
+		v, ok := json::as_i64(d2, c)
+		if ok: o.push(v as int)
+		c = d2.nodes[c].next
+	o
+muted(s core::Srv&, uid int) bool:
+	ids := mutedids(s)
+	for i ids.len:
+		if ids[i] == uid: return true
+	false
+tmute(s core::Srv&, uid int, nm const byte[:]):
+	ids := mutedids(s)
+	was ~= false
+	arr byte[>..] ~= []
+	arr.append("[")
+	first ~= true
+	for i ids.len:
+		if ids[i] == uid: was = true
+		else:
+			arr.append(str(if first { "" } else { "," }, ids[i])[..])
+			first = false
+	if !was: arr.append(str(if first { "" } else { "," }, uid)[..])
+	arr.append("]")
+	if arr.len > 2: net::sio_emit(s.ss[0], "set-preference", str("{\"key\":\"muted_users\",\"value\":", core::jq(arr[..])[..], "}")[..])
+	else: net::sio_emit(s.ss[0], "delete-preference", "{\"key\":\"muted_users\"}")
+	net::sio_emit(s.ss[0], "get-preferences", "")
+	k := if was { "mute.unmuted_member" } else { "mute.muted_member" }
+	core::note(s, page::t1(k, "name", nm)[..])
+tblock(s core::Srv&, uid int, nm const byte[:]):
+	BN.clear(); BN.append(nm); UU = uid
+	if blocked(s, uid):
+		BW = false
+		BQ = net::sio_call(s.ss[0], "unblock-user", str("{\"userId\":", uid, "}")[..])
+	else:
+		mem::askfor(str("usblk|", uid)[..], page::t1("blocks.confirm_title", "name", nm)[..], page::tr("blocks.confirm_body")[..], page::tr("blocks.block")[..], true, false, "")
+doblock(s core::Srv&, uid int):
+	BW = true
+	bn := core::uname(s, uid)
+	BN.clear(); BN.append(bn[..])
+	BQ = net::sio_call(s.ss[0], "block-user", str("{\"userId\":", uid, "}")[..])
+pickfill(s core::Srv&):
+	PI.clear(); PS.clear()
+	w := vmsg::me(s)
+	for i s.chans.len:
+		if s.chans[i].dm || s.chans[i].group || s.chans[i].name.len == 0 || s.chans[i].parent != 0 || (s.chans[i].priv && !w.admin): continue
+		PI.push(s.chans[i].id); PS.push(str(s.chans[i].name[..]))
+openpick(s core::Srv&, uid int, name const byte[:], mode int, fetch bool):
+	UU = uid; PM = mode
+	UN.clear(); UN.append(name)
+	if fetch:
+		PX = net::sio_call(s.ss[0], "get-all-members", "{}")
+		return
+	pickfill(s)
+	pickui(s)
+pickdata(s core::Srv&, buf const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r := alg::top(buf, d)
+	if r < 0: return
+	PI.clear(); PS.clear()
+	have int[>..] ~= []
+	hn byte[>..][>..] ~= []
+	m ~= core::kids(d, json::member(d, r, "members"))
+	while m >= 0:
+		if core::gi(d, m, "id") == UU:
+			c ~= core::kids(d, json::member(d, m, "channelList"))
+			while c >= 0:
+				have.push(core::gi(d, c, "id"))
+				hn.push(core::gs(d, c, "name"))
+				c = d.nodes[c].next
+		m = d.nodes[m].next
+	if PM == 1:
+		for i have.len: PI.push(have[i]); PS.push(str(hn[i][..]))
+	else:
+		a ~= core::kids(d, json::member(d, r, "allChannels"))
+		while a >= 0:
+			id := core::gi(d, a, "id")
+			isin ~= false
+			for i have.len: if have[i] == id: isin = true
+			if !isin && core::gi(d, a, "parentId") == 0 && core::gs(d, a, "name").len > 0: PI.push(id); PS.push(core::gs(d, a, "name"))
+			a = d.nodes[a].next
+	pickui(s)
+pickui(s core::Srv&):
+	if PI.len == 0:
+		core::note(s, page::t1(if PM == 0 { "settings.admin.already_in_all_channels" } else { "settings.admin.not_in_any_channels" }, "name", UN[..])[..])
+		return
+	md := if PM == 0 { "add" } else { "remove" }
+	ttl := page::t1(if PM == 0 { "settings.admin.picker_add_title" } else { "settings.admin.picker_remove_title" }, "name", vfmt::e(UN[..])[..])
+	sa := vfmt::e(page::tr("settings.admin.select_all")[..])
+	fl := vfmt::e(page::tr("settings.admin.filter_channels")[..])
+	cn := vfmt::e(page::tr("modals.common.cancel")[..])
+	ok := vfmt::e(page::tr(if PM == 0 { "settings.admin.picker_confirm_add" } else { "settings.admin.picker_confirm_remove" })[..])
+	rows byte[>..] ~= []
+	for i PI.len:
+		en := vfmt::e(PS[i][..])
+		lw := vfmt::e(vfmt::lower(PS[i][..])[..])
+		rows.append(str("<label class=\"aml-channel-row\" data-name-lower=\"", lw[..], "\"><input type=\"checkbox\" class=\"aml-ch-check\" value=\"", PI[i], "\" data-name=\"", en[..], "\"><span class=\"aml-ch-hash\">#</span><span class=\"aml-ch-name\">", en[..], "</span></label>")[..])
+	frame(6, str("<div class=\"modal aml-ch-picker\"><div class=\"aml-ch-picker-header\"><h4 class=\"aml-ch-picker-title\">", ttl[..], "</h4><label class=\"aml-ch-picker-selectall\"><input type=\"checkbox\" id=\"aml-ch-all-", UU, "-", md, "\"><span>", sa[..], "</span></label></div><div class=\"aml-ch-picker-subtitle\"><span class=\"aml-ch-picker-count\">0 / ", PI.len, "</span><input type=\"search\" id=\"aml-ch-search-", UU, "-", md, "\" class=\"aml-ch-picker-search\" placeholder=\"", fl[..], "\"></div><div class=\"aml-channel-list\">", rows[..], "</div><div class=\"modal-actions aml-ch-picker-actions\"><button class=\"btn-sm aml-ch-cancel\">", cn[..], "</button><button class=\"btn-sm ", if PM == 0 { "btn-accent" } else { "btn-danger" }, " aml-ch-confirm\" disabled>", ok[..], "</button></div></div>")[..], "modal-overlay aml-channel-picker-overlay", "display:flex;z-index:100002")
+	PQ.clear(); PA = false
+pickpoll(s core::Srv&):
+	md := if PM == 0 { "add" } else { "remove" }
+	al := page::el(str("aml-ch-all-", UU, "-", md)[..])
+	se := page::el(str("aml-ch-search-", UU, "-", md)[..])
+	ls := dom::firstcls(UO, "aml-channel-list")
+	if al == 0 || ls == 0: return
+	qr := hin::value(se)
+	q := vfmt::lower(vfmt::trim(qr[..])[..])
+	chg ~= false
+	if q[..] != PQ[..]:
+		PQ.clear(); PQ.append(q[..]); chg = true
+	on := dom::hasattr(al, "checked")
+	r ~= dom::NODES[ls].first as int
+	if chg:
+		while r != 0:
+			if dom::NODES[r].tag != 0:
+				nl := dom::attrv(r, "data-name-lower")
+				page::setstyle(r, "display", if q.len == 0 || find(nl, q[..]) >= 0 { "" } else { "none" })
+			r = dom::NODES[r].next as int
+		dom::DIRTY = 1
+	vis ~= 0
+	chk ~= 0
+	r = dom::NODES[ls].first as int
+	while r != 0:
+		if dom::NODES[r].tag != 0 && !(dom::attrv(r, "style").len > 0 && find(dom::attrv(r, "style"), "display: none") >= 0) && !(dom::attrv(r, "style").len > 0 && find(dom::attrv(r, "style"), "display:none") >= 0):
+			cb := dom::firstcls(r, "aml-ch-check")
+			if on != PA: if on { dom::setattr(cb, "checked", "") } else { dom::unset(cb, "checked") }
+			vis += 1
+			if dom::hasattr(cb, "checked"): chk += 1
+		r = dom::NODES[r].next as int
+	PA = on
+	all := vis > 0 && chk == vis
+	if all != on:
+		if all { dom::setattr(al, "checked", "") } else { dom::unset(al, "checked") }
+		PA = all
+	cnt := str(chk, " / ", vis)
+	ce := dom::firstcls(UO, "aml-ch-picker-count")
+	if cnt[..] != str(dom::attrv(ce, "data-c"))[..]:
+		dom::setattr(ce, "data-c", cnt[..])
+		page::text(ce, cnt[..])
+	cf := dom::firstcls(UO, "aml-ch-confirm")
+	if chk == 0 && !dom::hasattr(cf, "disabled"): dom::setattr(cf, "disabled", ""); dom::DIRTY = 1
+	if chk > 0 && dom::hasattr(cf, "disabled"): dom::unset(cf, "disabled"); dom::DIRTY = 1
+pickgo(s core::Srv&):
+	ls := dom::firstcls(UO, "aml-channel-list")
+	n ~= 0
+	r ~= dom::NODES[ls].first as int
+	while r != 0:
+		if dom::NODES[r].tag != 0:
+			cb := dom::firstcls(r, "aml-ch-check")
+			if dom::hasattr(cb, "checked"):
+				id := dom::attrv(cb, "value")
+				if PM == 0: net::sio_emit(s.ss[0], "invite-to-channel", str("{\"targetUserId\":", UU, ",\"channelId\":", id, "}")[..])
+				else: net::sio_emit(s.ss[0], "remove-from-channel", str("{\"userId\":", UU, ",\"channelId\":", id, "}")[..])
+				n += 1
+		r = dom::NODES[r].next as int
+	if n == 0: return
+	k := if PM == 0 { if n == 1 { "settings.admin.channels_added_one" } else { "settings.admin.channels_added_other" } } else { if n == 1 { "settings.admin.channels_removed_one" } else { "settings.admin.channels_removed_other" } }
+	close()
+	core::note(s, page::t1(k, "count", str(n)[..])[..])
+	PO = clock() + 0.8
+frame(kind int, html const byte[:], cls const byte[:], sty const byte[:]):
+	close()
+	UK = kind
+	UO = dom::element("div")
+	page::attr(UO, "class", cls)
+	page::attr(UO, "style", sty)
+	dom::before(view::body(), UO, 0)
+	page::fill(UO, html)
+	dom::DIRTY = 1
+close() bool:
+	if UO == 0: return false
+	dom::detach(UO)
+	UO = 0; UK = 0; UG = false; HQ = -1; SQ = -1; WQ = -1; WID = -1
+	dom::DIRTY = 1
+	true
+btn(cls const byte[:], key const byte[:], extra const byte[:] = "") byte[>..]:
+	str("<button class=\"", cls, "\"", extra, ">", vfmt::e(page::tr(key)[..])[..], "</button>")
+opennick(s core::Srv&, uid int, name const byte[:], disp const byte[:]):
+	loaded(s)
+	UU = uid; UG = false
+	UN.clear(); UN.append(name)
+	UD.clear(); UD.append(if disp.len > 0 { disp } else { name })
+	ex := nick(s, uid, "")
+	UX.clear(); UX.append(ex[..])
+	w := vmsg::me(s)
+	gl byte[>..] ~= []
+	if uid != s.uid && vmsg::has(w, "manage_display_names"):
+		tg := vfmt::e(page::tr("users.edit_display_name_toggle")[..])
+		nt := vfmt::e(page::tr("users.edit_display_name_note")[..])
+		gl = str("<label class=\"toggle-row\" style=\"margin-top:12px\"><span>", tg[..], "</span><input type=\"checkbox\" id=\"nickname-global-toggle\"></label><p class=\"muted-text\" id=\"nickname-global-note\" style=\"display:none;margin:8px 0 0;padding:8px 10px;border-radius:6px;background:var(--bg-tertiary);border:1px solid var(--border-light);color:var(--text-secondary)\">", nt[..], "</p>")
+	en := vfmt::e(name)
+	hint := page::t1("users.nickname_hint", "name", str("<strong>", en[..], "</strong>")[..])
+	ttl := vfmt::e(page::tr("users.set_nickname")[..])
+	cl := vfmt::e(page::tr("users.nickname_clear_btn")[..])
+	cn := vfmt::e(page::tr("modals.common.cancel")[..])
+	sv := vfmt::e(page::tr("modals.common.save")[..])
+	ev := vfmt::e(ex[..])
+	hd := if ex.len > 0 { "" } else { "display:none" }
+	frame(1, str("<div class=\"modal\" style=\"max-width:360px\"><h3 style=\"margin-top:0\">", ttl[..], "</h3><p class=\"muted-text\" style=\"margin:0 0 12px\">", hint[..], "</p><input type=\"text\" id=\"nickname-input\" class=\"modal-input\" value=\"", ev[..], "\" placeholder=\"", en[..], "\" maxlength=\"32\" style=\"width:100%;box-sizing:border-box\">", gl[..], "<div class=\"modal-actions\" style=\"margin-top:12px\"><button class=\"btn-sm\" id=\"nickname-clear\" style=\"", hd, "\">", cl[..], "</button><button class=\"btn-sm\" id=\"nickname-cancel\">", cn[..], "</button><button class=\"btn-sm btn-accent\" id=\"nickname-save\">", sv[..], "</button></div></div>")[..], "modal-overlay", "display:flex;z-index:100002")
+	hin::SELALL = true
+	hin::focus(page::el("nickname-input"), false)
+	hin::SELALL = false
+nickgl(s core::Srv&):
+	tg := page::el("nickname-global-toggle")
+	if tg == 0: return
+	on := dom::hasattr(tg, "checked")
+	if on == UG: return
+	UG = on
+	inp := page::el("nickname-input")
+	nv := if on { str(UD[..]) } else { str(UX[..]) }
+	hin::setvalue(inp, nv[..])
+	dom::setattr(inp, "maxlength", if on { "20" } else { "32" })
+	page::setstyle(page::el("nickname-global-note"), "display", if on { "block" } else { "none" })
+	cb := page::el("nickname-clear")
+	page::setstyle(cb, "display", if on || UX.len > 0 { "inline-block" } else { "none" })
+	page::text(cb, page::tr(if on { "users.display_name_reset_btn" } else { "users.nickname_clear_btn" })[..])
+	hin::SELALL = true
+	hin::focus(inp, false)
+	hin::SELALL = false
+	dom::DIRTY = 1
+nsave(s core::Srv&, clear bool):
+	inp := page::el("nickname-input")
+	raw := hin::value(inp)
+	v := if clear { str("") } else { str(vfmt::trim(raw[..])) }
+	uid := UU
+	if UG:
+		net::sio_emit(s.ss[0], "rename-user-global", str("{\"targetId\":", uid, ",\"displayName\":", core::jq(v[..])[..], "}")[..])
+		if clear: core::note(s, page::tr("users.display_name_reset")[..])
+		else:
+			dn := if v.len > 0 { str(v[..]) } else { str(UD[..]) }
+			core::note(s, page::t1("users.display_name_updated", "name", dn[..])[..])
+	else:
+		setnick(s, uid, v[..])
+		if v.len > 0: core::note(s, page::t1("users.nickname_set", "name", v[..])[..])
+		else: core::note(s, page::tr("users.nickname_cleared")[..])
+	close()
+openwarn(s core::Srv&, uid int, name const byte[:]):
+	UU = uid
+	UN.clear(); UN.append(name)
+	ttl := page::t1("mod_cases.warn_title", "name", vfmt::e(name)[..])
+	ds := vfmt::e(page::tr("mod_cases.warn_desc")[..])
+	ph := vfmt::e(page::tr("mod_cases.reason_placeholder")[..])
+	sv := vfmt::e(page::tr("mod_cases.severity")[..])
+	hn := vfmt::e(page::tr("mod_cases.severity_hint")[..])
+	cn := vfmt::e(page::tr("modals.common.cancel")[..])
+	wn := vfmt::e(page::tr("mod_cases.warn")[..])
+	frame(2, str("<div class=\"modal mod-cases-modal\"><h3 style=\"margin-top:0\">⚠️ ", ttl[..], "</h3><p class=\"muted-text\" style=\"margin:0 0 8px\">", ds[..], "</p><textarea class=\"settings-textarea mod-case-input\" rows=\"3\" maxlength=\"500\" placeholder=\"", ph[..], "\"></textarea><label class=\"mod-case-severity\">", sv[..], "<select class=\"settings-select\"><option value=\"1\">1</option><option value=\"2\">2</option><option value=\"3\">3</option><option value=\"5\">5</option><option value=\"10\">10</option></select></label><small class=\"settings-hint\" style=\"display:block\">", hn[..], "</small><div class=\"modal-actions\" style=\"margin-top:12px\"><button class=\"btn-sm\" data-act=\"cancel\">", cn[..], "</button><button class=\"btn-sm btn-accent\" data-act=\"warn\">", wn[..], "</button></div></div>")[..], "modal-overlay", "display:flex;z-index:100002")
+	hin::focus(dom::firstcls(UO, "mod-case-input"), false)
+dowarn(s core::Srv&):
+	ta := dom::firstcls(UO, "mod-case-input")
+	raw := hin::value(ta)
+	reason := vfmt::trim(raw[..])
+	if reason.len == 0:
+		core::note(s, page::tr("mod_cases.reason_required")[..], true)
+		hin::focus(ta, false)
+		return
+	sel := dom::firstcls(UO, "settings-select")
+	sv := hin::value(sel)
+	sev, sok := parse_int(vfmt::trim(sv[..]))
+	WQ = net::sio_call(s.ss[0], "warn-user", str("{\"userId\":", UU, ",\"reason\":", core::jq(reason)[..], ",\"severity\":", if sok && sev > 0 { sev } else { 1 }, "}")[..])
+icon(t const byte[:]) byte[>..]:
+	if t == "warn": return str("⚠️")
+	if t == "note": return str("📝")
+	if t == "kick": return str("👢")
+	if t == "mute": return str("🔇")
+	if t == "unmute": return str("🔊")
+	if t == "ban": return str("⛔")
+	if t == "unban": return str("✅")
+	str("•")
+isoz(v const byte[:]) byte[>..]:
+	if v.len > 0 && v[v.len - 1] == 'Z': return str(v)
+	k := find(v, " ")
+	if k >= 0: return str(v[0..k], "T", v[k + 1..v.len], "Z")
+	str(v, "Z")
+openhist(s core::Srv&, uid int, name const byte[:], me bool):
+	UU = uid
+	UN.clear(); UN.append(name)
+	ttl := if me { page::tr("mod_cases.my_history") } else { page::t1("mod_cases.add_mod_note_title", "name", vfmt::e(name)[..]) }
+	ld := vfmt::e(page::tr("mod_cases.loading")[..])
+	ph := vfmt::e(page::tr("mod_cases.note_placeholder")[..])
+	an := vfmt::e(page::tr("mod_cases.add_note")[..])
+	cl := vfmt::e(page::tr("modals.common.close")[..])
+	frame(3, str("<div class=\"modal mod-cases-modal\"><h3 style=\"margin-top:0\">📋 ", ttl[..], "</h3><div class=\"mod-case-summary muted-text\"></div><div class=\"mod-case-list\"><p class=\"muted-text\">", ld[..], "</p></div><div class=\"mod-case-note\" hidden><textarea class=\"settings-textarea mod-case-input\" rows=\"2\" maxlength=\"500\" placeholder=\"", ph[..], "\"></textarea><button class=\"btn-sm\" data-act=\"note\">📝 ", an[..], "</button></div><div class=\"modal-actions\" style=\"margin-top:12px\"><button class=\"btn-sm\" data-act=\"close\">", cl[..], "</button></div></div>")[..], "modal-overlay", "display:flex;z-index:100002")
+	WID = if me { 1 } else { 0 }
+	reload(s)
+reload(s core::Srv&):
+	HQ = net::sio_call(s.ss[0], "get-mod-history", str("{\"userId\":", UU, "}")[..])
+joinmeta(a const byte[:], b const byte[:]) byte[>..]:
+	if a.len == 0: return str(b)
+	if b.len == 0: return str(a)
+	str(a, " · ", b)
+histgot(s core::Srv&, buf const byte[:]):
+	if UK != 3: return
+	d json::Doc ~= json::Doc{}
+	r := alg::top(buf, d)
+	lst := dom::firstcls(UO, "mod-case-list")
+	if r < 0 || !core::gb(d, r, "ok"):
+		er := core::gs(d, r, "error")
+		msg := if er.len > 0 { str(er[..]) } else { page::tr("mod_cases.failed") }
+		page::fill(lst, str("<p class=\"muted-text\">", vfmt::e(msg[..])[..], "</p>")[..])
+		return
+	pts := core::gi(d, r, "points")
+	pd := core::gi(d, r, "pointsDays")
+	page::text(dom::firstcls(UO, "mod-case-summary"), page::sub(page::t1("mod_cases.points", "points", str(pts)[..])[..], "days", str(pd)[..])[..])
+	if core::gb(d, r, "canAdd"): dom::unset(dom::firstcls(UO, "mod-case-note"), "hidden")
+	canrev := core::gb(d, r, "canRevoke")
+	c ~= core::kids(d, json::member(d, r, "cases"))
+	o byte[>..] ~= []
+	if c < 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr(if WID == 1 { "mod_cases.none_self" } else { "mod_cases.none" })[..])[..], "</p>")[..])
+	while c >= 0:
+		ty := core::gs(d, c, "type")
+		when := mlg::tm(isoz(core::gs(d, c, "createdAt")[..])[..])
+		sev := core::gi(d, c, "severity")
+		dur := core::gi(d, c, "durationMinutes")
+		act := core::gs(d, c, "actor")
+		m1 := page::tr(str("mod_cases.type_", ty[..])[..])
+		m2 := if sev > 0 { page::t1("mod_cases.points_short", "points", str(sev)[..]) } else { str("") }
+		m3 := if dur > 0 { page::t1("mod_cases.minutes", "minutes", str(dur)[..]) } else { str("") }
+		m4 := if act.len > 0 { page::t1("mod_cases.by", "name", act[..]) } else { str("") }
+		meta := joinmeta(joinmeta(joinmeta(joinmeta(m1[..], m2[..])[..], m3[..])[..], m4[..])[..], when[..])
+		rv := core::gb(d, c, "revoked")
+		rb := core::gs(d, c, "revokedBy")
+		rl := if rb.len > 0 { page::t1("mod_cases.revoked_by", "name", rb[..]) } else { page::tr("mod_cases.revoked") }
+		rt := if rv { str("<span class=\"mod-case-revoked\">", vfmt::e(rl[..])[..], "</span>") } else { str("") }
+		rs := core::gs(d, c, "reason")
+		tx := if rs.len > 0 { str("<div class=\"mod-case-text\">", vfmt::e(rs[..])[..], "</div>") } else { str("") }
+		rk := if canrev && !rv && ty[..] != "note" { str("<button class=\"btn-xs\" data-revoke=\"", core::gi(d, c, "id"), "\">", vfmt::e(page::tr("mod_cases.revoke")[..])[..], "</button>") } else { str("") }
+		ic := icon(ty[..])
+		o.append(str("<div class=\"mod-case-row", if rv { " is-revoked" } else { "" }, "\"><span class=\"mod-case-icon\">", ic[..], "</span><div class=\"mod-case-body\"><div class=\"mod-case-meta\">", vfmt::e(meta[..])[..], " ", rt[..], "</div>", tx[..], "</div>", rk[..], "</div>")[..])
+		c = d.nodes[c].next
+	page::fill(lst, o[..])
+	dom::DIRTY = 1
+addnote(s core::Srv&):
+	ta := dom::firstcls(UO, "mod-case-input")
+	raw := hin::value(ta)
+	tx := vfmt::trim(raw[..])
+	if tx.len == 0: return
+	WQ = net::sio_call(s.ss[0], "add-mod-note", str("{\"userId\":", UU, ",\"text\":", core::jq(tx)[..], "}")[..])
+revoke(s core::Srv&, id int):
+	RQ = net::sio_call(s.ss[0], "revoke-mod-case", str("{\"id\":", id, "}")[..])
+showwarn(s core::Srv&, d json::Doc&, n int):
+	rs := vfmt::e(core::gs(d, n, "reason")[..])
+	ca := core::gs(d, n, "createdAt")
+	when := if ca.len > 0 { mlg::tm(isoz(ca[..])[..]) } else { str("") }
+	wh := if when.len > 0 { str("<p class=\"muted-text\" style=\"margin:8px 0 0;font-size:.78rem\">", vfmt::e(when[..])[..], "</p>") } else { str("") }
+	ttl := vfmt::e(page::tr("mod_cases.warning_title")[..])
+	intro := vfmt::e(page::tr("mod_cases.warning_intro")[..])
+	hs := vfmt::e(page::tr("mod_cases.my_history")[..])
+	ok := vfmt::e(page::tr("mod_cases.understood")[..])
+	frame(5, str("<div class=\"modal mod-cases-modal\"><h3 style=\"margin-top:0\">⚠️ ", ttl[..], "</h3><p class=\"muted-text\" style=\"margin:0 0 8px\">", intro[..], "</p><blockquote class=\"mod-case-reason\">", rs[..], "</blockquote>", wh[..], "<div class=\"modal-actions\" style=\"margin-top:14px\"><button class=\"btn-sm\" data-act=\"history\">", hs[..], "</button><button class=\"btn-sm btn-accent\" data-act=\"ok\">", ok[..], "</button></div></div>")[..], "modal-overlay", "display:flex;z-index:100002")
+	WID = core::gi(d, n, "id")
+ackwarn(s core::Srv&):
+	net::sio_emit(s.ss[0], "ack-mod-warning", str("{\"id\":", WID, "}")[..])
+	close()
+opensess(s core::Srv&, uid int, name const byte[:]):
+	UU = uid
+	UN.clear(); UN.append(name)
+	ttl := vfmt::e(page::t1("settings.admin.member_sessions_title", "name", name)[..])
+	hint := vfmt::e(page::tr("settings.admin.member_sessions_hint")[..])
+	ld := vfmt::e(page::tr("modals.common.loading")[..])
+	cl := vfmt::e(page::tr("modals.common.close")[..])
+	rv := vfmt::e(page::tr("settings.admin.member_sessions_revoke")[..])
+	frame(4, str("<div class=\"modal\"><div class=\"modal-header\"><h4>🖥️ ", ttl[..], "</h4><button class=\"modal-close-btn ms-close\"><svg class=\"glyph-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\" style=\"--glyph-adv: 0.68em;\"><path d=\"M7 7l10 10M17 7L7 17\"></path></svg><span class=\"glyph-icon-label\">×</span></button></div><div class=\"modal-body\"><p class=\"muted-text\">", hint[..], "</p><div class=\"ms-list sessions-list\"><p class=\"muted-text\">", ld[..], "</p></div></div><div class=\"modal-actions\"><button class=\"btn-sm ms-cancel\">", cl[..], "</button><button class=\"btn-sm btn-danger ms-revoke\" disabled>", rv[..], "</button></div></div>")[..], "modal-overlay member-sessions-overlay", "display:flex")
+	SQ = net::sio_call(s.ss[0], "get-member-sessions", str("{\"userId\":", uid, "}")[..])
+sessgot(s core::Srv&, buf const byte[:]):
+	if UK != 4: return
+	d json::Doc ~= json::Doc{}
+	r := alg::top(buf, d)
+	lst := dom::firstcls(UO, "ms-list")
+	sl := if r >= 0 { json::member(d, r, "sessions") } else { -1 }
+	if sl < 0:
+		er := core::gs(d, r, "error")
+		msg := if er.len > 0 { str(er[..]) } else { page::tr("settings.admin.member_sessions_failed") }
+		page::text(lst, msg[..])
+		return
+	c ~= core::kids(d, sl)
+	o byte[>..] ~= []
+	if c < 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("settings.admin.member_sessions_none")[..])[..], "</p>")[..])
+	while c >= 0:
+		ip := core::gs(d, c, "ip")
+		since := core::gr(d, c, "since")
+		mins := (((time() as real) - since / 1000.0) / 60.0) as int
+		rel := if since <= 0.0 { str("") } else if mins < 1 { page::tr("settings.sessions_section.just_now") } else if mins < 60 { page::t1("settings.sessions_section.mins", "n", str(mins)[..]) } else if mins < 1440 { page::t1("settings.sessions_section.hours", "n", str(mins / 60)[..]) } else { page::t1("settings.sessions_section.days", "n", str(mins / 1440)[..]) }
+		o.append(str("<div class=\"session-item\"><span class=\"session-device\">", vfmt::e(core::gs(d, c, "device")[..])[..], "</span><span class=\"session-meta\">", vfmt::e(ip[..])[..], if ip.len > 0 && since > 0.0 { "<br>" } else { "" }, vfmt::e(rel[..])[..], "</span></div>")[..])
+		c = d.nodes[c].next
+	page::fill(lst, o[..])
+	dom::unset(dom::firstcls(UO, "ms-revoke"), "disabled")
+	dom::DIRTY = 1
+askrevoke(s core::Srv&):
+	mem::askfor(str("ussess|", UU)[..], page::t1("settings.admin.member_sessions_confirm", "name", UN[..])[..], "", page::tr("settings.admin.member_sessions_revoke")[..], true, false, "")
+dosess(s core::Srv&, uid int):
+	RQ = net::sio_call(s.ss[0], "revoke-member-sessions", str("{\"userId\":", uid, "}")[..])
+	WID = -2
+act(n int) byte[>..]:
+	b ~= n
+	while b != 0 && b != UO && !(dom::NODES[b].tag != 0 && dom::hasattr(b, "data-act")): b = dom::NODES[b].up as int
+	if b != 0 && b != UO: return str(dom::attrv(b, "data-act"))
+	str("")
+revbtn(n int) int:
+	b ~= n
+	while b != 0 && b != UO && !(dom::NODES[b].tag != 0 && dom::hasattr(b, "data-revoke")): b = dom::NODES[b].up as int
+	if b == 0 || b == UO: return -1
+	rv, ok := parse_int(dom::attrv(b, "data-revoke"))
+	if ok { rv } else { -1 }
+click(s core::Srv&, n int) bool:
+	if UO == 0: return false
+	if n == UO:
+		if UK != 10: close()
+		return true
+	if !modal::inside(UO, n): return false
+	if UK == 1:
+		if modal::named(n, "nickname-cancel"): close()
+		else if modal::named(n, "nickname-save"): nsave(s, false)
+		else if modal::named(n, "nickname-clear"): nsave(s, true)
+		return true
+	if UK == 4:
+		if dom::up_cls(n, "ms-close") != 0 || dom::up_cls(n, "ms-cancel") != 0: close()
+		else if dom::up_cls(n, "ms-revoke") != 0 && !dom::hasattr(dom::up_cls(n, "ms-revoke"), "disabled"): askrevoke(s)
+		return true
+	if UK == 8:
+		cf := dom::up_cls(n, "admin-reset-pw-confirm")
+		if dom::up_cls(n, "admin-reset-pw-close") != 0 || dom::up_cls(n, "admin-reset-pw-cancel") != 0: close()
+		else if cf != 0 && !dom::hasattr(cf, "disabled"): resetgo(s, cf)
+		return true
+	if UK == 9:
+		if dom::up_cls(n, "admin-reset-mfa-close") != 0 || dom::up_cls(n, "admin-reset-mfa-ok") != 0: close()
+		return true
+	if UK == 10:
+		cp := dom::up_cls(n, "admin-reset-pw-copy")
+		if dom::up_cls(n, "admin-reset-pw-reveal-close") != 0: close()
+		else if cp != 0:
+			gfx::set_clipboard(GW[..])
+			page::text(cp, str("✓ ", page::tr("modals.common.copied"))[..])
+			GT = clock() + 1.5
+		return true
+	a := act(n)
+	if UK == 2:
+		if a[..] == "cancel": close()
+		else if a[..] == "warn": dowarn(s)
+	else if UK == 3:
+		rid := revbtn(n)
+		if a[..] == "close": close()
+		else if a[..] == "note": addnote(s)
+		else if rid >= 0: mem::askfor(str("usrev|", rid)[..], page::tr("mod_cases.revoke_confirm")[..], "", page::tr("mod_cases.revoke")[..], false, false, "")
+	else if UK == 6:
+		if dom::up_cls(n, "aml-ch-cancel") != 0: close()
+		else if dom::up_cls(n, "aml-ch-confirm") != 0 && !dom::hasattr(dom::up_cls(n, "aml-ch-confirm"), "disabled"): pickgo(s)
+	else if UK == 5:
+		if a[..] == "ok":
+			ackwarn(s)
+			next(s)
+		else if a[..] == "history":
+			ackwarn(s)
+			openhist(s, s.uid, s.me[..], true)
+	true
+next(s core::Srv&):
+	if UO != 0 || s.mwarn.len == 0: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.mwarn[0][..], d)
+	rest byte[>..][>..] ~= []
+	for i s.mwarn.len:
+		if i > 0: rest.push(str(s.mwarn[i][..]))
+	s.mwarn = rest
+	if root >= 0: showwarn(s, d, root)
+submit(s core::Srv&, n int) bool:
+	if UO == 0: return false
+	if UK == 1 && n == page::el("nickname-input"): nsave(s, false); return true
+	false
+rep1(s const byte[:], nm const byte[:], v const byte[:]) byte[>..]:
+	tag := str("{", nm, "}")
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		k := find(s[i..s.len], tag[..])
+		if k < 0: o.append(s[i..s.len]); break
+		o.append(s[i..i + k]); o.append(v); i += k + tag.len
+	o
+bicon(d json::Doc&, b int) byte[>..]:
+	ty := core::gs(d, b, "iconType")
+	ic := core::gs(d, b, "icon")
+	ok ~= ic.len > 0
+	for i ic.len: if !(ic[i] >= 'a' && ic[i] <= 'z'): ok = false
+	src := if ty[..] == "builtin" && ok { str("/img/badges/", ic[..], ".svg") } else { if ty[..] == "image" && starts_with(ic[..], "/uploads/badges/") { str(ic[..]) } else { str("") } }
+	if src.len > 0: return str("<img class=\"badge-icon badge-icon-lg\" src=\"", vfmt::e(src[..])[..], "\" alt=\"\" draggable=\"false\">")
+	str("<span class=\"badge-icon badge-icon-lg badge-icon-emoji\" aria-hidden=\"true\">", vfmt::e(ic[..])[..], "</span>")
+openbadges(s core::Srv&, uid int, name const byte[:]):
+	UU = uid
+	UN.clear(); UN.append(name)
+	ttl := vfmt::e(page::t1("badges.member.title", "name", name)[..])
+	frame(7, str("<div class=\"modal badge-modal\"><h3 style=\"margin-top:0\">🏅 ", ttl[..], "</h3><p class=\"muted-text\" style=\"margin:0 0 8px\">", vfmt::e(page::tr("badges.member.intro")[..])[..], "</p><div class=\"badge-member-list\"><p class=\"muted-text\">", vfmt::e(page::tr("badges.admin.loading")[..])[..], "</p></div><div class=\"modal-actions\" style=\"margin-top:12px\"><button class=\"btn-sm\" data-act=\"close\">", vfmt::e(page::tr("modals.common.close")[..])[..], "</button></div></div>")[..], "modal-overlay", "display:flex;z-index:100002")
+	GA.clear(); GH.clear(); GP.clear()
+	GL = net::sio_call(s.ss[0], "get-member-badges", str("{\"userId\":", uid, "}")[..])
+badgot(s core::Srv&, buf const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r := alg::top(buf, d)
+	ls := if UO != 0 { dom::firstcls(UO, "badge-member-list") } else { 0 }
+	if r < 0 || ls == 0: return
+	if !core::gb(d, r, "ok"):
+		er := core::gs(d, r, "error")
+		msg := if er.len > 0 { er } else { page::tr("badges.admin.load_failed") }
+		page::fill(ls, str("<p class=\"muted-text\">", vfmt::e(msg[..])[..], "</p>")[..])
+		return
+	c ~= core::kids(d, json::member(d, r, "badges"))
+	if c < 0:
+		page::fill(ls, str("<p class=\"muted-text\">", vfmt::e(page::tr("badges.member.none")[..])[..], "</p>")[..])
+		return
+	o byte[>..] ~= []
+	while c >= 0:
+		en := core::gb(d, c, "enabled") || core::gi(d, c, "enabled") == 1
+		hd := core::gb(d, c, "held") || core::gi(d, c, "held") == 1
+		id := core::gi(d, c, "id")
+		GA.push(id); GH.push(if hd { 1 } else { 0 }); GP.push(-1)
+		so := if en { str("") } else { str(" <span class=\"muted-text\">", vfmt::e(page::tr("badges.member.switched_off")[..])[..], "</span>") }
+		o.append(str("<label class=\"badge-member-row", if en { "" } else { " is-off" }, "\"><input type=\"checkbox\" data-badge-id=\"", id, "\"", if hd { " checked" } else { "" }, "> ", bicon(d, c)[..], " <span class=\"badge-member-text\"><span class=\"badge-admin-name\">", vfmt::e(core::gs(d, c, "name")[..])[..], "</span> ", so[..], "</span></label>")[..])
+		c = d.nodes[c].next
+	page::fill(ls, o[..])
+	dom::DIRTY = 1
+badpoll(s core::Srv&):
+	ls := dom::firstcls(UO, "badge-member-list")
+	if ls == 0: return
+	i ~= 0
+	r ~= dom::NODES[ls].first as int
+	while r != 0 && i < GA.len:
+		if dom::NODES[r].tag != 0 && dom::iscls(r, "badge-member-row"):
+			cb := rac::inp(r)
+			if GP[i] >= 0:
+				b9 byte[>..] ~= []
+				if net::sio_ack(s.ss[0], GP[i], b9):
+					GP[i] = -1
+					dom::unset(cb, "disabled")
+					d json::Doc ~= json::Doc{}
+					k := alg::top(b9[..], d)
+					okb := k >= 0 && core::gb(d, k, "ok")
+					er := if k >= 0 { core::gs(d, k, "error") } else { str("") }
+					if !okb:
+						if GH[i] == 1: dom::unset(cb, "checked")
+						else: dom::setattr(cb, "checked", "")
+						GH[i] = 1 - GH[i]
+						msg := if er.len > 0 { er } else { page::tr("badges.save_failed") }
+						core::note(s, msg[..])
+					else:
+						core::note(s, page::tr(if GH[i] == 1 { "badges.given" } else { "badges.taken_back" })[..])
+					dom::DIRTY = 1
+			else:
+				on := dom::hasattr(cb, "checked")
+				if on != (GH[i] == 1):
+					GH[i] = if on { 1 } else { 0 }
+					dom::setattr(cb, "disabled", "")
+					GP[i] = net::sio_call(s.ss[0], if on { "grant-badge" } else { "revoke-badge" }, str("{\"userId\":", UU, ",\"badgeId\":", GA[i], "}")[..])
+					dom::DIRTY = 1
+			i += 1
+		r = dom::NODES[r].next as int
+box(col const byte[:], title const byte[:], body const byte[:]) byte[>..]: str("<div style=\"background:rgba(", col, ",0.12);border:1px solid rgba(", col, ",0.4);border-radius:8px;padding:8px 12px;margin:10px 0;font-size:0.85rem;\"><strong>", title, "</strong><p style=\"margin:6px 0 0 0;\">", body, "</p></div>")
+askreset(s core::Srv&, uid int, name const byte[:]):
+	UU = uid
+	UN.clear(); UN.append(name)
+	en := vfmt::e(name)
+	rp := "modals.admin_reset_pw."
+	dm := box("231,76,60", str("⚠️ ", page::tr(str(rp, "dm_warning_title")[..])[..])[..], page::tr(str(rp, "dm_warning_body")[..])[..])
+	mf := box("241,196,15", str("🔐 ", page::tr(str(rp, "mfa_required_title")[..])[..])[..], page::tr(str(rp, "mfa_required_body")[..])[..])
+	frame(8, str("<div class=\"modal admin-reset-pw-modal\"><div class=\"modal-header\"><h4>🔑 ", page::tr(str(rp, "title")[..])[..], "</h4><button class=\"modal-close-btn admin-reset-pw-close\">&times;</button></div><div class=\"modal-body\"><p>", rep1(page::tr(str(rp, "confirm_prompt")[..])[..], "username", en[..])[..], "</p>", dm[..], mf[..], "<p style=\"font-size:0.8rem;color:var(--text-muted);margin-top:8px;\">", page::tr(str(rp, "transmit_hint")[..])[..], "</p></div><div class=\"modal-actions\"><button class=\"btn-sm admin-reset-pw-cancel\">", page::tr("modals.common.cancel")[..], "</button><button class=\"btn-sm btn-accent btn-danger-fill admin-reset-pw-confirm\">", page::tr(str(rp, "confirm_btn")[..])[..], "</button></div></div>")[..], "modal-overlay admin-reset-pw-overlay", "display:flex;z-index:100002")
+resetgo(s core::Srv&, cf int):
+	dom::setattr(cf, "disabled", "")
+	page::text(cf, page::tr("modals.admin_reset_pw.working")[..])
+	GR = net::sio_call(s.ss[0], "admin-reset-user-password", str("{\"userId\":", UU, "}")[..])
+resetmfa(s core::Srv&):
+	en := vfmt::e(UN[..])
+	rp := "modals.admin_reset_pw."
+	wy := box("52,152,219", str("💡 ", page::tr(str(rp, "mfa_blocked_why_title")[..])[..])[..], page::tr(str(rp, "mfa_blocked_why_body")[..])[..])
+	frame(9, str("<div class=\"modal admin-reset-mfa-modal\"><div class=\"modal-header\"><h4>🔐 ", page::tr(str(rp, "mfa_required_title")[..])[..], "</h4><button class=\"modal-close-btn admin-reset-mfa-close\">&times;</button></div><div class=\"modal-body\"><p>", rep1(page::tr(str(rp, "mfa_blocked_prompt")[..])[..], "username", en[..])[..], "</p>", wy[..], "<p style=\"font-size:0.85rem;color:var(--text-muted);margin-top:8px;\">", rep1(page::tr(str(rp, "mfa_blocked_action")[..])[..], "username", en[..])[..], "</p></div><div class=\"modal-actions\"><button class=\"btn-sm btn-accent admin-reset-mfa-ok\" type=\"button\">", page::tr("modals.common.got_it")[..], "</button></div></div>")[..], "modal-overlay admin-reset-mfa-overlay", "display:flex;z-index:100003")
+resetshow(s core::Srv&, uname const byte[:], pw const byte[:]):
+	rp := "modals.admin_reset_pw."
+	en := vfmt::e(uname)
+	GW.clear(); GW.append(pw)
+	wr := box("231,76,60", str("⚠️ ", page::tr(str(rp, "reveal_warning_title")[..])[..])[..], page::tr(str(rp, "reveal_warning_body")[..])[..])
+	frame(10, str("<div class=\"modal admin-reset-pw-reveal-modal\"><div class=\"modal-header\"><h4>🔑 ", page::tr(str(rp, "reveal_title")[..])[..], "</h4></div><div class=\"modal-body\"><p>", rep1(page::tr(str(rp, "reveal_prompt")[..])[..], "username", en[..])[..], "</p><div style=\"display:flex;gap:8px;align-items:center;margin:12px 0;\"><code id=\"admin-reset-pw-value\" style=\"flex:1;font-family:monospace;font-size:1.2rem;letter-spacing:0.05em;padding:10px 12px;background:var(--bg-secondary,#222);border:1px solid var(--border-color,#444);border-radius:6px;user-select:all;\">", vfmt::e(pw)[..], "</code><button class=\"btn-sm admin-reset-pw-copy\" type=\"button\">📋 ", page::tr("modals.common.copy")[..], "</button></div>", wr[..], "</div><div class=\"modal-actions\"><button class=\"btn-sm btn-accent admin-reset-pw-reveal-close\" type=\"button\">", page::tr("modals.common.done")[..], "</button></div></div>")[..], "modal-overlay admin-reset-pw-reveal-overlay", "display:flex;z-index:100003")
+resetdone(s core::Srv&, buf const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r := alg::top(buf, d)
+	close()
+	er := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+	if r < 0 || er.len > 0:
+		if r >= 0 && core::gs(d, r, "code")[..] == "mfa_required": resetmfa(s)
+		else:
+			msg := if er.len > 0 { er } else { str("Failed to reset password") }
+			core::note(s, msg[..])
+		return
+	resetshow(s, core::gs(d, r, "username")[..], core::gs(d, r, "tempPassword")[..])
+step(s core::Srv&):
+	nickgl(s)
+	if UK == 6: pickpoll(s)
+	if UK == 7: badpoll(s)
+	if GT > 0.0 && clock() > GT:
+		GT = 0.0
+		cp := if UK == 10 { dom::firstcls(UO, "admin-reset-pw-copy") } else { 0 }
+		if cp != 0: page::text(cp, str("📋 ", page::tr("modals.common.copy"))[..])
+	b6 byte[>..] ~= []
+	if GL >= 0 && net::sio_ack(s.ss[0], GL, b6):
+		GL = -1
+		badgot(s, b6[..])
+	b5 byte[>..] ~= []
+	if GR >= 0 && net::sio_ack(s.ss[0], GR, b5):
+		GR = -1
+		resetdone(s, b5[..])
+	if PO > 0.0 && clock() > PO:
+		PO = 0.0
+		mem::mopen(s)
+	b7 byte[>..] ~= []
+	if PX >= 0 && net::sio_ack(s.ss[0], PX, b7):
+		PX = -1
+		pickdata(s, b7[..])
+	b1 byte[>..] ~= []
+	if HQ >= 0 && net::sio_ack(s.ss[0], HQ, b1):
+		HQ = -1
+		histgot(s, b1[..])
+	b2 byte[>..] ~= []
+	if SQ >= 0 && net::sio_ack(s.ss[0], SQ, b2):
+		SQ = -1
+		sessgot(s, b2[..])
+	b3 byte[>..] ~= []
+	if RQ >= 0 && net::sio_ack(s.ss[0], RQ, b3):
+		RQ = -1
+		d json::Doc ~= json::Doc{}
+		r := alg::top(b3[..], d)
+		ok := r >= 0 && core::gb(d, r, "ok")
+		if WID == -2:
+			WID = -1
+			msg := if ok { page::t1("settings.admin.member_sessions_done", "name", UN[..]) } else { page::tr("settings.admin.member_sessions_failed") }
+			core::note(s, msg[..], !ok)
+			if ok: close()
+		else if UK == 3: reload(s)
+	b4 byte[>..] ~= []
+	if WQ >= 0 && net::sio_ack(s.ss[0], WQ, b4):
+		WQ = -1
+		d4 json::Doc ~= json::Doc{}
+		r4 := alg::top(b4[..], d4)
+		ok4 := r4 >= 0 && core::gb(d4, r4, "ok")
+		er := core::gs(d4, r4, "error")
+		msg4 := if er.len > 0 { str(er[..]) } else { page::tr("mod_cases.failed") }
+		if !ok4: core::note(s, msg4[..], true)
+		else if UK == 2:
+			pt := core::gi(d4, r4, "points")
+			nm := str(UN[..])
+			close()
+			core::note(s, page::sub(page::t1("mod_cases.warned", "name", nm[..])[..], "points", str(pt)[..])[..])
+		else if UK == 3:
+			dom::unset(dom::firstcls(UO, "mod-case-input"), "value")
+			hin::setvalue(dom::firstcls(UO, "mod-case-input"), "")
+			reload(s)
+	b5 byte[>..] ~= []
+	if BQ >= 0 && net::sio_ack(s.ss[0], BQ, b5):
+		BQ = -1
+		d5 json::Doc ~= json::Doc{}
+		r5 := alg::top(b5[..], d5)
+		er5 := core::gs(d5, r5, "error")
+		msg5 := if er5.len > 0 { str(er5[..]) } else { page::tr("blocks.failed") }
+		if r5 < 0 || er5.len > 0: core::note(s, msg5[..], true)
+		else:
+			BI.clear()
+			c ~= core::kids(d5, json::member(d5, r5, "blockedIds"))
+			while c >= 0:
+				bv, bok := json::as_i64(d5, c)
+				if bok: BI.push(bv as int)
+				c = d5.nodes[c].next
+			bk := if BW { "blocks.blocked" } else { "blocks.unblocked" }
+			core::note(s, page::t1(bk, "name", BN[..])[..])
+			s.rev += 1
+	if !PD && s.st == core::S_LIVE:
+		PD = true
+		PW = net::sio_call(s.ss[0], "get-pending-warnings", "{}")
+	b6 byte[>..] ~= []
+	if PW >= 0 && net::sio_ack(s.ss[0], PW, b6):
+		PW = -1
+		d6 json::Doc ~= json::Doc{}
+		r6 := alg::top(b6[..], d6)
+		c6 ~= core::kids(d6, json::member(d6, r6, "warnings"))
+		while c6 >= 0:
+			s.mwarn.push(core::node(d6, c6))
+			c6 = d6.nodes[c6].next
+	next(s)

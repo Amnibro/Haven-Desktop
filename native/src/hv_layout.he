@@ -1,0 +1,1731 @@
+namespace layout
+use hv_dom
+use hv_css
+use hv_value
+use hv_style
+use hv_font
+use math
+use dictionary
+struct Box { node i32, st i32, kind byte, flags byte, first i32, last i32, next i32, up i32, x f32, y f32, w f32, h f32, mt f32, mr f32, mb f32, ml f32, pt f32, pr f32, pb f32, pl f32, bt f32, br f32, bb f32, bl f32, sw f32, sh f32, fa i32, fc i32, text dom::Sp, base f32, fbase f32, minc f32, maxc f32, bar f32 }
+struct Frag { box i32, kind byte, x f32, y f32, w f32, h f32, a i32, b i32, base f32 }
+struct Item { kind byte, brk byte, box i32, a i32, b i32, w f32, above f32, below f32 }
+BLOCK := 1
+INLINE := 2
+TEXT := 3
+FLEX := 4
+GRID := 5
+REPLACED := 7
+BR := 8
+TABLE := 9
+INLINELEVEL := 1
+OOF := 2
+SCROLLS := 4
+ANON := 8
+BEFORE := 16
+AFTER := 32
+MARKER := 64
+BULLETS ~= dom::Sp{0, 0}
+BOXES Box[>..<] ~= []
+BS style::Style[>..<] ~= []
+FR Frag[>..<] ~= []
+IT Item[>..<] ~= []
+TXT byte[>..] ~= []
+STACK i32[>..<] ~= []
+ORDER i32[>..<] ~= []
+SIZES f32[>..<] ~= []
+IMAGES ~= dictionary<i32, int>{}
+SCROLL ~= dictionary<i32, int>{}
+VW ~= 1280.0
+VH ~= 800.0
+DOCROOT ~= 0
+st(b int) style::Style&: BS[BOXES[b].st]
+image(src const byte[:], w int, h int):
+	IMAGES.insert(dom::atom(src) as i32, (w << 32) | h);
+scroll(node int, x real, y real):
+	SCROLL.insert(node as i32, ((max(x, 0.0) * 64.0) as int << 32) | (max(y, 0.0) * 64.0) as int);
+reach(b int) real, real:
+	let B .= BOXES[b]
+	return floor(max(B.sw - (B.w - B.bl - B.br - B.bar), 0.0) as real + 0.5), floor(max(B.sh - (B.h - B.bt - B.bb), 0.0) as real + 0.5)
+scrolled(b int) real, real:
+	if (BOXES[b].flags & (SCROLLS | ANON | BEFORE | AFTER)) != SCROLLS: return 0.0, 0.0
+	v := SCROLL.get(BOXES[b].node, 0 as int); mx, my := reach(b)
+	return min(floor((v >> 32) as real / 64.0 + 0.5), mx), min(floor((v & 0xffffffff) as real / 64.0 + 0.5), my)
+boxof(n int) int:
+	for i BOXES.len: if BOXES[i].node == n && BOXES[i].kind != TEXT && (BOXES[i].flags & (ANON | BEFORE | AFTER)) == 0: return i
+	0
+origin(b int) real, real:
+	x ~= 0.0; y ~= 0.0; k ~= b
+	while k != 0:
+		x += BOXES[k].x as real; y += BOXES[k].y as real
+		u := BOXES[k].up as int
+		if u != 0:
+			sx, sy := scrolled(u)
+			x -= sx; y -= sy
+		k = u
+	return x, y
+reset():
+	SCROLL = dictionary<i32, int>{}
+forget():
+	for k dom::RELEASED.len: remove(SCROLL, dom::RELEASED[k]); dom::FREE.push(dom::RELEASED[k])
+	dom::RELEASED.clear()
+chain(s style::Style) int: font::chain(if s.family > 0 { dom::name(s.family) } else { "sans-serif" }, s.weight, s.italic != 0)
+snap(v real) real: ((v * 64.0) as int) as real / 64.0
+lineheight(s style::Style) real:
+	if s.lh >= 0.0: return snap(s.lh)
+	if s.lhm >= 0.0: return snap((s.lhm * s.fsize) as f32)
+	snap(font::normal(chain(s), s.fsize))
+newbox(node int, s style::Style, kind int, flags int) int:
+	BS.push(s)
+	B ~= Box{..}
+	B.node = node; B.st = BS.len - 1; B.kind = kind; B.flags = flags; B.minc = -1.0; B.maxc = -1.0; B.base = -1.0; B.fbase = -1.0
+	BOXES.push(B)
+	BOXES.len - 1
+adopt(p int, c int):
+	BOXES[c].up = p; BOXES[c].next = 0
+	if BOXES[p].last != 0: BOXES[BOXES[p].last].next = c
+	else: BOXES[p].first = c
+	BOXES[p].last = c
+anon(parent int, display int) int:
+	s ~= style::inherit(st(parent))
+	s.display = display
+	s.ws = st(parent).ws
+	s.tover = st(parent).tover
+	newbox(BOXES[parent].node, s, if display == style::D_BLOCK { BLOCK } else { INLINE }, ANON)
+textbox(parent int, node int, text dom::Sp):
+	s ~= style::inherit(st(parent))
+	s.display = style::D_INLINE
+	s.deco = st(parent).deco
+	s.valign = if BOXES[parent].kind == INLINE { st(parent).valign } else { 0 }
+	b := newbox(node, s, TEXT, INLINELEVEL)
+	BOXES[b].text = text
+	adopt(parent, b)
+replacedtag(n int) bool:
+	t := dom::tagname(n)
+	t == "img" || t == "svg" || t == "input" || t == "textarea" || t == "select" || t == "canvas" || t == "video" || t == "iframe"
+pseudobox(parent int, node int, idx int, flags int):
+	s := style::PST[idx - 1]
+	if s.display == style::D_NONE: return
+	kind := if s.display == style::D_FLEX || s.display == style::D_IFLEX { FLEX } else if s.display == style::D_GRID { GRID } else if s.display == style::D_INLINE { INLINE } else { BLOCK }
+	f ~= flags
+	if s.display == style::D_INLINE || s.display == style::D_IBLOCK || s.display == style::D_IFLEX || s.display == style::D_IGRID: f |= INLINELEVEL
+	if s.position == style::P_ABS || s.position == style::P_FIXED: f |= OOF; f &= 254
+	b := newbox(node, s, kind, f)
+	adopt(parent, b)
+	if s.content > 0:
+		t := dom::NAMES[s.content]
+		if t.n > 0: textbox(b, node, t)
+masked(v const byte[:]) dom::Sp:
+	if BULLETS.n == 0:
+		o byte[>..] ~= []
+		for i 256: o.append("•")
+		BULLETS = dom::pool(o[..])
+	n ~= 0
+	for c v: if (c & 192) != 128: n += 1
+	dom::Sp{BULLETS.a, (min(n, 256) * 3) as i32}
+shown(n int, tag const byte[:], hint bool&) dom::Sp:
+	hint = false
+	if tag == "select":
+		first ~= 0
+		pick ~= 0
+		c ~= dom::step(n, n)
+		while c != 0:
+			if dom::NODES[c].tag != 0 && dom::tagname(c) == "option":
+				if first == 0: first = c
+				if dom::hasattr(c, "selected"): pick = c
+			c = dom::step(c, n)
+		if pick == 0: pick = first
+		if pick == 0 || dom::NODES[pick].first == 0: return dom::Sp{0, 0}
+		return dom::NODES[dom::NODES[pick].first].text
+	v ~= dom::attr(n, dom::atom("value"))
+	if v.n < 0 && tag == "textarea" && dom::NODES[n].first != 0: v = dom::NODES[dom::NODES[n].first].text
+	if v.n > 0:
+		if tag == "input" && dom::attrv(n, "type") == "password": return masked(dom::view(v))
+		return v
+	p := dom::attr(n, dom::atom("placeholder"))
+	if p.n > 0:
+		hint = true
+		return p
+	dom::Sp{0, 0}
+part(vb int, n int, s style::Style, text const byte[:], side real):
+	ps ~= style::inherit(s)
+	ps.display = style::D_INLINE
+	ps.pl = value::px(side); ps.pr = value::px(side)
+	pb := newbox(n, ps, INLINE, ANON | INLINELEVEL)
+	adopt(vb, pb)
+	textbox(pb, n, dom::pool(text))
+fields(b int, n int, s style::Style, t const byte[:]):
+	vs ~= style::inherit(s)
+	vs.display = style::D_BLOCK
+	vs.ws = 2
+	vb := newbox(n, vs, BLOCK, ANON)
+	adopt(b, vb)
+	v byte[>..] ~= []
+	v.append(dom::attrv(n, "value"))
+	if t == "date":
+		ok := v.len == 10
+		part(vb, n, s, if ok { v[5..7] } else { "mm" }, 1.0)
+		part(vb, n, s, "/", 0.0)
+		part(vb, n, s, if ok { v[8..10] } else { "dd" }, 1.0)
+		part(vb, n, s, "/", 0.0)
+		part(vb, n, s, if ok { v[0..4] } else { "yyyy" }, 1.0)
+		return
+	ok := v.len >= 5
+	hour := if ok { ((v[0] - '0') as int) * 10 + (v[1] - '0') as int } else { 0 }
+	h12 := if hour % 12 == 0 { 12 } else { hour % 12 }
+	hh byte[2] ~= [('0' + h12 / 10) as byte, ('0' + h12 % 10) as byte]
+	part(vb, n, s, if ok { hh[..] } else { "--" }, 1.0)
+	part(vb, n, s, ":", 0.0)
+	part(vb, n, s, if ok { v[3..5] } else { "--" }, 1.0)
+	part(vb, n, s, " ", 0.0)
+	part(vb, n, s, if !ok { "--" } else if hour >= 12 { "PM" } else { "AM" }, 1.0)
+innards(b int, n int, s style::Style, tag const byte[:]):
+	if tag == "input":
+		t := dom::attrv(n, "type")
+		if t == "checkbox" || t == "radio":
+			if s.appear == 1:
+				if s.before > 0: pseudobox(b, n, s.before, BEFORE)
+				if s.after > 0: pseudobox(b, n, s.after, AFTER)
+			return
+		if t == "range" || t == "color" || t == "hidden" || t == "file": return
+		if t == "date" || t == "time": fields(b, n, s, t); return
+	else if tag != "textarea" && tag != "select": return
+	hint ~= false
+	text := shown(n, tag, hint)
+	if text.n <= 0: return
+	vs ~= if hint && s.ph > 0 { style::PST[s.ph - 1] } else { style::inherit(s) }
+	if hint && s.ph == 0: vs.color = 0xff757575
+	vs.display = style::D_BLOCK
+	vs.ws = if tag == "textarea" { 3 } else { 2 }
+	vb := newbox(n, vs, BLOCK, ANON)
+	adopt(b, vb)
+	textbox(vb, n, text)
+spacer(b int, n int, s style::Style):
+	ms ~= style::inherit(s)
+	ms.display = style::D_IBLOCK
+	ms.w = value::px(font::ascent(chain(s), s.fsize))
+	ms.h = value::px(0.0)
+	adopt(b, newbox(n, ms, BLOCK, ANON | INLINELEVEL | MARKER))
+recursive build(n int, parent int):
+	d := dom::NODES[n]
+	if d.tag == 0:
+		textbox(parent, n, d.text)
+		return
+	if n >= style::STY.len: return
+	s := style::STY[n]
+	if s.display == style::D_NONE: return
+	if s.display == style::D_CONTENTS:
+		c ~= d.first as int
+		while c != 0: build(c, parent); c = dom::NODES[c].next
+		return
+	tag := dom::tagname(n)
+	if tag == "br":
+		b := newbox(n, s, BR, INLINELEVEL)
+		adopt(parent, b)
+		return
+	rep := replacedtag(n)
+	kind ~= BLOCK
+	if rep: kind = REPLACED
+	else if s.display == style::D_FLEX || s.display == style::D_IFLEX: kind = FLEX
+	else if s.display == style::D_GRID || s.display == style::D_IGRID: kind = GRID
+	else if s.display == style::D_INLINE: kind = INLINE
+	else if s.display == style::D_TABLE: kind = TABLE
+	flags ~= 0
+	if s.display == style::D_INLINE || s.display == style::D_IBLOCK || s.display == style::D_IFLEX || s.display == style::D_IGRID: flags |= INLINELEVEL
+	if s.position == style::P_ABS || s.position == style::P_FIXED: flags = OOF
+	if s.ovy >= style::OV_AUTO || s.ovx >= style::OV_AUTO: flags |= SCROLLS
+	b := newbox(n, s, kind, flags)
+	adopt(parent, b)
+	if rep:
+		innards(b, n, s, tag)
+		return
+	if tag == "summary" && s.display == style::D_ITEM && s.list != 1: spacer(b, n, s)
+	if s.before > 0: pseudobox(b, n, s.before, BEFORE)
+	if tag == "button" && s.display != style::D_FLEX && s.display != style::D_IFLEX && s.display != style::D_GRID:
+		inner := anon(b, style::D_BLOCK)
+		if s.tover == 1 && s.ovx != style::OV_VISIBLE: st(inner).ovx = s.ovx
+		adopt(b, inner)
+		c ~= d.first as int
+		while c != 0: build(c, inner); c = dom::NODES[c].next
+		fixup(inner)
+	else:
+		closed := tag == "details" && !dom::hasattr(n, "open")
+		c ~= d.first as int
+		while c != 0:
+			if !closed: build(c, b)
+			else if dom::NODES[c].tag != 0 && dom::tagname(c) == "summary": build(c, b); break
+			c = dom::NODES[c].next
+	if s.after > 0: pseudobox(b, n, s.after, AFTER)
+	fixup(b)
+spaces(b int) bool:
+	B := BOXES[b]
+	if B.kind != TEXT: return false
+	if st(b).ws >= 2: return B.text.n == 0
+	for c dom::view(B.text): if !dom::blank(c): return false
+	true
+inlinelevel(b int) bool: (BOXES[b].flags & INLINELEVEL) != 0 && (BOXES[b].flags & OOF) == 0
+blocklevel(b int) bool: (BOXES[b].flags & INLINELEVEL) == 0 && (BOXES[b].flags & OOF) == 0
+relink(p int, base int):
+	BOXES[p].first = 0; BOXES[p].last = 0
+	for i base..STACK.len: adopt(p, STACK[i])
+	STACK.resize(base, 0 as i32)
+fixup(p int):
+	P := BOXES[p]
+	if P.kind == INLINE:
+		c ~= P.first as int
+		while c != 0:
+			if blocklevel(c): BOXES[p].kind = BLOCK; BOXES[p].flags &= 254; break
+			c = BOXES[c].next
+		if BOXES[p].kind == INLINE: return
+	items := P.kind == FLEX || P.kind == GRID || BOXES[p].kind == FLEX
+	hasblock ~= false; hasinline ~= false
+	c ~= BOXES[p].first as int
+	while c != 0:
+		if blocklevel(c): hasblock = true
+		else if inlinelevel(c) && !spaces(c): hasinline = true
+		c = BOXES[c].next
+	if !items && !hasblock: return
+	base := STACK.len
+	run ~= 0
+	c = BOXES[p].first
+	while c != 0:
+		nx := BOXES[c].next as int
+		wrap := if items { BOXES[c].kind == TEXT } else { inlinelevel(c) }
+		if wrap:
+			if spaces(c) && run == 0: c = nx; continue
+			if run == 0:
+				run = anon(p, style::D_BLOCK)
+				STACK.push(run as i32)
+			adopt(run, c)
+		else:
+			if run != 0 && (BOXES[c].flags & OOF) != 0 && !items:
+				adopt(run, c)
+				c = nx
+				continue
+			run = 0
+			if items && inlinelevel(c): BOXES[c].flags &= 254
+			STACK.push(c as i32)
+		c = nx
+	relink(p, base)
+edges(b int, cbw real):
+	let s .= st(b)
+	let B .= BOXES[b]
+	B.mt = snap(value::solve(s.mt, cbw)) as f32; B.mr = snap(value::solve(s.mr, cbw)) as f32; B.mb = snap(value::solve(s.mb, cbw)) as f32; B.ml = snap(value::solve(s.ml, cbw)) as f32
+	B.pt = max(snap(value::solve(s.pt, cbw)), 0.0) as f32; B.pr = max(snap(value::solve(s.pr, cbw)), 0.0) as f32; B.pb = max(snap(value::solve(s.pb, cbw)), 0.0) as f32; B.pl = max(snap(value::solve(s.pl, cbw)), 0.0) as f32
+	B.bt = s.bt; B.br = s.br; B.bb = s.bb; B.bl = s.bl
+	if B.kind == TEXT || (B.flags & ANON) != 0:
+		B.mt = 0.0; B.mr = 0.0; B.mb = 0.0; B.ml = 0.0; B.pt = 0.0; B.pr = 0.0; B.pb = 0.0; B.pl = 0.0; B.bt = 0.0; B.br = 0.0; B.bb = 0.0; B.bl = 0.0
+hpad(b int) real:
+	let B .= BOXES[b]
+	B.pl + B.pr + B.bl + B.br
+vpad(b int) real:
+	let B .= BOXES[b]
+	B.pt + B.pb + B.bt + B.bb
+borderbox(b int, v real, horizontal bool) real:
+	if st(b).boxs == 1: return max(v, if horizontal { hpad(b) } else { vpad(b) })
+	v + (if horizontal { hpad(b) } else { vpad(b) })
+definite(l value::Len, basis real) bool: l.k == value::FIXED && (l.pct == 0.0 || basis >= 0.0) || l.k == value::EXPR && basis >= 0.0
+limitw(b int, w real, cbw real) real:
+	let s .= st(b)
+	out ~= w
+	if s.maxw.k == value::FIXED || s.maxw.k == value::EXPR:
+		if !value::percentish(s.maxw) || cbw >= 0.0: out = min(out, borderbox(b, value::solve(s.maxw, max(cbw, 0.0)), true))
+	else if s.maxw.k == value::MINC: out = min(out, minwidth(b))
+	else if s.maxw.k == value::MAXC || s.maxw.k == value::FIT: out = min(out, maxwidth(b))
+	if s.minw.k == value::FIXED || s.minw.k == value::EXPR:
+		if !value::percentish(s.minw) || cbw >= 0.0: out = max(out, borderbox(b, value::solve(s.minw, max(cbw, 0.0)), true))
+	else if s.minw.k == value::MINC: out = max(out, minwidth(b))
+	else if s.minw.k == value::MAXC: out = max(out, maxwidth(b))
+	max(out, hpad(b))
+limith(b int, h real, cbh real) real:
+	let s .= st(b)
+	out ~= h
+	if s.maxh.k == value::FIXED || s.maxh.k == value::EXPR:
+		if !value::percentish(s.maxh) || cbh >= 0.0: out = min(out, borderbox(b, value::solve(s.maxh, max(cbh, 0.0)), false))
+	if s.minh.k == value::FIXED || s.minh.k == value::EXPR:
+		if !value::percentish(s.minh) || cbh >= 0.0: out = max(out, borderbox(b, value::solve(s.minh, max(cbh, 0.0)), false))
+	max(out, vpad(b))
+attrnum(n int, k const byte[:], fallback real) real:
+	v := dom::attrv(n, k)
+	if v.len == 0: return fallback
+	e := value::numend(v, 0)
+	x, ok := value::number(v[..e])
+	if ok { x } else { fallback }
+natural(b int) real, real:
+	n := BOXES[b].node
+	let s .= st(b)
+	tag := dom::tagname(n)
+	if (BOXES[b].flags & (BEFORE | AFTER)) != 0: return 0.0, 0.0
+	if tag == "img":
+		src := dom::known(dom::attrv(n, "src"))
+		dim ~= 0
+		if src >= 0: dim = IMAGES.get(src as i32, 0)
+		w ~= attrnum(n, "width", (dim >> 32) as real)
+		h ~= attrnum(n, "height", (dim & 0xffffffff) as real)
+		return w, h
+	if tag == "svg":
+		w ~= attrnum(n, "width", -1.0); h ~= attrnum(n, "height", -1.0)
+		vb := dom::attrv(n, "viewBox")
+		vw ~= 0.0; vh ~= 0.0
+		if vb.len > 0:
+			k ~= 0; a ~= 0
+			while a < vb.len && k < 4:
+				x, y := value::token(vb, a)
+				if y <= x: break
+				num, ok := value::number(vb[x..y])
+				if k == 2: vw = num
+				if k == 3: vh = num
+				k += 1; a = y
+		if w < 0.0 && h < 0.0: w = 300.0; h = if vw > 0.0 { 300.0 * vh / vw } else { 150.0 }
+		else if w < 0.0: w = if vh > 0.0 { h * vw / vh } else { 300.0 }
+		else if h < 0.0: h = if vw > 0.0 { w * vh / vw } else { 150.0 }
+		return w, h
+	ch := chain(s)
+	lh := font::normal(ch, s.fsize)
+	if tag == "input":
+		t := dom::attrv(n, "type")
+		if t == "checkbox" || t == "radio": return 13.0, 13.0
+		if t == "range": return 129.0, if s.track > 0 && style::PST[s.track - 1].h.k == value::FIXED { value::solve(style::PST[s.track - 1].h, 0.0) } else { 16.0 }
+		if t == "color": return 44.0, 23.0
+		if t == "hidden": return 0.0, 0.0
+		if t == "button" || t == "submit" || t == "reset": return font::width(ch, s.fsize, dom::attrv(n, "value")), lineheight(s)
+		if t == "file": return 250.0, lh
+		size := attrnum(n, "size", 20.0)
+		return font::width(ch, s.fsize, "0") * size + (if t == "number" { 0.0 } else { 14.0 }), max(lh, lineheight(s)) + (if t == "date" || t == "time" { 2.0 } else { 0.0 })
+	if tag == "textarea":
+		cols := attrnum(n, "cols", 20.0); rows := attrnum(n, "rows", 2.0)
+		return font::width(ch, s.fsize, "0") * cols + 8.0, rows * lineheight(s)
+	if tag == "select":
+		best ~= 0.0
+		c ~= dom::step(n, n)
+		while c != 0:
+			if dom::tagname(c) == "option":
+				o byte[>..] ~= []
+				dom::content(c, o)
+				best = max(best, font::width(ch, s.fsize, trim(o[..])))
+			c = dom::step(c, n)
+		return best + (if s.appear == 0 { 20.0 } else { 0.0 }), lh
+	if tag == "canvas": return attrnum(n, "width", 300.0), attrnum(n, "height", 150.0)
+	return 300.0, 150.0
+sizedctl(b int) bool:
+	t := dom::tagname(BOXES[b].node)
+	if t == "select" || t == "textarea": return true
+	if t != "input": return false
+	ty := dom::attrv(BOXES[b].node, "type")
+	ty != "checkbox" && ty != "radio" && ty != "range" && ty != "image"
+rigid(b int) bool:
+	if BOXES[b].kind != REPLACED: return false
+	t := dom::tagname(BOXES[b].node)
+	t != "input" && t != "textarea" && t != "select"
+replacedsize(b int, cbw real, cbh real, fw real, fh real):
+	let s .= st(b)
+	nw, nh := natural(b)
+	let B .= BOXES[b]
+	w ~= -1.0; h ~= -1.0
+	if fw >= 0.0: w = fw
+	else if definite(s.w, cbw) && s.w.k != value::AUTO: w = borderbox(b, value::solve(s.w, max(cbw, 0.0)), true)
+	if fh >= 0.0: h = fh
+	else if definite(s.h, cbh) && s.h.k != value::AUTO: h = borderbox(b, value::solve(s.h, max(cbh, 0.0)), false)
+	ratio := if s.aspect > 0.0 { s.aspect as real } else if nw > 0.0 && nh > 0.0 { nw / nh } else { 0.0 }
+	if w < 0.0 && h < 0.0:
+		w = nw + hpad(b); h = nh + vpad(b)
+		lw := limitw(b, w, cbw)
+		if lw != w && ratio > 0.0 && dom::tagname(B.node) == "img": h = (lw - hpad(b)) / ratio + vpad(b)
+		w = lw
+		lh2 := limith(b, h, cbh)
+		if lh2 != h && ratio > 0.0 && dom::tagname(B.node) == "img": w = (lh2 - vpad(b)) * ratio + hpad(b)
+		h = lh2
+	else if w < 0.0:
+		h = limith(b, h, cbh)
+		w = if ratio > 0.0 && (dom::tagname(B.node) == "img" || dom::tagname(B.node) == "svg" || s.aspect > 0.0) { if s.aspect > 0.0 && s.boxs == 1 { h * ratio } else { (h - vpad(b)) * ratio + hpad(b) } } else { nw + hpad(b) }
+		w = limitw(b, w, cbw)
+	else if h < 0.0:
+		w = limitw(b, w, cbw)
+		h = if ratio > 0.0 && (dom::tagname(B.node) == "img" || dom::tagname(B.node) == "svg" || s.aspect > 0.0) { if s.aspect > 0.0 && s.boxs == 1 { w / ratio } else { (w - hpad(b)) / ratio + vpad(b) } } else { nh + vpad(b) }
+		h = limith(b, h, cbh)
+	else:
+		w = limitw(b, w, cbw)
+		h = limith(b, h, cbh)
+	B.w = w as f32; B.h = h as f32
+	B.base = (h + B.mb) as f32
+	tag := dom::tagname(B.node)
+	if (tag == "input" || tag == "select" || tag == "textarea") && (B.flags & (BEFORE | AFTER)) == 0:
+		t := dom::attrv(B.node, "type")
+		if t != "checkbox" && t != "radio" && t != "range":
+			ch := chain(s)
+			asc := font::ascent(ch, s.fsize); desc := font::descent(ch, s.fsize)
+			B.base = (B.pt + B.bt + max(h - vpad(b) - asc - desc, 0.0) / 2.0 + asc) as f32
+			if tag == "textarea": B.base = (h + B.mb) as f32
+			B.fbase = B.base
+recursive minwidth(b int) real:
+	let B .= BOXES[b]
+	if B.minc >= 0.0: return B.minc
+	let s .= st(b)
+	edges(b, 0.0)
+	v ~= 0.0
+	if B.kind == REPLACED:
+		nw, nh := natural(b)
+		v = if value::percentish(s.w) { 0.0 } else if s.w.k == value::FIXED { borderbox(b, value::solve(s.w, 0.0), true) } else if definite(s.h, -1.0) && s.h.k != value::AUTO && nh > 0.0 && !sizedctl(b) { value::solve(s.h, 0.0) * nw / nh + hpad(b) } else { nw + hpad(b) }
+		if value::percentish(s.maxw): v = hpad(b)
+	else if s.w.k == value::FIXED && !value::percentish(s.w) && B.kind != TEXT: v = borderbox(b, value::solve(s.w, 0.0), true)
+	else: v = intrinsic(b, false) + hpad(b)
+	if B.kind != TEXT: v = clampintrinsic(b, v)
+	BOXES[b].minc = v as f32
+	v
+recursive maxwidth(b int) real:
+	let B .= BOXES[b]
+	if B.maxc >= 0.0: return B.maxc
+	let s .= st(b)
+	edges(b, 0.0)
+	v ~= 0.0
+	if B.kind == REPLACED:
+		nw, nh := natural(b)
+		v = if value::percentish(s.w) { if sizedctl(b) { nw + hpad(b) } else { 0.0 } } else if s.w.k == value::FIXED { borderbox(b, value::solve(s.w, 0.0), true) } else if definite(s.h, -1.0) && s.h.k != value::AUTO && nh > 0.0 && !sizedctl(b) { value::solve(s.h, 0.0) * nw / nh + hpad(b) } else { nw + hpad(b) }
+	else if s.w.k == value::FIXED && !value::percentish(s.w) && B.kind != TEXT: v = borderbox(b, value::solve(s.w, 0.0), true)
+	else: v = intrinsic(b, true) + hpad(b)
+	if B.kind != TEXT: v = clampintrinsic(b, v)
+	BOXES[b].maxc = v as f32
+	v
+clampintrinsic(b int, v real) real:
+	let s .= st(b)
+	out ~= v
+	if s.maxw.k == value::FIXED && !value::percentish(s.maxw): out = min(out, borderbox(b, value::solve(s.maxw, 0.0), true))
+	if s.minw.k == value::FIXED && !value::percentish(s.minw): out = max(out, borderbox(b, value::solve(s.minw, 0.0), true))
+	out
+outer(b int, most bool) real:
+	v := if most { maxwidth(b) } else { minwidth(b) }
+	let B .= BOXES[b]
+	let s .= st(b)
+	v + value::solve(s.ml, 0.0) + value::solve(s.mr, 0.0)
+recursive intrinsic(b int, most bool) real:
+	let B .= BOXES[b]
+	let s .= st(b)
+	if B.kind == FLEX:
+		row := s.fdir == 0 || s.fdir == 2
+		sum ~= 0.0; big ~= 0.0; n ~= 0
+		c ~= B.first as int
+		while c != 0:
+			if (BOXES[c].flags & OOF) == 0:
+				w := outer(c, most)
+				sum += w; big = max(big, w); n += 1
+			c = BOXES[c].next
+		if !row || (!most && s.fwrap != 0): return big
+		return sum + value::solve(s.cgap, 0.0) * max(n - 1, 0)
+	if B.kind == GRID:
+		big ~= 0.0; n ~= 0
+		c ~= B.first as int
+		while c != 0:
+			if (BOXES[c].flags & OOF) == 0: big = max(big, outer(c, most)); n += 1
+			c = BOXES[c].next
+		cols ~= 0; fixed ~= 0.0; flexible ~= 0
+		for i s.cols..s.cols + s.ncols:
+			t := style::TRACKS[i]
+			if t.kind == 1: fixed += t.a
+			else: flexible += 1
+			cols += 1
+		if cols == 0: return big
+		return fixed + flexible * big + value::solve(s.cgap, 0.0) * (cols - 1)
+	if B.kind == TABLE:
+		return tablewidth(b, most)
+	allinline ~= true
+	c ~= B.first as int
+	while c != 0:
+		if blocklevel(c): allinline = false
+		c = BOXES[c].next
+	if B.kind == TEXT || (allinline && B.first != 0) || B.kind == INLINE:
+		return inlinewidth(b, most, B.kind != TEXT && B.kind != INLINE)
+	big ~= 0.0
+	c = B.first
+	while c != 0:
+		if (BOXES[c].flags & OOF) == 0: big = max(big, if inlinelevel(c) { inlinewidth(c, most) } else { outer(c, most) })
+		c = BOXES[c].next
+	big
+cells(row int) int:
+	n ~= 0
+	c ~= BOXES[row].first as int
+	while c != 0:
+		if BOXES[c].kind != TEXT: n += 1
+		c = BOXES[c].next
+	n
+recursive tablewidth(b int, most bool) real:
+	cols ~= 0
+	rows := STACK.len
+	c ~= BOXES[b].first as int
+	while c != 0:
+		d ~= BOXES[c].first as int
+		if st(c).display == style::D_ROW: STACK.push(c as i32)
+		else:
+			while d != 0:
+				if st(d).display == style::D_ROW: STACK.push(d as i32)
+				d = BOXES[d].next
+		c = BOXES[c].next
+	count := STACK.len
+	for i rows..count: cols = max(cols, cells(STACK[i]))
+	total ~= 0.0
+	for k cols:
+		big ~= 0.0
+		for i rows..count:
+			cell ~= BOXES[STACK[i]].first as int
+			idx ~= 0
+			while cell != 0:
+				if BOXES[cell].kind != TEXT:
+					if idx == k: big = max(big, outer(cell, most))
+					idx += 1
+				cell = BOXES[cell].next
+		total += big
+	STACK.resize(rows, 0 as i32)
+	total
+transform(s style::Style, src const byte[:], out byte[>..]&, atstart bool):
+	if s.ttrans == 0:
+		out.append(src)
+		return
+	i ~= 0
+	prevspace ~= atstart
+	while i < src.len:
+		n ~= 1
+		cp ~= font::utf(src, i, n)
+		if s.ttrans == 1 || (s.ttrans == 3 && prevspace):
+			if cp >= 'a' && cp <= 'z': cp -= 32
+			else if cp >= 0xE0 && cp <= 0xFE && cp != 0xF7: cp -= 32
+			else if cp >= 0x430 && cp <= 0x44F: cp -= 32
+		else if s.ttrans == 2:
+			if cp >= 'A' && cp <= 'Z': cp += 32
+			else if cp >= 0xC0 && cp <= 0xDE && cp != 0xD7: cp += 32
+			else if cp >= 0x410 && cp <= 0x42F: cp += 32
+		prevspace = cp == 32 || cp == 10
+		push_utf8(out, cp)
+		i += n
+measure(s style::Style, a int, b int) real:
+	if b <= a: return 0.0
+	w ~= font::width(chain(s), s.fsize, TXT[a..b])
+	if s.ls != 0.0:
+		chars ~= 0
+		for i a..b: if (TXT[i] & 192) != 128: chars += 1
+		w += s.ls * chars
+	w
+cjk(cp int) bool: (cp >= 0x2E80 && cp <= 0x9FFF) || (cp >= 0xAC00 && cp <= 0xD7AF) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFF00 && cp <= 0xFF60)
+additem(kind int, brk bool, box int, a int, b int, w real):
+	IT.push(Item{kind, if brk { 1 } else { 0 }, box as i32, a as i32, b as i32, w as f32, 0.0, 0.0})
+words(b int, space bool&):
+	let s .= st(b)
+	src := dom::view(BOXES[b].text)
+	collapse := s.ws == 0 || s.ws == 1
+	preline := s.ws == 4
+	tmp byte[>..] ~= []
+	for c src:
+		if collapse || preline:
+			if c == '\n' && preline: tmp.push('\n'); space = true
+			else if dom::blank(c):
+				if !space: tmp.push(' ')
+				space = true
+			else:
+				tmp.push(c); space = false
+		else:
+			tmp.push(if c == '\t' { ' ' } else { c })
+			if c == '\t': tmp.push(' '); tmp.push(' '); tmp.push(' ')
+			space = false
+	at := TXT.len
+	transform(s, tmp[..], TXT, true)
+	end := TXT.len
+	i ~= at; start ~= at
+	nowrap := s.ws == 1 || s.ws == 2
+	while i < end:
+		c := TXT[i]
+		if c == '\n':
+			if i > start: additem(1, false, b, start, i, measure(s, start, i))
+			additem(7, true, b, i, i, 0.0)
+			i += 1; start = i; continue
+		if c == ' ':
+			if i > start: additem(1, false, b, start, i, measure(s, start, i))
+			j ~= i + 1
+			if !collapse && !preline:
+				while j < end && TXT[j] == ' ': j += 1
+			additem(2, !nowrap, b, i, j, measure(s, i, j))
+			i = j; start = i; continue
+		n ~= 1
+		cp := font::utf(TXT[..], i, n)
+		if cp >= 0x2E80 && cjk(cp) && !nowrap:
+			if i > start: additem(1, true, b, start, i, measure(s, start, i))
+			additem(1, true, b, i, i + n, measure(s, i, i + n))
+			i += n; start = i; continue
+		if c == '-' && !nowrap && i > start && i + 1 < end && TXT[i + 1] != ' ' && !(TXT[i + 1] >= '0' && TXT[i + 1] <= '9'):
+			additem(1, true, b, start, i + 1, measure(s, start, i + 1))
+			i += 1; start = i; continue
+		i += n
+	if end > start: additem(1, false, b, start, end, measure(s, start, end))
+recursive collect(b int, space bool&):
+	let B .= BOXES[b]
+	if (B.flags & OOF) != 0:
+		additem(8, false, b, 0, 0, 0.0)
+		return
+	if B.kind == TEXT:
+		words(b, space)
+		return
+	if B.kind == BR:
+		additem(7, true, b, 0, 0, 0.0)
+		space = true
+		return
+	if B.kind == INLINE:
+		edges(b, SIZES[SIZES.len - 1])
+		additem(4, false, b, 0, 0, B.ml + B.bl + B.pl)
+		c ~= B.first as int
+		while c != 0:
+			collect(c, space)
+			c = BOXES[c].next
+		additem(5, false, b, 0, 0, B.pr + B.br + B.mr)
+		return
+	additem(3, true, b, 0, 0, 0.0)
+	space = false
+inlinewidth(b int, most bool, own bool = false) real:
+	base := IT.len
+	tb := TXT.len
+	SIZES.push(0.0)
+	space ~= true
+	let B .= BOXES[b]
+	if B.kind == TEXT: words(b, space)
+	else if B.kind == INLINE && inlinelevel(b): collect(b, space)
+	else if !own && !blocklevel(b) && B.kind != BLOCK && B.kind != FLEX && B.kind != GRID && B.kind != REPLACED:
+		collect(b, space)
+	else if !own && (B.flags & INLINELEVEL) != 0: additem(3, true, b, 0, 0, 0.0)
+	else:
+		c ~= B.first as int
+		while c != 0:
+			collect(c, space)
+			c = BOXES[c].next
+	SIZES.pop()
+	line ~= 0.0; big ~= 0.0; word ~= 0.0; trail ~= 0.0
+	count := IT.len
+	for i base..count:
+		it := IT[i]
+		w ~= it.w as real
+		if it.kind == 3:
+			x := it.box as int
+			let X .= BOXES[x]
+			w = outer(x, most)
+		if it.kind == 7:
+			big = max(big, if most { line - trail } else { word - trail })
+			line = 0.0; word = 0.0; trail = 0.0
+			continue
+		if it.kind == 8: continue
+		line += w
+		trail = if it.kind == 2 { w } else { 0.0 }
+		if !most:
+			if it.kind == 2 && it.brk == 1: big = max(big, word); word = 0.0
+			else if it.kind == 3:
+				big = max(big, word); big = max(big, w); word = 0.0
+			else:
+				word += w
+				if it.brk == 1: big = max(big, word); word = 0.0
+	big = max(big, if most { line - trail } else { word - trail })
+	IT.resize(base, Item{..})
+	TXT.resize(tb, 0)
+	big
+metrics(b int, above real&, below real&):
+	let s .= st(b)
+	ch := chain(s)
+	asc := font::ascent(ch, s.fsize); desc := font::descent(ch, s.fsize)
+	lh := lineheight(s)
+	half := floor((lh - (asc + desc)) / 2.0)
+	above = asc + half
+	below = lh - above
+ellipsize(it Item&, s style::Style, room real):
+	ch := chain(s)
+	dots := font::width(ch, s.fsize, "…")
+	e ~= it.b as int
+	while e > it.a && measure(s, it.a, e) + dots > room:
+		e -= 1
+		while e > it.a && (TXT[e] & 192) == 128: e -= 1
+	at := TXT.len
+	for i it.a..e: TXT.push(TXT[i])
+	TXT.append("…")
+	it.a = at; it.b = TXT.len; it.w = measure(s, at, TXT.len) as f32
+finishline(owner int, base int, from int, to int, y real, avail real, first bool, last bool, clip bool, used real&):
+	let s .= st(owner)
+	end ~= to
+	while end > from && IT[end - 1].kind == 2 && st(IT[end - 1].box).ws != 3: end -= 1
+	w ~= 0.0
+	hascontent ~= false
+	for i from..end:
+		it := IT[i]
+		if it.kind == 3:
+			let X .= BOXES[it.box]
+			w += X.w + X.ml + X.mr
+		else: w += it.w
+		if it.kind == 1 || it.kind == 3 || (it.kind == 2 && st(it.box).ws >= 2): hascontent = true
+		if (it.kind == 4 || it.kind == 5) && it.w > 0.0: hascontent = true
+	if !hascontent && to - from > 0:
+		anybr ~= false
+		for i from..to: if IT[i].kind == 7: anybr = true
+		if !anybr:
+			used = 0.0
+			for i from..to:
+				if IT[i].kind == 8:
+					let X .= BOXES[IT[i].box]
+					X.x = (BOXES[owner].pl + BOXES[owner].bl) as f32
+					X.y = (BOXES[owner].pt + BOXES[owner].bt + y) as f32
+			return
+	above ~= 0.0; below ~= 0.0
+	metrics(owner, above, below)
+	topmost ~= 0.0
+	for i from..end:
+		it := IT[i]
+		if it.kind == 8: continue
+		a ~= 0.0; d ~= 0.0
+		if it.kind == 3:
+			x ~= it.box as int
+			let X .= BOXES[x]
+			h := X.h + X.mt + X.mb
+			v := st(x).valign
+			if v == 1:
+				xh := font::ascent(chain(s), s.fsize) * 0.5
+				a = h / 2.0 + xh / 2.0; d = h - a
+			else if v == 2 || v == 3: topmost = max(topmost, h as real); continue
+			else:
+				a = atombase(x) + X.mt; d = h - a
+		else:
+			metrics(it.box, a, d)
+			v := st(it.box).valign
+			if v == 4: a -= st(it.box).fsize * 0.2; d += st(it.box).fsize * 0.2
+			if v == 5: a += st(it.box).fsize * 0.4; d -= st(it.box).fsize * 0.4
+		above = max(above, a); below = max(below, d)
+	height ~= above + below
+	height = max(height, topmost)
+	if clip && s.tover == 1 && w > avail + 0.5:
+		room ~= avail; i ~= from
+		while i < end:
+			let it .= IT[i]
+			iw := if it.kind == 3 { BOXES[it.box].w + BOXES[it.box].ml + BOXES[it.box].mr } else { it.w }
+			if iw > room:
+				if it.kind == 1 || it.kind == 2:
+					ellipsize(it, st(it.box), room)
+					end = i + 1
+				else: end = i
+				break
+			room -= iw
+			i += 1
+		w = 0.0
+		for k from..end:
+			it := IT[k]
+			w += if it.kind == 3 { BOXES[it.box].w + BOXES[it.box].ml + BOXES[it.box].mr } else { it.w }
+	x ~= if first { value::solve(value::px(s.indent), 0.0) } else { 0.0 }
+	if s.talign == 1: x += max((avail - w) / 2.0, 0.0)
+	else if s.talign == 2: x += max(avail - w, 0.0)
+	extra ~= 0.0
+	if s.talign == 3 && !last:
+		gaps ~= 0
+		for i from..end: if IT[i].kind == 2: gaps += 1
+		if gaps > 0: extra = max(avail - w, 0.0) / gaps
+	baseline := y + above
+	let O .= BOXES[owner]
+	ox := O.pl + O.bl
+	oy := O.pt + O.bt
+	openat := STACK.len
+	for i base..from:
+		it := IT[i]
+		if it.kind == 4: STACK.push(it.box)
+		if it.kind == 5 && STACK.len > openat: STACK.pop()
+	starts := SIZES.len
+	for i openat..STACK.len: SIZES.push(x as f32)
+	for i from..end:
+		it := IT[i]
+		if it.kind == 1 || it.kind == 2:
+			q := it.box as int
+			let qs .= st(q)
+			ch := chain(qs)
+			asc := font::ascent(ch, qs.fsize); desc := font::descent(ch, qs.fsize)
+			shift ~= 0.0
+			if qs.valign == 4: shift = qs.fsize * 0.2
+			if qs.valign == 5: shift = -qs.fsize * 0.4
+			iw := it.w + (if it.kind == 2 { extra } else { 0.0 })
+			FR.push(Frag{q as i32, 1, (ox + x) as f32, (oy + baseline - asc + shift) as f32, iw as f32, (asc + desc) as f32, it.a, it.b, (oy + baseline + shift) as f32})
+			x += iw
+		else if it.kind == 3:
+			q := it.box as int
+			let X .= BOXES[q]
+			v := st(q).valign
+			top := if v == 1 { baseline - font::ascent(chain(s), s.fsize) * 0.25 - (X.h + X.mt + X.mb) / 2.0 } else if v == 2 { y } else if v == 3 { y + height - (X.h + X.mt + X.mb) } else { baseline - atombase(q) - X.mt }
+			X.x = (ox + x + X.ml) as f32
+			X.y = (oy + top + X.mt) as f32
+			x += X.w + X.ml + X.mr
+		else if it.kind == 4:
+			STACK.push(it.box)
+			SIZES.push((x + BOXES[it.box].ml) as f32)
+			x += it.w
+		else if it.kind == 5:
+			x += it.w
+			if STACK.len > openat:
+				q := STACK.pop() as int
+				a := SIZES.pop() as real
+				decorate(q, ox + a, ox + x - BOXES[q].mr, oy + baseline)
+		else if it.kind == 7 && BOXES[it.box].kind == BR:
+			let X .= BOXES[it.box]
+			let bs .= st(it.box)
+			ch := chain(bs)
+			X.x = (ox + x) as f32
+			X.y = (oy + baseline - font::ascent(ch, bs.fsize)) as f32
+			X.h = (font::ascent(ch, bs.fsize) + font::descent(ch, bs.fsize)) as f32
+		else if it.kind == 8:
+			q := it.box as int
+			let X .= BOXES[q]
+			X.x = (ox + x) as f32
+			X.y = (oy + y) as f32
+	while STACK.len > openat:
+		q := STACK.pop() as int
+		a := SIZES.pop() as real
+		decorate(q, ox + a, ox + x, oy + baseline)
+	SIZES.resize(starts, 0.0 as f32)
+	used = height
+	O.base = (oy + baseline) as f32
+	if O.fbase < 0.0: O.fbase = O.base
+decorate(q int, left real, right real, baseline real):
+	let s .= st(q)
+	ch := chain(s)
+	asc := font::ascent(ch, s.fsize); desc := font::descent(ch, s.fsize)
+	let B .= BOXES[q]
+	FR.push(Frag{q as i32, 2, left as f32, (baseline - asc - B.pt - B.bt) as f32, (right - left) as f32, (asc + desc + B.pt + B.pb + B.bt + B.bb) as f32, 0, 0, baseline as f32})
+inlineflow(b int, cw real, ch real) real:
+	base := IT.len
+	SIZES.push(cw as f32)
+	space ~= true
+	c ~= BOXES[b].first as int
+	while c != 0:
+		collect(c, space)
+		c = BOXES[c].next
+	SIZES.pop()
+	count ~= IT.len
+	for i base..count:
+		it := IT[i]
+		if it.kind == 3:
+			x ~= it.box as int
+			edges(x, cw)
+			layout(x, cw, ch, -1.0, -1.0, true)
+	let s .= st(b)
+	nowrap := s.ws == 1 || s.ws == 2
+	clip := s.ovx != style::OV_VISIBLE
+	fa := FR.len
+	y ~= 0.0
+	i ~= base; from ~= base; x ~= s.indent as real
+	first ~= true; lines ~= 0
+	used ~= 0.0
+	while i < count:
+		it := IT[i]
+		if it.kind == 7:
+			finishline(b, base, from, i + 1, y, cw, first, true, clip, used)
+			if used == 0.0:
+				a ~= 0.0; d ~= 0.0
+				metrics(b, a, d)
+				used = a + d
+			y += used; from = i + 1; i += 1; x = 0.0; first = false; lines += 1
+			continue
+		j ~= i
+		gw ~= 0.0
+		while j < count:
+			g := IT[j]
+			if g.kind == 7: break
+			if g.kind == 2 && g.brk == 1: break
+			if g.kind == 3 && j > i: break
+			gw += if g.kind == 3 { BOXES[g.box].w + BOXES[g.box].ml + BOXES[g.box].mr } else { g.w }
+			j += 1
+			if g.kind == 3: break
+			if g.kind == 1 && g.brk == 1: break
+		if j == i: j = i + 1; gw = it.w
+		isspace := it.kind == 2
+		wraps := !nowrap && (it.kind == 3 || it.kind == 8 || st(it.box).ws == 0 || st(it.box).ws == 3 || st(it.box).ws == 4)
+		gap := !nowrap && i > from && IT[i - 1].kind == 2 && (st(IT[i - 1].box).ws == 0 || st(IT[i - 1].box).ws == 3 || st(IT[i - 1].box).ws == 4)
+		if !isspace && x + gw > cw + 0.02 && x > 0.0 && (wraps || gap) && has_content(from, i):
+			finishline(b, base, from, i, y, cw, first, false, clip, used)
+			y += used; from = i; x = 0.0; first = false; lines += 1
+		if !isspace && gw > cw && wraps && it.kind == 1 && (st(it.box).wbreak != 0):
+			before := IT.len
+			splitword(i, cw - x)
+			if IT.len != before:
+				count = IT.len
+				continue
+		if isspace && x == 0.0 && (st(it.box).ws == 0 || st(it.box).ws == 4) && !first:
+			from = i + 1; i += 1; continue
+		x += if isspace { it.w } else { gw }
+		i = if isspace { i + 1 } else { j }
+	if from < count:
+		finishline(b, base, from, count, y, cw, first, true, clip, used)
+		y += used
+		lines += 1
+	let B .= BOXES[b]
+	B.fa = fa; B.fc = FR.len - fa
+	IT.resize(base, Item{..})
+	y
+has_content(from int, to int) bool:
+	for i from..to: if IT[i].kind == 1 || IT[i].kind == 3: return true
+	false
+splitword(i int, room real):
+	it := IT[i]
+	let s .= st(it.box)
+	e ~= it.a as int
+	while e < it.b:
+		n ~= 1
+		font::utf(TXT[..], e, n)
+		if measure(s, it.a, e + n) > max(room, 8.0) && e > it.a: break
+		e += n
+	if e >= it.b: return
+	IT[i].b = e; IT[i].w = measure(s, it.a, e) as f32; IT[i].brk = 1
+	rest := Item{1, it.brk, it.box, e as i32, it.b, measure(s, e, it.b) as f32, 0.0, 0.0}
+	IT.push(Item{..})
+	k ~= IT.len - 1
+	while k > i + 1:
+		IT[k] = IT[k - 1]
+		k -= 1
+	IT[i + 1] = rest
+collapse(a real, b real) real: max(max(a, 0.0), max(b, 0.0)) + min(min(a, 0.0), min(b, 0.0))
+detailsbox(b int) bool: BOXES[b].node != 0 && dom::tagname(BOXES[b].node as int) == "details"
+isolated(b int) bool:
+	let B .= BOXES[b]
+	let s .= st(b)
+	p := B.up as int
+	B.kind != BLOCK || s.ovy != style::OV_VISIBLE || (B.flags & (INLINELEVEL | OOF)) != 0 || (s.display != style::D_BLOCK && s.display != style::D_ITEM) || p == 0 || BOXES[p].kind == FLEX || BOXES[p].kind == GRID || BOXES[p].up == 0
+transparent_top(b int) bool:
+	let B .= BOXES[b]
+	!isolated(b) && B.pt == 0.0 && B.bt == 0.0
+firstflow(b int) int:
+	c ~= BOXES[b].first as int
+	while c != 0:
+		if blocklevel(c): return c
+		if inlinelevel(c) && !spaces(c): return 0
+		c = BOXES[c].next
+	0
+lastflow(b int) int:
+	found ~= 0
+	c ~= BOXES[b].first as int
+	while c != 0:
+		if blocklevel(c): found = c
+		else if inlinelevel(c) && !spaces(c): found = 0
+		c = BOXES[c].next
+	found
+recursive topmargin(b int, cbw real) real:
+	edges(b, cbw)
+	m ~= BOXES[b].mt as real
+	if transparent_top(b):
+		f := firstflow(b)
+		if f != 0: m = collapse(m, topmargin(f, cbw))
+	m
+recursive bottommargin(b int, cbw real) real:
+	edges(b, cbw)
+	let B .= BOXES[b]
+	let s .= st(b)
+	m ~= B.mb as real
+	if !isolated(b) && B.pb == 0.0 && B.bb == 0.0 && s.h.k == value::AUTO:
+		f := lastflow(b)
+		if f != 0: m = collapse(m, bottommargin(f, cbw))
+	m
+recursive blockflow(b int, cw real, ch real) real:
+	y ~= 0.0
+	pending ~= 0.0
+	first ~= true
+	let P .= BOXES[b]
+	let ps .= st(b)
+	collapse_top := transparent_top(b)
+	collapse_bottom := !isolated(b) && P.pb == 0.0 && P.bb == 0.0 && ps.h.k == value::AUTO && !detailsbox(b)
+	ox := P.pl + P.bl
+	oy := P.pt + P.bt
+	c ~= P.first as int
+	while c != 0:
+		let C .= BOXES[c]
+		if (C.flags & OOF) != 0:
+			C.x = ox
+			C.y = (oy + y + pending) as f32
+			c = C.next
+			continue
+		if inlinelevel(c):
+			c = C.next
+			continue
+		mt := topmargin(c, cw)
+		mb := bottommargin(c, cw)
+		gap ~= collapse(pending, mt)
+		if first && collapse_top: gap = 0.0
+		layout(c, cw, ch, -1.0, -1.0, false)
+		let s .= st(c)
+		x ~= C.ml as real
+		free := cw - C.w - C.ml - C.mr
+		if s.ml.k == value::AUTO && s.mr.k == value::AUTO && free > 0.0: x = free / 2.0
+		else if s.ml.k == value::AUTO && free > 0.0: x = free
+		C.x = (ox + x) as f32
+		C.y = (oy + y + gap) as f32
+		y += gap + C.h
+		pending = mb
+		first = false
+		if C.base >= 0.0 && s.ovy == style::OV_VISIBLE: P.base = (C.y + C.base) as f32
+		if P.fbase < 0.0 && C.fbase >= 0.0: P.fbase = C.y + C.fbase
+		c = C.next
+	if !collapse_bottom: y += pending
+	y
+isinlineblock(b int) bool:
+	c ~= BOXES[b].first as int
+	while c != 0:
+		if blocklevel(c): return false
+		c = BOXES[c].next
+	true
+barwidth(b int) real:
+	let s .= st(b)
+	if s.swidth == 2: return 0.0
+	if s.swidth == 1: return 10.0
+	if s.sthumb != 0 || s.strack != 0: return 15.0
+	if s.bar > 0:
+		B := style::PST[s.bar - 1]
+		if B.display == style::D_NONE: return 0.0
+		if B.w.k == value::FIXED: return value::solve(B.w, 0.0)
+		return 15.0
+	15.0
+atombase(x int) real:
+	let X .= BOXES[x]
+	if (X.kind == FLEX || X.kind == GRID) && X.fbase >= 0.0: return X.fbase
+	X.base
+recursive contents(b int):
+	c ~= BOXES[b].first as int
+	while c != 0:
+		if (BOXES[c].flags & (OOF | BEFORE | AFTER)) == 0:
+			let B .= BOXES[b]
+			let s .= st(b)
+			area := dom::tagname(B.node) == "textarea"
+			lead := if dom::tagname(B.node) == "select" && s.appear == 0 { 4.0 } else { 0.0 }
+			cw ~= max(B.w - hpad(b) - lead, 0.0)
+			room := max(B.h - vpad(b), 0.0)
+			layout(c, cw, -1.0, cw, -1.0, false)
+			if area:
+				B.bar = 0.0
+				if BOXES[c].h > room + 0.5 && (B.flags & SCROLLS) != 0:
+					B.bar = barwidth(b) as f32
+					cw = max(cw - B.bar, 0.0)
+					layout(c, cw, -1.0, cw, -1.0, false)
+				B.sh = BOXES[c].h + B.pt + B.pb
+			let C .= BOXES[c]
+			C.x = (B.bl + B.pl + lead) as f32
+			C.y = (B.bt + B.pt + (if area { 0.0 } else { (room - C.h) / 2.0 })) as f32
+		c = BOXES[c].next
+recursive layout(b int, cbw real, cbh real, fw real, fh real, shrink bool):
+	edges(b, cbw)
+	let s .= st(b)
+	let B .= BOXES[b]
+	B.base = -1.0
+	B.fbase = -1.0
+	if B.kind == REPLACED:
+		replacedsize(b, cbw, cbh, fw, fh)
+		B.sw = B.w; B.sh = B.h
+		contents(b)
+		return
+	if B.kind == TEXT: return
+	w ~= fw
+	if w < 0.0:
+		avail := cbw - B.ml - B.mr
+		if s.w.k == value::FIXED || s.w.k == value::EXPR: w = borderbox(b, value::solve(s.w, max(cbw, 0.0)), true)
+		else if s.w.k == value::MINC: w = minwidth(b)
+		else if s.w.k == value::MAXC: w = maxwidth(b)
+		else if s.w.k == value::FIT || shrink || s.display == style::D_TABLE || ((B.flags & (ANON | BEFORE | AFTER)) == 0 && dom::tagname(B.node) == "button"): w = min(maxwidth(b), max(minwidth(b), avail))
+		else if s.aspect > 0.0 && (s.h.k == value::FIXED) && definite(s.h, cbh): w = borderbox(b, value::solve(s.h, max(cbh, 0.0)) * s.aspect, true)
+		else: w = avail
+		w = limitw(b, w, cbw)
+		edges(b, cbw)
+	B.w = w as f32
+	hh ~= fh
+	if hh < 0.0 && definite(s.h, cbh) && (s.h.k == value::FIXED || s.h.k == value::EXPR): hh = borderbox(b, value::solve(s.h, max(cbh, 0.0)), false)
+	if hh < 0.0 && s.aspect > 0.0 && s.h.k == value::AUTO: hh = if s.boxs == 1 { max(w / s.aspect, vpad(b)) } else { (w - hpad(b)) / s.aspect + vpad(b) }
+	if hh >= 0.0: hh = limith(b, hh, cbh)
+	scrolls := (B.flags & SCROLLS) != 0
+	bar ~= if scrolls && s.ovy == style::OV_SCROLL { barwidth(b) } else { 0.0 }
+	through := (B.flags & ANON) != 0 && B.up != 0 && BOXES[B.up].node != 0 && dom::tagname(BOXES[B.up].node) == "button"
+	used ~= contentlayout(b, max(w - hpad(b) - bar, 0.0), if hh >= 0.0 { max(hh - vpad(b), 0.0) } else if through { cbh } else { -1.0 })
+	h ~= hh
+	if h < 0.0:
+		h = used + vpad(b)
+		limited := limith(b, h, cbh)
+		if limited != h && (B.kind == FLEX || B.kind == GRID):
+			contentlayout(b, max(w - hpad(b) - bar, 0.0), max(limited - vpad(b), 0.0))
+		h = limited
+	if scrolls && s.ovy == style::OV_AUTO && used > h - vpad(b) + 0.5:
+		bar = barwidth(b)
+		if bar > 0.0:
+			used = contentlayout(b, max(w - hpad(b) - bar, 0.0), max(h - vpad(b), 0.0))
+	B.bar = bar as f32
+	B.h = h as f32
+	if B.base < 0.0 || s.ovy != style::OV_VISIBLE: B.base = B.h + B.mb
+	if B.kind == BLOCK && B.first != 0 && (BOXES[B.first].flags & ANON) != 0 && B.node != 0 && dom::tagname(B.node) == "button":
+		let K .= BOXES[B.first]
+		K.y = (B.pt + B.bt + max(h - vpad(b) - K.h, 0.0) / 2.0) as f32
+		if K.base >= 0.0: B.base = K.y + K.base
+		if K.fbase >= 0.0: B.fbase = K.y + K.fbase
+	if scrolls:
+		B.sh = (used + B.pt + B.pb) as f32
+		right ~= w - B.bl - B.br - bar
+		c ~= B.first as int
+		while c != 0:
+			let C .= BOXES[c]
+			if (C.flags & OOF) == 0: right = max(right, (C.x + C.w + C.mr - B.bl) as real + B.pr)
+			c = C.next
+		B.sw = right as f32
+contentlayout(b int, cw real, ch real) real:
+	let B .= BOXES[b]
+	B.base = -1.0
+	B.fbase = -1.0
+	if B.kind == FLEX: return flexflow(b, cw, ch)
+	if B.kind == GRID: return gridflow(b, cw, ch)
+	if B.kind == TABLE: return tableflow(b, cw)
+	if B.first == 0: return 0.0
+	if isinlineblock(b) && hasinline(b):
+		B.fa = 0; B.fc = 0
+		return inlineflow(b, cw, ch)
+	blockflow(b, cw, ch)
+hasinline(b int) bool:
+	c ~= BOXES[b].first as int
+	while c != 0:
+		if inlinelevel(c): return true
+		c = BOXES[c].next
+	false
+ordered(b int) int, int:
+	from := ORDER.len
+	c ~= BOXES[b].first as int
+	while c != 0:
+		let C .= BOXES[c]
+		if (C.flags & OOF) == 0 && !(C.kind == TEXT && spaces(c)): ORDER.push(c as i32)
+		else if (C.flags & OOF) != 0:
+			C.x = BOXES[b].pl + BOXES[b].bl
+			C.y = BOXES[b].pt + BOXES[b].bt
+		c = C.next
+	for i from + 1..ORDER.len:
+		v := ORDER[i]; o := st(v).order
+		j ~= i - 1
+		while j >= from && st(ORDER[j]).order > o:
+			ORDER[j + 1] = ORDER[j]
+			j -= 1
+		ORDER[j + 1] = v
+	return from, ORDER.len - from
+struct Flex { box i32, base f32, hypo f32, lo f32, hi f32, size f32, frozen bool }
+FX Flex[>..<] ~= []
+autocount(s style::Style, row bool) int:
+	n ~= 0
+	if row:
+		if s.ml.k == value::AUTO: n += 1
+		if s.mr.k == value::AUTO: n += 1
+	else:
+		if s.mt.k == value::AUTO: n += 1
+		if s.mb.k == value::AUTO: n += 1
+	n
+alignof(b int, parent style::Style) int:
+	a := st(b).selfa
+	if a == 0: return parent.ai
+	if a == 9: return 0
+	a
+recursive flexflow(b int, cw real, ch real) real:
+	s := st(b)
+	row := s.fdir == 0 || s.fdir == 2
+	reverse := s.fdir == 2 || s.fdir == 3
+	from, n := ordered(b)
+	if n == 0:
+		ORDER.resize(from, 0 as i32)
+		return 0.0
+	main_gap := value::solve(if row { s.cgap } else { s.rgap }, if row { cw } else { max(ch, 0.0) })
+	cross_gap := value::solve(if row { s.rgap } else { s.cgap }, if row { max(ch, 0.0) } else { cw })
+	fb := FX.len
+	for i from..from + n:
+		c := ORDER[i] as int
+		edges(c, cw)
+		let cs .= st(c)
+		basis ~= -1.0
+		avail_main := if row { cw } else { ch }
+		if cs.basis.k == value::FIXED || cs.basis.k == value::EXPR:
+			if !value::percentish(cs.basis) || avail_main >= 0.0: basis = borderbox(c, value::solve(cs.basis, max(avail_main, 0.0)), row)
+		if basis < 0.0:
+			prop := if row { cs.w } else { cs.h }
+			if (prop.k == value::FIXED || prop.k == value::EXPR) && definite(prop, avail_main): basis = borderbox(c, value::solve(prop, max(avail_main, 0.0)), row)
+		if basis < 0.0:
+			if row: basis = if BOXES[c].kind == REPLACED { replacedmain(c, cw, ch, true) } else { maxwidth(c) }
+			else:
+				stretch := alignof(c, s) == 0 && cs.w.k == value::AUTO && !rigid(c)
+				fwc ~= -1.0
+				if stretch: fwc = limitw(c, cw - BOXES[c].ml - BOXES[c].mr, cw)
+				layout(c, cw, -1.0, fwc, -1.0, !stretch)
+				basis = BOXES[c].h
+		edges(c, cw)
+		lo ~= 0.0; hi ~= 1000000000.0
+		minp := if row { cs.minw } else { cs.minh }
+		maxp := if row { cs.maxw } else { cs.maxh }
+		if (maxp.k == value::FIXED || maxp.k == value::EXPR) && definite(maxp, avail_main): hi = borderbox(c, value::solve(maxp, max(avail_main, 0.0)), row)
+		if (minp.k == value::FIXED || minp.k == value::EXPR) && definite(minp, avail_main): lo = borderbox(c, value::solve(minp, max(avail_main, 0.0)), row)
+		else if minp.k == value::AUTO:
+			visible := if row { cs.ovx == style::OV_VISIBLE } else { cs.ovy == style::OV_VISIBLE }
+			if visible:
+				if row:
+					content ~= minwidth(c)
+					prop := cs.w
+					if prop.k == value::FIXED && definite(prop, cw): content = min(content, borderbox(c, value::solve(prop, cw), true))
+					lo = min(content, hi)
+				else:
+					content ~= basis
+					if cs.h.k != value::AUTO && BOXES[c].kind != REPLACED:
+						layout(c, cw, -1.0, limitw(c, cw - BOXES[c].ml - BOXES[c].mr, cw), -1.0, false)
+						content = min(basis, BOXES[c].h as real)
+					else if cs.basis.k == value::FIXED && BOXES[c].kind != REPLACED:
+						layout(c, cw, -1.0, limitw(c, cw - BOXES[c].ml - BOXES[c].mr, cw), -1.0, false)
+						content = BOXES[c].h
+					lo = min(content, hi)
+			else: lo = 0.0
+		lo = max(lo, if row { hpad(c) } else { vpad(c) })
+		hypo := max(min(basis, hi), lo)
+		FX.push(Flex{c as i32, basis as f32, hypo as f32, lo as f32, hi as f32, hypo as f32, false})
+	mainsize ~= if row { cw } else { ch }
+	if !row && mainsize < 0.0:
+		total ~= main_gap * (n - 1)
+		for k fb..FX.len:
+			x := FX[k].box as int
+			total += FX[k].hypo + BOXES[x].mt + BOXES[x].mb
+		mainsize = total
+		let P .= BOXES[b]
+		if s.maxh.k == value::FIXED && !value::percentish(s.maxh):
+			cap := borderbox(b, value::solve(s.maxh, 0.0), false) - vpad(b)
+			mainsize = min(mainsize, cap)
+		if s.minh.k == value::FIXED && !value::percentish(s.minh):
+			floor := borderbox(b, value::solve(s.minh, 0.0), false) - vpad(b)
+			mainsize = max(mainsize, floor)
+	used_main ~= 0.0
+	used_cross ~= 0.0
+	line_start ~= fb
+	lines ~= 0
+	cross_at ~= 0.0
+	stop := FX.len
+	while line_start < stop:
+		line_end ~= line_start
+		acc ~= 0.0
+		while line_end < stop:
+			x := FX[line_end].box as int
+			om := if row { BOXES[x].ml + BOXES[x].mr } else { BOXES[x].mt + BOXES[x].mb }
+			add := FX[line_end].hypo + om + (if line_end > line_start { main_gap } else { 0.0 })
+			if s.fwrap != 0 && line_end > line_start && acc + add > mainsize + 0.5: break
+			acc += add
+			line_end += 1
+		count := line_end - line_start
+		resolve(line_start, line_end, mainsize - main_gap * (count - 1), row)
+		line_cross ~= 0.0
+		for k line_start..line_end:
+			x := FX[k].box as int
+			let cs .= st(x)
+			let X .= BOXES[x]
+			if row:
+				layout(x, cw, ch, FX[k].size, -1.0, false)
+				line_cross = max(line_cross, (X.h + X.mt + X.mb) as real)
+			else:
+				stretch := alignof(x, s) == 0 && cs.w.k == value::AUTO && cs.ml.k != value::AUTO && cs.mr.k != value::AUTO && !rigid(x)
+				fwc ~= -1.0
+				if stretch: fwc = limitw(x, cw - X.ml - X.mr, cw)
+				layout(x, cw, ch, fwc, FX[k].size, !stretch)
+				line_cross = max(line_cross, (X.w + X.ml + X.mr) as real)
+		above ~= 0.0; below ~= 0.0
+		if row:
+			for k line_start..line_end:
+				x := FX[k].box as int
+				if alignof(x, s) != 4: continue
+				let X .= BOXES[x]
+				a := X.mt + (if X.fbase >= 0.0 { X.fbase } else { X.h })
+				above = max(above, a as real)
+				below = max(below, (X.h + X.mt + X.mb - a) as real)
+			line_cross = max(line_cross, above + below)
+		single := s.fwrap == 0
+		if single && row && ch >= 0.0: line_cross = ch
+		if single && !row: line_cross = cw
+		if single && row && ch < 0.0:
+			let P .= BOXES[b]
+			if s.minh.k == value::FIXED && !value::percentish(s.minh): line_cross = max(line_cross, borderbox(b, value::solve(s.minh, 0.0), false) - vpad(b))
+		for k line_start..line_end:
+			x := FX[k].box as int
+			let cs .= st(x)
+			let X .= BOXES[x]
+			if alignof(x, s) != 0: continue
+			if row && cs.h.k == value::AUTO && cs.mt.k != value::AUTO && cs.mb.k != value::AUTO:
+				target := limith(x, line_cross - X.mt - X.mb, ch)
+				if abs(target - X.h) > 0.5 || X.kind == FLEX || X.kind == BLOCK || X.kind == GRID: layout(x, cw, ch, FX[k].size, target, false)
+		used ~= main_gap * (count - 1)
+		autos ~= 0
+		for k line_start..line_end:
+			x := FX[k].box as int
+			let X .= BOXES[x]
+			used += FX[k].size + (if row { X.ml + X.mr } else { X.mt + X.mb })
+			autos += autocount(st(x), row)
+		free := mainsize - used
+		share := if autos > 0 && free > 0.0 { free / autos } else { 0.0 }
+		pos ~= 0.0; between ~= main_gap
+		if autos == 0 || free <= 0.0:
+			jc := s.jc
+			if jc == 1: pos = free / 2.0
+			else if jc == 2: pos = free
+			else if jc == 5 && count > 1 && free > 0.0: between = main_gap + free / (count - 1)
+			else if jc == 7 && free > 0.0:
+				pos = free / count / 2.0; between = main_gap + free / count
+			else if jc == 8 && free > 0.0:
+				pos = free / (count + 1); between = main_gap + free / (count + 1)
+			if reverse && jc == 0: pos = 0.0
+		P := BOXES[b]
+		ox := P.pl + P.bl; oy := P.pt + P.bt
+		for k line_start..line_end:
+			x := FX[k].box as int
+			let cs .= st(x)
+			let X .= BOXES[x]
+			lead ~= if row { X.ml as real } else { X.mt as real }
+			trail ~= if row { X.mr as real } else { X.mb as real }
+			if share > 0.0:
+				if (row && cs.ml.k == value::AUTO) || (!row && cs.mt.k == value::AUTO): lead = share
+				if (row && cs.mr.k == value::AUTO) || (!row && cs.mb.k == value::AUTO): trail = share
+			at ~= pos + lead
+			if reverse: at = mainsize - pos - lead - FX[k].size
+			a := alignof(x, s)
+			cross ~= 0.0
+			room := line_cross - (if row { X.h + X.mt + X.mb } else { X.w + X.ml + X.mr })
+			automargin := if row { cs.mt.k == value::AUTO || cs.mb.k == value::AUTO } else { cs.ml.k == value::AUTO || cs.mr.k == value::AUTO }
+			if automargin:
+				both := if row { cs.mt.k == value::AUTO && cs.mb.k == value::AUTO } else { cs.ml.k == value::AUTO && cs.mr.k == value::AUTO }
+				lead_auto := if row { cs.mt.k == value::AUTO } else { cs.ml.k == value::AUTO }
+				if both: cross = max(room / 2.0, 0.0)
+				else if lead_auto: cross = max(room, 0.0)
+			else if a == 1: cross = room / 2.0
+			else if a == 2: cross = room
+			else if a == 4 && row: cross = above - X.mt - (if X.fbase >= 0.0 { X.fbase } else { X.h })
+			used_cross = max(used_cross, (cross_at + cross + X.h + X.mt + X.mb) as real)
+			if row:
+				X.x = (ox + at) as f32
+				X.y = (oy + cross_at + cross + X.mt) as f32
+			else:
+				X.x = (ox + cross_at + cross + X.ml) as f32
+				X.y = (oy + at) as f32
+			pos += lead + FX[k].size + trail + between
+		if lines == 0:
+			x := FX[line_start].box as int
+			let X .= BOXES[x]
+			if BOXES[b].base < 0.0 && X.base >= 0.0: BOXES[b].base = X.y + X.base
+			if BOXES[b].fbase < 0.0 && X.fbase >= 0.0: BOXES[b].fbase = X.y + X.fbase
+		used_main = max(used_main, used)
+		cross_at += line_cross + cross_gap
+		lines += 1
+		line_start = line_end
+	FX.resize(fb, Flex{..})
+	ORDER.resize(from, 0 as i32)
+	if row: return max(cross_at - cross_gap, used_cross)
+	if ch >= 0.0 { max(ch, used_main) } else { used_main }
+replacedmain(c int, cw real, ch real, row bool) real:
+	replacedsize(c, cw, ch, -1.0, -1.0)
+	if row { BOXES[c].w } else { BOXES[c].h }
+resolve(a int, z int, avail real, row bool):
+	sumhypo ~= 0.0
+	for k a..z:
+		x := FX[k].box as int
+		let X .= BOXES[x]
+		sumhypo += FX[k].hypo + (if row { X.ml + X.mr } else { X.mt + X.mb })
+		FX[k].frozen = false
+		FX[k].size = FX[k].hypo
+	growing := sumhypo < avail
+	for k a..z:
+		let s .= st(FX[k].box)
+		factor := if growing { s.grow } else { s.shrink }
+		if factor == 0.0 || (growing && FX[k].base > FX[k].hypo) || (!growing && FX[k].base < FX[k].hypo): FX[k].frozen = true
+		else: FX[k].size = FX[k].base
+	rounds ~= 0
+	while rounds < 12:
+		rounds += 1
+		used ~= 0.0; factors ~= 0.0; scaled ~= 0.0
+		for k a..z:
+			x := FX[k].box as int
+			let X .= BOXES[x]
+			used += (if FX[k].frozen { FX[k].size } else { FX[k].base }) + (if row { X.ml + X.mr } else { X.mt + X.mb })
+			if !FX[k].frozen:
+				let s .= st(x)
+				factors += if growing { s.grow } else { s.shrink }
+				scaled += s.shrink * FX[k].base
+		free ~= avail - used
+		if factors < 1.0 && factors > 0.0 && abs(free * factors) < abs(free): free = free * factors
+		if factors <= 0.0: break
+		violation ~= 0.0
+		for k a..z:
+			if FX[k].frozen: continue
+			let s .= st(FX[k].box)
+			t ~= FX[k].base as real
+			if growing: t += free * s.grow / factors
+			else if scaled > 0.0: t += free * s.shrink * FX[k].base / scaled
+			c := max(min(t, FX[k].hi as real), FX[k].lo as real)
+			violation += c - t
+			FX[k].size = c as f32
+		if abs(violation) < 0.01: break
+		for k a..z:
+			if FX[k].frozen: continue
+			if (violation > 0.0 && FX[k].size <= FX[k].lo + 0.001) || (violation < 0.0 && FX[k].size >= FX[k].hi - 0.001): FX[k].frozen = true
+struct Cell { box i32, col i32, row i32, span i32 }
+CELLS Cell[>..<] ~= []
+TW f32[>..<] ~= []
+recursive gridflow(b int, cw real, ch real) real:
+	s := st(b)
+	from, n := ordered(b)
+	cgap := value::solve(s.cgap, cw)
+	rgap := value::solve(s.rgap, max(ch, 0.0))
+	tb := TW.len
+	cols ~= 0
+	if s.ncols == 1 && (style::TRACKS[s.cols].kind == 7 || style::TRACKS[s.cols].kind == 8):
+		t := style::TRACKS[s.cols]
+		least := max(min(t.a as real, cw), 1.0)
+		cols = max(floor((cw + cgap) / (least + cgap)) as int, 1)
+		if t.kind == 8: cols = max(min(cols, n), 1)
+		for i cols: TW.push(((cw - cgap * (cols - 1)) / cols) as f32)
+	else if s.ncols > 0:
+		cols = s.ncols
+		fixed ~= 0.0; frs ~= 0.0
+		for i cols:
+			t := style::TRACKS[s.cols + i]
+			w ~= 0.0
+			if t.kind == 1: w = t.a
+			else if t.kind == 2: w = t.a * cw / 100.0
+			else if t.kind == 5: w = t.a
+			else if t.kind == 4:
+				k ~= 0
+				while k < n:
+					if k % cols == i: w = max(w, outer(ORDER[from + k], true))
+					k += 1
+			if t.kind == 3: frs += t.a
+			if t.kind == 5 && t.bk == 3: frs += t.b
+			TW.push(w as f32)
+			fixed += w
+		free ~= max(cw - fixed - cgap * (cols - 1), 0.0)
+		if frs > 0.0:
+			for i cols:
+				t := style::TRACKS[s.cols + i]
+				share := if t.kind == 3 { t.a } else if t.kind == 5 && t.bk == 3 { t.b } else { 0.0 }
+				if share > 0.0: TW[tb + i] = max(TW[tb + i] as real, free * share / max(frs, 1.0)) as f32
+		else:
+			autos ~= 0
+			for i cols: if style::TRACKS[s.cols + i].kind == 4: autos += 1
+			if autos > 0:
+				for i cols: if style::TRACKS[s.cols + i].kind == 4: TW[tb + i] += (free / autos) as f32
+	else:
+		cols = 1
+		TW.push(cw as f32)
+	cb := CELLS.len
+	col ~= 0; row ~= 0
+	for i n:
+		c := ORDER[from + i] as int
+		let cs .= st(c)
+		span := min(max(cs.colspan as int, 1), cols)
+		if cs.colstart > 0:
+			want := cs.colstart - 1
+			if want < col: row += 1
+			col = want
+		if col + span > cols:
+			row += 1; col = 0
+		CELLS.push(Cell{c as i32, col as i32, row as i32, span as i32})
+		col += span
+		if col >= cols:
+			col = 0; row += 1
+	rows := if n > 0 { CELLS[CELLS.len - 1].row + 1 } else { 0 }
+	y ~= 0.0
+	P := BOXES[b]
+	for r rows:
+		h ~= 0.0
+		if s.nrows > r:
+			t := style::TRACKS[s.rows + r]
+			if t.kind == 1: h = t.a
+		for k cb..CELLS.len:
+			cell := CELLS[k]
+			if cell.row != r: continue
+			c := cell.box as int
+			w ~= 0.0
+			for j cell.col..cell.col + cell.span: w += TW[tb + j]
+			w += cgap * (cell.span - 1)
+			edges(c, w)
+			let cs .= st(c)
+			stretch := cs.w.k == value::AUTO && cs.jself == 0 && !rigid(c)
+			fwc ~= -1.0
+			if stretch: fwc = limitw(c, w - BOXES[c].ml - BOXES[c].mr, w)
+			layout(c, w, -1.0, fwc, -1.0, !stretch)
+			h = max(h, (BOXES[c].h + BOXES[c].mt + BOXES[c].mb) as real)
+		if rows == 1 && ch >= 0.0: h = max(h, ch)
+		for k cb..CELLS.len:
+			cell := CELLS[k]
+			if cell.row != r: continue
+			c := cell.box as int
+			x ~= 0.0
+			for j cell.col: x += TW[tb + j] + cgap
+			w ~= 0.0
+			for j cell.col..cell.col + cell.span: w += TW[tb + j]
+			w += cgap * (cell.span - 1)
+			let C .= BOXES[c]
+			let cs .= st(c)
+			a := alignof(c, s)
+			if a == 0 && cs.h.k == value::AUTO && !rigid(c): layout(c, w, h, C.w, limith(c, h - C.mt - C.mb, -1.0), false)
+			dy ~= 0.0
+			if a == 1: dy = (h - C.h - C.mt - C.mb) / 2.0
+			if a == 2: dy = h - C.h - C.mt - C.mb
+			dx ~= 0.0
+			j := cs.jself
+			if j == 1: dx = (w - C.w - C.ml - C.mr) / 2.0
+			if j == 2: dx = w - C.w - C.ml - C.mr
+			C.x = (P.pl + P.bl + x + C.ml + dx) as f32
+			C.y = (P.pt + P.bt + y + C.mt + dy) as f32
+		y += h + rgap
+	CELLS.resize(cb, Cell{..})
+	TW.resize(tb, 0.0 as f32)
+	ORDER.resize(from, 0 as i32)
+	if rows > 0 { y - rgap } else { 0.0 }
+recursive tableflow(b int, cw real) real:
+	rows := STACK.len
+	c ~= BOXES[b].first as int
+	while c != 0:
+		if st(c).display == style::D_ROW: STACK.push(c as i32)
+		else:
+			d ~= BOXES[c].first as int
+			while d != 0:
+				if st(d).display == style::D_ROW: STACK.push(d as i32)
+				d = BOXES[d].next
+		c = BOXES[c].next
+	count := STACK.len
+	cols ~= 0
+	for i rows..count: cols = max(cols, cells(STACK[i]))
+	tb := TW.len
+	total ~= 0.0
+	for k cols:
+		big ~= 0.0
+		for i rows..count:
+			cell ~= BOXES[STACK[i]].first as int
+			idx ~= 0
+			while cell != 0:
+				if BOXES[cell].kind != TEXT:
+					if idx == k: big = max(big, outer(cell, true))
+					idx += 1
+				cell = BOXES[cell].next
+		TW.push(big as f32)
+		total += big
+	if total > 0.0:
+		for k cols: TW[tb + k] = (TW[tb + k] * cw / total) as f32
+	y ~= 0.0
+	P := BOXES[b]
+	for i rows..count:
+		r := STACK[i] as int
+		edges(r, cw)
+		h ~= 0.0; x ~= 0.0; idx ~= 0
+		cell ~= BOXES[r].first as int
+		while cell != 0:
+			if BOXES[cell].kind != TEXT:
+				w := TW[tb + idx]
+				layout(cell, w, -1.0, w, -1.0, false)
+				BOXES[cell].x = x as f32; BOXES[cell].y = 0.0
+				h = max(h, BOXES[cell].h as real)
+				x += w
+				idx += 1
+			cell = BOXES[cell].next
+		cell = BOXES[r].first
+		while cell != 0:
+			if BOXES[cell].kind != TEXT: BOXES[cell].h = h as f32
+			cell = BOXES[cell].next
+		let R .= BOXES[r]
+		R.x = P.pl + P.bl; R.y = (P.pt + P.bt + y) as f32; R.w = cw as f32; R.h = h as f32
+		y += h
+	c = BOXES[b].first
+	while c != 0:
+		if st(c).display != style::D_ROW:
+			let C .= BOXES[c]
+			C.x = 0.0; C.y = 0.0; C.w = (cw + P.pl + P.pr) as f32; C.h = (y + P.pt) as f32
+		c = BOXES[c].next
+	STACK.resize(rows, 0 as i32)
+	TW.resize(tb, 0.0 as f32)
+	y
+staticshift(b int, horizontal bool) real:
+	p := BOXES[b].up as int
+	if p == 0 || BOXES[p].kind != FLEX: return 0.0
+	let ps .= st(p)
+	row := ps.fdir == 0 || ps.fdir == 2
+	let B .= BOXES[b]
+	room := if horizontal { BOXES[p].w - hpad(p) - B.w - B.ml - B.mr } else { BOXES[p].h - vpad(p) - B.h - B.mt - B.mb }
+	mode := if horizontal == row { ps.jc as int } else { alignof(b, ps) }
+	if mode == 1 || (horizontal == row && (mode == 7 || mode == 8)): return room / 2.0
+	if mode == 2: return room
+	0.0
+recursive place(b int, ox real, oy real, cx real, cy real, cw real, ch real):
+	let B .= BOXES[b]
+	let s .= st(b)
+	ax ~= ox + B.x; ay ~= oy + B.y
+	if (B.flags & OOF) != 0:
+		fixed := s.position == style::P_FIXED
+		bx := if fixed { 0.0 } else { cx }
+		by := if fixed { 0.0 } else { cy }
+		bw := if fixed { VW } else { cw }
+		bh := if fixed { VH } else { ch }
+		edges(b, bw)
+		hasl := s.left.k != value::AUTO; hasr := s.right.k != value::AUTO
+		hast := s.top.k != value::AUTO; hasb := s.bottom.k != value::AUTO
+		l := value::solve(s.left, bw); r := value::solve(s.right, bw)
+		t := value::solve(s.top, bh); btm := value::solve(s.bottom, bh)
+		fw ~= -1.0; fh ~= -1.0
+		if s.w.k == value::AUTO && hasl && hasr && B.kind != REPLACED: fw = limitw(b, bw - l - r - B.ml - B.mr, bw)
+		if s.h.k == value::AUTO && hast && hasb && B.kind != REPLACED: fh = limith(b, bh - t - btm - B.mt - B.mb, bh)
+		room := bw - (if hasl { l } else { 0.0 }) - (if hasr { r } else { 0.0 })
+		layout(b, if fw < 0.0 && s.w.k == value::AUTO { room } else { bw }, bh, fw, fh, true)
+		if fw < 0.0 && s.w.k == value::AUTO && B.kind != REPLACED && B.bar > 0.0 && (B.w + B.bar) as real <= room: layout(b, bw, bh, (B.w + B.bar) as real, fh, true)
+		x ~= ax; y ~= ay
+		if hasl:
+			x = bx + l + B.ml
+			if hasr && s.ml.k == value::AUTO && s.mr.k == value::AUTO: x = bx + l + (bw - l - r - B.w) / 2.0
+		else if hasr: x = bx + bw - r - B.mr - B.w
+		else: x = ax + B.ml + staticshift(b, true)
+		if hast:
+			y = by + t + B.mt
+			if hasb && s.mt.k == value::AUTO && s.mb.k == value::AUTO: y = by + t + (bh - t - btm - B.h) / 2.0
+		else if hasb: y = by + bh - btm - B.mb - B.h
+		else: y = ay + B.mt + staticshift(b, false)
+		B.x = (x - ox) as f32
+		B.y = (y - oy) as f32
+		ax = x; ay = y
+	if s.position == style::P_REL:
+		dx := if s.left.k != value::AUTO { value::solve(s.left, cw) } else if s.right.k != value::AUTO { -value::solve(s.right, cw) } else { 0.0 }
+		dy := if s.top.k != value::AUTO { value::solve(s.top, ch) } else if s.bottom.k != value::AUTO { -value::solve(s.bottom, ch) } else { 0.0 }
+		B.x += dx as f32; B.y += dy as f32
+		ax += dx; ay += dy
+	sx, sy := scrolled(b)
+	nx ~= cx; ny ~= cy; nw ~= cw; nh ~= ch
+	if s.position != style::P_STATIC || s.xform > 0:
+		nx = ax + B.bl - sx; ny = ay + B.bt - sy; nw = B.w - B.bl - B.br - B.bar; nh = B.h - B.bt - B.bb
+	c ~= B.first as int
+	while c != 0:
+		if BOXES[c].kind != TEXT: place(c, ax - sx, ay - sy, nx, ny, nw, nh)
+		c = BOXES[c].next
+run(root int, w real, h real):
+	forget(); VW = w; VH = h
+	value::VW = w; value::VH = h
+	BOXES.clear(); BS.clear(); FR.clear(); IT.clear(); TXT.clear(); STACK.clear(); ORDER.clear(); SIZES.clear()
+	DOCROOT = root
+	newbox(0, style::initial(), BLOCK, 0)
+	vs ~= style::initial()
+	vs.display = style::D_BLOCK
+	r := newbox(root, vs, BLOCK, 0)
+	c ~= dom::NODES[root].first as int
+	while c != 0:
+		build(c, r)
+		c = dom::NODES[c].next
+	fixup(r)
+	layout(r, w, h, w, h, false)
+	BOXES[r].x = 0.0; BOXES[r].y = 0.0
+	place(r, 0.0, 0.0, 0.0, 0.0, w, h)
+	r
+note(q int, x real, y real, w real, h real, out real[>..]&, seen int[>..]&):
+	if q <= 0: return
+	if seen[q] == 0:
+		seen[q] = 1
+		out[q * 4] = x; out[q * 4 + 1] = y; out[q * 4 + 2] = x + w; out[q * 4 + 3] = y + h
+		return
+	out[q * 4] = min(out[q * 4], x); out[q * 4 + 1] = min(out[q * 4 + 1], y)
+	out[q * 4 + 2] = max(out[q * 4 + 2], x + w); out[q * 4 + 3] = max(out[q * 4 + 3], y + h)
+recursive bounds(b int, ax real, ay real, out real[>..]&, seen int[>..]&):
+	let B .= BOXES[b]
+	x ~= ax + B.x; y ~= ay + B.y
+	w ~= B.w as real; h ~= B.h as real
+	let s .= st(b)
+	if s.xform > 0 && B.kind != TEXT && B.kind != INLINE:
+		X := style::XFORMS[s.xform - 1]
+		ox := value::solve(X.ox, w); oy := value::solve(X.oy, h)
+		x += value::solve(X.tx, w) + ox * (1.0 - X.sx); y += value::solve(X.ty, h) + oy * (1.0 - X.sy)
+		w *= X.sx; h *= X.sy
+	if B.node > 0 && B.kind != TEXT && B.kind != INLINE && (B.flags & (ANON | BEFORE | AFTER)) == 0: note(B.node, x, y, w, h, out, seen)
+	sx, sy := scrolled(b)
+	for i B.fa..B.fa + B.fc:
+		f := FR[i]
+		if f.kind == 2 && (BOXES[f.box].flags & (ANON | BEFORE | AFTER)) == 0: note(BOXES[f.box].node, x - sx + f.x, y - sy + f.y, f.w, f.h, out, seen)
+	c ~= B.first as int
+	while c != 0:
+		bounds(c, x - sx, y - sy, out, seen)
+		c = BOXES[c].next

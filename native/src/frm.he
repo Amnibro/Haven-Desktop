@@ -1,0 +1,639 @@
+namespace frm
+use core
+use page
+use hv_dom
+use hv_input
+use modals
+use panels
+use prefs
+use cty
+use vfmt
+use vmsg
+use tstamp
+use lang
+use json
+use net.http
+CODE byte[>..] ~= []
+SORT byte[>..] ~= []
+VIEW byte[>..] ~= []
+SHAPE byte[>..] ~= []
+KIND byte[>..] ~= []
+STAT byte[>..] ~= []
+TAGS byte[>..] ~= []
+TALL ~= false
+TILE ~= 13
+VQ ~= -1
+PQ ~= -1
+LQ ~= -1
+MQ ~= -1
+ECODE byte[>..] ~= []
+EID ~= 0
+EKIND byte[>..] ~= []
+ESTAT byte[>..] ~= []
+ETAGS byte[>..][>..] ~= []
+WANT byte[>..] ~= []
+WID ~= 0
+VFOR ~= 0
+PIDS int[>..] ~= []
+PLIKES int[>..] ~= []
+PDIS int[>..] ~= []
+PMINE int[>..] ~= []
+UNR byte[>..] ~= []
+REV ~= 0
+active(s core::Srv&) bool:
+	k := core::find_chan(s, s.cur[..])
+	k >= 0 && s.chans[k].forum && !s.chans[k].dm
+cidx(s core::Srv&, code const byte[:]) int: core::find_chan(s, if code.len > 0 { code } else { s.cur[..] })
+blog_on(s core::Srv&, code const byte[:] = "") bool:
+	k := cidx(s, code)
+	if k < 0 || !s.chans[k].forum || s.chans[k].dm: return false
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	r >= 0 && core::gi(d, r, "forum_blog") == 1
+votes_mode(s core::Srv&, code const byte[:] = "") int:
+	k := cidx(s, code)
+	if k < 0 || !s.chans[k].forum || s.chans[k].dm: return 0
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	n := if r >= 0 { core::gi(d, r, "forum_votes") } else { 0 }
+	if n == 1 || n == 2 { n } else { 0 }
+can_manage(s core::Srv&) bool:
+	w := vmsg::me(s)
+	w.admin || vmsg::has(w, "manage_channel_settings")
+can_select(s core::Srv&) bool:
+	w := vmsg::me(s)
+	w.admin || w.level >= 25 || vmsg::has(w, "move_messages")
+pkey(code const byte[:], k const byte[:]) byte[>..]: str("frm.", code, ".", k)
+load_prefs(s core::Srv&, code const byte[:]):
+	if CODE[..] == code: return
+	CODE = vfmt::cp(code)
+	SORT = prefs::get(s, pkey(code, "sort")[..], "active")
+	VIEW = prefs::get(s, pkey(code, "view")[..], "list")
+	SHAPE = prefs::get(s, pkey(code, "shape")[..], "square")
+	KIND = prefs::get(s, pkey(code, "kind")[..], "")
+	STAT = prefs::get(s, pkey(code, "stat")[..], "")
+	TAGS = prefs::get(s, pkey(code, "tags")[..], "")
+	TALL = prefs::get(s, pkey(code, "tall")[..], "0")[..] == "1"
+	tn, tok := parse_int(prefs::get(s, pkey(code, "tile")[..], "13")[..])
+	TILE = if tok && tn >= 7 && tn <= 28 { tn } else { 13 }
+	k := cidx(s, code)
+	if k >= 0:
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(s.chans[k].js[..], d)
+		fl := core::gs(d, r, "forum_layout")
+		fd json::Doc ~= json::Doc{}
+		fr, fe := json::parse(fl[..], fd)
+		if fr >= 0:
+			dv := core::gs(fd, fr, "view")
+			ds := core::gs(fd, fr, "shape")
+			lk := core::gb(fd, fr, "locked")
+			if dv.len > 0 && (lk && !can_manage(s) || prefs::get(s, pkey(code, "view")[..], "").len == 0): VIEW = dv
+			if ds.len > 0 && (lk && !can_manage(s) || prefs::get(s, pkey(code, "shape")[..], "").len == 0): SHAPE = ds
+	if votes_mode(s, code) == 0 && SORT[..] == "top": SORT = str("active")
+save_pref(s core::Srv&, k const byte[:], v const byte[:]): prefs::set(s, pkey(CODE[..], k)[..], v)
+kind_glyph(k const byte[:]) const byte[:]: if k == "request" { "📋" } else if k == "report" { "🚩" } else if k == "feature" { "✨" } else if k == "bug" { "🐛" } else if k == "chore" { "🔧" } else if k == "docs" { "📄" } else if k == "idea" { "💡" } else if k == "showcase" { "🖼️" } else if k == "hobby" { "🎯" } else if k == "chat" { "💬" } else if k == "discussion" { "💭" } else if k == "announcement" { "📣" } else { "✨" }
+kind_has_status(k const byte[:]) bool: k == "request" || k == "report" || k == "bug" || k == "feature" || k == "chore" || k == "idea" || k == "docs"
+kind_has_subtasks(k const byte[:]) bool: k == "request" || k == "report" || k == "bug" || k == "feature" || k == "chore" || k == "docs"
+all_kinds() const byte[:]: "request,report,bug,feature,chore,idea,docs,showcase,hobby,chat,discussion,announcement"
+all_statuses() const byte[:]: "planned,in_progress,blocked,review,complete"
+kind_label(k const byte[:]) byte[>..]: if k.len == 0 { page::tr("forum.kind_all") } else { page::tr(str("forum.kind_", k)[..]) }
+stat_label(k const byte[:]) byte[>..]: if k.len == 0 { page::tr("forum.status_all") } else { page::tr(str("forum.status_", k)[..]) }
+status_rank(d json::Doc&, r int) int:
+	st := core::gs(d, r, "request_status")
+	if core::gb(d, r, "closed") || core::gi(d, r, "closed") != 0 || st[..] == "complete": return 5
+	if st[..] == "in_progress": return 0
+	if st[..] == "blocked": return 1
+	if st[..] == "review": return 2
+	if st[..] == "planned": return 3
+	4
+title_of(m core::Msg&, d json::Doc&, r int) byte[>..]:
+	t := core::gs(d, r, "title")
+	if t.len > 0: return t
+	nl := find(m.text[..], "\n")
+	raw := if nl > 0 { m.text[0..nl] } else { m.text[..] }
+	vfmt::cp(vfmt::trim(raw))
+snippet_of(m core::Msg&, d json::Doc&, r int) byte[>..]:
+	raw := core::gs(d, r, "content")
+	vmsg::cut(vmsg::preview(if raw.len > 0 { raw[..] } else { m.text[..] })[..], 180)
+thumb_of(d json::Doc&, r int) byte[>..]:
+	raw := core::gs(d, r, "content")
+	for ln split(raw[..], '\n'):
+		t := vfmt::trim(ln)
+		if t.len > 0 && !starts_with(t, "e2e-img:") && !starts_with(t, "spoiler-img:") && vmsg::picture(t): return vfmt::cp(t)
+	str("")
+pvotes_idx(id int) int:
+	for i PIDS.len: if PIDS[i] == id: return i
+	-1
+pvotes_set(id int, likes int, dis int, mine int, has_mine bool):
+	i := pvotes_idx(id)
+	if i < 0: PIDS.push(id); PLIKES.push(max(0, likes)); PDIS.push(max(0, dis)); PMINE.push(if has_mine { mine } else { 0 }); return
+	if likes >= 0: PLIKES[i] = likes
+	if dis >= 0: PDIS[i] = dis
+	if has_mine: PMINE[i] = mine
+pvotes_load(d json::Doc&, mapnode int):
+	PIDS.clear(); PLIKES.clear(); PDIS.clear(); PMINE.clear()
+	c ~= core::kids(d, mapnode)
+	while c >= 0:
+		id, ok := parse_int(json::name_of(d, c))
+		if ok && id > 0: pvotes_set(id, core::gi(d, c, "likes"), core::gi(d, c, "dislikes"), core::gi(d, c, "mine"), true)
+		c = d.nodes[c].next
+vof(d json::Doc&, r int, id int) int, int, int:
+	i := pvotes_idx(id)
+	if i >= 0: return PLIKES[i], PDIS[i], PMINE[i]
+	vn := json::member(d, r, "votes")
+	if vn < 0: return 0, 0, 0
+	return core::gi(d, vn, "likes"), core::gi(d, vn, "dislikes"), core::gi(d, vn, "mine")
+votes_html(s core::Srv&, id int, likes int, dis int, mine int, attr const byte[:]) byte[>..]:
+	vm := votes_mode(s)
+	if vm == 0: return str("")
+	lk := vfmt::e(page::tr("forum.votes_like")[..])
+	dk := vfmt::e(page::tr("forum.votes_dislike")[..])
+	o ~= str("<span class=\"forum-votes\" ", attr, "=\"", id, "\"><button type=\"button\" class=\"forum-vote", if mine == 1 { " active" } else { "" }, "\" data-vote=\"1\" data-vote-id=\"", id, "\" title=\"", lk[..], "\">👍 <span class=\"forum-vote-count\">", likes, "</span></button>")
+	if vm == 2: o.append(str("<button type=\"button\" class=\"forum-vote", if mine == -1 { " active" } else { "" }, "\" data-vote=\"-1\" data-vote-id=\"", id, "\" title=\"", dk[..], "\">👎 <span class=\"forum-vote-count\">", dis, "</span></button>")[..])
+	o.append("</span>")
+	o
+piece_votes_html(s core::Srv&, id int) byte[>..]:
+	i := pvotes_idx(id)
+	likes := if i >= 0 { PLIKES[i] } else { 0 }
+	dis := if i >= 0 { PDIS[i] } else { 0 }
+	mine := if i >= 0 { PMINE[i] } else { 0 }
+	votes_html(s, id, likes, dis, mine, "data-piece-votes-for")
+vote_piece(s core::Srv&, id int, v int):
+	if PQ >= 0 || id <= 0: return
+	i := pvotes_idx(id)
+	cur := if i >= 0 { PMINE[i] } else { 0 }
+	want := if cur == v { 0 } else { v }
+	VFOR = id
+	PQ = net::sio_call(s.ss[0], "vote-piece", str("{\"messageId\":", id, ",\"value\":", want, "}")[..])
+has_tag(tags const byte[:], name const byte[:]) bool: find(str(",", tags, ",")[..], str(",", name, ",")[..]) >= 0
+tag_match(d json::Doc&, r int) bool:
+	if TAGS.len == 0: return true
+	arr := json::member(d, r, "tags")
+	mtags ~= str(",")
+	c ~= core::kids(d, arr)
+	while c >= 0:
+		v, ok := json::as_string(d, c)
+		if ok: mtags.append(str(v, ",")[..])
+		c = d.nodes[c].next
+	hit ~= false
+	allok ~= true
+	for t split(TAGS[..], ','):
+		if t.len == 0: continue
+		inm := find(mtags[..], str(",", t, ",")[..]) >= 0
+		if inm: hit = true
+		else: allok = false
+	if TALL { allok } else { hit }
+chan_tags(s core::Srv&, code const byte[:], names byte[>..][>..]&, ems byte[>..][>..]&):
+	k := cidx(s, code)
+	if k < 0: return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	raw := core::gs(d, r, "forum_tags")
+	td json::Doc ~= json::Doc{}
+	tr, te := json::parse(raw[..], td)
+	c ~= core::kids(td, tr)
+	while c >= 0:
+		nm := core::gs(td, c, "name")
+		if nm.len > 0: names.push(nm); ems.push(core::gs(td, c, "emoji"))
+		c = td.nodes[c].next
+tag_emoji(names byte[>..][>..]&, ems byte[>..][>..]&, name const byte[:]) byte[>..]:
+	for i names.len: if names[i][..] == name: return vfmt::cp(ems[i][..])
+	str("")
+activity_of(m core::Msg&, d json::Doc&, r int) int:
+	th := json::member(d, r, "thread")
+	la := if th >= 0 { core::gs(d, th, "lastReplyAt") } else { str("") }
+	t := if la.len > 0 { core::iso(la[..]) } else { 0 }
+	if t > m.at { t } else { m.at }
+topic_before(s core::Srv&, a int, b int) bool:
+	da json::Doc ~= json::Doc{}; db json::Doc ~= json::Doc{}
+	ra, ea := json::parse(s.msgs[a].js[..], da); rb, eb := json::parse(s.msgs[b].js[..], db)
+	pa := if s.msgs[a].pinned { 1 } else { 0 }; pb := if s.msgs[b].pinned { 1 } else { 0 }
+	if pa != pb: return pa > pb
+	sa := status_rank(da, ra); sb := status_rank(db, rb)
+	if sa != sb: return sa < sb
+	la, dda, ma := vof(da, ra, s.msgs[a].id); lb, ddb, mb := vof(db, rb, s.msgs[b].id)
+	ka := if SORT[..] == "created" { s.msgs[a].at } else if SORT[..] == "top" { la - dda } else { activity_of(s.msgs[a], da, ra) }
+	kb := if SORT[..] == "created" { s.msgs[b].at } else if SORT[..] == "top" { lb - ddb } else { activity_of(s.msgs[b], db, rb) }
+	if ka != kb: return ka > kb
+	s.msgs[a].id > s.msgs[b].id
+opt(v const byte[:], lb const byte[:], sel bool) byte[>..]: str("<option value=\"", vfmt::e(v)[..], "\"", if sel { " selected" } else { "" }, ">", vfmt::e(lb)[..], "</option>")
+toolbar(s core::Srv&) byte[>..]:
+	code := s.cur[..]
+	k := cidx(s, code)
+	locked ~= false
+	if k >= 0:
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(s.chans[k].js[..], d)
+		fl := core::gs(d, r, "forum_layout")
+		fd json::Doc ~= json::Doc{}
+		fr, fe := json::parse(fl[..], fd)
+		locked = fr >= 0 && core::gb(fd, fr, "locked")
+	canm := can_manage(s)
+	vm := votes_mode(s, code)
+	o ~= str("<div class=\"forum-toolbar\" id=\"forum-toolbar\"><div class=\"forum-toolbar-row\"><button type=\"button\" class=\"btn-sm btn-accent forum-new-post\" id=\"forum-new-post\">✏️ ", vfmt::e(page::tr("forum.new_post")[..])[..], "</button><div class=\"forum-view-switch\">")
+	for pair ["list|☰|forum.view_list", "gallery|⊞|forum.view_gallery", "feed|📰|forum.view_feed"]:
+		parts := split(pair, '|')
+		on := VIEW[..] == parts[0]
+		dis := locked && !canm
+		o.append(str("<button type=\"button\" class=\"btn-sm forum-view-btn", if on { " active" } else { "" }, "\" data-view=\"", parts[0], "\"", if dis { " disabled" } else { "" }, " title=\"", vfmt::e(page::tr(parts[2])[..])[..], "\">", parts[1], "</button>")[..])
+	o.append("</div>")
+	if VIEW[..] == "gallery":
+		o.append(str("<input type=\"range\" id=\"forum-tile-size\" class=\"forum-tile-size\" min=\"7\" max=\"28\" step=\"1\" value=\"", TILE, "\" title=\"", vfmt::e(page::tr("forum.tile_size")[..])[..], "\"><select id=\"forum-shape\" class=\"forum-select\"", if locked && !canm { " disabled" } else { "" }, ">")[..])
+		for sh ["square", "square-fit", "4:3", "3:4", "3:2", "2:3", "16:9", "9:16"]: o.append(opt(sh, sh, SHAPE[..] == sh)[..])
+		o.append("</select>")
+	o.append(str("<select id=\"forum-kind\" class=\"forum-select\" title=\"", vfmt::e(page::tr("forum.kind")[..])[..], "\">", opt("", page::tr("forum.kind_all")[..], KIND.len == 0)[..])[..])
+	for kd split(all_kinds(), ','): o.append(opt(kd, str(kind_glyph(kd), " ", kind_label(kd)[..])[..], KIND[..] == kd)[..])
+	o.append(str("</select><select id=\"forum-status\" class=\"forum-select\" title=\"", vfmt::e(page::tr("forum.status")[..])[..], "\">", opt("", page::tr("forum.status_all")[..], STAT.len == 0)[..])[..])
+	for st split(all_statuses(), ','): o.append(opt(st, stat_label(st)[..], STAT[..] == st)[..])
+	o.append(str("</select><select id=\"forum-sort\" class=\"forum-select\" title=\"", vfmt::e(page::tr("forum.sort")[..])[..], "\">", opt("active", page::tr("forum.sort_active")[..], SORT[..] == "active")[..], opt("created", page::tr("forum.sort_created")[..], SORT[..] == "created")[..], if vm > 0 { opt("top", page::tr("forum.sort_top")[..], SORT[..] == "top") } else { str("") }, "</select>")[..])
+	o.append(str("<button type=\"button\" class=\"btn-sm\" id=\"forum-mark-read\" title=\"", vfmt::e(page::tr("forum.mark_all_read")[..])[..], "\">✓ ", vfmt::e(page::tr("forum.mark_all_read")[..])[..], "</button>")[..])
+	if can_select(s): o.append(str("<button type=\"button\" class=\"btn-sm\" id=\"forum-select-btn\">☑ ", vfmt::e(page::tr("modals.move_messages.select")[..])[..], "</button>")[..])
+	if canm: o.append(str("<button type=\"button\" class=\"btn-sm\" id=\"forum-set-default\" title=\"", vfmt::e(page::tr("forum.set_default")[..])[..], "\">📌</button><button type=\"button\" class=\"btn-sm", if locked { " active" } else { "" }, "\" id=\"forum-lock-layout\" title=\"", vfmt::e(page::tr(if locked { "forum.unlock_layout" } else { "forum.lock_layout" })[..])[..], "\">", if locked { "🔒" } else { "🔓" }, "</button>")[..])
+	o.append("</div>")
+	tnames byte[>..][>..] ~= []; tems byte[>..][>..] ~= []
+	chan_tags(s, code, tnames, tems)
+	if tnames.len > 0:
+		o.append("<div class=\"forum-tag-bar\">")
+		for i tnames.len:
+			on := has_tag(TAGS[..], tnames[i][..])
+			o.append(str("<button type=\"button\" class=\"forum-tag-chip", if on { " active" } else { "" }, "\" data-ftag=\"", vfmt::e(tnames[i][..])[..], "\">", if tems[i].len > 0 { str(vfmt::e(tems[i][..])[..], " ") } else { str("") }, "#", vfmt::e(tnames[i][..])[..], "</button>")[..])
+		if TAGS.len > 0: o.append(str("<button type=\"button\" class=\"forum-tag-chip forum-tag-mode\" id=\"forum-tag-mode\">", vfmt::e(page::tr(if TALL { "forum.tag_mode_all" } else { "forum.tag_mode_some" })[..])[..], "</button><button type=\"button\" class=\"forum-tag-chip\" id=\"forum-tag-clear\">✕</button>")[..])
+		o.append("</div>")
+	o.append("</div>")
+	o
+card(s core::Srv&, k int, w vmsg::Me&, tnames byte[>..][>..]&, tems byte[>..][>..]&) byte[>..]:
+	let m .= s.msgs[k]
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(m.js[..], d)
+	kd ~= core::gs(d, r, "topic_kind")
+	if kd.len == 0: kd = str("feature")
+	st := core::gs(d, r, "request_status")
+	closed := core::gb(d, r, "closed") || core::gi(d, r, "closed") != 0
+	nsfw := core::gb(d, r, "nsfw") || core::gi(d, r, "nsfw") != 0
+	blur := nsfw && prefs::get(s, "ctl.blur-nsfw-topics", "1")[..] != "0"
+	th := json::member(d, r, "thread")
+	unread := th >= 0 && core::gb(d, th, "unread")
+	muted := th >= 0 && core::gb(d, th, "muted")
+	cnt := if blog_on(s) { if th >= 0 { core::gi(d, th, "comments") } else { 0 } } else { m.tc }
+	canedit := m.uid == w.id || w.admin || vmsg::has(w, "delete_message")
+	ttl := title_of(m, d, r)
+	snip := snippet_of(m, d, r)
+	thumb := thumb_of(d, r)
+	when := if SORT[..] == "created" { m.at } else { activity_of(m, d, r) }
+	lk, ds, mn := vof(d, r, m.id)
+	tags_html byte[>..] ~= []
+	tc ~= core::kids(d, json::member(d, r, "tags"))
+	while tc >= 0:
+		tv, ok := json::as_string(d, tc)
+		if ok && tv.len > 0:
+			em := tag_emoji(tnames, tems, tv)
+			tags_html.append(str("<span class=\"forum-tag-hash\">", if em.len > 0 { str(vfmt::e(em[..])[..], " ") } else { str("") }, "#", vfmt::e(tv)[..], "</span>")[..])
+		tc = d.nodes[tc].next
+	sub_tot ~= 0; sub_done ~= 0
+	sc ~= core::kids(d, json::member(d, r, "subtasks"))
+	while sc >= 0:
+		sub_tot += 1
+		if core::gb(d, sc, "done"): sub_done += 1
+		sc = d.nodes[sc].next
+	tone := vmsg::tint(m.user[..])
+	av := if m.avatar.len > 0 { str("<img class=\"forum-topic-avatar\" src=\"", vfmt::e(m.avatar[..])[..], "\" alt=\"\">") } else { str("<div class=\"forum-topic-avatar forum-topic-avatar-initial\" style=\"background:", tone, "\">", vmsg::initial(m.user[..])[..], "</div>") }
+	rep := if blog_on(s) { if cnt > 0 { str("💬 ", page::t1(if cnt == 1 { "forum.blog_comment_one" } else { "forum.blog_comment_other" }, "count", str(cnt)[..])[..]) } else { page::tr("forum.blog_comment_cta") } } else if cnt > 0 { str("💬 ", page::t1("forum.replies", "count", str(cnt)[..])[..]) } else { page::tr("thread_runtime.reply_to_topic") }
+	o ~= str("<div class=\"forum-topic", if m.pinned { " forum-topic-pinned" } else { "" }, if closed { " forum-topic-closed" } else { "" }, if unread { " forum-topic-unread" } else { "" }, if nsfw { " forum-topic-nsfw" } else { "" }, if nsfw && !blur { " revealed" } else { "" }, if m.arch { " archived" } else { "" }, " forum-topic-kind-", vfmt::e(kd[..])[..], "\" data-msg-id=\"", m.id, "\" data-user-id=\"", m.uid, "\">", av[..], "<div class=\"forum-topic-body\"><div class=\"forum-topic-meta-top\">", vfmt::e(m.user[..])[..], " · ", vfmt::e(vmsg::ago(when)[..])[..], "</div><div class=\"forum-topic-tags\"><span class=\"forum-tag forum-tag-kind forum-tag-kind-", vfmt::e(kd[..])[..], "\">", kind_glyph(kd[..]), " ", vfmt::e(kind_label(kd[..])[..])[..], "</span>")
+	if st.len > 0: o.append(str("<span class=\"forum-tag forum-tag-status forum-tag-status-", vfmt::e(st[..])[..], "\"", if canedit { " data-fcycle=\"1\"" } else { "" }, ">", vfmt::e(stat_label(st[..])[..])[..], "</span>")[..])
+	if nsfw: o.append(str("<span class=\"forum-tag forum-tag-nsfw\" title=\"", vfmt::e(page::tr("forum.nsfw")[..])[..], "\">🔞</span>")[..])
+	if m.arch: o.append(str("<span class=\"forum-tag forum-tag-protected archived-tag\" title=\"", vfmt::e(page::tr("app.messages.protected")[..])[..], "\">🛡️</span>")[..])
+	if closed: o.append(str("<span class=\"forum-tag forum-tag-closed\">✔ ", vfmt::e(page::tr("forum.closed")[..])[..], "</span>")[..])
+	if m.pinned: o.append(str("<span class=\"forum-tag forum-tag-pinned\">📌 ", vfmt::e(page::tr("forum.pinned")[..])[..], "</span>")[..])
+	o.append(str(tags_html[..], "</div><div class=\"forum-topic-title\">", if unread { "<span class=\"forum-unread-dot\"></span>" } else { "" }, if muted { "<span class=\"forum-topic-muted\">🔕</span>" } else { "" }, vfmt::e(ttl[..])[..], "</div><div class=\"forum-topic-snippet message-content\">", vfmt::e(snip[..])[..], "</div><div class=\"forum-topic-meta\"><span class=\"forum-topic-replies", if cnt == 0 { " forum-topic-replies-empty" } else { "" }, "\" data-thread-parent=\"", m.id, "\">", vfmt::e(rep[..])[..], "</span>", votes_html(s, m.id, lk, ds, mn, "data-votes-for")[..])[..])
+	if sub_tot > 0: o.append(str("<span class=\"forum-topic-subtasks\">", sub_done, "/", sub_tot, "</span>")[..])
+	if canedit: o.append(str("<span class=\"forum-topic-actions\"><button type=\"button\" class=\"forum-close-btn\" data-fclose=\"", m.id, "\" title=\"", vfmt::e(page::tr(if closed { "forum.reopen" } else { "forum.close" })[..])[..], "\">", if closed { "🔓" } else { "✔" }, "</button><button type=\"button\" class=\"forum-topic-edit\" data-fedit=\"", m.id, "\" title=\"", vfmt::e(page::tr("forum.edit_post")[..])[..], "\">✎</button></span>")[..])
+	o.append("</div></div>")
+	if thumb.len > 0: o.append(str("<div class=\"forum-topic-thumb\"><img src=\"", vfmt::e(thumb[..])[..], "\" class=\"chat-image forum-thumb-img\" alt=\"\"></div>")[..])
+	else: o.append(str("<div class=\"forum-topic-thumb forum-topic-thumb-empty\"><span>", kind_glyph(kd[..]), "</span></div>")[..])
+	o.append("</div>")
+	o
+html(s core::Srv&) byte[>..]:
+	load_prefs(s, s.cur[..])
+	w ~= vmsg::me(s)
+	tnames byte[>..][>..] ~= []; tems byte[>..][>..] ~= []
+	chan_tags(s, s.cur[..], tnames, tems)
+	hide_nsfw := prefs::get(s, "ctl.hide-nsfw-channels", "0")[..] == "1"
+	idx int[>..] ~= []
+	for i s.msgs.len:
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(s.msgs[i].js[..], d)
+		if hide_nsfw && (core::gb(d, r, "nsfw") || core::gi(d, r, "nsfw") != 0): continue
+		if STAT.len > 0 && core::gs(d, r, "request_status")[..] != STAT[..]: continue
+		kd := core::gs(d, r, "topic_kind")
+		if KIND.len > 0 && (if kd.len > 0 { kd[..] } else { "feature" }) != KIND[..]: continue
+		if !tag_match(d, r): continue
+		idx.push(i)
+	for i 1..idx.len:
+		j ~= i
+		while j > 0 && topic_before(s, idx[j], idx[j - 1]):
+			t := idx[j]; idx[j] = idx[j - 1]; idx[j - 1] = t; j -= 1
+	vcls := str("forum-topics forum-view-", VIEW[..], if VIEW[..] == "gallery" { str(" forum-shape-", SHAPE[..]) } else { str("") })
+	style := if VIEW[..] == "gallery" { str(" style=\"--forum-tile:", TILE, "rem\"") } else { str("") }
+	o ~= str(toolbar(s)[..], "<div class=\"", vcls[..], "\" id=\"forum-topics\"", style[..], ">")
+	if idx.len == 0: o.append(str("<p class=\"muted-text forum-empty-hint\" style=\"padding:24px;text-align:center\">", vfmt::e(page::tr("forum.empty")[..])[..], "</p>")[..])
+	for i idx: o.append(card(s, i, w, tnames, tems)[..])
+	o.append("</div>")
+	o
+open_composer(s core::Srv&, edit_id int):
+	EID = edit_id
+	ETAGS.clear()
+	k := if edit_id > 0 { core::find_msg(s, edit_id) } else { -1 }
+	ttl byte[>..] ~= []; bdy byte[>..] ~= []; nsfw ~= false; closed ~= false
+	EKIND = str("feature"); ESTAT = str("")
+	if k >= 0:
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(s.msgs[k].js[..], d)
+		ttl = title_of(s.msgs[k], d, r)
+		bdy = core::gs(d, r, "content")
+		kd := core::gs(d, r, "topic_kind")
+		if kd.len > 0: EKIND = kd
+		ESTAT = core::gs(d, r, "request_status")
+		nsfw = core::gb(d, r, "nsfw") || core::gi(d, r, "nsfw") != 0
+		closed = core::gb(d, r, "closed") || core::gi(d, r, "closed") != 0
+		tc ~= core::kids(d, json::member(d, r, "tags"))
+		while tc >= 0:
+			tv, ok := json::as_string(d, tc)
+			if ok && tv.len > 0: ETAGS.push(vfmt::cp(tv))
+			tc = d.nodes[tc].next
+	tnames byte[>..][>..] ~= []; tems byte[>..][>..] ~= []
+	chan_tags(s, s.cur[..], tnames, tems)
+	th byte[>..] ~= []
+	for i tnames.len:
+		on ~= false
+		for et ETAGS: if et[..] == tnames[i][..]: on = true
+		th.append(str("<button type=\"button\" class=\"forum-tag-chip", if on { " active" } else { "" }, "\" data-ptag=\"", vfmt::e(tnames[i][..])[..], "\">", if tems[i].len > 0 { str(vfmt::e(tems[i][..])[..], " ") } else { str("") }, "#", vfmt::e(tnames[i][..])[..], "</button>")[..])
+	kopts byte[>..] ~= []
+	for kd split(all_kinds(), ','): kopts.append(opt(kd, str(kind_glyph(kd), " ", kind_label(kd)[..])[..], EKIND[..] == kd)[..])
+	sopts byte[>..] ~= opt("", page::tr("forum.status_none")[..], ESTAT.len == 0)
+	for st split(all_statuses(), ','): sopts.append(opt(st, stat_label(st)[..], ESTAT[..] == st)[..])
+	h ~= str("<div class=\"modal forum-post-modal\" style=\"max-width:560px\"><div class=\"modal-header\"><h3>", vfmt::e(page::tr(if edit_id > 0 { "forum.edit_post" } else { "forum.new_post" })[..])[..], "</h3><button type=\"button\" class=\"btn-sm\" id=\"forum-post-close\">✕</button></div><div class=\"modal-body\"><label class=\"settings-label\">", vfmt::e(page::tr("forum.title")[..])[..], "</label><input type=\"text\" id=\"forum-post-title\" class=\"settings-text-input\" maxlength=\"140\" value=\"", vfmt::e(ttl[..])[..], "\"><div style=\"display:flex;gap:8px;margin-top:8px\"><select id=\"forum-post-kind\" class=\"forum-select\" style=\"flex:1\">", kopts[..], "</select><select id=\"forum-post-status\" class=\"forum-select\" style=\"flex:1\"", if kind_has_status(EKIND[..]) { "" } else { " style=\"display:none\"" }, ">", sopts[..], "</select></div>")
+	if edit_id == 0: h.append(str("<label class=\"settings-label\" style=\"margin-top:8px\">", vfmt::e(page::tr("forum.body")[..])[..], "</label><textarea id=\"forum-post-body\" class=\"settings-textarea\" rows=\"5\" style=\"width:100%\">", vfmt::e(bdy[..])[..], "</textarea>")[..])
+	if th.len > 0: h.append(str("<div class=\"forum-post-tags\" id=\"forum-post-tags\" style=\"margin-top:8px;display:flex;flex-wrap:wrap;gap:4px\">", th[..], "</div>")[..])
+	h.append(str("<div style=\"display:flex;gap:6px;margin-top:8px\"><input type=\"text\" id=\"forum-post-tag-custom\" class=\"settings-text-input\" placeholder=\"", vfmt::e(page::tr("forum.tag_custom")[..])[..], "\" maxlength=\"30\" style=\"flex:1\"><button type=\"button\" class=\"btn-sm\" id=\"forum-post-tag-add\">+</button></div><label class=\"toggle-row\" style=\"margin-top:8px\"><span>🔞 ", vfmt::e(page::tr("forum.mark_nsfw")[..])[..], "</span><input type=\"checkbox\" id=\"forum-post-nsfw\"", if nsfw { " checked" } else { "" }, "></label>")[..])
+	if edit_id > 0: h.append(str("<label class=\"toggle-row\" style=\"margin-top:6px\"><span>🔒 ", vfmt::e(page::tr("forum.closed")[..])[..], "</span><input type=\"checkbox\" id=\"forum-post-closed\"", if closed { " checked" } else { "" }, "></label>")[..])
+	h.append(str("</div><div class=\"modal-actions\" style=\"margin-top:12px\">", if edit_id > 0 { str("<button type=\"button\" class=\"btn-sm btn-danger-fill\" id=\"forum-post-delete\" style=\"margin-right:auto\">🗑️ ", vfmt::e(page::tr("forum.delete_topic")[..])[..], "</button>") } else { str("") }, "<button type=\"button\" class=\"btn-sm\" id=\"forum-post-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button type=\"button\" class=\"btn-sm btn-accent\" id=\"forum-post-go\">", vfmt::e(page::tr(if edit_id > 0 { "modals.common.save" } else { "forum.post" })[..])[..], "</button></div></div>")[..])
+	cty::pop("forum-post-modal", h[..])
+	hin::focus(page::el("forum-post-title"), false)
+submit_post(s core::Srv&):
+	traw := hin::value(page::el("forum-post-title"))
+	ttl := vfmt::trim(traw[..])
+	if ttl.len == 0: panels::toast(page::tr("forum.title_required")[..], "error"); return
+	kd := hin::value(page::el("forum-post-kind"))
+	st := hin::value(page::el("forum-post-status"))
+	nsfw := dom::hasattr(page::el("forum-post-nsfw"), "checked")
+	tj byte[>..] ~= []
+	for i ETAGS.len: tj.append(str(if i > 0 { "," } else { "" }, core::jq(ETAGS[i][..])[..])[..])
+	stj := if kind_has_status(kd[..]) && st.len > 0 { core::jq(st[..]) } else { str("null") }
+	if EID > 0:
+		cl := dom::hasattr(page::el("forum-post-closed"), "checked")
+		net::sio_emit(s.ss[0], "set-topic-meta", str("{\"messageId\":", EID, ",\"title\":", core::jq(ttl)[..], ",\"tags\":[", tj[..], "],\"closed\":", if cl { "true" } else { "false" }, ",\"requestStatus\":", stj[..], ",\"topicKind\":", core::jq(kd[..])[..], ",\"nsfw\":", if nsfw { "true" } else { "false" }, "}")[..])
+	else:
+		braw := hin::value(page::el("forum-post-body"))
+		bdy := vfmt::trim(braw[..])
+		cnt := if bdy.len > 0 { bdy } else { ttl }
+		net::sio_emit(s.ss[0], "send-message", str("{\"code\":", core::jq(s.cur[..])[..], ",\"content\":", core::jq(cnt)[..], ",\"title\":", core::jq(ttl)[..], ",\"tags\":[", tj[..], "],\"requestStatus\":", stj[..], ",\"topicKind\":", core::jq(kd[..])[..], ",\"nsfw\":", if nsfw { "true" } else { "false" }, "}")[..])
+	modal::close("forum-post-modal")
+edit_tags(s core::Srv&, code const byte[:]):
+	ECODE = vfmt::cp(code)
+	tnames byte[>..][>..] ~= []; tems byte[>..][>..] ~= []
+	chan_tags(s, code, tnames, tems)
+	cur byte[>..] ~= []
+	for i tnames.len:
+		if i > 0: cur.push('\n')
+		if tems[i].len > 0: cur.append(str(tems[i][..], " ")[..])
+		cur.append(tnames[i][..])
+	h := str("<div class=\"modal\" style=\"max-width:420px\"><h3>🏷️ ", vfmt::e(page::tr("forum.tags_editor_title")[..])[..], "</h3><p class=\"muted-text\" style=\"margin:0 0 8px\">", vfmt::e(page::tr("forum.tags_editor_hint")[..])[..], "</p><textarea id=\"forum-tags-edit-input\" class=\"settings-textarea\" rows=\"7\" style=\"width:100%\">", vfmt::e(cur[..])[..], "</textarea><div class=\"modal-actions\" style=\"margin-top:12px\"><button type=\"button\" class=\"btn-sm\" id=\"forum-tags-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button type=\"button\" class=\"btn-sm btn-accent\" id=\"forum-tags-save\">", vfmt::e(page::tr("modals.common.save")[..])[..], "</button></div></div>")
+	cty::pop("forum-tags-modal", h[..])
+	hin::focus(page::el("forum-tags-edit-input"), false)
+save_tags(s core::Srv&):
+	raw := hin::value(page::el("forum-tags-edit-input"))
+	arr byte[>..] ~= []
+	n ~= 0
+	for ln split(raw[..], '\n'):
+		for part split(ln, ','):
+			t := vfmt::trim(part)
+			if t.len == 0: continue
+			sp := find(t, " ")
+			em := if sp > 0 && (t[0] as int) >= 128 { vfmt::trim(t[0..sp]) } else { t[0..0] }
+			nm := if em.len > 0 { vfmt::trim(t[sp + 1..t.len]) } else { t }
+			if nm.len == 0: continue
+			if n > 0: arr.push(',')
+			ent := if em.len > 0 { str("{\"emoji\":", core::jq(em)[..], ",\"name\":", core::jq(nm)[..], "}") } else { str("{\"name\":", core::jq(nm)[..], "}") }
+			arr.append(ent[..])
+			n += 1
+	net::sio_emit(s.ss[0], "set-forum-tags", str("{\"code\":", core::jq(ECODE[..])[..], ",\"tags\":[", arr[..], "]}")[..])
+	modal::close("forum-tags-modal")
+edit_votes(s core::Srv&, code const byte[:]):
+	ECODE = vfmt::cp(code)
+	cur := votes_mode(s, code)
+	b0 := str("<button type=\"button\" class=\"btn-sm", if cur == 0 { " btn-accent" } else { "" }, "\" data-fvmode=\"off\">", if cur == 0 { "✓ " } else { "" }, vfmt::e(page::tr("forum.votes_off")[..])[..], "</button>")
+	b1 := str("<button type=\"button\" class=\"btn-sm", if cur == 1 { " btn-accent" } else { "" }, "\" data-fvmode=\"likes\">", if cur == 1 { "✓ " } else { "" }, vfmt::e(page::tr("forum.votes_likes")[..])[..], "</button>")
+	b2 := str("<button type=\"button\" class=\"btn-sm", if cur == 2 { " btn-accent" } else { "" }, "\" data-fvmode=\"both\">", if cur == 2 { "✓ " } else { "" }, vfmt::e(page::tr("forum.votes_both")[..])[..], "</button>")
+	h := str("<div class=\"modal\" style=\"max-width:400px\"><h3>👍 ", vfmt::e(page::tr("forum.votes_title")[..])[..], "</h3><p class=\"muted-text\" style=\"margin:0 0 12px\">", vfmt::e(page::tr("forum.votes_hint")[..])[..], "</p><div style=\"display:flex;flex-direction:column;gap:8px\">", b0[..], b1[..], b2[..], "</div><div class=\"modal-actions\" style=\"margin-top:12px\"><button type=\"button\" class=\"btn-sm\" id=\"forum-votes-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button></div></div>")
+	cty::pop("forum-votes-modal", h[..])
+take() byte[>..]:
+	w := vfmt::cp(WANT[..])
+	WANT.clear()
+	w
+cycle_status(s core::Srv&, id int):
+	k := core::find_msg(s, id)
+	if k < 0: return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.msgs[k].js[..], d)
+	cur := core::gs(d, r, "request_status")
+	sts := split(all_statuses(), ',')
+	nx ~= sts[0]
+	for i sts.len: if sts[i] == cur[..]: nx = sts[(i + 1) % sts.len]
+	ttl := title_of(s.msgs[k], d, r)
+	net::sio_emit(s.ss[0], "set-topic-meta", str("{\"messageId\":", id, ",\"title\":", core::jq(ttl[..])[..], ",\"requestStatus\":", core::jq(nx)[..], ",\"closed\":", if nx == "complete" { "true" } else { "false" }, "}")[..])
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "forum-tags-modal"):
+		if modal::named(n, "forum-tags-cancel"): modal::close("forum-tags-modal"); return true
+		if modal::named(n, "forum-tags-save"): save_tags(s); return true
+		return true
+	if modal::named(n, "forum-votes-modal"):
+		if modal::named(n, "forum-votes-cancel"): modal::close("forum-votes-modal"); return true
+		b := modal::owner(n, "data-fvmode")
+		if b != 0:
+			m := dom::attrv(b, "data-fvmode")
+			MQ = net::sio_call(s.ss[0], "set-forum-votes", str("{\"code\":", core::jq(ECODE[..])[..], ",\"mode\":", core::jq(m)[..], "}")[..])
+			modal::close("forum-votes-modal")
+		return true
+	if modal::named(n, "forum-post-modal"):
+		if modal::named(n, "forum-post-close") || modal::named(n, "forum-post-cancel"): modal::close("forum-post-modal"); return true
+		if modal::named(n, "forum-post-go"): submit_post(s); return true
+		if modal::named(n, "forum-post-delete") && EID > 0: core::erase(s, EID); modal::close("forum-post-modal"); return true
+		if modal::named(n, "forum-post-tag-add"):
+			nraw := hin::value(page::el("forum-post-tag-custom"))
+			nv := vfmt::trim(nraw[..])
+			if nv.len > 0 && ETAGS.len < 8:
+				ETAGS.push(vfmt::cp(nv))
+				hin::setvalue(page::el("forum-post-tag-custom"), "")
+				tg := page::el("forum-post-tags")
+				if tg != 0: page::more(tg, str("<button type=\"button\" class=\"forum-tag-chip active\" data-ptag=\"", vfmt::e(nv)[..], "\">#", vfmt::e(nv)[..], "</button>")[..])
+			return true
+		pt := modal::owner(n, "data-ptag")
+		if pt != 0:
+			nm := dom::attrv(pt, "data-ptag")
+			at ~= -1
+			for i ETAGS.len: if ETAGS[i][..] == nm: at = i
+			if at >= 0: remove_at(ETAGS, at); dom::cls(pt, "active", false)
+			else if ETAGS.len < 8: ETAGS.push(vfmt::cp(nm)); dom::cls(pt, "active", true)
+			dom::DIRTY = 1
+			return true
+		return true
+	if !active(s): return false
+	box := page::el("messages")
+	if box == 0 || !modal::inside(box, n): return false
+	if modal::named(n, "forum-new-post"): open_composer(s, 0); return true
+	if modal::named(n, "forum-mark-read"): net::sio_emit(s.ss[0], "mark-forum-read", core::arg(s.cur[..], "")[..]); panels::toast(page::tr("forum.marked_read")[..], "success"); s.rev += 1; return true
+	if modal::named(n, "forum-select-btn"): WANT = str("select"); return true
+	if modal::named(n, "forum-set-default") || modal::named(n, "forum-lock-layout"):
+		k := cidx(s, s.cur[..])
+		lk ~= false
+		if k >= 0:
+			d json::Doc ~= json::Doc{}
+			r, e := json::parse(s.chans[k].js[..], d)
+			fd json::Doc ~= json::Doc{}
+			fr, fe := json::parse(core::gs(d, r, "forum_layout")[..], fd)
+			lk = fr >= 0 && core::gb(fd, fr, "locked")
+		nlk := if modal::named(n, "forum-lock-layout") { !lk } else { lk }
+		LQ = net::sio_call(s.ss[0], "set-forum-layout", str("{\"code\":", core::jq(s.cur[..])[..], ",\"view\":", core::jq(VIEW[..])[..], ",\"tile\":", TILE, ",\"shape\":", core::jq(SHAPE[..])[..], ",\"locked\":", if nlk { "true" } else { "false" }, "}")[..])
+		return true
+	vb := dom::up_cls(n, "forum-view-btn")
+	if vb != 0 && !dom::hasattr(vb, "disabled"):
+		VIEW = vfmt::cp(dom::attrv(vb, "data-view"))
+		save_pref(s, "view", VIEW[..])
+		s.rev += 1
+		return true
+	ft := modal::owner(n, "data-ftag")
+	if ft != 0:
+		nm := dom::attrv(ft, "data-ftag")
+		o byte[>..] ~= []
+		found ~= false
+		for t split(TAGS[..], ','):
+			if t.len == 0: continue
+			if t == nm: found = true; continue
+			if o.len > 0: o.push(',')
+			o.append(t)
+		if !found:
+			if o.len > 0: o.push(',')
+			o.append(nm)
+		TAGS = o
+		save_pref(s, "tags", TAGS[..])
+		s.rev += 1
+		return true
+	if modal::named(n, "forum-tag-mode"): TALL = !TALL; save_pref(s, "tall", if TALL { "1" } else { "0" }); s.rev += 1; return true
+	if modal::named(n, "forum-tag-clear"): TAGS.clear(); save_pref(s, "tags", ""); s.rev += 1; return true
+	fv := dom::up_cls(n, "forum-vote")
+	if fv != 0:
+		vid, ok1 := parse_int(dom::attrv(fv, "data-vote-id"))
+		val, ok2 := parse_int(dom::attrv(fv, "data-vote"))
+		if ok1 && ok2 && VQ < 0:
+			k := core::find_msg(s, vid)
+			d json::Doc ~= json::Doc{}
+			r, e := json::parse(if k >= 0 { s.msgs[k].js[..] } else { "" }, d)
+			lk, ds, cur := vof(d, r, vid)
+			want := if cur == val { 0 } else { val }
+			VFOR = vid
+			VQ = net::sio_call(s.ss[0], "vote-topic", str("{\"messageId\":", vid, ",\"value\":", want, "}")[..])
+		return true
+	fe := modal::owner(n, "data-fedit")
+	if fe != 0:
+		eid, ok := parse_int(dom::attrv(fe, "data-fedit"))
+		if ok && eid > 0: open_composer(s, eid)
+		return true
+	fc := modal::owner(n, "data-fclose")
+	if fc != 0:
+		cid, ok := parse_int(dom::attrv(fc, "data-fclose"))
+		k := if ok { core::find_msg(s, cid) } else { -1 }
+		if k >= 0:
+			d json::Doc ~= json::Doc{}
+			r, e := json::parse(s.msgs[k].js[..], d)
+			cl := !(core::gb(d, r, "closed") || core::gi(d, r, "closed") != 0)
+			ttl := title_of(s.msgs[k], d, r)
+			net::sio_emit(s.ss[0], "set-topic-meta", str("{\"messageId\":", cid, ",\"title\":", core::jq(ttl[..])[..], ",\"closed\":", if cl { "true" } else { "false" }, "}")[..])
+		return true
+	cy := modal::owner(n, "data-fcycle")
+	if cy != 0:
+		cardel := dom::up_cls(cy, "forum-topic")
+		cid, ok := parse_int(if cardel != 0 { dom::attrv(cardel, "data-msg-id") } else { "" })
+		if ok && cid > 0: cycle_status(s, cid)
+		return true
+	cardel := dom::up_cls(n, "forum-topic")
+	if cardel != 0:
+		if dom::iscls(cardel, "forum-topic-nsfw") && !dom::iscls(cardel, "revealed") && (dom::up_cls(n, "forum-topic-thumb") != 0 || dom::up_cls(n, "forum-topic-snippet") != 0):
+			dom::cls(cardel, "revealed", true); dom::DIRTY = 1; return true
+		tid, ok := parse_int(dom::attrv(cardel, "data-msg-id"))
+		if ok && tid > 0: WID = tid; WANT = str("thread"); return true
+	false
+changed(s core::Srv&, n int) bool:
+	if n == 0: return false
+	id := dom::attrv(n, "id")
+	if id == "forum-post-kind":
+		kd := hin::value(n)
+		page::setstyle(page::el("forum-post-status"), "display", if kind_has_status(kd[..]) { "" } else { "none" })
+		return true
+	if !active(s): return false
+	if id == "forum-sort": SORT = hin::value(n); save_pref(s, "sort", SORT[..]); net::sio_emit(s.ss[0], "get-messages", core::arg(s.cur[..], str(",\"sort\":", core::jq(SORT[..])[..])[..])[..]); s.rev += 1; return true
+	if id == "forum-kind": KIND = hin::value(n); save_pref(s, "kind", KIND[..]); s.rev += 1; return true
+	if id == "forum-status": STAT = hin::value(n); save_pref(s, "stat", STAT[..]); s.rev += 1; return true
+	if id == "forum-shape": SHAPE = hin::value(n); save_pref(s, "shape", SHAPE[..]); s.rev += 1; return true
+	if id == "forum-tile-size":
+		tn, tok := parse_int(hin::value(n)[..])
+		if tok && tn >= 7 && tn <= 28: TILE = tn; save_pref(s, "tile", str(tn)[..]); s.rev += 1
+		return true
+	false
+heard(s core::Srv&, name const byte[:], data const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(data, d)
+	o := if r >= 0 && json::kind(d, r) == json::K_ARR { d.nodes[r].first as int } else { r }
+	if o < 0: return
+	if name == "topic-votes":
+		pvotes_set(core::gi(d, o, "messageId"), core::gi(d, o, "likes"), core::gi(d, o, "dislikes"), 0, false)
+		s.rev += 1
+	if name == "topic-vote-mine":
+		pvotes_set(core::gi(d, o, "messageId"), -1, -1, core::gi(d, o, "value"), true)
+		s.rev += 1
+	if name == "forum-votes-mode" || name == "forum-tags-updated" || name == "forum-layout-updated" || name == "topic-updated" || name == "topic-muted":
+		net::sio_emit(s.ss[0], "get-channels", "")
+		if active(s): net::sio_emit(s.ss[0], "get-messages", core::arg(s.cur[..], "")[..])
+		s.rev += 1
+	if name == "forum-read" || name == "thread-read":
+		cc := core::gs(d, o, "channelCode")
+		if cc.len > 0: net::sio_emit(s.ss[0], "get-forum-unread", core::arg(cc[..], "")[..])
+step(s core::Srv&):
+	b byte[>..] ~= []
+	if VQ >= 0 && net::sio_ack(s.ss[0], VQ, b):
+		VQ = -1
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(b, d)
+		er := core::gs(d, r, "error")
+		if er.len > 0: panels::toast(er[..], "error")
+		else: pvotes_set(VFOR, core::gi(d, r, "likes"), core::gi(d, r, "dislikes"), core::gi(d, r, "mine"), true); s.rev += 1
+	if PQ >= 0 && net::sio_ack(s.ss[0], PQ, b):
+		PQ = -1
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(b, d)
+		er := core::gs(d, r, "error")
+		if er.len > 0: panels::toast(er[..], "error")
+		else: pvotes_set(VFOR, core::gi(d, r, "likes"), core::gi(d, r, "dislikes"), core::gi(d, r, "mine"), true); REV += 1; s.rev += 1
+	if LQ >= 0 && net::sio_ack(s.ss[0], LQ, b):
+		LQ = -1
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(b, d)
+		er := core::gs(d, r, "error")
+		if er.len > 0: panels::toast(er[..], "error")
+		else: panels::toast(page::tr("forum.default_saved")[..], "success"); net::sio_emit(s.ss[0], "get-channels", "")
+	if MQ >= 0 && net::sio_ack(s.ss[0], MQ, b):
+		MQ = -1
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(b, d)
+		er := core::gs(d, r, "error")
+		if er.len > 0: panels::toast(er[..], "error")
+		else: net::sio_emit(s.ss[0], "get-channels", "")

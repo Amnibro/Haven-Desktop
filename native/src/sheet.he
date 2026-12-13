@@ -1,0 +1,301 @@
+namespace sheet
+use lang
+use core
+use os
+use json
+use ui
+use gfx
+use net.tcp
+use net.tls
+use net.http
+use net.sio
+struct Fld { key byte[>..] = [], label byte[>..] = [], kind int = 0, buf byte[>..] = [], len int = 0, on bool = false, mk byte[>..] = [] }
+struct Act { def int = 0, row bool = false, label byte[>..] = [], ev byte[>..] = [], tpl byte[>..] = [], f0 int = 0, cnt int = 0 }
+struct Def { group byte[>..] = [], title byte[>..] = [], ev byte[>..] = [], tpl byte[>..] = [], reply byte[>..] = [], cols byte[>..] = [], kv bool = false, ctx bool = false, like byte[>..] = [] }
+struct View { defs Def[>..] = [], acts Act[>..] = [], flds Fld[>..] = [], def int = -1, raw byte[>..] = [], res byte[>..] = [], ctx byte[>..] = [], ack int = -1, akind int = 0, hs net::Http[>..] = [], hkind int = 0, act int = -1, row int = -1, open int = -1, sc ui::Scroll = ui::Scroll{0, 0}, note byte[>..] = [], reload real = 0.0, q byte[>..] = [], ql int = 0, kb byte[>..] = [], kl int = 0, kk int = -1, seen int = 0, rev int = 0, t0 real = 0.0, retry int = 0, is ui::Scroll = ui::Scroll{0, 0} }
+own(t const byte[:]) byte[>..]: o byte[>..] ~= []; o.append(t); o
+cut(l const byte[:], k int, sep byte) const byte[:]:
+	a ~= 0; n ~= 0
+	for i l.len:
+		if l[i] != sep: continue
+		if n == k: return l[a..i]
+		n += 1; a = i + 1
+	if n == k { l[a..l.len] } else { "" }
+clip(t const byte[:], n int) const byte[:]:
+	e ~= min(t.len, n)
+	while e > 0 && e < t.len && ((t[e] as int) & 192) == 128: e -= 1
+	t[0..e]
+low(t const byte[:]) byte[>..]: o byte[>..] ~= []; for i t.len { o.push(if t[i] >= 'A' && t[i] <= 'Z' { t[i] | 32 } else { t[i] }) } o
+tick(t const byte[:]) byte[>..]: o byte[>..] ~= []; for i t.len { o.push(if (t[i] as int) == 39 { '"' } else { t[i] }) } o
+load(v View&, text const byte[:]):
+	a ~= 0
+	for i text.len + 1:
+		if i < text.len && text[i] != '\n': continue
+		l := text[a..i]; a = i + 1; k := cut(l, 0, '|')
+		fl := cut(l, 7, '|')
+		if k == "S": v.defs.push(Def{group: own(cut(l, 1, '|')), title: own(cut(l, 2, '|')), ev: own(cut(l, 3, '|')), tpl: tick(cut(l, 4, '|')), reply: own(cut(l, 5, '|')), cols: own(cut(l, 6, '|')), kv: find(fl, "k") >= 0, ctx: find(fl, "c") >= 0, like: own(cut(l, 8, '|'))})
+		if (k == "A" || k == "R") && v.defs.len > 0:
+			f0 := v.flds.len; fs := cut(l, 4, '|'); j ~= 0
+			while cut(fs, j, ',').len > 0:
+				f := cut(fs, j, ','); kd := cut(f, 1, ':'); nf ~= Fld{key: own(cut(f, 0, ':')), label: own(cut(f, 2, ':')), kind: if kd == "n" { 1 } else if kd == "b" { 2 } else if kd == "p" { 3 } else if kd == "l" { 4 } else { 0 }}; nf.buf.resize(700, 0); nf.mk.resize(700, 0); v.flds.push(nf); j += 1
+			v.acts.push(Act{def: v.defs.len - 1, row: k == "R", label: own(cut(l, 1, '|')), ev: own(cut(l, 2, '|')), tpl: tick(cut(l, 3, '|')), f0: f0, cnt: v.flds.len - f0})
+txt(d json::Doc&, n int, lit bool) byte[>..]:
+	o byte[>..] ~= []; k := json::kind(d, n)
+	if k == json::K_STR: s, ok := json::as_string(d, n); o.append(s); return o
+	if k == json::K_INT: v, ok := json::as_i64(d, n); return str(v)
+	if k == json::K_NUM: v, ok := json::as_f64(d, n); return str(v)
+	if k == json::K_BOOL: v, ok := json::as_bool(d, n); o.append(if lit { if v { "true" } else { "false" } } else { if v { "yes" } else { "no" } }); return o
+	if k == json::K_ARR || k == json::K_OBJ: json::format_node(o, d, n)
+	o
+plain(t const byte[:]) bool:
+	if t == "true" || t == "false" || t == "null": return true
+	if t.len == 0 || t.len > 15: return false
+	for i t.len:
+		if !((t[i] >= '0' && t[i] <= '9') || (i == 0 && t[i] == '-' && t.len > 1)): return false
+	true
+lst(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []; j ~= 0; o.push('[')
+	while cut(t, j, ',').len > 0 || j == 0:
+		e := trim(cut(t, j, ',')); j += 1
+		if e.len == 0: continue
+		if o.len > 1: o.push(',')
+		if plain(e): o.append(e); continue
+		json::format_string(o, e)
+	o.push(']'); o
+snake(t const byte[:]) byte[>..]: o byte[>..] ~= []; for i t.len { if t[i] >= 'A' && t[i] <= 'Z' { o.push('_'); o.push(t[i] | 32) } else { o.push(t[i]) } } o
+mem(d json::Doc&, n int, name const byte[:]) int:
+	m := json::member(d, n, name); sn := snake(name)
+	if m >= 0 || json::kind(d, n) != json::K_OBJ: return m
+	if json::member(d, n, sn[..]) >= 0: return json::member(d, n, sn[..])
+	if name == "userId" && json::member(d, n, "id") >= 0: return json::member(d, n, "id")
+	if name == "id" && json::member(d, n, "user_id") >= 0: return json::member(d, n, "user_id")
+	-1
+isf(v View&, name const byte[:]) bool:
+	if v.act < 0: return false
+	for i v.acts[v.act].cnt:
+		if v.flds[v.acts[v.act].f0 + i].key[..] == name && v.flds[v.acts[v.act].f0 + i].kind != 2: return true
+	false
+val(v View&, s core::Srv&, d json::Doc&, rn int, cd json::Doc&, cn int, name const byte[:], lit bool) byte[>..]:
+	if v.act >= 0:
+		for i v.acts[v.act].cnt:
+			f := v.acts[v.act].f0 + i
+			if v.flds[f].key[..] == name: return if v.flds[f].kind == 2 { str(if v.flds[f].on { "true" } else { "false" }) } else if v.flds[f].kind == 4 && v.flds[f].len > 0 { lst(v.flds[f].buf[0..v.flds[f].len]) } else { own(v.flds[f].buf[0..v.flds[f].len]) }
+	if name == "value" && v.kk >= 0: return own(v.kb[0..v.kl])
+	if name == "key" && rn >= 0 && json::name_of(d, rn).len > 0: return own(json::name_of(d, rn))
+	if rn >= 0 && mem(d, rn, name) >= 0: return txt(d, mem(d, rn, name), lit)
+	if cn >= 0 && mem(cd, cn, name) >= 0: return txt(cd, mem(cd, cn, name), lit)
+	if name == "code": return own(s.cur[..])
+	if name == "uid": return str(s.uid)
+	k := core::find_chan(s, s.cur[..])
+	if name == "chanId": return str(if k >= 0 { s.chans[k].id } else { 0 })
+	str("")
+fill(v View&, s core::Srv&, d json::Doc&, rn int, tpl const byte[:], url bool) byte[>..]:
+	o byte[>..] ~= []; i ~= 0; inq ~= false; cd json::Doc ~= json::Doc{}; cr, e := json::parse(v.ctx[..], cd)
+	while i < tpl.len:
+		ch := tpl[i]
+		if ch == '"' && (i == 0 || (tpl[i - 1] as int) != 92): inq = !inq
+		if (ch as int) != 36: o.push(ch); i += 1; continue
+		j ~= i + 1
+		while j < tpl.len && (((tpl[j] | 32) >= 'a' && (tpl[j] | 32) <= 'z') || tpl[j] == '_'): j += 1
+		x := val(v, s, d, rn, cd, cr, tpl[i + 1..j], !inq && !url); opt := isf(v, tpl[i + 1..j]); i = j
+		if url: o.append(x[..]); continue
+		if x.len == 0 && opt:
+			while o.len > 0 && o[o.len - 1] != ',' && o[o.len - 1] != '{': o.resize(o.len - 1, 0)
+			i += if inq { 1 } else { 0 }; inq = false; had := o.len > 0 && o[o.len - 1] == ','
+			if had: o.resize(o.len - 1, 0)
+			if !had && i < tpl.len && tpl[i] == ',': i += 1
+			continue
+		if !inq && x.len > 0 && (x[0] == '[' || x[0] == '{'): o.append(x[..]); continue
+		if inq: json::format_escaped(o, x[..]); continue
+		if x.len == 0: o.append("null"); continue
+		if plain(x[..]): o.append(x[..]); continue
+		json::format_string(o, x[..])
+	o
+go(v View&, s core::Srv&, d json::Doc&, rn int, ai int):
+	ev := if ai >= 0 { own(v.acts[ai].ev[..]) } else { own(v.defs[v.def].ev[..]) }; tpl := if ai >= 0 { own(v.acts[ai].tpl[..]) } else { own(v.defs[v.def].tpl[..]) }; kind := if ai >= 0 { 1 } else { 0 }; sp := find(ev[..], " /"); rp := own(v.defs[v.def].reply[..])
+	if s.st != core::S_LIVE || ev.len == 0: return
+	if sp > 0:
+		body := if tpl.len > 0 { fill(v, s, d, rn, tpl[..], false) } else { str("") }; path := fill(v, s, d, rn, ev[sp + 1..ev.len], true)
+		v.hs.clear(); v.hs.push(net::http_start(ev[0..sp], str(s.base, path)[..], str("Authorization: Bearer ", s.token, "\r\n", if body.len > 0 { "Content-Type: application/json\r\n" } else { "" })[..], body[..])); v.hkind = kind; return
+	a := fill(v, s, d, rn, tpl[..], false)
+	if ai < 0 && rp.len > 0: s.want = rp; net::sio_emit(s.ss[0], ev[..], a[..]); return
+	v.ack = net::sio_call(s.ss[0], ev[..], a[..]); v.akind = kind; v.t0 = clock(); v.retry = 0
+took(v View&, body const byte[:], kind int, arr bool):
+	d json::Doc ~= json::Doc{}; root, e := json::parse(body, d); n := if arr && json::kind(d, root) == json::K_ARR { json::element(d, root, 0) } else { root }; o byte[>..] ~= []
+	if n >= 0: json::format_node(o, d, n)
+	if n < 0 && !arr: o.append(body)
+	er := core::gs(d, n, "error"); ms := core::gs(d, n, "message")
+	if kind == 0: v.raw = o; v.rev += 1
+	if kind == 0 && er.len > 0: v.note = er
+	if kind == 0: return
+	v.res = o; v.note = if er.len > 0 { er } else if ms.len > 0 { ms } else { str("Done") }; v.reload = clock() + 0.3
+step(v View&, s core::Srv&) bool:
+	ch ~= false; b byte[>..] ~= []; d json::Doc ~= json::Doc{}
+	if v.def < 0: return false
+	if v.ack >= 0 && s.st == core::S_LIVE && net::sio_ack(s.ss[0], v.ack, b): took(v, b[..], v.akind, true); v.ack = -1; ch = true
+	if v.ack >= 0 && v.akind == 0 && v.retry == 0 && clock() - v.t0 > 1.2 && s.st == core::S_LIVE: v.retry = 1; v.ack = net::sio_call(s.ss[0], v.defs[v.def].ev[..], "")
+	if v.hs.len > 0 && net::http_pump(v.hs[0]) != net::HTTP_PENDING: b.clear(); b.append(v.hs[0].body[..]); k := v.hkind; v.hs.clear(); took(v, b[..], k, false); ch = true
+	if s.gotn != v.seen && v.defs[v.def].reply.len > 0 && s.want[..] == v.defs[v.def].reply[..]: v.seen = s.gotn; b.clear(); b.append(s.got[..]); took(v, b[..], 0, true); ch = true
+	if v.reload > 0.0 && clock() >= v.reload: v.reload = 0.0; go(v, s, d, -1, -1); ch = true
+	ch
+open(v View&, s core::Srv&, title const byte[:], ctx const byte[:]):
+	k ~= -1; d json::Doc ~= json::Doc{}
+	for i v.defs.len { if v.defs[i].title[..] == title { k = i } }
+	if k < 0: return
+	if v.q.len == 0: v.q.resize(128, 0); v.kb.resize(2048, 0)
+	v.def = k; v.raw.clear(); v.res.clear(); v.note.clear(); v.ctx.clear(); v.ctx.append(ctx); v.act = -1; v.row = -1; v.open = -1; v.kk = -1; v.ql = 0; v.ack = -1; v.hs.clear(); v.sc = ui::Scroll{0, 0}; v.seen = s.gotn; v.rev += 1
+	if v.defs[k].ev.len == 0: v.raw.append(ctx)
+	if v.defs[k].ev.len > 0 && v.defs[k].ev[0] == '!': return
+	go(v, s, d, -1, -1)
+special(v View&) int:
+	if v.def < 0 || v.defs[v.def].ev.len < 2 || v.defs[v.def].ev[0] != '!': return 0
+	k := (v.defs[v.def].ev[1] as int) - 48; v.def = -1; k
+rows(d json::Doc&, n int, key const byte[:]) int:
+	if json::kind(d, n) == json::K_ARR: return n
+	if json::kind(d, n) != json::K_OBJ: return -1
+	if key.len > 0 && json::kind(d, json::member(d, n, key)) == json::K_ARR: return json::member(d, n, key)
+	c ~= d.nodes[n].first
+	while c >= 0:
+		if json::kind(d, c) == json::K_ARR: return c
+		c = d.nodes[c].next
+	-1
+label(d json::Doc&, r int, cols const byte[:]) byte[>..]:
+	o byte[>..] ~= []; j ~= 0; c ~= core::kids(d, r); n ~= 0
+	if json::kind(d, r) != json::K_OBJ: return txt(d, r, false)
+	while cut(cols, j, ',').len > 0:
+		m := json::member(d, r, cut(cols, j, ',')); j += 1
+		if m >= 0 && json::kind(d, m) != json::K_NULL: o.append(if o.len > 0 { "   ·   " } else { "" }); o.append(clip(txt(d, m, false)[..], 90))
+	while cols.len == 0 && c >= 0 && n < 4:
+		if json::kind(d, c) != json::K_OBJ && json::kind(d, c) != json::K_ARR && json::kind(d, c) != json::K_NULL: o.append(if o.len > 0 { "   ·   " } else { "" }); o.append(clip(txt(d, c, false)[..], 90)); n += 1
+		c = d.nodes[c].next
+	o
+dump(c ui::Context, d json::Doc&, n int):
+	m ~= core::kids(d, n)
+	if m < 0 && n >= 0: t := txt(d, n, false); ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, clip(t[..], 260), ui::TEXT_LEFT as int)
+	while m >= 0:
+		big := json::kind(d, m) == json::K_ARR && json::kind(d, core::kids(d, m)) == json::K_OBJ; nm := json::name_of(d, m)
+		t := str(nm, if nm.len > 0 { ": " } else { "" }, if big { str(json::count(d, m), " items") } else { txt(d, m, false) })
+		ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, clip(t[..], 260), ui::TEXT_LEFT as int)
+		e ~= if big { core::kids(d, m) } else { -1 }; k ~= 0
+		while e >= 0 && k < 100: l := str("      ", label(d, e, "")); ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, clip(l[..], 240), ui::TEXT_LEFT as int); e = d.nodes[e].next; k += 1
+		m = d.nodes[m].next
+pickn(d json::Doc&, root int, arr int, kv bool, i int) int:
+	c ~= if arr >= 0 { core::kids(d, arr) } else if kv { core::kids(d, root) } else { root }; k ~= 0
+	if arr < 0 && !kv: return root
+	while c >= 0 && k < i: c = d.nodes[c].next; k += 1
+	c
+run(v View&, s core::Srv&, ai int, row int):
+	d json::Doc ~= json::Doc{}; root, e := json::parse(v.raw[..], d); kv := v.defs[v.def].kv; ar := if kv { -1 } else { rows(d, root, cut(v.defs[v.def].cols[..], 0, ';')) }; rn := if v.acts[ai].row { pickn(d, root, ar, kv, row) } else { -1 }
+	v.act = ai; go(v, s, d, rn, ai); v.act = -1; v.kk = -1; v.note = str("Working...")
+	for z v.acts[ai].cnt:
+		f := v.acts[ai].f0 + z
+		if v.flds[f].kind != 3: continue
+		v.flds[f].len = 0
+		for y 700 { v.flds[f].buf[y] = 0; v.flds[f].mk[y] = 0 }
+act_of(v View&, title const byte[:], label const byte[:]) int:
+	k ~= -1
+	for i v.acts.len { if v.acts[i].label[..] == label && v.defs[v.acts[i].def].title[..] == title { k = i } }
+	k
+put(v View&, ai int, key const byte[:], value const byte[:]):
+	for i v.acts[ai].cnt:
+		f := v.acts[ai].f0 + i
+		if v.flds[f].key[..] != key: continue
+		v.flds[f].len = min(value.len, 700); v.flds[f].on = value == "true"
+		for z v.flds[f].len { v.flds[f].buf[z] = value[z] }
+row_of(v View&, needle const byte[:]) int:
+	d json::Doc ~= json::Doc{}; root, e := json::parse(v.raw[..], d); kv := v.defs[v.def].kv; ar := if kv { -1 } else { rows(d, root, cut(v.defs[v.def].cols[..], 0, ';')) }; c ~= if ar >= 0 { core::kids(d, ar) } else if kv { core::kids(d, root) } else { -1 }; i ~= 0
+	while c >= 0:
+		o byte[>..] ~= []; o.append(json::name_of(d, c)); json::format_node(o, d, c)
+		if find(o[..], needle) >= 0: return i
+		c = d.nodes[c].next; i += 1
+	-1
+draw(c ui::Context, v View&, s core::Srv&, W f32, H f32) bool:
+	if v.def < 0: return false
+	df := v.def; d json::Doc ~= json::Doc{}; root, e := json::parse(v.raw[..], d); rd json::Doc ~= json::Doc{}; rr, e2 := json::parse(v.res[..], rd); keep ~= true; fire ~= -2; frow ~= -1; w := min(780.0, W - 40.0); h := min(660.0, H - 40.0); mine int[>..] ~= []; kv := v.defs[df].kv; rt f32[>..] ~= []; rt.push(0.14); rt.push(0.86); kt f32[>..] ~= []; kt.push(0.4); kt.push(0.4); kt.push(0.1); kt.push(0.1); used f32 ~= 120.0
+	for i v.acts.len { if v.acts[i].def == df || (v.acts[i].row && v.defs[df].like.len > 0 && v.defs[v.acts[i].def].title[..] == v.defs[df].like[..]) { mine.push(i) } }
+	if !ui::begin(c, v.defs[df].title[..], ui::rect((W - w) / 2.0, (H - h) / 2.0, w, h), (ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_MOVABLE | ui::WINDOW_NO_SCROLLBAR) as int): ui::end(c); return true
+	ui::layout_row_dynamic(c, 30.0, 4)
+	if ui::button_label(c, lang::t("Close")): keep = false
+	if v.defs[df].ev.len > 0 && ui::button_label(c, lang::t("Refresh")): fire = -1
+	nt ~= 2
+	for i mine.len:
+		if v.acts[mine[i]].row: continue
+		nt += 1
+		if ui::button_label(c, lang::t(v.acts[mine[i]].label[..])): v.act = mine[i]; v.row = -1; v.res.clear(); fire = if v.acts[mine[i]].cnt == 0 { mine[i] } else { fire }
+	used += (((nt - 1) / 4) as f32) * 34.0
+	if v.act >= 0 && v.acts[v.act].cnt > 0:
+		ui::layout_row_dynamic(c, 22.0, 1); ui::label(c, lang::t(v.acts[v.act].label[..]), ui::TEXT_LEFT as int); used += 60.0
+		for i v.acts[v.act].cnt:
+			f := v.acts[v.act].f0 + i; ui::layout_row_dynamic(c, 30.0, 2); used += 34.0
+			if v.flds[f].kind == 2: ui::checkbox_label(c, lang::t(v.flds[f].label[..]), v.flds[f].on); ui::label(c, "", ui::TEXT_LEFT as int); continue
+			ui::label(c, lang::t(v.flds[f].label[..]), ui::TEXT_LEFT as int)
+			if v.flds[f].kind == 3:
+				old := v.flds[f].len
+				for z old { v.flds[f].mk[z] = '*' }
+				ui::edit_string(c, ui::EDIT_FIELD as int, v.flds[f].mk[..], v.flds[f].len, ui::FILTER_DEFAULT as int)
+				for z v.flds[f].len - old { v.flds[f].buf[old + z] = v.flds[f].mk[old + z] }
+				continue
+			ui::edit_string(c, ui::EDIT_FIELD as int, v.flds[f].buf[..], v.flds[f].len, (if v.flds[f].kind == 1 { ui::FILTER_DECIMAL } else { ui::FILTER_DEFAULT }) as int)
+		ui::layout_row_dynamic(c, 30.0, 2)
+		if ui::button_label(c, lang::t("Confirm")): fire = v.act; frow = v.row
+		if ui::button_label(c, lang::t("Cancel")): v.act = -1
+	ui::layout_row_dynamic(c, 22.0, 1); ui::label(c, lang::t(v.note[..]), ui::TEXT_LEFT as int)
+	ui::layout_row(c, ui::DYNAMIC as int, 30.0, rt[..]); ui::label(c, lang::t("Filter"), ui::TEXT_LEFT as int); ui::edit_string(c, ui::EDIT_FIELD as int, v.q[..], v.ql, ui::FILTER_DEFAULT as int)
+	ui::layout_row_dynamic(c, max(80.0, h - used), 1)
+	if ui::group_scrolled_begin(c, v.sc, "rows", 0):
+		arr := if kv { -1 } else { rows(d, root, cut(v.defs[df].cols[..], 0, ';')) }; cl := own(cut(v.defs[df].cols[..], 1, ';')); shown ~= 0; ql := low(v.q[0..v.ql]); m ~= if json::kind(d, root) == json::K_OBJ { d.nodes[root].first } else { -1 }; i ~= 0; r ~= if arr >= 0 { core::kids(d, arr) } else { -1 }
+		if rr >= 0 && v.res.len > 18: dump(c, rd, rr); ui::layout_row_dynamic(c, 9.0, 1)
+		if v.raw.len == 0 && v.defs[df].ev.len > 0: ui::layout_row_dynamic(c, 22.0, 1); ui::label(c, lang::t("Loading..."), ui::TEXT_LEFT as int)
+		while m >= 0:
+			nm := json::name_of(d, m); t := txt(d, m, false); line := str(nm, ": ", t)
+			if m == arr || (ql.len > 0 && find(low(line[..])[..], ql[..]) < 0): m = d.nodes[m].next; i += 1; continue
+			if !kv: ui::layout_row_dynamic(c, 20.0, 1); ui::label(c, clip(line[..], 260), ui::TEXT_LEFT as int); m = d.nodes[m].next; i += 1; continue
+			ui::layout_row(c, ui::DYNAMIC as int, 28.0, kt[..]); ui::label(c, nm, ui::TEXT_LEFT as int)
+			if v.kk != i:
+				ui::label(c, clip(t[..], 120), ui::TEXT_LEFT as int)
+				if ui::button_label(c, lang::t("Edit")):
+					v.kk = i; v.kl = min(t.len, v.kb.len)
+					for z v.kl { v.kb[z] = t[z] }
+				ui::label(c, "", ui::TEXT_LEFT as int)
+			if v.kk == i:
+				ui::edit_string(c, ui::EDIT_FIELD as int, v.kb[..], v.kl, ui::FILTER_DEFAULT as int)
+				if ui::button_label(c, lang::t("Save")): frow = i; for z mine.len { if v.acts[mine[z]].row && fire < -1 { fire = mine[z] } }
+				if ui::button_label(c, "X"): v.kk = -1
+			m = d.nodes[m].next; i += 1
+		if arr < 0 && !kv && root >= 0:
+			ui::layout_row_dynamic(c, 28.0, 4)
+			for z mine.len { if v.acts[mine[z]].row && ui::button_label(c, lang::t(v.acts[mine[z]].label[..])) { v.act = mine[z]; v.row = 0; v.res.clear(); if v.acts[mine[z]].cnt == 0 { fire = mine[z]; frow = 0 } } }
+		i = 0
+		while r >= 0 && shown < 700:
+			lb := label(d, r, cl[..])
+			if ql.len > 0 && find(low(lb[..])[..], ql[..]) < 0: r = d.nodes[r].next; i += 1; continue
+			ui::layout_row_dynamic(c, 26.0, 1); on ~= v.open == i; shown += 1
+			if ui::selectable_label(c, clip(lb[..], 200), ui::TEXT_LEFT as int, on): v.open = if v.open == i { -1 } else { i }
+			if v.open == i:
+				ui::layout_row_dynamic(c, 28.0, 4)
+				for z mine.len { if v.acts[mine[z]].row && ui::button_label(c, lang::t(v.acts[mine[z]].label[..])) { v.act = mine[z]; v.row = i; v.res.clear(); if v.acts[mine[z]].cnt == 0 { fire = mine[z]; frow = i } } }
+				dump(c, d, r); ui::layout_row_dynamic(c, 9.0, 1)
+			r = d.nodes[r].next; i += 1
+		if shown >= 700: ui::layout_row_dynamic(c, 22.0, 1); ui::label(c, lang::t("Showing the first 700. Type in the filter to narrow the list."), ui::TEXT_LEFT as int)
+		v.sc = ui::group_scrolled_end(c)
+	ui::end(c)
+	if fire == -1: go(v, s, d, -1, -1)
+	if fire >= 0: run(v, s, fire, frow)
+	if !keep: v.def = -1
+	keep
+index(c ui::Context, v View&, s core::Srv&, W f32, H f32) bool:
+	keep ~= true; pick ~= -1; g byte[>..] ~= []; w := min(720.0, W - 40.0); h := min(640.0, H - 40.0); n ~= 0
+	if !ui::begin(c, lang::t("Server tools"), ui::rect((W - w) / 2.0, (H - h) / 2.0, w, h), (ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_MOVABLE | ui::WINDOW_NO_SCROLLBAR) as int): ui::end(c); return true
+	ui::layout_row_dynamic(c, 30.0, 4)
+	if ui::button_label(c, lang::t("Close")): keep = false
+	ui::layout_row_dynamic(c, h - 96.0, 1)
+	if ui::group_scrolled_begin(c, v.is, "sheets", 0):
+		for i v.defs.len:
+			if v.defs[i].ctx: continue
+			if v.defs[i].group[..] != g[..]: g = own(v.defs[i].group[..]); ui::layout_row_dynamic(c, 26.0, 1); ui::label(c, lang::t(g[..]), ui::TEXT_LEFT as int); ui::layout_row_dynamic(c, 30.0, 4)
+			if ui::button_label(c, lang::t(v.defs[i].title[..])): pick = i
+		v.is = ui::group_scrolled_end(c)
+	ui::end(c)
+	t := if pick >= 0 { own(v.defs[pick].title[..]) } else { str("") }
+	if pick >= 0: open(v, s, t[..], ""); keep = false
+	keep

@@ -1,0 +1,440 @@
+into thc.he
+lang he
+namespace thc
+use std, gfx, os, math
+
+```he
+use core
+use page
+use view
+use prefs
+use thm
+use fx
+use fxp
+use vfmt
+use hv_dom
+use hv_paint
+use hv_layout
+use hv_input
+use modals
+struct Hsv { h real = 260.0, s real = 0.75, v real = 0.95 }
+THEME byte[>..] ~= []
+MAIN Hsv ~= Hsv{}
+ACC Hsv ~= Hsv{}
+SPLIT ~= false
+CHOSEN ~= false
+LIGHT ~= false
+DRAG ~= 0
+HUE real ~= 0.0
+TICKED ~= 0.0
+COST ~= 0.0
+LASTHUE ~= -1
+SEEN ~= -1
+ROWS byte[>..] ~= []
+val(t const byte[:]) int:
+	n ~= 0
+	for b t:
+		if b >= '0' && b <= '9': n = n * 10 + (b - '0') as int
+	n
+hsvrgb(h real, s real, v real) int, int, int:
+	d := h - floor(h / 360.0) as real * 360.0
+	c := v * s
+	q := d / 60.0
+	x := c * (1.0 - abs(q - floor(q / 2.0) as real * 2.0 - 1.0))
+	m := v - c
+	r ~= c; g ~= 0.0; b ~= x
+	if d < 60.0:
+		g = x; b = 0.0
+	else if d < 120.0:
+		r = x; g = c; b = 0.0
+	else if d < 180.0:
+		r = 0.0; g = c
+	else if d < 240.0:
+		r = 0.0; g = x; b = c
+	else if d < 300.0:
+		r = x; b = c
+	return floor((r + m) * 255.0 + 0.5) as int, floor((g + m) * 255.0 + 0.5) as int, floor((b + m) * 255.0 + 0.5) as int
+hsvhex(h real, s real, v real) byte[>..]:
+	r, g, b := hsvrgb(h, s, v)
+	o byte[>..] ~= []
+	o.push('#')
+	for n [r, g, b]:
+		o.push("0123456789abcdef"[n / 16])
+		o.push("0123456789abcdef"[n % 16])
+	o
+lin(c int) real:
+	f := c as real / 255.0
+	if f <= 0.04045: return f / 12.92
+	pow((f + 0.055) / 1.055, 2.4)
+lum(h real, s real, v real) real:
+	r, g, b := hsvrgb(h, s, v)
+	0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+readable(h real, s real, v real, back real, want real) real:
+	out ~= v
+	while out > 0.2:
+		l := lum(h, s, out)
+		if (max(l, back) + 0.05) / (min(l, back) + 0.05) >= want: break
+		out -= 0.02
+	out
+glow(h real, s real, v real, a real) byte[>..]:
+	r, g, b := hsvrgb(h, s, v)
+	n := floor(a * 100.0 + 0.5) as int
+	str("rgba(", r, ",", g, ",", b, ",0.", n / 10, n % 10, ")")
+cssput(k const byte[:], v const byte[:]):
+	page::setstyle(view::htmlel(), k, v)
+tint(h real, s real, v real, vib0 real, ac Hsv):
+	vib := max(0.0, min(1.0, vib0))
+	bgs := fxp::pick(LIGHT, 0.01 + vib * 0.05, 0.05 + vib * 0.30)
+	bds := fxp::pick(LIGHT, 0.02 + vib * 0.08, 0.05 + vib * 0.25)
+	if LIGHT:
+		cssput("--bg-primary", hsvhex(h, bgs, 0.985)[..]); cssput("--bg-secondary", hsvhex(h, bgs * 0.85, 0.965)[..]); cssput("--bg-tertiary", hsvhex(h, bgs * 0.7, 0.945)[..])
+		cssput("--bg-hover", hsvhex(h, bgs * 0.7, 0.925)[..]); cssput("--bg-active", hsvhex(h, bgs * 0.7, 0.900)[..]); cssput("--bg-input", hsvhex(h, bgs, 0.975)[..]); cssput("--bg-card", hsvhex(h, bgs * 0.85, 0.975)[..])
+		t := vib * 0.08
+		cssput("--text-primary", hsvhex(h, t, 0.18)[..]); cssput("--text-secondary", hsvhex(h, t + 0.02, 0.38)[..]); cssput("--text-muted", hsvhex(h, t, 0.55)[..])
+		cssput("--border", hsvhex(h, bds, 0.86)[..]); cssput("--border-light", hsvhex(h, bds, 0.91)[..])
+	else:
+		t := vib * 0.12
+		cssput("--text-primary", hsvhex(h, t, 0.90 + vib * 0.05)[..]); cssput("--text-secondary", hsvhex(h, t + 0.02, 0.62 + vib * 0.05)[..]); cssput("--text-muted", hsvhex(h, t, 0.38 + vib * 0.04)[..])
+		cssput("--bg-primary", hsvhex(h, bgs, 0.07 + vib * 0.03)[..]); cssput("--bg-secondary", hsvhex(h, bgs * 0.85, 0.09 + vib * 0.04)[..]); cssput("--bg-tertiary", hsvhex(h, bgs * 0.7, 0.12 + vib * 0.04)[..])
+		cssput("--bg-hover", hsvhex(h, bgs * 0.7, 0.15 + vib * 0.05)[..]); cssput("--bg-active", hsvhex(h, bgs * 0.7, 0.18 + vib * 0.06)[..]); cssput("--bg-input", hsvhex(h, bgs, 0.05 + vib * 0.03)[..]); cssput("--bg-card", hsvhex(h, bgs * 0.85, 0.08 + vib * 0.04)[..])
+		cssput("--border", hsvhex(h, bds, 0.16 + vib * 0.06)[..]); cssput("--border-light", hsvhex(h, bds, 0.21 + vib * 0.06)[..])
+	av ~= ac.v
+	linkv ~= fxp::pick(LIGHT, 0.55, 0.95)
+	okv ~= 0.72; badv ~= 0.94; warnv ~= 0.94
+	if LIGHT:
+		back := lum(h, bgs, 0.985)
+		av = readable(ac.h, ac.s, ac.v, back, 3.0)
+		linkv = readable(ac.h + 180.0, 0.5 + vib * 0.2, linkv, back, 4.5)
+		okv = readable(140.0, 0.55, okv, back, 3.0)
+		badv = readable(355.0, 0.70, badv, back, 3.0)
+		warnv = readable(40.0, 0.75, warnv, back, 3.0)
+		l := lum(ac.h, ac.s, av)
+		ink ~= str("#000")
+		if 1.05 / (l + 0.05) * 1.1 >= (l + 0.05) / 0.05: ink = str("#fff")
+		cssput("--accent-text", ink[..])
+	else: cssput("--accent-text", "")
+	cssput("--accent", hsvhex(ac.h, ac.s, av)[..])
+	cssput("--accent-hover", hsvhex(ac.h, max(ac.s - 0.15, 0.0), min(av + 0.15, 1.0))[..])
+	cssput("--accent-dim", hsvhex(ac.h, min(ac.s + 0.1, 1.0), max(av - 0.2, 0.0))[..])
+	cssput("--accent-glow", glow(ac.h, ac.s, ac.v, 0.15 + vib * 0.20)[..])
+	cssput("--text-link", hsvhex(ac.h + 180.0, 0.5 + vib * 0.2, linkv)[..])
+	cssput("--success", hsvhex(140.0, 0.55, okv)[..]); cssput("--danger", hsvhex(355.0, 0.70, badv)[..]); cssput("--warning", hsvhex(40.0, 0.75, warnv)[..])
+	cssput("--led-on", hsvhex(140.0, 0.55, 0.72)[..]); cssput("--led-off", "#555"); cssput("--led-glow", glow(140.0, 0.55, 0.72, 0.5)[..])
+	dom::DIRTY = 1
+clear():
+	for k ["--accent", "--accent-text", "--accent-hover", "--accent-dim", "--accent-glow", "--bg-primary", "--bg-secondary", "--bg-tertiary", "--bg-hover", "--bg-active", "--bg-input", "--bg-card", "--text-primary", "--text-secondary", "--text-muted", "--text-link", "--border", "--border-light", "--success", "--danger", "--warning", "--led-on", "--led-off", "--led-glow"]:
+		cssput(k, "")
+	dom::DIRTY = 1
+custom():
+	ac ~= MAIN
+	if SPLIT: ac = ACC
+	tint(MAIN.h, MAIN.s, MAIN.v, MAIN.s, ac)
+	swatch := page::el("custom-theme-swatch")
+	if swatch != 0: page::setstyle(swatch, "background", hsvhex(ac.h, ac.s, ac.v)[..])
+blend(px byte[>..]&, i int, r int, g int, b int, a real):
+	k := max(0.0, min(1.0, a))
+	have := px[i + 3] as real / 255.0
+	px[i] = (px[i] as real * (1.0 - k) + r as real * k) as byte
+	px[i + 1] = (px[i + 1] as real * (1.0 - k) + g as real * k) as byte
+	px[i + 2] = (px[i + 2] as real * (1.0 - k) + b as real * k) as byte
+	px[i + 3] = ((have + k * (1.0 - have)) * 255.0 + 0.5) as byte
+huebar(id const byte[:], key const byte[:], c Hsv):
+	el := page::el(id)
+	if el == 0: return
+	px byte[>..] ~= []
+	px.resize(206 * 18 * 4, 0 as byte)
+	ix := floor(c.h / 360.0 * 206.0 + 0.5) as int
+	for x 206:
+		r, g, b := hsvrgb(x as real / 206.0 * 360.0, 1.0, 1.0)
+		for y 18:
+			i := (y * 206 + x) * 4
+			blend(px, i, r, g, b, 1.0)
+			if x == ix - 1 || x == ix: blend(px, i, 255, 255, 255, 1.0)
+			if x == ix: blend(px, i, 0, 0, 0, 0.55)
+	paint::image(dom::atom(key), px[..], 206, 18)
+	page::attr(el, "data-hv-frame", key)
+bary(x real, y real) real, real, real:
+	u := (0.0 * (x - 198.0) + 190.0 * (y - 172.0)) / (0.0 * (103.0 - 198.0) + 190.0 * (8.0 - 172.0))
+	v := ((172.0 - 8.0) * (x - 198.0) + (103.0 - 198.0) * (y - 172.0)) / (0.0 * (103.0 - 198.0) + 190.0 * (8.0 - 172.0))
+	return u, v, 1.0 - u - v
+segment(x real, y real, ax real, ay real, bx real, by real) real:
+	ex := bx - ax; ey := by - ay
+	t := max(0.0, min(1.0, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey)))
+	sqrt((x - ax - ex * t) * (x - ax - ex * t) + (y - ay - ey * t) * (y - ay - ey * t))
+triangle(id const byte[:], key const byte[:], c Hsv):
+	el := page::el(id)
+	if el == 0: return
+	px byte[>..] ~= []
+	px.resize(206 * 180 * 4, 0 as byte)
+	pr, pg, pb := hsvrgb(c.h, 1.0, 1.0)
+	su := c.s * c.v; sv := (1.0 - c.s) * c.v
+	dx := su * 103.0 + sv * 8.0 + (1.0 - c.v) * 198.0
+	dy := su * 8.0 + sv * 172.0 + (1.0 - c.v) * 172.0
+	for y 180:
+		for x 206:
+			i := (y * 206 + x) * 4
+			fx0 := x as real + 0.5; fy := y as real + 0.5
+			u, v, w := bary(x as real, y as real)
+			if u >= -0.005 && v >= -0.005 && w >= -0.005:
+				a := max(0.0, u); b := max(0.0, v)
+				sum := a + b + max(0.0, w)
+				blend(px, i, floor(a / sum * pr as real + b / sum * 255.0) as int, floor(a / sum * pg as real + b / sum * 255.0) as int, floor(a / sum * pb as real + b / sum * 255.0) as int, 1.0)
+			edge := min(segment(fx0, fy, 103.0, 8.0, 8.0, 172.0), min(segment(fx0, fy, 8.0, 172.0, 198.0, 172.0), segment(fx0, fy, 198.0, 172.0, 103.0, 8.0)))
+			if edge < 1.0: blend(px, i, 255, 255, 255, 0.3 * (1.0 - edge))
+			d := sqrt((fx0 - dx) * (fx0 - dx) + (fy - dy) * (fy - dy))
+			if d < 8.0:
+				blend(px, i, 255, 255, 255, 1.5 - abs(d - 6.0))
+				blend(px, i, 0, 0, 0, 1.0 - abs(d - 5.0))
+	paint::image(dom::atom(key), px[..], 206, 180)
+	page::attr(el, "data-hv-frame", key)
+redraw():
+	huebar("custom-hue-bar", "tp-hue", MAIN)
+	triangle("custom-triangle", "tp-tri", MAIN)
+	if !SPLIT: return
+	huebar("custom-accent-hue-bar", "tp-ahue", ACC)
+	triangle("custom-accent-triangle", "tp-atri", ACC)
+load(s core::Srv&):
+	LIGHT = prefs::get(s, "haven_color_base", "dark")[..] == "light"
+	n real[>..] ~= []
+	for part split(prefs::get(s, "haven_custom_hsv", "")[..], ','): n.push(val(part) as real / 10000.0)
+	if n.len < 7: return
+	MAIN = Hsv{h: n[0], s: n[1], v: n[2]}
+	SPLIT = n[3] > 0.0
+	ACC = Hsv{h: n[4], s: n[5], v: n[6]}
+	CHOSEN = SPLIT
+keep(s core::Srv&):
+	o byte[>..] ~= []
+	flag := fxp::pick(SPLIT, 1.0, 0.0)
+	for v, i in [MAIN.h, MAIN.s, MAIN.v, flag, ACC.h, ACC.s, ACC.v]:
+		if i > 0: o.push(',')
+		o.append(str(floor(v * 10000.0 + 0.5) as int)[..])
+	prefs::set(s, "haven_custom_hsv", o[..])
+ids(i int) const byte[:]:
+	if i == 0: return "custom-hue-bar"
+	if i == 1: return "custom-triangle"
+	if i == 2: return "custom-accent-hue-bar"
+	"custom-accent-triangle"
+frame(id const byte[:]) real, real, real, real:
+	b := layout::boxof(page::el(id))
+	if b == 0: return 0.0, 0.0, 0.0, 0.0
+	x, y := layout::origin(b)
+	ox ~= x; oy ~= y
+	k ~= layout::BOXES[b].up as int
+	while k != 0:
+		sx, sy := layout::scrolled(k)
+		ox -= sx; oy -= sy
+		k = layout::BOXES[k].up as int
+	return ox, oy, layout::BOXES[b].w as real, layout::BOXES[b].h as real
+drag(s core::Srv&, px real, py real):
+	which := DRAG - 1
+	x, y, w, h := frame(ids(which))
+	if w <= 0.0: return
+	c ~= MAIN
+	if which >= 2: c = ACC
+	if which % 2 == 0: c.h = max(0.0, min(px - x, w)) / w * 360.0
+	else:
+		u, v, rest := bary((px - x) * (206.0 / w), (py - y) * (180.0 / h))
+		a ~= max(0.0, u); b ~= max(0.0, v)
+		sum := a + b + max(0.0, rest)
+		a /= sum; b /= sum
+		c.v = max(0.01, a + b)
+		c.s = a / c.v
+	if which >= 2:
+		ACC = c
+		CHOSEN = true
+	else: MAIN = c
+	redraw()
+	custom()
+pointer(s core::Srv&, e gfx::Event):
+	px := e.x as real / hin::SC; py := e.y as real / hin::SC
+	if e.kind == gfx::EVENT_MOUSE_MOTION && DRAG != 0: drag(s, px, py)
+	if e.kind != gfx::EVENT_MOUSE_BUTTON || e.button as int != 1: return
+	if !e.down:
+		if DRAG != 0: keep(s)
+		DRAG = 0
+		return
+	DRAG = 0
+	if !thm::isopen() || THEME[..] != "custom": return
+	for i 4:
+		x, y, w, h := frame(ids(i))
+		if w > 0.0 && px >= x && px < x + w && py >= y && py < y + h: DRAG = i + 1
+	if DRAG != 0: drag(s, px, py)
+slider(s core::Srv&, id const byte[:], key const byte[:], fallback int) int:
+	saved := val(prefs::get(s, key, str(fallback)[..])[..])
+	el := page::el(id)
+	if el == 0: return saved
+	if dom::attrv(el, "data-primed") != "1":
+		hin::setvalue(el, str(saved)[..])
+		page::attr(el, "data-primed", "1")
+		return saved
+	now := val(hin::value(el)[..])
+	if now != saved: prefs::set(s, key, str(now)[..])
+	now
+panel(id const byte[:], on bool):
+	el := page::el(id)
+	if el == 0: return
+	mode ~= "none"
+	if on: mode = "block"
+	page::setstyle(el, "display", mode)
+label(name const byte[:]) byte[>..]:
+	if name == "ffx": return str("⚔️ ", page::tr("theme_effects.water")[..])
+	if name == "ice": return str("🧊 ", page::tr("theme_effects.frost")[..])
+	if name == "nord": return str("❄ ", page::tr("theme_effects.snow")[..])
+	if name == "darksouls": return str("🔥 ", page::tr("theme_effects.embers")[..])
+	if name == "bloodborne": return str("🩸 ", page::tr("theme_effects.blood")[..])
+	if name == "matrix": return str("Ⅿ ", page::tr("theme_effects.matrix")[..])
+	if name == "lotr": return str("⚜ ", page::tr("theme_effects.candle")[..])
+	if name == "eldenring": return str("✨ ", page::tr("theme_effects.golden_grace")[..])
+	str("")
+hurry(name const byte[:], rule const byte[:]):
+	for part split(fx::spec(name), '|'):
+		at := find(part, "@")
+		if at < 0: continue
+		el := page::el(part[0..at])
+		if el == 0 || dom::attrv(el, "style") == rule: continue
+		page::attr(el, "style", rule)
+		dom::DIRTY = 1
+extras(s core::Srv&):
+	names := thm::chosen(s)
+	on ~= false; sacred ~= false; crt ~= false; glitch ~= false
+	rows byte[>..] ~= []
+	for n names:
+		if n[..] == "crt": crt = true
+		if n[..] == "cyberpunk": glitch = true
+		if n[..] == "scripture" || n[..] == "chapel" || n[..] == "gospel": sacred = true
+		l := label(n[..])
+		if l.len > 0:
+			on = true
+			rows.append(str("<label class=\"rgb-slider-row\"><span class=\"rgb-slider-label\">", l[..], "</span><input type=\"range\" class=\"slider-sm rgb-slider fx-per-effect-slider\" min=\"15\" max=\"200\" value=\"100\" id=\"fx-speed-", n[..], "\"></label>")[..])
+	editor := page::el("effect-speed-editor")
+	if editor != 0 && (rows[..] != ROWS[..] || rows.len > 0 && dom::NODES[editor].first == 0):
+		ROWS = vfmt::cp(rows[..])
+		page::fill(editor, rows[..])
+	panel("effect-speed-editor", on)
+	panel("sacred-intensity-editor", sacred)
+	panel("glitch-freq-editor", glitch)
+	panel("crt-editor", crt)
+	for n names:
+		if label(n[..]).len == 0 && n[..] != "crt": continue
+		raw ~= 100
+		if n[..] != "crt": raw = slider(s, str("fx-speed-", n[..])[..], str("haven_fx_speed_", n[..])[..], 100)
+		fxp::pace(n[..], raw as real / 100.0)
+		if prefs::get(s, str("haven_fx_speed_", n[..])[..], "").len == 0: continue
+		hurry(n[..], str("--fx-mult: ", str((215 - raw) as real / 100.0)[..])[..])
+		if n[..] == "matrix": hurry("matrixbars", str("--fx-mult: ", str((215 - raw) as real / 100.0)[..])[..])
+	if sacred: cssput("--fx-religious-intensity", str(slider(s, "sacred-intensity-slider", "haven_fx_sacred_intensity", 100) as real / 100.0)[..])
+	if glitch: fx::FREQ = slider(s, "glitch-freq-slider", "haven_glitch_freq", 50)
+	if !crt: return
+	vig := slider(s, "crt-vignette-slider", "haven_crt_vignette", 50) as real / 100.0
+	scan := slider(s, "crt-scanline-slider", "haven_crt_scanline", 45)
+	el := page::el("fx-crt-vignette")
+	if el != 0:
+		stop ~= str("radial-gradient(ellipse 68% 64% at 50% 50%")
+		for a, i in [0.0, 0.0, 0.02, 0.05, 0.08, 0.10]:
+			slope ~= 0.15
+			if i == 2: slope = 0.28
+			if i == 3: slope = 0.50
+			if i == 4: slope = 0.67
+			if i == 5: slope = 0.80
+			at ~= 0
+			if i == 1: at = 20
+			if i == 2: at = 45
+			if i == 3: at = 65
+			if i == 4: at = 82
+			if i == 5: at = 100
+			k := floor((a + vig * slope) * 1000.0 + 0.5) as int
+			stop.append(str(", rgba(0,0,0,0.", k / 100, (k / 10) % 10, k % 10, ") ", at, "%")[..])
+		stop.push(')')
+		page::setstyle(el, "background", stop[..])
+	lines := page::el("fx-crt-scanlines")
+	if lines != 0: page::setstyle(lines, "opacity", str(scan as real / 100.0)[..])
+toggles(s core::Srv&):
+	list int[>..] ~= []
+	modal::all(page::ROOT, "hv-base", list)
+	if list.len == 0:
+		for id ["custom-theme-editor", "rgb-theme-editor"]:
+			host := page::el(id)
+			if host == 0: continue
+			find_input(host, list)
+		for n list:
+			page::cls(n, "hv-base", true)
+			if LIGHT: dom::setattr(n, "checked", "")
+	flipped ~= false
+	for n list:
+		if dom::hasattr(n, "checked") != LIGHT: flipped = true
+	if flipped:
+		LIGHT = !LIGHT
+		prefs::set(s, "haven_color_base", if_light()[..])
+		LASTHUE = -1
+		if THEME[..] == "custom": custom()
+	for n list:
+		if LIGHT: dom::setattr(n, "checked", "")
+		else: dom::unset(n, "checked")
+if_light() byte[>..]:
+	if LIGHT: return str("light")
+	str("dark")
+find_input(n int, out int[>..]&):
+	if n == 0: return
+	if dom::hasattr(n, "data-color-base-toggle"): out.push(n)
+	k ~= dom::NODES[n].first as int
+	while k != 0:
+		find_input(k, out)
+		k = dom::NODES[k].next as int
+cycle(s core::Srv&):
+	if !gfx::focused(): return
+	now := clock()
+	gap := max(0.08, min(0.22, COST * 3.0))
+	if now - TICKED < gap: return
+	speed := slider(s, "rgb-speed-slider", "haven_rgb_speed", 30)
+	vib := slider(s, "rgb-vibrancy-slider", "haven_rgb_vibrancy", 75)
+	scale ~= min(3.0, (now - TICKED) / 0.08)
+	if TICKED == 0.0 || LASTHUE < 0: scale = 0.0
+	COST = max(0.0, now - TICKED - gap)
+	TICKED = now
+	HUE += (0.8 + speed as real / 100.0 * 3.2) * scale
+	if HUE >= 360.0: HUE -= 360.0
+	whole := floor(HUE + 0.5) as int
+	if whole * 1000 + vib == LASTHUE: return
+	LASTHUE = whole * 1000 + vib
+	tint(whole as real, 0.75, 0.95, vib as real / 100.0, Hsv{h: whole as real, s: 0.75, v: 0.95})
+step(s core::Srv&):
+	t := thm::saved(s, "theme", "haven")
+	if t[..] != THEME[..]:
+		had := THEME[..] == "custom" || THEME[..] == "rgb"
+		THEME = vfmt::cp(t[..])
+		load(s)
+		page::cls(view::htmlel(), "rgb-cycling", THEME[..] == "rgb")
+		if THEME[..] == "custom":
+			custom()
+			SEEN = -1
+		else if THEME[..] == "rgb":
+			LASTHUE = -1
+			TICKED = 0.0
+		else if had: clear()
+	if THEME[..] == "rgb": cycle(s)
+	extras(s)
+	if !thm::isopen():
+		SEEN = -1
+		return
+	panel("custom-theme-editor", THEME[..] == "custom")
+	panel("rgb-theme-editor", THEME[..] == "rgb")
+	toggles(s)
+	if THEME[..] != "custom": return
+	box := page::el("custom-accent-toggle")
+	if box == 0: return
+	if SEEN < 0:
+		if SPLIT: dom::setattr(box, "checked", "")
+		else: dom::unset(box, "checked")
+		panel("custom-accent-picker", SPLIT)
+		redraw()
+		SEEN = 1
+		return
+	on := dom::hasattr(box, "checked")
+	if on == SPLIT: return
+	SPLIT = on
+	if SPLIT && !CHOSEN: ACC = MAIN
+	panel("custom-accent-picker", SPLIT)
+	redraw()
+	custom()
+	keep(s)
+```

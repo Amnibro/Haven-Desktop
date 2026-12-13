@@ -1,0 +1,430 @@
+into vmsg.he
+lang he
+namespace vmsg
+use std, json, os
+
+```he
+use lprev
+use core
+use usr
+use lang
+use vfmt
+use tstamp
+use page
+struct Me { id int = 0, admin bool = false, level int = 0, perms byte[>..] = [], icons bool = false, after bool = false }
+struct Room { dm bool = false, forum bool = false, ann bool = false, react bool = true, blocked bool = false, share bool = true }
+tr(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
+tint(name const byte[:]) const byte[:]:
+	h ~= 0
+	i ~= 0
+	while i < name.len:
+		c ~= vfmt::codepoint(name, i)
+		if c >= 0x10000:
+			c -= 0x10000
+			h = step(h, 0xd800 + (c >> 10))
+			c = 0xdc00 + (c & 1023)
+		h = step(h, c)
+	swatch((if h < 0 { 0 - h } else { h }) % 12)
+wrap32(x int) int:
+	lo := x & 0xffffffff
+	if lo >= 0x80000000 { lo - 0x100000000 } else { lo }
+step(h int, c int) int: wrap32(wrap32(h) << 5) - h + c
+swatch(i int) const byte[:]: if i == 0 { "#e94560" } else if i == 1 { "#7c5cfc" } else if i == 2 { "#43b581" } else if i == 3 { "#faa61a" } else if i == 4 { "#f47fff" } else if i == 5 { "#00b8d4" } else if i == 6 { "#ff6b6b" } else if i == 7 { "#a8e6cf" } else if i == 8 { "#82aaff" } else if i == 9 { "#c792ea" } else if i == 10 { "#ffcb6b" } else { "#89ddff" }
+safecolor(c const byte[:], fallback const byte[:]) byte[>..]:
+	ok ~= c.len >= 4 && c.len <= 7 && c[0] == '#'
+	for i c.len: if i > 0 && !vfmt::hexd(c[i]): ok = false
+	if starts_with(c, "rgb(") || starts_with(c, "rgba(") || starts_with(c, "hsl(") || starts_with(c, "var(--"): ok = find(c, ";") < 0 && find(c, "\"") < 0
+	vfmt::cp(if ok { c } else { fallback })
+initial(name const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	if name.len == 0: return o
+	i ~= 0
+	c := vfmt::codepoint(name, i)
+	if c >= 'a' && c <= 'z': o.push((c - 32) as! byte)
+	else: o.append(name[0..i])
+	vfmt::e(o[..])
+timetext(t int) byte[>..]:
+	m := ((tstamp::localsecs(t) % 86400) + 86400) % 86400 / 60
+	h := m / 60
+	str(tstamp::two(if tstamp::H24 { h } else if h % 12 == 0 { 12 } else { h % 12 })[..], ":", tstamp::two(m % 60)[..], if tstamp::H24 { "" } else if h < 12 { " AM" } else { " PM" })
+datetext(t int, named bool = false) byte[>..]:
+	c := tstamp::civil(tstamp::localsecs(t))
+	if named { str(tstamp::month(c.m, false)[..], " ", c.d, ", ", c.y) } else { str(c.m, "/", c.d, "/", c.y) }
+stamp(t int) byte[>..]:
+	dt := tstamp::floordiv(tstamp::localsecs(t), 86400)
+	dn := tstamp::floordiv(tstamp::localsecs(time() as int), 86400)
+	c := timetext(t)
+	if dt == dn: return page::t1("utils.today_at", "time", c[..])
+	if dt == dn - 1: return page::t1("utils.yesterday_at", "time", c[..])
+	str(datetext(t)[..], " ", c[..])
+ago(t int) byte[>..]:
+	mins := tstamp::floordiv((time() as int) - t, 60)
+	if mins < 1: return page::tr("thread_runtime.just_now")
+	if mins < 60: return page::t1("thread_runtime.minutes_ago", "count", str(mins)[..])
+	if mins < 1440: return page::t1("thread_runtime.hours_ago", "count", str(mins / 60)[..])
+	page::t1("thread_runtime.days_ago", "count", str(mins / 1440)[..])
+me(s core::Srv&) Me:
+	o Me ~= Me{id: s.uid}
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.info[..], d)
+	if root >= 0:
+		o.admin = core::gb(d, root, "isAdmin")
+		o.level = core::gi(d, root, "effectiveLevel")
+		o.perms = core::node(d, json::member(d, root, "permissions"))
+	d2 json::Doc ~= json::Doc{}
+	r2, e2 := json::parse(s.settings[..], d2)
+	if r2 >= 0:
+		o.icons = core::gs(d2, r2, "role_icon_chat")[..] == "true"
+		o.after = core::gs(d2, r2, "role_icon_after_name")[..] == "true"
+	o
+has(m Me&, p const byte[:]) bool: m.admin || find(m.perms[..], "\"*\"") >= 0 || find(m.perms[..], str("\"", p, "\"")[..]) >= 0
+room(s core::Srv&, m Me&) Room:
+	o Room ~= Room{}
+	k := core::find_chan(s, s.cur[..])
+	if k < 0: return o
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.chans[k].js[..], d)
+	o.dm = s.chans[k].dm
+	o.forum = s.chans[k].forum
+	o.ann = s.chans[k].notify[..] == "announcement"
+	if root >= 0:
+		o.react = json::member(d, root, "reactions_enabled") < 0 || core::gi(d, root, "reactions_enabled") != 0
+		o.blocked = core::gi(d, root, "read_only") == 1 && !o.dm && !m.admin && !core::gb(d, root, "canOverrideReadOnly")
+		o.share = !o.dm && core::gi(d, root, "is_private") == 0 && core::gs(d, root, "code_visibility")[..] != "private"
+	o
+member(s core::Srv&, uid int) int:
+	for i s.users.len: if s.users[i].id == uid: return i
+	-1
+iconpair(emoji const byte[:], svg const byte[:]) byte[>..]: str("<span class=\"tb-icon tb-icon-emoji\" aria-hidden=\"true\">", emoji, "</span><span class=\"tb-icon tb-icon-mono\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">", svg, "</svg></span>")
+icon(a const byte[:]) byte[>..]:
+	if a == "react": return iconpair("😀", "<circle cx=\"12\" cy=\"12\" r=\"9\" stroke-width=\"1.8\"></circle><path d=\"M8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path><circle cx=\"9.2\" cy=\"10.2\" r=\"1\" fill=\"currentColor\" stroke=\"none\"></circle><circle cx=\"14.8\" cy=\"10.2\" r=\"1\" fill=\"currentColor\" stroke=\"none\"></circle>")
+	if a == "reply": return iconpair("↩️", "<path d=\"M10 8L4 12L10 16\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path><path d=\"M20 12H5\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path>")
+	if a == "quote": return iconpair("💬", "<path d=\"M9 7H5v6h4l-2 4\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path><path d=\"M19 7h-4v6h4l-2 4\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>")
+	if a == "thread": return iconpair("🧵", "<path d=\"M8 9h8\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path><path d=\"M8 13h6\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path><path d=\"M6 6h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-8l-4 3v-3H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z\" stroke-width=\"1.8\" stroke-linejoin=\"round\"></path>")
+	if a == "pin": return iconpair("📌", "<path d=\"M8 4h8l-2 5v4l2 2H8l2-2V9L8 4z\" stroke-width=\"1.8\" stroke-linejoin=\"round\"></path><path d=\"M12 15v5\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path>")
+	if a == "archive": return iconpair("🛡️", "<path d=\"M4 7h16v11H4z\" stroke-width=\"1.8\" stroke-linejoin=\"round\"></path><path d=\"M9 11h6\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path><path d=\"M3 7l2-3h14l2 3\" stroke-width=\"1.8\" stroke-linejoin=\"round\"></path>")
+	if a == "edit": return iconpair("✏️", "<path d=\"M4 20l4.5-1 9-9-3.5-3.5-9 9L4 20z\" stroke-width=\"1.8\" stroke-linejoin=\"round\"></path><path d=\"M13.5 6.5l3.5 3.5\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path>")
+	if a == "delete": return iconpair("🗑️", "<path d=\"M5 7h14\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path><path d=\"M9 7V5h6v2\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path><path d=\"M7 7l1 12h8l1-12\" stroke-width=\"1.8\" stroke-linejoin=\"round\"></path>")
+	if a == "copy-link": return iconpair("🔗", "<path d=\"M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path><path d=\"M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>")
+	if a == "nsfw": return iconpair("🔞", "<path d=\"M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z\" stroke-width=\"1.8\" stroke-linejoin=\"round\"></path><circle cx=\"12\" cy=\"12\" r=\"2.5\" stroke-width=\"1.8\"></circle><path d=\"M4 4l16 16\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path>")
+	iconpair("⋯", "<circle cx=\"6\" cy=\"12\" r=\"1.6\" fill=\"currentColor\" stroke=\"none\"></circle><circle cx=\"12\" cy=\"12\" r=\"1.6\" fill=\"currentColor\" stroke=\"none\"></circle><circle cx=\"18\" cy=\"12\" r=\"1.6\" fill=\"currentColor\" stroke=\"none\"></circle>")
+button(action const byte[:], key const byte[:], art const byte[:], hidden bool) byte[>..]: str("<button data-action=\"", action, "\" title=\"", tr(key)[..], "\"", if hidden { " hidden" } else { "" }, ">", icon(art)[..], "</button>")
+toolbar(m core::Msg&, w Me&, r Room&, nsfw bool) byte[>..]:
+	list byte[>..][>..] ~= []
+	mine := m.uid == w.id
+	candel := mine || w.admin || w.level >= 25 || has(w, "delete_message")
+	if r.react || r.dm: list.push(button("react", "msg_toolbar.react", "react", false))
+	list.push(button("reply", "msg_toolbar.reply", "reply", r.blocked))
+	list.push(button("quote", "msg_toolbar.quote", "quote", r.blocked))
+	if !r.dm: list.push(button("thread", "msg_toolbar.thread", "thread", r.blocked))
+	if !r.dm && r.share: list.push(button("copy-link", "msg_toolbar.copy_link", "copy-link", false))
+	if w.admin || has(w, "pin_message"): list.push(if m.pinned { button("unpin", "msg_toolbar.unpin", "pin", false) } else { button("pin", "msg_toolbar.pin", "pin", false) })
+	if w.admin || has(w, "archive_messages"): list.push(if m.arch { button("unarchive", "app.messages.unprotect_btn", "archive", false) } else { button("archive", "app.messages.protect_btn", "archive", false) })
+	if (r.dm && mine) || (!r.dm && candel): list.push(if nsfw { button("unnsfw", "msg_toolbar.unmark_nsfw", "nsfw", false) } else { button("nsfw", "msg_toolbar.mark_nsfw", "nsfw", false) })
+	if mine: list.push(button("edit", "msg_toolbar.edit", "edit", false))
+	if candel: list.push(button("delete", "msg_toolbar.delete", "delete", false))
+	o byte[>..] ~= []
+	o.append("<div class=\"msg-toolbar\"><div class=\"msg-toolbar-group\">")
+	for i list.len: if i < 3: o.append(list[i][..])
+	o.append("</div>")
+	if list.len > 3:
+		o.append(str("<div class=\"msg-toolbar-more\"><button class=\"msg-toolbar-more-btn\" type=\"button\" aria-label=\"", tr("users.more_actions")[..], "\">", icon("more")[..], "</button><div class=\"msg-toolbar-overflow\">")[..])
+		for i list.len: if i >= 3: o.append(list[i][..])
+		o.append("</div></div>")
+	o.append("</div>")
+	o
+reactions(m core::Msg&) byte[>..]:
+	o byte[>..] ~= []
+	if m.re.len == 0: return o
+	o.append("<div class=\"reactions-row\">")
+	for i m.re.len:
+		names byte[>..] ~= []
+		json_ byte[>..] ~= []
+		json_.push('[')
+		a ~= 0
+		who := m.re[i].who[..]
+		for k who.len + 1:
+			if k == who.len || who[k] == '\n':
+				if names.len > 0: names.append(", "); json_.push(',')
+				names.append(who[a..k])
+				json::format_string(json_, who[a..k])
+				a = k + 1
+		json_.push(']')
+		em ~= vfmt::e(m.re[i].emoji[..])
+		raw := m.re[i].emoji[..]
+		if raw.len > 2 && raw[0] == ':' && raw[raw.len - 1] == ':':
+			k := vfmt::emote(raw[1..raw.len - 1])
+			if k >= 0: em = str("<img src=\"", vfmt::e(vfmt::EMOTES[k].to[..])[..], "\" alt=\":", vfmt::e(raw[1..raw.len - 1])[..], ":\" class=\"custom-emoji reaction-custom-emoji\">")
+		o.append(str("<button class=\"reaction-badge", if m.re[i].mine { " own" } else { "" }, "\" data-emoji=\"", vfmt::e(raw)[..], "\" data-users=\"", vfmt::e(json_[..])[..], "\" title=\"", vfmt::e(names[..])[..], "\">", em[..], " ", m.re[i].n, "</button>")[..])
+	o.append("</div>")
+	o
+picture(l const byte[:]) bool: vfmt::uploadimage(l) || vfmt::remoteimage(l) || starts_with(l, "/uploads/")
+masked(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if starts_with(s[i..s.len], "||"):
+			j := find(s[i + 2..s.len], "||")
+			if j > 0 && find(s[i + 2..i + 2 + j], "\n") < 0:
+				o.append("▒▒▒")
+				i += j + 4
+				continue
+		o.push(s[i]); i += 1
+	o
+preview(content const byte[:]) byte[>..]:
+	text := masked(content)
+	o byte[>..] ~= []
+	lines byte[>..][>..] ~= []
+	a ~= 0
+	for k text.len + 1:
+		if k == text.len || text[k] == '\n':
+			t := vfmt::trim(text[a..k])
+			if t.len > 0: lines.push(vfmt::cp(t))
+			a = k + 1
+	i ~= 0
+	while i < lines.len:
+		l := lines[i][..]
+		part byte[>..] ~= []
+		if picture(l):
+			n ~= 1
+			while i + n < lines.len && picture(lines[i + n][..]): n += 1
+			alt1 := if n > 1 { page::t1("messages.preview_pictures", "count", str(n)[..]) } else { page::tr("messages.preview_picture") }
+			part = str("🖼️ ", alt1[..])
+			i += n
+		else:
+			nm byte[>..] ~= []; u byte[>..] ~= []; z byte[>..] ~= []
+			bare := if starts_with(l, "spoiler-img:") { l[12..l.len] } else { l }
+			alt2 := if nm.len > 0 { nm } else { page::tr("messages.preview_file") }
+			if vfmt::filematch(bare, nm, u, z): part = str("📎 ", alt2[..])
+			else if starts_with(l, "e2e-file:"): part = str("📎 ", page::tr("messages.preview_file")[..])
+			else: part = vfmt::cp(l)
+			i += 1
+		if o.len > 0: o.push(' ')
+		o.append(part[..])
+	o
+cut(s const byte[:], units int) byte[>..]:
+	i ~= 0
+	n ~= 0
+	while i < s.len:
+		from := i
+		c := vfmt::codepoint(s, i)
+		n += if c >= 0x10000 { 2 } else { 1 }
+		if n > units: return str(s[0..from], "…")
+	vfmt::cp(s)
+banner(s core::Srv&, m core::Msg&, replyuid int) byte[>..]:
+	o byte[>..] ~= []
+	if m.reply == 0 || (m.rname.len == 0 && m.rtext.len == 0): return o
+	color ~= vfmt::cp(tint(m.rname[..]))
+	k := member(s, replyuid)
+	if k >= 0 && s.users[k].color != 0: color = hexcolor(s.users[k].color)
+	str("<div class=\"reply-banner\" data-reply-msg-id=\"", m.reply, "\"><span class=\"reply-line\" style=\"background:", color[..], "\"></span><span class=\"reply-author\" style=\"color:", color[..], "\">", vfmt::e(m.rname[..])[..], "</span><span class=\"reply-preview\">", vfmt::e(cut(preview(m.rtext[..])[..], 80)[..])[..], "</span></div>")
+hexcolor(v int) byte[>..]:
+	o byte[>..] ~= []
+	o.push('#')
+	for k 6:
+		d := (v >> (4 * (5 - k))) & 15
+		o.push((if d < 10 { 48 + d } else { 87 + d }) as! byte)
+	o
+thread(m core::Msg&, r Room&) byte[>..]:
+	o byte[>..] ~= []
+	if r.dm: return o
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(m.thr[..], d)
+	count := if root >= 0 { core::gi(d, root, "count") } else { 0 }
+	if count == 0:
+		if !r.forum: return o
+		return str("<button class=\"thread-preview thread-preview-empty\" data-thread-parent=\"", m.id, "\"><span class=\"thread-preview-count\">", tr("thread_runtime.reply_to_topic")[..], "</span><span class=\"thread-preview-arrow\">›</span></button>")
+	o.append(str("<button class=\"thread-preview\" data-thread-parent=\"", m.id, "\">")[..])
+	c ~= core::kids(d, json::member(d, root, "participants"))
+	while c >= 0:
+		name := core::gs(d, c, "username")
+		url := core::gs(d, c, "avatar")
+		shape := core::gs(d, c, "avatarShape")
+		extra := if shape.len > 0 && shape[..] != "circle" { str(" avatar-", vfmt::e(shape[..])[..]) } else { str("") }
+		if url.len > 0: o.append(str("<img class=\"thread-participant-avatar", extra[..], "\" src=\"", vfmt::e(url[..])[..], "\" alt=\"", vfmt::e(name[..])[..], "\" title=\"", vfmt::e(name[..])[..], "\">")[..])
+		else: o.append(str("<div class=\"thread-participant-avatar thread-participant-initial", extra[..], "\" style=\"background:", tint(name[..]), "\" title=\"", vfmt::e(name[..])[..], "\">", initial(name[..])[..], "</div>")[..])
+		c = d.nodes[c].next
+	last := core::gs(d, root, "lastReplyAt")
+	alt3 := if last.len > 0 { vfmt::e(ago(core::iso(last[..]))[..]) } else { str("") }
+	o.append(str("<span class=\"thread-preview-count\">", vfmt::e(page::t1(if count == 1 { "thread_runtime.reply_one" } else { "thread_runtime.reply_other" }, "count", str(count)[..])[..])[..], "</span><span class=\"thread-preview-time\">", alt3[..], "</span><span class=\"thread-preview-arrow\">›</span></button>")[..])
+	o
+poll(m core::Msg&, w Me&) byte[>..]:
+	o byte[>..] ~= []
+	if m.poll.len == 0: return o
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(m.poll[..], d)
+	if root < 0: return o
+	q := core::gs(d, root, "question")
+	opts := json::member(d, root, "options")
+	if q.len == 0 || opts < 0: return o
+	vd json::Doc ~= json::Doc{}
+	vroot, verr := json::parse(m.pv[..], vd)
+	live := m.pv.len > 0 && vroot >= 0
+	votes := json::member(d, root, "votes")
+	total := if live { m.ptv } else { core::gi(d, root, "totalVotes") }
+	anon := core::gb(d, root, "anonymous")
+	cols := core::gi(d, root, "columns")
+	body byte[>..] ~= []
+	c ~= core::kids(d, opts)
+	i ~= 0
+	imgs ~= core::kids(d, json::member(d, root, "images"))
+	while c >= 0:
+		text, ok := json::as_string(d, c)
+		count ~= 0
+		mine ~= false
+		names byte[>..] ~= []
+		v ~= if live { core::kids(vd, json::member(vd, vroot, str(i)[..])) } else { core::kids(d, json::member(d, votes, str(i)[..])) }
+		while v >= 0:
+			uid := if live { core::gi(vd, v, "user_id") } else { core::gi(d, v, "user_id") }
+			nm := if live { core::gs(vd, v, "username") } else { core::gs(d, v, "username") }
+			count += 1
+			mine = mine || uid == w.id
+			if !anon:
+				if names.len > 0: names.append(", ")
+				names.append(nm[..])
+			v = if live { vd.nodes[v].next } else { d.nodes[v].next }
+		pct := if total > 0 { (count * 100 + total / 2) / total } else { 0 }
+		img byte[>..] ~= []
+		if imgs >= 0:
+			u, uok := json::as_string(d, imgs)
+			if uok && starts_with(u, "/uploads/"): img = str("<img class=\"poll-option-img\" src=\"", vfmt::e(u)[..], "\" alt=\"\">")
+			imgs = d.nodes[imgs].next
+		body.append(str("<button class=\"poll-option", if mine { " poll-voted" } else { "" }, if img.len > 0 { " has-image" } else { "" }, "\" data-msg-id=\"", m.id, "\" data-option=\"", i, "\" title=\"", vfmt::e(names[..])[..], "\"><div class=\"poll-option-bar\" style=\"width:", pct, "%\"></div>", img[..], "<span class=\"poll-option-text\">", vfmt::e(text)[..], "</span><span class=\"poll-option-count\">", count, " (", pct, "%)</span></button>")[..])
+		c = d.nodes[c].next
+		i += 1
+	extra byte[>..] ~= []
+	if core::gb(d, root, "multiVote"): extra.append(page::tr("poll.multiple_votes")[..])
+	if anon:
+		if extra.len > 0: extra.append(" · ")
+		extra.append(page::tr("poll.anonymous")[..])
+	settings := if extra.len > 0 { str("<div class=\"poll-settings-info\">", vfmt::e(extra[..])[..], "</div>") } else { str("") }
+	alt4 := if cols > 1 { str(" style=\"--poll-cols:", min(cols, 5), "\"") } else { str("") }
+	str("<div class=\"poll-widget\" data-msg-id=\"", m.id, "\"><div class=\"poll-question\">", vfmt::e(q[..])[..], "</div><div class=\"poll-options", if cols > 1 { " poll-grid" } else { "" }, "\"", alt4[..], ">", body[..], "</div><div class=\"poll-footer\">", vfmt::e(page::t1(if total == 1 { "poll.votes_one" } else { "poll.votes_other" }, "count", str(total)[..])[..])[..], if settings.len > 0 { " · " } else { "" }, settings[..], "</div></div>")
+tags(d json::Doc&, n int) byte[>..]:
+	o byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, n, "attachmentTags"))
+	if c < 0: return o
+	o.append(str("<div class=\"message-tags\"><svg class=\"message-tags-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z\"/><line x1=\"7\" y1=\"7\" x2=\"7.01\" y2=\"7\"/></svg><span class=\"message-tags-label\">", tr("tags.attachment_tags")[..], "</span>")[..])
+	while c >= 0:
+		name, ok := json::as_string(d, c)
+		o.append(str("<button type=\"button\" class=\"message-tag\" data-tag=\"", vfmt::e(name)[..], "\" title=\"", vfmt::e(page::t1("tags.search_for", "name", name)[..])[..], "\">", vfmt::e(name)[..], "</button>")[..])
+		c = d.nodes[c].next
+	o.append("</div>")
+	o
+groups(d json::Doc&, n int, m core::Msg&, p core::Msg&) bool:
+	pd json::Doc ~= json::Doc{}
+	pr, perr := json::parse(p.js[..], pd)
+	if pr < 0 || n < 0: return false
+	kind := core::gs(pd, pr, "type")
+	if kind[..] == "notice" || kind[..] == "missed_call" || kind[..] == "welcome": return false
+	for key ["persona_id", "persona_username", "webhook_username", "imported_from"]:
+		if core::node(d, json::member(d, n, key))[..] != core::node(pd, json::member(pd, pr, key))[..]: return false
+	if m.uid != p.uid || m.user[..] != p.user[..]: return false
+	if core::gi(d, n, "break_chain") != 0 || m.reply != 0: return false
+	if (core::gs(d, n, "highlight").len > 0) != (core::gs(pd, pr, "highlight").len > 0): return false
+	m.at - p.at < 300 && tstamp::floordiv(tstamp::localsecs(m.at), 86400) == tstamp::floordiv(tstamp::localsecs(p.at), 86400)
+body(m core::Msg&, copylabel const byte[:], spoiler const byte[:]) byte[>..]:
+	if m.burned: return str("<span class=\"muted-text burn-complete-label\" style=\"font-style:italic\">🔥 ", vfmt::e(lang::t("messages.burn_done"))[..], "</span>")
+	vfmt::format(m.text[..], copylabel, spoiler)
+system(kind const byte[:], d json::Doc&, n int, m core::Msg&, w Me&) byte[>..]:
+	id := if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }
+	if kind == "welcome":
+		name := core::gs(d, n, "welcomeName")
+		text ~= vfmt::e(m.text[..])
+		if m.uid != 0 && name.len > 0:
+			safe := vfmt::e(name[..])
+			k := find(text[..], safe[..])
+			if k >= 0: text = str(text[0..k], "<span class=\"mention\" data-mention-user=\"", m.uid, "\">", safe[..], "</span>", text[k + safe.len..text.len])
+		return str("<div class=\"welcome-message\" data-type=\"welcome\"", id[..], ">", text[..], "</div>")
+	if kind == "missed_call":
+		who := if m.uid == w.id { page::tr("calls.missed_own") } else { page::t1("calls.missed", "name", m.user[..]) }
+		return str("<div class=\"system-message missed-call-notice\" data-type=\"missed_call\"", id[..], ">", vfmt::e(who[..])[..], " · ", vfmt::e(stamp(m.at)[..])[..], "</div>")
+	str("<div class=\"system-message group-notice\" data-type=\"notice\"", id[..], ">", vfmt::e(m.text[..])[..], "</div>")
+namecolor(s core::Srv&, uid int, name const byte[:]) byte[>..]:
+	k := member(s, uid)
+	ud json::Doc ~= json::Doc{}
+	uroot, uerr := json::parse(if k >= 0 { s.users[k].js[..] } else { "" }, ud)
+	role := json::member(ud, uroot, "role")
+	rc := if core::obj(ud, role) { core::gs(ud, role, "color") } else { str("") }
+	tone := tint(name)
+	if rc.len > 0: return safecolor(rc[..], tone)
+	vfmt::cp(tone)
+message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler const byte[:]) byte[>..]:
+	let m .= s.msgs[i]
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(m.js[..], d)
+	kind := core::gs(d, root, "type")
+	if kind[..] == "welcome" || kind[..] == "notice" || kind[..] == "missed_call": return system(kind[..], d, root, m, w)
+	compact := i > 0 && !r.forum && groups(d, root, m, s.msgs[i - 1])
+	iso := core::gs(d, root, "created_at")
+	e2e := starts_with(core::gs(d, root, "content")[..], "{\"v\":") || m.raw.len > 0
+	nsfw := core::gi(d, root, "nsfw") != 0
+	edited := if m.edited { str("<span class=\"edited-tag\" title=\"", vfmt::e(page::t1("app.messages.edited_at", "date", datetext(m.at)[..])[..])[..], "\">", tr("app.messages.edited")[..], "</span>") } else { str("") }
+	pinned := if m.pinned { str("<span class=\"pinned-tag\" title=\"", tr("app.messages.pinned")[..], "\">📌</span>") } else { str("") }
+	archived := if m.arch { str("<span class=\"archived-tag\" title=\"", tr("app.messages.protected")[..], "\">🛡️</span>") } else { str("") }
+	status := if e2e { str("<span class=\"message-inline-status\"><span class=\"e2e-tag\" title=\"", tr("app.messages.e2e_encrypted")[..], "\">🔒</span></span>") } else { str("") }
+	alt5 := if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }
+	data := str(" data-user-id=\"", m.uid, "\" data-username=\"", vfmt::e(m.user[..])[..], "\" data-time=\"", vfmt::e(iso[..])[..], "\" data-time-short=\"", timetext(m.at)[..], "\"", alt5[..], " data-raw-content=\"", vfmt::e(m.text[..])[..], "\"", if m.pinned { " data-pinned=\"1\"" } else { "" }, if m.arch { " data-archived=\"1\"" } else { "" }, if e2e { " data-e2e=\"1\"" } else { "" })
+	content := lprev::dress(s, body(m, copylabel, spoiler)[..])
+	tail := str(poll(m, w)[..], reactions(m)[..], tags(d, root)[..], thread(m, r)[..])
+	flags := str(if status.len > 0 { " message-has-status" } else { "" }, if m.pinned { " pinned" } else { "" }, if m.arch { " archived" } else { "" })
+	tools := toolbar(m, w, r, nsfw)
+	dots := str("<button class=\"msg-dots-btn\" aria-label=\"", tr("app.actions.message_actions")[..], "\">⋯</button>")
+	extra := str(if r.ann { " announcement" } else { "" }, if nsfw { " nsfw-message" } else { "" })
+	if compact: return str("<div class=\"message-compact", flags[..], extra[..], "\"", data[..], "><span class=\"compact-time\">", timetext(m.at)[..], "</span><div class=\"message-body\"><div class=\"message-content\">", pinned[..], archived[..], content[..], edited[..], status[..], "</div>", tail[..], "</div>", tools[..], dots[..], "</div>")
+	k := member(s, m.uid)
+	ud json::Doc ~= json::Doc{}
+	uroot, uerr := json::parse(if k >= 0 { s.users[k].js[..] } else { "" }, ud)
+	role := json::member(ud, uroot, "role")
+	tone := tint(m.user[..])
+	shape ~= core::gs(d, root, "avatar_shape")
+	if shape.len == 0: shape = core::gs(ud, uroot, "avatarShape")
+	if shape.len == 0: shape = vfmt::cp("circle")
+	cls := str("avatar-", vfmt::e(shape[..])[..])
+	pic ~= core::gs(d, root, "avatar")
+	if pic.len == 0: pic = m.avatar
+	imported := core::gs(d, root, "imported_from")
+	if imported[..] == "discord": pic = core::gs(d, root, "webhook_avatar")
+	letter := initial(m.user[..])
+	avatar := if pic.len > 0 { str("<img class=\"message-avatar message-avatar-img ", cls[..], "\" data-animate=\"trigger\" src=\"", vfmt::e(pic[..])[..], "\" alt=\"", letter[..], "\"><div class=\"message-avatar ", cls[..], "\" style=\"background-color:", tone, ";display:none\">", letter[..], "</div>") } else { str("<div class=\"message-avatar ", cls[..], if imported[..] == "discord" { " discord-import-avatar" } else { "" }, "\" style=\"background-color:", if imported[..] == "discord" { "#5865f2" } else { tone }, "\">", letter[..], "</div>") }
+	color ~= namecolor(s, m.uid, m.user[..])
+	shown := usr::nick(s, m.uid, m.user[..])
+	badge byte[>..] ~= []
+	glyph byte[>..] ~= []
+	if core::obj(ud, role):
+		rc := core::gs(ud, role, "color")
+		roles := json::member(ud, uroot, "roles")
+		count := if roles >= 0 { json::count(ud, roles) } else { 1 }
+		title byte[>..] ~= []
+		x ~= core::kids(ud, roles)
+		while x >= 0:
+			if title.len > 0: title.push('\n')
+			title.append(core::gs(ud, x, "name")[..])
+			x = ud.nodes[x].next
+		if count <= 1 || title.len == 0: title = core::gs(ud, role, "name")
+		alt6 := if count > 1 { str(" <span class=\"msg-role-extra-count\">+", count - 1, "</span>") } else { str("") }
+		badge = str("<span class=\"user-role-badge msg-role-badge\" style=\"color:", safecolor(rc[..], "var(--text-muted)")[..], "\" title=\"", vfmt::e(title[..])[..], "\">", vfmt::e(core::gs(ud, role, "name")[..])[..], alt6[..], "</span>")
+		art := core::gs(ud, role, "icon")
+		if w.icons && art.len > 0: glyph = str("<img class=\"role-icon\" src=\"", vfmt::e(art[..])[..], "\" alt=\"\" title=\"", vfmt::e(title[..])[..], "\">")
+	bot := if imported[..] == "discord" { str("<span class=\"discord-badge\">DISCORD</span>") } else if m.hook || core::gb(d, root, "bot") || core::gi(d, root, "is_webhook") != 0 { str("<span class=\"bot-badge\">BOT</span>") } else { str("") }
+	persona := if core::gi(d, root, "persona_id") != 0 { str("<span class=\"persona-msg-badge\" title=\"", vfmt::e(page::t1("app.messages.via_persona", "name", core::gs(d, root, "real_username")[..])[..])[..], "\">", tr("app.messages.persona_badge")[..], "</span>") } else { str("") }
+	guest := if core::gb(ud, uroot, "isGuest") { str("<span class=\"guest-msg-badge\" style=\"background:rgba(136,136,136,0.18);color:#aaa;font-size:0.62rem;padding:1px 5px;border-radius:3px;margin-left:4px;letter-spacing:0.04em\" title=\"", tr("app.messages.temporary_guest")[..], "\">", tr("app.messages.guest_badge")[..], "</span>") } else { str("") }
+	sep := i > 0 && (s.msgs[i - 1].uid != m.uid || personaof(s.msgs[i - 1]) != core::gi(d, root, "persona_id"))
+	image := picture(vfmt::trim(m.text[..])) && (vfmt::uploadimage(vfmt::trim(m.text[..])) || vfmt::remoteimage(vfmt::trim(m.text[..])))
+	alt7 := if w.after { glyph } else { str("") }
+	alt8 := if w.after { str("") } else { glyph }
+	str("<div class=\"message", if status.len > 0 { " message-has-status" } else { "" }, if image { " message-has-image" } else { "" }, if m.pinned { " pinned" } else { "" }, if m.arch { " archived" } else { "" }, if m.hook { " webhook-message" } else { "" }, if imported.len > 0 { " imported-message" } else { "" }, extra[..], if sep { " message-user-sep" } else { "" }, "\"", data[..], "><div class=\"message-row\">", avatar[..], "<div class=\"message-body\">", banner(s, m, replyuid(d, root))[..], "<div class=\"message-header\">", alt8[..], "<span class=\"message-author\" style=\"color:", color[..], "\">", vfmt::e(shown[..])[..], "</span>", alt7[..], bot[..], persona[..], guest[..], badge[..], "<span class=\"message-time\" data-ftime=\"", vfmt::e(iso[..])[..], "\">", vfmt::e(stamp(m.at)[..])[..], "</span>", pinned[..], archived[..], status[..], "<span class=\"message-header-spacer\"></span></div><div class=\"message-content\">", content[..], edited[..], "</div>", tail[..], "</div>", tools[..], dots[..], "</div></div>")
+replyuid(d json::Doc&, n int) int: core::gi(d, json::member(d, n, "replyContext"), "user_id")
+personaof(m core::Msg&) int:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(m.js[..], d)
+	if root >= 0 { core::gi(d, root, "persona_id") } else { 0 }
+list(s core::Srv&) byte[>..]:
+	o byte[>..] ~= []
+	w ~= me(s)
+	r ~= room(s, w)
+	copylabel := tr("common.copy")
+	spoiler := tr("app.messages.spoiler")
+	for i s.msgs.len: o.append(message(s, i, w, r, copylabel[..], spoiler[..])[..])
+	o
+```

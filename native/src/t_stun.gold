@@ -1,0 +1,13 @@
+into t_stun.he
+lang he
+use std, os
+
+```he
+use rtc
+main():
+	p rtc::Peer ~= rtc::make(1, true, true); t0 := clock(); p.stip = rtc::lookup("stun.cloudflare.com", 3478); p.stpt = 3478
+	if p.stip == 0: print("SKIP no network for the address lookup"); return
+	while clock() - t0 < 3.0 && p.lc.len == 0: rtc::pstep(p, clock()); sleep_ms(10)
+	print(if p.sgot && find(p.lc[..], " typ srflx") > 0 { "PASS" } else { "FAIL" }, " public address found for calls across routers: tries=", p.stn)
+	rtc::drop(p)
+```

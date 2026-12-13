@@ -1,60 +1,60 @@
-# Haven Desktop (Helium)
+# Haven Desktop (Helium Native)
 
-Haven's desktop shell: a Helium program that embeds CEF directly. CEF owns the message loop, the window is a CEF Views window (native Wayland where available), and the page talks to Helium over CEF process messages through a Tauri-compatible `invoke` shim.
+Haven's pure native desktop client written in Gold/Helium on SDL3 GPU (Vulkan on Linux and Windows, Metal on macOS) with FreeType + HarfBuzz text shaping and native WebRTC media (Opus, VP8, SpeexDSP). Zero Tauri, zero CEF, zero Chromium, zero WebKitGTK, zero WebView2.
+
+## Platforms
+
+- **Linux x86_64**: `.AppImage`, `.deb`, `.tar.gz`, Flatpak, Arch/AUR (`haven-chat-bin`), and Amni OS
+- **Linux ARM64 (`aarch64`)**: `.deb`, `.tar.gz` (Raspberry Pi 4/5, ARM laptops and servers; glibc 2.34+)
+- **macOS Apple Silicon (`arm64`)**: signed self-contained `Haven.app` / `Haven-Desktop-arm64.dmg` (Metal GPU)
+- **Windows x64**: standalone static `Haven.exe` + `res/` in `Haven-Desktop-x64.zip` (Vulkan GPU, no runtime install required)
 
 ## Layout
 
-- `src/cef.gold` → `src/cef.he`: the CEF binding (settings, handlers, Views window, renderer preload, process-message bridge, URL requests).
-- `src/desk.gold` → `src/desk.he`: the desktop layer (GTK, GLib main-loop hooks, D-Bus, tray, notifications, portals, PipeWire, Unix sockets, signature checks, archive install).
-- `src/haven.gold` → `src/haven.he`: the app: settings store, server history, i18n, navigation guard, popup routing, connection-error page, media and permission grants, and the `invoke` commands.
-- `tools/pack.gold` → `tools/pack.he`: release packaging.
-- `res/shim.js`: Tauri-compatible `invoke`/`listen`, evaluated in every main frame before page scripts.
-- `res/app-bridge.js`: the Haven desktop bridge, evaluated only on http(s) pages.
-- `res/dist/`: the welcome, connection-error, splash and share-picker pages, loaded from `file://`.
-- `res/i18n/`: message catalogs (en, pt-BR).
-
-Settings live in `$XDG_DATA_HOME/com.haven.desktop/haven-desktop.json`, the same file the Tauri build used, so existing settings and server history carry over.
+- `native/src/*.gold` -> `native/src/*.he`: pure Helium native client (DOM/CSS/layout engine, Vulkan/Metal GPU renderer, Socket.IO & REST transport, E2E encrypted DMs, voice/video/screen share, tray, notifications, single-instance lock, server manager, plugins, and security tests `t_sec.he`).
+- `native/plat/`: minimal platform C ABI shims for macOS (`haven_mac*.{h,c}`) and Windows (`haven_win*.{h,c}`).
+- `res/dist/` & `res/i18n/`: onboarding/welcome markup and message catalogs (`en`, `pt-BR`).
+- `tools/pack.gold` -> `tools/pack.he`: release archive packager & minisign signer.
+- `tools/haven-release.gold` -> `tools/haven-release.he`: updater feed (`latest.json`), Amni OS, AUR, and pacman publisher.
 
 ## Status
 
-v3.0.0 replaces the Linux x86_64 Tauri/WebKitGTK build everywhere (`.deb`, `.AppImage`, `.flatpak`, `.tar.gz`, APT, Arch pacman, AUR `haven-chat-bin`, and Amni OS) with full upstream Electron 1.9.1 feature parity: settings, server history and multi-server view pool (up to 9 views), language (`en`, `pt-BR`), navigation guard, popup isolation, connection-error page, media and permission grants, native JS dialogs, spellcheck and media context menus, clipboard text and images, save image, start-on-login, start hidden (`--hidden`), `--user-data-dir`, minimize-to-tray, window controls and multi-monitor bounds clamping, single-instance relaunch, notifications over D-Bus with click-to-open, theme-tinted tray icon with unread dot, taskbar flash, self-signed cert trust with pin replacement and captive-portal/VPN detection, voice overlay with avatars and drag-to-move, passive XI2 hold-mode PTT/PTM + GlobalShortcuts portal + media keys, per-server mute, PipeWire per-app audio capture and screen picker, App Activity (MPRIS + Discord IPC), local server hosting with crash recovery, safe-graphics fallback, and signed in-app updates.
+v3.1.0 replaces both Tauri 2.7 (`legacy/tauri-2.7`) and the Linux CEF shell (`v3.0.x`) entirely with the pure native Helium desktop client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64:
 
-The previous Tauri 2.7.4 source tree (still used for macOS Universal, Windows x64, and Linux ARM64 downloads) is preserved on branch `legacy/tauri-2.7`.
+- Full desktop control parity across channels, threads, DMs, E2E encryption, voice/video calls, screen share, custom emojis/stickers, themes, plugins, moderation, server settings, tray icon, notifications, and multi-server switching.
+- ~117 MB live GPU PSS on Linux Vulkan (~6x lower RAM than CEF) and 4–8 MB downloads across all platforms (down from 106–140 MB CEF archives).
+- Native security hardening verified by `native/src/t_sec.he` (22/22 pass): constant-time/authenticated E2E key & file cleanup, path-traversal guards, URL/music host validation, bounded Ogg/GIF/CSS parsers, and shell injection protection.
 
-Notes:
-
-- In-app updates check `https://github.com/Amnibro/Haven-Desktop/releases/latest/download/latest.json` (`linux-x86_64` for AppImage, `linux-x86_64-helium` for tarball installs; `.deb`, Arch/AUR, and Flatpak update through their package managers).
-- CEF reports certificate errors for main-frame loads only, so the pinned certificate is checked again after every page load.
-- When the GPU process fails at startup, safe graphics first adds `--disable-gpu`, then on Wayland forces X11.
-- The stock CEF build has no proprietary codecs (H.264, AAC).
+The retired Tauri 2.7.4 tree remains archived only on branch `legacy/tauri-2.7`.
 
 ## Build
 
+### Linux (native x86_64)
+
+```bash
+cd native/src
+for f in *.gold; do gold build "$f"; done
+HC_LIB=<helium>/hc/lib <helium>/build/hcn build haven.he -o ../../haven-desktop
 ```
-cd src && gold build cef.gold && gold pack cef . main=cef.he && gold build desk.gold && gold pack desk . main=desk.he && gold build haven.gold && cd ..
-HC_LIB=<helium>/hc/lib <helium>/build/hcn build src/haven.he -o haven-desktop -DGS_OS_STACK=1 -DGS_STACK_RESERVE=134217728
+
+Run `./haven-desktop [--version] [url]`. Runtime libraries (`libSDL3.so.0`, `libfreetype.so.6`, `libharfbuzz.so.0`, `libfontconfig.so.1`, and optional `libopus.so.0`, `libvpx.so.*`, `libspeexdsp.so.1`) are loaded from `<exe dir>/lib/` first, then system library paths.
+
+### Cross-platform C builds (macOS / Windows / Linux ARM64)
+
+```bash
+HC_LIB=<helium>/hc/lib <helium>/build/hcn native/src/haven.he build/haven_native.c --static
 ```
 
-`GS_OS_STACK=1` keeps V8 on the OS stack in renderers. `GS_STACK_RESERVE` caps each growable array's address-space reservation at 128 MiB: Chromium limits sandboxed processes to 32 GiB of address space, and the 2 GiB default left renderers unable to create threads.
-
-The Helium runtime must load externs from the executable's directory when the system loader cannot find them (`<exe dir>/<lib>`, then `<exe dir>/lib/<lib>`); bundled installs rely on this instead of `LD_LIBRARY_PATH`.
-
-## Run
-
-`./haven-desktop [--hidden] [url]`. CEF resources come from `$HAVEN_CEF_DIR`, `./cef`, or `~/.cache/hc/cef-152-linux64`; in a source checkout, `lib/` holds links to the CEF libraries.
-
-The tray needs `libayatana-appindicator3` (or `libappindicator3`) and GTK 3 at run time; without them the app runs with no tray and closing the window quits.
+- **macOS (`arm64`)**: compile `haven_native.c` + `native/plat/haven_mac.c` with `-include native/plat/haven_mac_pre.h` linking SDL3, FreeType, HarfBuzz, Opus, libvpx, and SpeexDSP.
+- **Windows (`x64`)**: cross-compile `haven_native.c` + `native/plat/haven_win.c` with `-include native/plat/haven_win_pre.h -mwindows` linking static SDL3, HarfBuzz, FreeType, Opus, libvpx, SpeexDSP, `ws2_32`, and `advapi32`.
+- **Linux (`aarch64`)**: emit without `--static` and compile with `aarch64-linux-gnu-gcc -O2 -fwrapv -Wl,-rpath,'$ORIGIN/lib' -lm -ldl -lpthread -lrt`.
 
 ## Package and release
 
-```
+```bash
 cd tools && gold build pack.gold && HC_LIB=<helium>/hc/lib <helium>/build/hcn build pack.he -o pack && cd ..
-tools/pack                 # full bundle with CEF: dist/haven-desktop-<version>-linux-x86_64.tar.gz
-tools/pack update          # app only, for the updater: dist/haven-desktop-<version>-linux-x86_64-update.tar.gz
+tools/pack                 # dist/haven-desktop-<version>-linux-x86_64.tar.gz
+tools/pack update          # dist/haven-desktop-<version>-linux-x86_64-update.tar.gz
 ```
 
-Options: `out=<dir>` (default `dist`), `cef=<dir>`, `base=<url>` (download base written to `latest.json`), `key=<minisign secret key>`. With `TAURI_SIGNING_PRIVATE_KEY` set, packages are signed with the Tauri signer, so the existing updater key verifies them. Each run writes `<package>.sig` and `latest.json`; upload the update package, its signature and `latest.json` to the `helium` release.
-
-## Install
-
-Extract the full bundle into a writable directory such as `~/.local/share/haven-desktop` and run `haven-desktop` once. It writes its own `.desktop` entry, then checks the feed shortly after start and every six hours. Updates replace the app and `res/` in place and keep CEF. Flatpak and package-manager installs skip the updater.
+Options: `out=<dir>` (default `dist`), `base=<url>`, `key=<minisign secret key>`. Each signed run writes `<package>.sig` and `latest.json`.

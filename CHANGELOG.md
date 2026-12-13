@@ -1,6 +1,15 @@
 # Haven Desktop Changelog
 
-Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). Each entry names the upstream release it is level with. The previous Tauri 2.7.x tree (used for macOS, Windows, and Linux ARM64) is preserved on branch `legacy/tauri-2.7`.
+Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
+
+## v3.1.0 (2026-12-13)
+
+Replaces Tauri and CEF entirely with the pure native Helium desktop client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64.
+
+- **Pure native Helium + SDL3 GPU client everywhere.** Zero Tauri, zero CEF, zero Chromium, zero WebKitGTK, zero WebView2. Renders natively on Vulkan (Linux, Windows) and Metal (macOS) with FreeType + HarfBuzz text shaping and native Opus/VP8/SpeexDSP WebRTC media.
+- **Massive size and memory savings.** Live Linux GPU footprint drops from ~731 MB PSS (CEF) to ~117 MB PSS; release downloads drop from 106–140 MB to 4–8 MB across every platform (`Haven-Desktop-amd64.deb` 4.3 MB, `Haven-Desktop-x86_64.AppImage` 6.2 MB, `Haven-Desktop-x64.zip` 5.9 MB, `Haven-Desktop-arm64.dmg` 8.1 MB).
+- **Cross-platform builds for all desktop targets.** Native Apple Silicon `Haven.app` / signed `.dmg` with self-contained Frameworks, standalone static Windows x64 `Haven.exe` (Vulkan + Opus + VP8 + SpeexDSP), portable Linux x86_64 (`.AppImage`, `.deb`, `.tar.gz`), and Linux ARM64 (`.deb`, `.tar.gz`) with bundled glibc 2.34+ `libSDL3.so.0`.
+- **Native security hardening.** 15 native security fixes covered by `native/src/t_sec.he` (22/22 pass): strict URL/host validation, path traversal sanitization, bounded GIF/Ogg/CSS decoding, hardened file permissions, and zero-trace E2E key cleanup.
 
 ## v3.0.2 (2026-12-02)
 

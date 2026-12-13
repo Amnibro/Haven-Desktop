@@ -1,0 +1,74 @@
+into cam.he
+lang he
+namespace cam
+use std, ffi, os, gfx.codec_png, gfx.codec_jpeg
+
+```he
+use proc
+extern "libSDL3.so.0" {
+	c_init(flags u32) bool = "SDL_InitSubSystem";
+	c_list(count uint) uint = "SDL_GetCameras";
+	c_open(id u32, spec uint) uint = "SDL_OpenCamera";
+	c_perm(cam uint) i32 = "SDL_GetCameraPermissionState";
+	c_frame(cam uint, ts uint) uint = "SDL_AcquireCameraFrame";
+	c_release(cam uint, s uint) = "SDL_ReleaseCameraFrame";
+	c_conv(s uint, fmt u32) uint = "SDL_ConvertSurface";
+	c_kill(s uint) = "SDL_DestroySurface";
+	c_close(cam uint) = "SDL_CloseCamera";
+	c_free(p uint) = "SDL_free";
+}
+struct Src { kind int = 0, cam uint = 0, w int = 0, h int = 0, px byte[>..] = [], n int = 0, at real = 0.0, dir byte[>..] = [], row byte[>..] = [], bad int = 0 }
+g32(b const byte[:], i int) int: (b[i] as int) | ((b[i + 1] as int) << 8) | ((b[i + 2] as int) << 16) | ((b[i + 3] as int) << 24)
+gp(b const byte[:], i int) uint: ((g32(b, i) as uint) & 0xffffffff as uint) | ((g32(b, i + 4) as uint) << 32 as uint)
+fit(s Src&, sw int, sh int, cap int):
+	f := min(1.0, (cap as real) / (max(sw, sh) as real)); s.w = max(2, ((sw as real) * f) as int / 2 * 2); s.h = max(2, ((sh as real) * f) as int / 2 * 2)
+	if s.px.len != s.w * s.h * 4: s.px.clear(); s.px.resize(s.w * s.h * 4, 255)
+bars(s Src&):
+	s.w = 320; s.h = 180; s.px.resize(s.w * s.h * 4, 255)
+	for y s.h:
+		for x s.w:
+			o := (y * s.w + x) * 4; k := ((x + s.n * 4) * 4 / s.w) % 4; s.px[o] = (if k == 0 { 220 } else if k == 1 { 30 } else { 40 }) as! byte; s.px[o + 1] = (if k == 1 { 200 } else if k == 2 { 40 } else { 30 }) as! byte; s.px[o + 2] = (if k == 2 { 230 } else if k == 3 { 200 } else { 30 }) as! byte
+shoot(s Src&):
+	t := str(s.dir, "/shot.tmp.jpg"); p := str(s.dir, "/shot.jpg")
+	proc::spawn(["sh", "-c", "spectacle -b -n -m -o \"$1\" >/dev/null 2>&1 || grim \"$1\" 2>/dev/null || gnome-screenshot -f \"$1\" 2>/dev/null || import -silent -window root \"$1\" 2>/dev/null; mv -f \"$1\" \"$2\" 2>/dev/null", "_", t[..], p[..]], "")
+open(s Src&, kind int, dir const byte[:]) bool:
+	cnt byte[>..] ~= []; cnt.resize(8, 0); id byte[>..] ~= []; id.resize(4, 0); s.kind = kind; s.n = 0; s.bad = 0; s.cam = 0 as uint; s.dir.clear(); s.dir.append(dir); s.at = 0.0
+	if kind == 3: bars(s); return true
+	if kind == 2: delete_file(str(s.dir, "/shot.jpg")[..]); delete_file(str(s.dir, "/shot.tmp.jpg")[..]); shoot(s); return dir.len > 0
+	if kind != 1 || !c_init(0x10000 as u32): return false
+	ids := c_list(ffi::ptr(cnt[..]))
+	if ids == 0 || g32(cnt, 0) <= 0: return false
+	ffi::read(ids, id[..]); c_free(ids); s.cam = c_open(g32(id, 0) as! u32, 0 as uint); s.cam != 0
+close(s Src&):
+	if s.cam != 0: c_close(s.cam)
+	if s.kind == 2: delete_file(str(s.dir, "/shot.jpg")[..]); delete_file(str(s.dir, "/shot.tmp.jpg")[..])
+	s.cam = 0 as uint; s.kind = 0; s.px.clear()
+scale(s Src&, src const byte[:], sw int, sh int):
+	for y s.h:
+		so := (y * sh / s.h) * sw * 4; o ~= y * s.w * 4
+		for x s.w { q := so + (x * sw / s.w) * 4; s.px[o] = src[q]; s.px[o + 1] = src[q + 1]; s.px[o + 2] = src[q + 2]; o += 4 }
+grab(s Src&, now real) bool:
+	hd byte[>..] ~= []; hd.resize(32, 0); ts byte[>..] ~= []; ts.resize(8, 0); f byte[>..] ~= []; px byte[>..] ~= []
+	if s.kind == 3:
+		if now - s.at < 0.066: return false
+		s.at = now; s.n += 1; bars(s); return true
+	if s.kind == 2:
+		if now - s.at < 0.2: return false
+		s.at = now
+		if !read_file(str(s.dir, "/shot.jpg")[..], f) || f.len < 100: s.bad += 1; return false
+		w, h, ok := codec_jpeg::decode(f[..], px); delete_file(str(s.dir, "/shot.jpg")[..]); shoot(s)
+		if !ok || w < 2 || h < 2: return false
+		fit(s, w, h, 1280); scale(s, px[..], w, h); s.n += 1; s.bad = 0; return true
+	if s.kind != 1 || s.cam == 0 || now - s.at < 0.06: return false
+	fr := c_frame(s.cam, ffi::ptr(ts[..]))
+	if fr == 0: return false
+	cv := c_conv(fr, 0x16762004 as u32); c_release(s.cam, fr)
+	if cv == 0: return false
+	ffi::read(cv, hd[..]); sw := g32(hd, 8); sh := g32(hd, 12); pitch := g32(hd, 16); pp := gp(hd, 24)
+	if sw < 2 || sh < 2 || pp == 0: c_kill(cv); return false
+	fit(s, sw, sh, 640); s.row.resize(sw * 4, 0)
+	for y s.h:
+		ffi::read(pp + ((y * sh / s.h) * pitch) as uint, s.row[..]); o ~= y * s.w * 4
+		for x s.w { q := (x * sw / s.w) * 4; s.px[o] = s.row[q]; s.px[o + 1] = s.row[q + 1]; s.px[o + 2] = s.row[q + 2]; o += 4 }
+	c_kill(cv); s.at = now; s.n += 1; true
+```

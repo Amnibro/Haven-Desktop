@@ -1,0 +1,384 @@
+namespace adc
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use adl
+use mem
+use look
+use modals
+use amx
+use mgr
+use gfx
+use json
+RSEEN byte[>..] ~= []
+VS byte[>..] ~= []
+VK byte[>..] ~= []
+VG ~= 0
+VRT ~= -1
+VQ ~= -1
+VD ~= -1
+VI ~= -1
+BNQ ~= -1
+RRQ ~= -1
+SC byte[>..] ~= []
+RT byte[>..] ~= []
+fillof(co const byte[:], c2 const byte[:]) byte[>..]:
+	if co.len == 0: return str("#aaa")
+	a := mem::safec(co)
+	if c2.len == 0: return a
+	b := mem::safec(c2)
+	str("linear-gradient(90deg, ", a[..], ", ", b[..], ")")
+ccr(s core::Srv&) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.settings[..], d)
+	v := core::gs(d, r, "channel_creator_role")
+	if v.len == 0: return str("default")
+	str(vfmt::trim(v[..])[..])
+opt(sel int, v const byte[:], t const byte[:]):
+	op := dom::element("option")
+	dom::setattr(op, "value", v)
+	page::text(op, t)
+	dom::attach(sel, op)
+roles(s core::Srv&):
+	l := page::el("roles-list-preview")
+	sel := page::el("channel-creator-role-select")
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.roles[..], d)
+	c0 := if r >= 0 { core::kids(d, r) } else { -1 }
+	o byte[>..] ~= []
+	c ~= c0
+	while c >= 0:
+		nm := core::gs(d, c, "name")
+		fl := fillof(core::gs(d, c, "color")[..], core::gs(d, c, "color2")[..])
+		au := core::gb(d, c, "auto_assign") || core::gi(d, c, "auto_assign") != 0
+		ah := if au { str(" <span title=\"", adl::tx("settings.admin.role_form.auto_assign")[..], "\" style=\"font-size:0.625rem;opacity:0.6\">⚡</span>") } else { str("") }
+		o.append(str("<div class=\"role-preview-item\"><span class=\"role-color-dot\" style=\"background:", fl[..], "\"></span><span>", vfmt::e(nm[..])[..], ah[..], "</span><span class=\"muted-text\" style=\"font-size:0.6875rem;margin-left:auto\">Lv.", core::gi(d, c, "level"), "</span></div>")[..])
+		c = d.nodes[c].next
+	body := if o.len > 0 { str(o[..]) } else { str("<p class=\"muted-text\">", adl::tx("settings.admin.roles_no_custom")[..], "</p>") }
+	if l != 0: page::fill(l, body[..])
+	if sel != 0:
+		m ~= dom::NODES[sel].first as int
+		while m != 0:
+			nx := dom::NODES[m].next as int
+			dom::detach(m)
+			m = nx
+		opt(sel, "default", page::tr("settings.admin.channel_creator_role_default")[..])
+		opt(sel, "none", page::tr("settings.admin.channel_creator_role_none")[..])
+		c = c0
+		while c >= 0:
+			nm := core::gs(d, c, "name")
+			sc := core::gs(d, c, "scope")
+			opt(sel, str(core::gi(d, c, "id"))[..], str(nm[..], " (", if sc[..] == "channel" { "channel" } else { "server" }, ", Lv.", core::gi(d, c, "level"), ")")[..])
+			c = d.nodes[c].next
+		cv := ccr(s)
+		hin::setvalue(sel, cv[..])
+	dom::DIRTY = 1
+radios(sec int) int[>..]:
+	o int[>..] ~= []
+	if sec == 0: return o
+	n ~= dom::step(sec, sec)
+	while n != 0:
+		if dom::tagname(n) == "input" && dom::attrv(n, "name") == "voice-relay-mode": o.push(n)
+		n = dom::step(n, sec)
+	o
+vmode() byte[>..]:
+	rs := radios(page::el("section-large-server"))
+	for i rs.len: if dom::hasattr(rs[i], "checked"): return dom::attrv(rs[i], "value")
+	str("off")
+vapply(d json::Doc&, root int):
+	sec := page::el("section-large-server")
+	if sec == 0: return
+	md := core::gs(d, root, "voice_relay_mode")
+	on := if md[..] == "builtin" { "builtin" } else { "off" }
+	rs := radios(sec)
+	for i rs.len:
+		dom::unset(rs[i], "checked")
+		if dom::attrv(rs[i], "value") == on: dom::setattr(rs[i], "checked", "")
+	pt := core::gs(d, root, "voice_relay_port")
+	wk := core::gs(d, root, "voice_relay_workers")
+	hin::setvalue(page::el("voice-relay-port"), if pt.len > 0 { pt[..] } else { "40000" })
+	hin::setvalue(page::el("voice-relay-workers"), if wk.len > 0 { wk[..] } else { "1" })
+	hin::setvalue(page::el("voice-relay-address"), core::gs(d, root, "voice_relay_address")[..])
+	VK.clear()
+	dom::DIRTY = 1
+vsync():
+	sec := page::el("section-large-server")
+	if sec == 0: return
+	mode := vmode()
+	pv := hin::value(page::el("voice-relay-port"))
+	wv := hin::value(page::el("voice-relay-workers"))
+	sig := str(mode[..], "|", pv[..], "|", wv[..], "|", VG)
+	if sig[..] == VK[..]: return
+	VK.clear()
+	VK.append(sig[..])
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(if VS.len > 0 { VS[..] } else { "{}" }, d)
+	has := VS.len > 0 && r >= 0
+	installed := !(has && json::member(d, r, "available") >= 0 && !core::gb(d, r, "available"))
+	bld := mode[..] == "builtin"
+	page::setstyle(page::el("voice-relay-builtin-options"), "display", if bld && installed { "" } else { "none" })
+	page::setstyle(page::el("voice-relay-install"), "display", if bld && !installed { "" } else { "none" })
+	sv := page::el("voice-relay-save")
+	if sv != 0 && dom::NODES[sv].up != 0: page::setstyle(dom::NODES[sv].up as int, "display", if bld && !installed { "none" } else { "" })
+	p0, pok := parse_int(pv[..])
+	w0, wok := parse_int(wv[..])
+	pn := if pok && p0 != 0 { p0 } else { 40000 }
+	wn := if wok && w0 != 0 { w0 } else { 1 }
+	ports := if wn > 1 { str(pn, "-", pn + wn - 1) } else { str(pn) }
+	hint := page::t1("settings.admin.large_server.port_hint", "ports", ports[..])
+	hint2 := if has && core::gb(d, r, "docker") { str(hint[..], " ", page::t1("settings.admin.large_server.docker_hint", "ports", ports[..])[..]) } else { str(hint[..]) }
+	hh := page::el("voice-relay-port-hint")
+	if hh != 0: page::text(hh, hint2[..])
+	el := page::el("voice-relay-status")
+	if el == 0: return
+	cls ~= "large-server-status"
+	tx byte[>..] ~= []
+	if has:
+		smode := core::gs(d, r, "mode")
+		stt := core::gs(d, r, "state")
+		er := core::gs(d, r, "error")
+		sm := if smode[..] == "builtin" { "builtin" } else { "off" }
+		if mode[..] != sm: tx.append(page::tr(if bld { "settings.admin.large_server.status_unsaved_on" } else { "settings.admin.large_server.status_unsaved_off" })[..])
+		else if smode[..] != "builtin": tx.append(page::tr("settings.admin.large_server.status_off")[..])
+		else if stt[..] == "running":
+			pa := core::kids(d, json::member(d, r, "ports"))
+			pl ~= pa
+			while pl >= 0 && d.nodes[pl].next >= 0: pl = d.nodes[pl].next
+			f0, fok := json::as_i64(d, pa)
+			l0, lok := json::as_i64(d, pl)
+			pp := if pa >= 0 && pa != pl { str(f0, "-", l0) } else if pa >= 0 { str(f0) } else { str("") }
+			ad := core::gs(d, r, "address")
+			tx.append(page::sub(page::sub(page::sub(page::t1("settings.admin.large_server.status_running", "address", if ad.len > 0 { ad[..] } else { "?" })[..], "ports", pp[..])[..], "calls", str(core::gi(d, r, "calls"))[..])[..], "people", str(core::gi(d, r, "people"))[..])[..])
+			cls = "large-server-status is-running"
+		else if stt[..] == "starting": tx.append(page::tr("settings.admin.large_server.status_starting")[..])
+		else if er.len > 0:
+			tx.append(page::t1("settings.admin.large_server.status_error", "error", er[..])[..])
+			cls = "large-server-status is-error"
+	dom::setattr(el, "class", cls)
+	page::text(el, tx[..])
+	dom::DIRTY = 1
+gifs(d json::Doc&, root int):
+	g := page::el("admin-gif-status")
+	if g != 0: page::text(g, page::tr(if core::gs(d, root, "gif_search_available")[..] == "false" { "settings.admin.gif_status_off" } else { "settings.admin.gif_status_on" })[..])
+pre(s core::Srv&, d json::Doc&, root int):
+	RSEEN.clear()
+	RSEEN.append(s.roles[..])
+	roles(s)
+files(s core::Srv&):
+	found int[>..] ~= []
+	wraps int[>..] ~= []
+	m ~= dom::step(page::ROOT, page::ROOT)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::tagname(m) == "input" && dom::attrv(m, "type") == "file" && dom::attrv(m, "id").len > 0 && find(dom::attrv(m, "style"), "none") < 0: found.push(m)
+		if dom::NODES[m].tag != 0 && dom::hasattr(m, "data-file-for"): wraps.push(m)
+		m = dom::step(m, page::ROOT)
+	for i found.len:
+		x := found[i]
+		id byte[>..] ~= []; id.append(dom::attrv(x, "id"))
+		w := dom::element("span")
+		page::attr(w, "id", id[..])
+		page::attr(w, "data-file-for", id[..])
+		wraps.push(w)
+		own byte[>..] ~= []
+		own.append(dom::attrv(x, "style"))
+		page::attr(w, "style", str("display:inline-flex;align-items:flex-start;white-space:nowrap;overflow:hidden;cursor:pointer;font-size:0.6875rem;", own[..])[..])
+		dom::before(dom::NODES[x].up as int, w, x)
+		page::attr(x, "id", str(id[..], "-in")[..])
+		page::attr(x, "style", "display:none")
+	for i wraps.len:
+		w := wraps[i]
+		key byte[>..] ~= []; key.append(dom::attrv(w, "data-file-for"))
+		chosen := if key[..] == "server-icon-file" && s.ficon.len > 0 { str(s.ficon[s.ficon.len - 1][..]) } else if key[..] == "server-banner-file" && s.fbanner.len > 0 { str(s.fbanner[s.fbanner.len - 1][..]) } else if key[..] == "emoji-file-input" { mgr::picked(s, "6") } else if key[..] == "sticker-file-input" { mgr::picked(s, "7") } else if key[..] == "sound-file-input" { mgr::picked(s, "8") } else { str("") }
+		c ~= chosen.len
+		while c > 0 && (chosen[c - 1] as int) != 47: c -= 1
+		label := if chosen.len > 0 { str(chosen[c..chosen.len]) } else { str(if key[..] == "server-icon-file" { "No fil...hosen" } else if key[..] == "sound-file-input" { "N...en" } else { "No file chosen" }) }
+		page::fill(w, str("<span style=\"flex:none;display:inline-block;margin-right:0.5rem;padding:0.25rem 0.625rem;border:1px solid var(--amni-window-border);border-radius:var(--radius-sm,6px);background:var(--bg-tertiary);color:var(--text-primary)\">Choose File</span><span style=\"display:inline-block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:9rem;padding:0.3125rem 0\">", vfmt::e(label[..])[..], "</span>")[..])
+codes(d json::Doc&, root int):
+	for ln split("banner-default-height-slider|banner-default-height-value|px\nbanner-default-offset-slider|banner-default-offset-value|%", '\n'):
+		sl := page::el(look::fld(ln, 0))
+		lb := page::el(look::fld(ln, 1))
+		if sl != 0 && lb != 0: page::text(lb, str(hin::value(sl)[..], look::fld(ln, 2))[..])
+	for ln split("server-code-value|server_code\nregistration-token-value|registration_token", '\n'):
+		n := page::el(look::fld(ln, 0))
+		if n == 0: continue
+		v := core::gs(d, root, look::fld(ln, 1))
+		page::text(n, if v.len > 0 { v[..] } else { "-" })
+	SC.clear(); SC.append(core::gs(d, root, "server_code")[..])
+	RT.clear(); RT.append(core::gs(d, root, "registration_token")[..])
+	vi := page::el("vanity-code-input")
+	if vi != 0 && hin::FOCUSED != vi: hin::setvalue(vi, core::gs(d, root, "vanity_code")[..])
+	bp := page::el("blocked-names-panel")
+	if bp != 0: page::setstyle(bp, "display", "")
+blocked(s core::Srv&, body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r0, e := json::parse(body, d)
+	root := if r0 >= 0 && json::kind(d, r0) == json::K_ARR { d.nodes[r0].first } else { r0 }
+	if root < 0: return
+	er := core::gs(d, root, "error")
+	if er.len > 0: core::note(s, er[..], true); return
+	words byte[>..] ~= []
+	x ~= core::kids(d, json::member(d, root, "words"))
+	while x >= 0:
+		w, ok := json::as_string(d, x)
+		if ok && words.len > 0: words.push('\n')
+		if ok: words.append(w)
+		x = d.nodes[x].next
+	box := page::el("blocked-names-input")
+	if box != 0 && hin::FOCUSED != box: hin::setvalue(box, words[..])
+	names byte[>..] ~= []
+	n ~= 0
+	m ~= core::kids(d, json::member(d, root, "matches"))
+	while m >= 0:
+		un := core::gs(d, m, "username")
+		dn := core::gs(d, m, "displayName")
+		if n > 0: names.append(", ")
+		names.append(if dn[..] == un[..] { str(vfmt::e(un[..])[..]) } else { str(vfmt::e(dn[..])[..], " <span class=\"muted-text\">(@", vfmt::e(un[..])[..], ")</span>") })
+		n += 1
+		m = d.nodes[m].next
+	out := page::el("blocked-names-matches")
+	if out != 0: page::fill(out, if n > 0 { str(vfmt::e(page::t1("settings.admin.blocked_names_matches", "count", str(n)[..])[..])[..], "<br>", names[..]) } else { str("") })
+CMDS() const byte[:]: "generate-server-code-btn|generate-server-code|\nclear-server-code-btn|clear-server-code|confirm.clear_invite_code\ngenerate-registration-token-btn|generate-registration-token|\nclear-registration-token-btn|clear-registration-token|settings.admin.registration.clear_confirm\nreset-roles-btn|reset-roles-to-default|settings.admin.roles_reset_confirm"
+command(s core::Srv&, ev const byte[:]):
+	if ev == "reset-roles-to-default": RRQ = net::sio_call(s.ss[0], ev, "{}")
+	else: net::sio_emit(s.ss[0], ev, "")
+vanity(s core::Srv&, v const byte[:]):
+	ok ~= v.len == 0 || (v.len >= 3 && v.len <= 32)
+	for i v.len:
+		k := v[i] as int
+		if !((k >= 48 && k <= 57) || (k >= 65 && k <= 90) || (k >= 97 && k <= 122) || k == 95 || k == 45): ok = false
+	if !ok: core::note(s, page::tr("settings.admin.vanity_invalid")[..], true); return
+	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"vanity_code\",\"value\":", core::jq(v)[..], "}")[..])
+	core::note(s, page::tr(if v.len > 0 { "settings.admin.vanity_saved" } else { "settings.admin.vanity_cleared" })[..])
+instant(s core::Srv&, n int):
+	amx::changed(s, n)
+	mgr::changed(s, n)
+	for ln split("banner-default-height-slider|banner-default-height-value|px|banner_default_height\nbanner-default-offset-slider|banner-default-offset-value|%|banner_default_offset", '\n'):
+		if dom::attrv(n, "id") != look::fld(ln, 0): continue
+		lb := page::el(look::fld(ln, 1))
+		if lb != 0: page::text(lb, str(hin::value(n)[..], look::fld(ln, 2))[..])
+		if hin::SLIDE == 0: net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"", look::fld(ln, 3), "\",\"value\":", core::jq(hin::value(n)[..])[..], "}")[..]); core::note(s, page::tr("settings.admin.banner_default_saved")[..])
+	for ln split("login-show-icon|c|login_show_icon\nlogin-show-banner|c|login_show_banner\nlogin-message-input|t|login_message\nlogin-css-input|t|login_css", '\n'):
+		if dom::attrv(n, "id") != look::fld(ln, 0): continue
+		v := if look::fld(ln, 1) == "c" { str(if dom::hasattr(n, "checked") { "true" } else { "false" }) } else if look::fld(ln, 0) == "login-css-input" { str(hin::value(n)[..]) } else { str(modal::clean(hin::value(n)[..])[..]) }
+		net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"", look::fld(ln, 2), "\",\"value\":", core::jq(v[..])[..], "}")[..])
+actions(s core::Srv&, n int, b int) bool:
+	for ln split(CMDS(), '\n'):
+		if !adl::hit(n, b, look::fld(ln, 0)): continue
+		q := look::fld(ln, 2)
+		if q.len > 0: mem::askfor(str("adcmd|", look::fld(ln, 1))[..], page::tr("modals.common.confirm")[..], page::tr(q)[..], page::tr("modals.common.confirm")[..], false, false, "")
+		else: command(s, look::fld(ln, 1))
+		return true
+	if adl::hit(n, b, "copy-server-code-btn"):
+		if SC.len > 0: gfx::set_clipboard(SC[..]); core::note(s, page::tr("toasts.server_code_copied")[..])
+		return true
+	if adl::hit(n, b, "copy-registration-token-btn"):
+		if RT.len > 0: gfx::set_clipboard(RT[..]); core::note(s, page::tr("settings.admin.registration.copied")[..])
+		return true
+	if adl::hit(n, b, "vanity-code-save-btn"): vanity(s, modal::clean(hin::value(page::el("vanity-code-input"))[..])[..]); return true
+	if adl::hit(n, b, "vanity-code-clear-btn"): hin::setvalue(page::el("vanity-code-input"), ""); vanity(s, ""); return true
+	if adl::hit(n, b, "blocked-names-save"): BNQ = net::sio_call(s.ss[0], "set-blocked-names", str("{\"words\":", core::jq(hin::value(page::el("blocked-names-input"))[..])[..], "}")[..]); return true
+	false
+apply(s core::Srv&, d json::Doc&, root int):
+	codes(d, root)
+	files(s)
+	cr := page::el("login-css-row")
+	if cr != 0: page::setstyle(cr, "display", "")
+	gifs(d, root)
+	vapply(d, root)
+event(nm const byte[:], d json::Doc&, a int):
+	if nm == "voice-relay-status":
+		VS.clear()
+		VS.append(core::node(d, a)[..])
+		VG += 1
+	else if nm == "voice-relay-install-progress":
+		lg := page::el("voice-relay-install-log")
+		ln := core::gs(d, a, "line")
+		if lg != 0 && ln.len > 0:
+			dom::setattr(lg, "class", "")
+			page::text(lg, ln[..])
+open(s core::Srv&): net::sio_emit(s.ss[0], "voice-relay-status", ""); BNQ = net::sio_call(s.ss[0], "get-blocked-names", "")
+vsave(s core::Srv&):
+	pr := hin::value(page::el("voice-relay-port"))
+	pv := vfmt::trim(pr[..])
+	wv := hin::value(page::el("voice-relay-workers"))
+	av := hin::value(page::el("voice-relay-address"))
+	ad := vfmt::trim(av[..])
+	mode := vmode()
+	pl := str("{\"mode\":", core::jq(mode[..])[..], ",\"port\":", core::jq(if pv.len > 0 { pv[..] } else { "40000" })[..], ",\"workers\":", core::jq(if wv.len > 0 { wv[..] } else { "1" })[..], ",\"address\":", core::jq(ad[..])[..], "}")
+	VQ = net::sio_call(s.ss[0], "voice-relay-save", pl[..])
+click(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "btn-sm")
+	if actions(s, n, b): return true
+	if adl::hit(n, b, "voice-relay-save"):
+		vsave(s)
+		return true
+	if adl::hit(n, b, "voice-relay-detect"):
+		VD = net::sio_call(s.ss[0], "voice-relay-detect-address", "")
+		return true
+	if adl::hit(n, b, "voice-relay-install-btn"):
+		VI = net::sio_call(s.ss[0], "voice-relay-install", "")
+		lg := page::el("voice-relay-install-log")
+		if lg != 0:
+			dom::setattr(lg, "class", "")
+			page::text(lg, page::tr("settings.admin.large_server.installing")[..])
+		return true
+	false
+step(s core::Srv&):
+	if VRT != page::ROOT:
+		VRT = page::ROOT
+		RSEEN.clear()
+		VK.clear()
+	if page::el("roles-list-preview") != 0 && s.roles[..] != RSEEN[..]:
+		RSEEN.clear()
+		RSEEN.append(s.roles[..])
+		roles(s)
+	ab byte[>..] ~= []
+	if BNQ >= 0 && net::sio_ack(s.ss[0], BNQ, ab):
+		BNQ = -1
+		blocked(s, ab[..])
+	if RRQ >= 0 && net::sio_ack(s.ss[0], RRQ, ab):
+		RRQ = -1
+		if find(ab[..], "\"error\"") >= 0: core::note(s, str(ab[..])[..], true)
+		else: core::note(s, page::tr("settings.admin.roles_reset_success")[..]); net::sio_emit(s.ss[0], "get-roles", "{}")
+	if VQ >= 0 && net::sio_ack(s.ss[0], VQ, ab):
+		VQ = -1
+		qd json::Doc ~= json::Doc{}
+		q0, qe := json::parse(ab[..], qd)
+		qr := if q0 >= 0 && json::kind(qd, q0) == json::K_ARR { qd.nodes[q0].first } else { q0 }
+		er := core::gs(qd, qr, "error")
+		if qr < 0 || er.len > 0:
+			em := if er.len > 0 { str(er[..]) } else { page::t1("settings.admin.large_server.status_error", "error", "?") }
+			core::note(s, em[..], true)
+			net::sio_emit(s.ss[0], "voice-relay-status", "")
+		else:
+			VS.clear()
+			VS.append(core::node(qd, json::member(qd, qr, "status"))[..])
+			VG += 1
+			core::note(s, page::tr("settings.admin.large_server.saved")[..])
+	ad byte[>..] ~= []
+	if VD >= 0 && net::sio_ack(s.ss[0], VD, ad):
+		VD = -1
+		dd json::Doc ~= json::Doc{}
+		d0, de := json::parse(ad[..], dd)
+		dr := if d0 >= 0 && json::kind(dd, d0) == json::K_ARR { dd.nodes[d0].first } else { d0 }
+		av := core::gs(dd, dr, "address")
+		if av.len > 0: hin::setvalue(page::el("voice-relay-address"), av[..])
+		else: core::note(s, page::tr("settings.admin.large_server.detect_failed")[..], true)
+	ib byte[>..] ~= []
+	if VI >= 0 && net::sio_ack(s.ss[0], VI, ib):
+		VI = -1
+		id json::Doc ~= json::Doc{}
+		i0, ie := json::parse(ib[..], id)
+		ir := if i0 >= 0 && json::kind(id, i0) == json::K_ARR { id.nodes[i0].first } else { i0 }
+		lg := page::el("voice-relay-install-log")
+		if core::gb(id, ir, "ok"):
+			if lg != 0: page::text(lg, "")
+			core::note(s, page::tr("settings.admin.large_server.installed")[..])
+			net::sio_emit(s.ss[0], "voice-relay-status", "")
+		else if lg != 0:
+			er2 := core::gs(id, ir, "error")
+			dom::setattr(lg, "class", "is-error")
+			page::text(lg, er2[..])
+	vsync()

@@ -1,0 +1,155 @@
+namespace fx
+use core
+use page
+use thm
+use hv_dom
+use hv_input
+use hv_paint
+use fxp
+use modals
+use view
+use vfmt
+use gfx
+use os
+SIG byte[>..] ~= []
+CANVAS byte[>..] ~= []
+LAST ~= 0.0
+GLITCH ~= false
+NEXT ~= 0.0
+FREQ ~= 50
+struct Scramble { node int = 0, text byte[>..] = [], frame int = 0, at real = 0.0 }
+RUN Scramble[>..] ~= []
+spec(name const byte[:]) const byte[:]:
+	if name == "crt": return "fx-crt-vignette@overlay|fx-crt-scanlines@overlay"
+	if name == "matrixbars": return "fx-matrix-bars@.sidebar"
+	if name == "fallout": return "fx-fallout-vignette@layers"
+	if name == "ffx": return "fx-ffx-water@.sidebar|fx-ffx-wave@layers"
+	if name == "ice": return "fx-ice-shimmer@layers|fx-ice-icicle@.channel-header|fx-ice-icicle-sb@.sidebar-header"
+	if name == "darksouls": return "fx-ds-fireline@layers|fx-ds-ambient@layers"
+	if name == "bloodborne": return "fx-bb-vignette@layers"
+	if name == "lotr": return "fx-lotr-candle@.sidebar"
+	if name == "abyss": return "fx-abyss-vignette@layers"
+	if name == "scripture": return "fx-scripture-cross@.main"
+	if name == "chapel": return "fx-chapel-glass@.main"
+	if name == "gospel": return "fx-gospel-radiance@.main"
+	""
+find_class(cls const byte[:]) int:
+	list int[>..] ~= []
+	modal::all(page::ROOT, cls, list)
+	if list.len > 0 { list[0] } else { 0 }
+child(parent int, html const byte[:]) int:
+	if parent == 0: return 0
+	node := dom::element("div")
+	dom::before(parent, node, 0)
+	page::fill(node, html)
+	node
+apply(s core::Srv&, names byte[>..][>..]):
+	old int[>..] ~= []
+	modal::all(page::ROOT, "hv-fx", old)
+	for n old: dom::detach(n)
+	iced int[>..] ~= []
+	modal::all(page::ROOT, "fx-ice-overflow", iced)
+	for n iced: page::cls(n, "fx-ice-overflow", false)
+	CANVAS.clear()
+	fxp::reset()
+	GLITCH = false
+	root := view::htmlel()
+	dom::setattr(root, "data-fx-custom", "")
+	page::cls(root, "fx-crt", false)
+	page::cls(root, "fx-cyberpunk", false)
+	main := find_class("main")
+	layers ~= 0
+	if names.len > 0: layers = child(main, "")
+	if layers != 0:
+		page::attr(layers, "id", "fx-layers")
+		page::attr(layers, "class", "hv-fx")
+		dom::detach(layers)
+		dom::before(main, layers, dom::NODES[main].first as int)
+	for name names:
+		if name[..] == "crt": page::cls(root, "fx-crt", true)
+		if name[..] == "cyberpunk":
+			page::cls(root, "fx-cyberpunk", true)
+			GLITCH = true
+		if name[..] == "matrix" || name[..] == "nord" || name[..] == "darksouls" || name[..] == "eldenring": CANVAS.append(str(name[..], " ")[..])
+		for part split(spec(name[..]), '|'):
+			at := find(part, "@")
+			if at < 0: continue
+			cls := part[0..at]
+			where := part[at + 1..part.len]
+			parent ~= 0
+			if where == "layers": parent = layers
+			else if where == "overlay": parent = page::ROOT
+			else: parent = find_class(where[1..where.len])
+			if parent == 0: continue
+			if starts_with(cls, "fx-ice-icicle"): page::cls(parent, "fx-ice-overflow", true)
+			el := dom::element("div")
+			dom::before(parent, el, 0)
+			page::attr(el, "id", cls)
+			page::attr(el, "class", str("fx-layer hv-fx ", cls)[..])
+	if CANVAS.len > 0 && layers != 0:
+		canvas := dom::element("canvas")
+		dom::before(layers, canvas, 0)
+		page::attr(canvas, "data-fx", CANVAS[..])
+		page::attr(canvas, "style", "position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none")
+	dom::DIRTY = 1
+targets(out int[>..]&):
+	for cls ["brand-text", "channel-name", "user-item-name", "section-label-text", "cat-name"]:
+		list int[>..] ~= []
+		modal::all(page::ROOT, cls, list)
+		for n list: out.push(n)
+	for id ["current-user", "channel-header-name"]:
+		n := page::el(id)
+		if n != 0: out.push(n)
+scramble(now real):
+	if now >= NEXT:
+		all int[>..] ~= []
+		targets(all)
+		if all.len > 0:
+			count ~= 1
+			if FREQ > 35: count = 2
+			if FREQ > 70: count = 3
+			for k count:
+				n := all[floor(fxp::rnd() * all.len as real) as int]
+				busy ~= false
+				for r RUN:
+					if r.node == n: busy = true
+				t byte[>..] ~= []
+				dom::content(n, t)
+				if !busy && t.len > 0 && t.len < 64 && dom::NODES[n].first != 0: RUN.push(Scramble{node: n, text: vfmt::cp(trim(t[..])), frame: 0, at: now})
+		base := max(0.8, (12000 - FREQ * 105) as real / 1000.0)
+		NEXT = now + base + fxp::rnd() * base * 0.5
+	i ~= RUN.len - 1
+	while i >= 0:
+		if now - RUN[i].at >= 0.05:
+			RUN[i].at = now
+			len := RUN[i].text.len
+			total := min(30, 10 + len * 2)
+			start := total / 4
+			o byte[>..] ~= []
+			pool := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@#$%&*!?<>{}[]=/\\|~^"
+			for c len:
+				b := RUN[i].text[c]
+				if b == ' ' || (b as int) >= 128 || (RUN[i].frame as real) >= start as real + (c as real) * ((total - start) as real / max(len, 1) as real): o.push(b)
+				else: o.push(pool[floor(fxp::rnd() * pool.len as real) as int])
+			RUN[i].frame += 1
+			done := RUN[i].frame > total
+			if done: page::text(RUN[i].node, RUN[i].text[..])
+			else: page::text(RUN[i].node, o[..])
+			if done:
+				RUN[i] = RUN[RUN.len - 1]
+				RUN.resize(RUN.len - 1, Scramble{})
+		i -= 1
+step(s core::Srv&):
+	names := thm::chosen(s)
+	sig byte[>..] ~= []
+	for n names: sig.append(str(n[..], ",")[..])
+	main := find_class("main")
+	missing := CANVAS.len > 0 && find_class("hv-fx") == 0
+	if sig[..] != SIG[..] || missing && main != 0:
+		SIG = vfmt::cp(sig[..])
+		apply(s, names)
+	now := clock()
+	if GLITCH: scramble(now)
+	if CANVAS.len > 0 && gfx::focused() && now - LAST >= 0.033:
+		LAST = now
+		hin::REPAINT = true

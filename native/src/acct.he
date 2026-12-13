@@ -1,0 +1,448 @@
+namespace acct
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use view
+use modals
+use mem
+use panels
+use alg
+use sdat
+use look
+use json
+use os
+use gfx
+QH net::Http[>..] ~= []
+QK byte[>..][>..] ~= []
+CD byte[>..] ~= []
+SC byte[>..] ~= []
+FB ~= 0
+FS byte[>..] ~= []
+FT ~= 0.0
+PWW ~= false
+OV ~= 0
+OT ~= 0
+OA byte[>..] ~= []
+OD ~= 0
+OL ~= -1
+AL ~= -1
+DL ~= -1
+LS ~= 0
+GONE ~= false
+hit(n int, id const byte[:]) bool: dom::upid(n, id) != 0
+hdr(s core::Srv&) byte[>..]: str("Authorization: Bearer ", s.token[..], "\r\nContent-Type: application/json\r\n")
+req(s core::Srv&, kind const byte[:], method const byte[:], path const byte[:], body const byte[:]):
+	QH.push(net::http_start(method, str(s.base[..], path)[..], hdr(s)[..], body))
+	QK.push(str(kind))
+pwbody(pw const byte[:]) byte[>..]: str("{\"password\":", core::jq(pw)[..], "}")
+disp(id const byte[:], on bool, v const byte[:]):
+	n := page::el(id)
+	if n != 0: page::setstyle(n, "display", if on { v } else { "none" })
+say(id const byte[:], msg const byte[:], cls const byte[:]):
+	n := page::el(id)
+	if n == 0: return
+	page::text(n, msg)
+	page::cls(n, "error", cls == "error")
+	page::cls(n, "success", cls == "success")
+val(id const byte[:]) byte[>..]: hin::value(page::el(id))
+clr(id const byte[:]): hin::setvalue(page::el(id), "")
+trim(v const byte[:]) byte[>..]:
+	a ~= 0
+	b ~= v.len
+	while a < b && (v[a] == ' ' || v[a] == '\t' || v[a] == '\n'): a += 1
+	while b > a && (v[b - 1] == ' ' || v[b - 1] == '\t' || v[b - 1] == '\n'): b -= 1
+	str(v[a..b])
+msg(er const byte[:], key const byte[:], st int) byte[>..]: if er.len > 0 { str(er) } else if st == 0 { page::tr("settings.two_factor_section.connection_error") } else { page::tr(key) }
+codes(id const byte[:], d json::Doc&, arr int):
+	h byte[>..] ~= []
+	CD.clear()
+	c ~= core::kids(d, arr)
+	while c >= 0:
+		v, ok := json::as_string(d, c)
+		if ok:
+			h.append(str("<div>", vfmt::e(v)[..], "</div>")[..])
+			CD.append(v)
+			CD.push('\n')
+		c = d.nodes[c].next
+	page::fill(page::el(id), h[..])
+	dom::DIRTY = 1
+copyto(txt const byte[:], n int, back const byte[:], secs real, bang bool):
+	gfx::set_clipboard(txt)
+	page::text(n, str("✅ ", page::tr("common.copied")[..], if bang { "!" } else { "" })[..])
+	FB = n
+	FS.clear()
+	FS.append(back)
+	FT = clock() + secs
+daysl(days int) byte[>..]: if days == 365 { page::tr("settings.data_privacy.choice_1y") } else if days == 1 { page::tr("settings.data_privacy.choice_1d") } else { page::t1("settings.data_privacy.choice_days", "n", str(days)[..]) }
+validd(days int) bool: days == 0 || days == 1 || days == 7 || days == 30 || days == 90 || days == 365
+closeov():
+	if OV == 0: return
+	dom::detach(OV)
+	OV = 0
+	OT = 0
+	dom::DIRTY = 1
+frame(html const byte[:], cls const byte[:], kind int):
+	closeov()
+	OV = dom::element("div")
+	page::attr(OV, "class", cls)
+	page::attr(OV, "style", "display:flex;z-index:100002")
+	dom::before(view::body(), OV, 0)
+	page::fill(OV, html)
+	OT = kind
+	dom::DIRTY = 1
+cancel() bool:
+	if OV == 0: return false
+	if OT == 1 && OA[..] == "auto":
+		sel := page::el("auto-delete-select")
+		hin::setvalue(sel, dom::attrv(sel, "data-current"))
+	closeov()
+	true
+opendp(kind const byte[:], days int, title const byte[:], desc const byte[:], label const byte[:]):
+	OA.clear()
+	OA.append(kind)
+	OD = days
+	frame(str("<div class=\"modal\" style=\"max-width:380px\"><h3>", vfmt::e(title)[..], "</h3><p class=\"modal-desc\">", vfmt::e(desc)[..], "</p><div class=\"form-group compact\"><input type=\"password\" class=\"data-password-input\" placeholder=\"", vfmt::e(page::tr("settings.delete_account_section.password_placeholder")[..])[..], "\" maxlength=\"128\" autocomplete=\"current-password\"></div><small class=\"settings-hint data-password-status\" style=\"display:block;margin-bottom:8px\"></small><div class=\"modal-actions\"><button class=\"btn-sm data-password-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button class=\"btn-sm btn-danger-fill data-password-confirm\">", vfmt::e(label)[..], "</button></div></div>")[..], "modal-overlay data-password-overlay", 1)
+	hin::focus(dom::firstcls(OV, "data-password-input"), false)
+opendel():
+	dp := "settings.delete_account_section."
+	frame(str("<div class=\"modal\" style=\"max-width:380px\"><h3>⚠️ ", vfmt::e(page::tr(str(dp, "title")[..])[..])[..], "</h3><p class=\"modal-desc\">", vfmt::e(page::tr(str(dp, "desc")[..])[..])[..], "</p><div class=\"form-group compact\"><input type=\"password\" id=\"self-delete-pw\" placeholder=\"", vfmt::e(page::tr(str(dp, "password_placeholder")[..])[..])[..], "\" maxlength=\"128\" autocomplete=\"current-password\"></div><label class=\"toggle-row\" style=\"margin:8px 0\"><span>", vfmt::e(page::tr(str(dp, "delete_messages")[..])[..])[..], "</span><input type=\"checkbox\" id=\"self-delete-scrub\"></label><small class=\"settings-hint\" style=\"margin-bottom:8px;display:block\">", vfmt::e(page::tr(str(dp, "delete_messages_hint")[..])[..])[..], "</small><small class=\"settings-hint self-delete-retention\" style=\"margin-bottom:8px;display:none\"></small><small class=\"settings-hint self-delete-status\" style=\"display:block;margin-bottom:8px\"></small><div class=\"modal-actions\"><button class=\"btn-sm self-delete-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button class=\"btn-sm btn-danger-fill self-delete-confirm\">", vfmt::e(page::tr(str(dp, "btn")[..])[..])[..], "</button></div></div>")[..], "modal-overlay self-delete-overlay", 2)
+	hin::focus(page::el("self-delete-pw"), false)
+delask():
+	pw := val("self-delete-pw")
+	if pw.len == 0:
+		page::text(dom::firstcls(OV, "self-delete-status"), page::tr("settings.delete_account_section.password_required")[..])
+		return
+	mem::askfor("acctdel|", page::tr("confirm.delete_account")[..], "", page::tr("msg_toolbar.delete")[..], true, false, "")
+dodel(s core::Srv&):
+	if OT != 2: return
+	pw := val("self-delete-pw")
+	sc := dom::hasattr(page::el("self-delete-scrub"), "checked")
+	page::text(dom::firstcls(OV, "self-delete-status"), page::tr("settings.delete_account_section.deleting")[..])
+	dom::setattr(dom::firstcls(OV, "self-delete-confirm"), "disabled", "")
+	DL = net::sio_call(s.ss[0], "self-delete-account", str("{\"password\":", core::jq(pw[..])[..], ",\"scrubMessages\":", if sc { "true" } else { "false" }, "}")[..])
+dpgo(s core::Srv&, cf int):
+	pw := hin::value(dom::firstcls(OV, "data-password-input"))
+	st := dom::firstcls(OV, "data-password-status")
+	if pw.len == 0:
+		page::text(st, page::tr("settings.delete_account_section.password_required")[..])
+		return
+	page::text(st, page::tr("settings.data_privacy.working")[..])
+	dom::setattr(cf, "disabled", "")
+	pb := core::jq(pw[..])
+	body := if OA[..] == "purge" { if OD > 0 { str("{\"password\":", pb[..], ",\"olderThanDays\":", OD, "}") } else { str("{\"password\":", pb[..], "}") } } else { str("{\"days\":", OD, ",\"password\":", pb[..], "}") }
+	OL = net::sio_call(s.ss[0], if OA[..] == "purge" { "self-purge-messages" } else { "set-auto-delete-messages" }, body[..])
+saved(d json::Doc&, r int):
+	days := core::gi(d, r, "autoDeleteDays")
+	sel := page::el("auto-delete-select")
+	ds := str(days)
+	dom::setattr(sel, "data-current", ds[..])
+	hin::setvalue(sel, ds[..])
+	lb := daysl(days)
+	m := if days > 0 { page::t1("settings.data_privacy.auto_delete_on", "label", lb[..]) } else { page::tr("settings.data_privacy.auto_delete_off") }
+	panels::toast(m[..], "success")
+ovack(s core::Srv&, b const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r := alg::top(b, d)
+	er := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+	if r < 0 || er.len > 0:
+		fb := if OA[..] == "purge" { "settings.self_purge.failed" } else { "settings.data_privacy.auto_delete_failed" }
+		ms := if er.len > 0 { str(er[..]) } else { page::tr(fb) }
+		page::text(dom::firstcls(OV, "data-password-status"), ms[..])
+		dom::unset(dom::firstcls(OV, "data-password-confirm"), "disabled")
+		return
+	if OA[..] == "purge":
+		del := core::gi(d, r, "deleted")
+		kept := core::gi(d, r, "kept")
+		m := if kept > 0 { page::sub(page::t1("settings.self_purge.done_kept", "n", str(del)[..])[..], "kept", str(kept)[..]) } else { page::t1("settings.self_purge.done", "n", str(del)[..]) }
+		closeov()
+		panels::toast(m[..], "success")
+	else:
+		closeov()
+		saved(d, r)
+autoack(b const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r := alg::top(b, d)
+	er := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+	if r >= 0 && er.len == 0:
+		saved(d, r)
+		return
+	sel := page::el("auto-delete-select")
+	hin::setvalue(sel, dom::attrv(sel, "data-current"))
+	ms := if er.len > 0 { str(er[..]) } else { page::tr("settings.data_privacy.auto_delete_failed") }
+	page::text(page::el("auto-delete-status"), ms[..])
+autochg(s core::Srv&):
+	sel := page::el("auto-delete-select")
+	days, ok := parse_int(hin::value(sel)[..])
+	pv, ok2 := parse_int(dom::attrv(sel, "data-current"))
+	page::text(page::el("auto-delete-status"), "")
+	if !ok || !validd(days):
+		hin::setvalue(sel, dom::attrv(sel, "data-current"))
+		return
+	if days == 0:
+		AL = net::sio_call(s.ss[0], "set-auto-delete-messages", "{\"days\":0}")
+		return
+	lb := daysl(days)
+	opendp("auto", days, str("⏳ ", page::tr("settings.data_privacy.auto_delete_title")[..])[..], page::t1("settings.data_privacy.auto_delete_confirm", "label", lb[..])[..], page::tr("settings.data_privacy.auto_delete_btn")[..])
+purge():
+	days, ok := parse_int(hin::value(page::el("self-purge-range"))[..])
+	if !ok || !validd(days): return
+	lb := daysl(days)
+	ds := if days > 0 { page::t1("settings.data_privacy.purge_confirm_older", "label", lb[..]) } else { page::tr("settings.data_privacy.purge_confirm_all") }
+	opendp("purge", days, str("🧹 ", page::tr("settings.data_privacy.purge_title")[..])[..], ds[..], page::tr("settings.data_privacy.purge_btn")[..])
+pwchange(s core::Srv&):
+	cur := val("current-password")
+	np := val("new-password")
+	cf := val("confirm-password")
+	say("password-status", "", "")
+	if cur.len == 0 || np.len == 0:
+		say("password-status", page::tr("settings.password_section.fill_fields")[..], "")
+		return
+	if np.len < 8:
+		say("password-status", page::tr("settings.password_section.too_short")[..], "")
+		return
+	if np[..] != cf[..]:
+		say("password-status", page::tr("settings.password_section.mismatch")[..], "")
+		return
+	if core::repass(s, cur[..], np[..]): PWW = true
+tstat(d json::Doc&, r int, ok bool, er const byte[:], st int):
+	tx := page::el("totp-status-text")
+	if !ok:
+		ms := msg(er, "settings.two_factor_section.error", st)
+		page::text(tx, ms[..])
+		return
+	disp("totp-enable-area", false, "")
+	disp("totp-setup-area", false, "")
+	disp("totp-backup-area", false, "")
+	disp("totp-manage-area", false, "")
+	page::text(tx, "")
+	if core::gb(d, r, "enabled"):
+		disp("totp-manage-area", true, "block")
+		n := core::gi(d, r, "backupCodesRemaining")
+		page::text(page::el("totp-backup-remaining"), page::t1(if n == 1 { "settings.two_factor_section.backup_codes_remaining_one" } else { "settings.two_factor_section.backup_codes_remaining_other" }, "count", str(n)[..])[..])
+		clr("totp-disable-password")
+		say("totp-manage-status", "", "")
+	else: disp("totp-enable-area", true, "block")
+done(s core::Srv&, k const byte[:], st int, b const byte[:], hd const byte[:]):
+	if k == "export":
+		btn := page::el("export-data-btn")
+		dom::unset(btn, "disabled")
+		if st >= 200 && st < 300:
+			abk::saved(s, b, hd, "haven-export.json")
+			say("export-data-status", page::tr("settings.data_privacy.export_done")[..], "")
+		else:
+			d2 json::Doc ~= json::Doc{}
+			r2, e2 := json::parse(b, d2)
+			er2 := if r2 >= 0 { core::gs(d2, r2, "error") } else { str("") }
+			ms2 := if er2.len > 0 { str(er2[..]) } else { page::tr("settings.data_privacy.export_failed") }
+			say("export-data-status", ms2[..], "")
+		return
+	d json::Doc ~= json::Doc{}
+	r, pe := json::parse(b, d)
+	ok := st >= 200 && st < 300 && r >= 0
+	er := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+	if k == "tstat": tstat(d, r, ok, er[..], st)
+	else if k == "tsetup":
+		if !ok:
+			ms := msg(er[..], "settings.two_factor_section.setup_failed", st)
+			say("totp-setup-status", ms[..], "")
+			return
+		qr := core::gs(d, r, "qrDataUrl")
+		page::attr(page::el("totp-qr-img"), "src", qr[..])
+		SC.clear()
+		SC.append(core::gs(d, r, "base32Secret")[..])
+		page::text(page::el("totp-secret-text"), SC[..])
+		dom::DIRTY = 1
+	else if k == "tverify":
+		if !ok:
+			ms := msg(er[..], "settings.two_factor_section.verify_failed", st)
+			say("totp-setup-status", ms[..], "error")
+			return
+		tk := core::gs(d, r, "token")
+		if tk.len > 0: s.token = tk
+		disp("totp-setup-area", false, "")
+		disp("totp-backup-area", true, "block")
+		codes("totp-backup-codes", d, json::member(d, r, "backupCodes"))
+	else if k == "tdis":
+		if !ok:
+			ms := msg(er[..], "settings.two_factor_section.failed", st)
+			say("totp-manage-status", ms[..], "error")
+			return
+		panels::toast(page::tr("toasts.2fa_disabled")[..], "info")
+		req(s, "tstat", "GET", "/api/auth/totp/status", "")
+	else if k == "tregen":
+		if !ok:
+			ms := msg(er[..], "settings.two_factor_section.failed", st)
+			say("totp-manage-status", ms[..], "error")
+			return
+		disp("totp-manage-area", false, "")
+		disp("totp-backup-area", true, "block")
+		codes("totp-backup-codes", d, json::member(d, r, "backupCodes"))
+	else if k == "rgen":
+		if !ok:
+			ms := msg(er[..], "settings.recovery_section.failed", st)
+			say("recovery-gen-status", ms[..], "")
+			return
+		codes("recovery-codes-list", d, json::member(d, r, "codes"))
+		disp("recovery-generate-area", false, "")
+		disp("recovery-codes-area", true, "")
+		sdat::rest(s, "/api/auth/recovery-codes/status")
+	else if k == "revoke":
+		if !ok:
+			ms := msg(er[..], "settings.sessions_section.failed", st)
+			say("sessions-status", ms[..], "error")
+			return
+		tk := core::gs(d, r, "token")
+		if tk.len > 0:
+			s.token = tk
+			s.tv += 1
+			core::link(s)
+		say("sessions-status", page::tr("settings.sessions_section.done")[..], "success")
+revoke(s core::Srv&, pw const byte[:]):
+	if pw.len == 0:
+		say("sessions-status", page::tr("settings.sessions_section.need_password")[..], "")
+		return
+	say("sessions-status", page::tr("settings.sessions_section.working")[..], "")
+	req(s, "revoke", "POST", "/api/auth/revoke-sessions", pwbody(pw)[..])
+refresh(s core::Srv&):
+	req(s, "tstat", "GET", "/api/auth/totp/status", "")
+	say("recovery-gen-status", "", "")
+	clr("recovery-gen-password")
+	disp("recovery-generate-area", true, "")
+	disp("recovery-codes-area", false, "")
+ovclick(s core::Srv&, n int):
+	if OT == 1:
+		cf := dom::up_cls(n, "data-password-confirm")
+		if dom::up_cls(n, "data-password-cancel") != 0: cancel()
+		else if cf != 0 && !dom::hasattr(cf, "disabled"): dpgo(s, cf)
+	else:
+		cf := dom::up_cls(n, "self-delete-confirm")
+		if dom::up_cls(n, "self-delete-cancel") != 0: cancel()
+		else if cf != 0 && !dom::hasattr(cf, "disabled"): delask()
+click(s core::Srv&, n int) bool:
+	if OV != 0:
+		if n == OV:
+			cancel()
+			return true
+		if !modal::inside(OV, n): return false
+		ovclick(s, n)
+		return true
+	if hit(n, "change-password-btn"):
+		pwchange(s)
+		return true
+	if hit(n, "totp-enable-btn"):
+		disp("totp-enable-area", false, "")
+		disp("totp-setup-area", true, "block")
+		say("totp-setup-status", "", "")
+		clr("totp-verify-code")
+		clr("totp-setup-password")
+		req(s, "tsetup", "POST", "/api/auth/totp/setup", "")
+		return true
+	if hit(n, "totp-copy-secret"):
+		if SC.len > 0: copyto(SC[..], dom::upid(n, "totp-copy-secret"), str("📋 ", page::tr("common.copy")[..])[..], 1.5, false)
+		return true
+	if hit(n, "totp-cancel-setup-btn"):
+		disp("totp-setup-area", false, "")
+		disp("totp-enable-area", true, "block")
+		return true
+	if hit(n, "totp-verify-setup-btn"):
+		code := trim(val("totp-verify-code")[..])
+		if code.len != 6:
+			say("totp-setup-status", page::tr("settings.two_factor_section.verify_prompt")[..], "")
+			return true
+		req(s, "tverify", "POST", "/api/auth/totp/verify-setup", str("{\"code\":", core::jq(code[..])[..], ",\"password\":", core::jq(val("totp-setup-password")[..])[..], "}")[..])
+		return true
+	if hit(n, "totp-copy-backup-btn"):
+		if CD.len > 0: copyto(CD[0..CD.len - 1], dom::upid(n, "totp-copy-backup-btn"), str("📋 ", page::tr("settings.two_factor_section.copy_backup_btn")[..])[..], 2.0, true)
+		return true
+	if hit(n, "totp-backup-done-btn"):
+		req(s, "tstat", "GET", "/api/auth/totp/status", "")
+		return true
+	if hit(n, "totp-disable-btn"):
+		pw := val("totp-disable-password")
+		if pw.len == 0: say("totp-manage-status", page::tr("settings.two_factor_section.disable_prompt")[..], "")
+		else: req(s, "tdis", "POST", "/api/auth/totp/disable", pwbody(pw[..])[..])
+		return true
+	if hit(n, "totp-regen-backup-btn"):
+		pw := val("totp-disable-password")
+		if pw.len == 0: say("totp-manage-status", page::tr("settings.two_factor_section.regen_prompt")[..], "")
+		else: req(s, "tregen", "POST", "/api/auth/totp/regenerate-backup", pwbody(pw[..])[..])
+		return true
+	if hit(n, "recovery-generate-btn"):
+		pw := val("recovery-gen-password")
+		if pw.len == 0:
+			say("recovery-gen-status", page::tr("settings.recovery_section.confirm_prompt")[..], "")
+			return true
+		say("recovery-gen-status", "", "")
+		req(s, "rgen", "POST", "/api/auth/recovery-codes/generate", pwbody(pw[..])[..])
+		return true
+	if hit(n, "recovery-copy-btn"):
+		if CD.len > 0: copyto(CD[0..CD.len - 1], dom::upid(n, "recovery-copy-btn"), str("📋 ", page::tr("settings.recovery_section.copy_codes_btn")[..])[..], 2.0, true)
+		return true
+	if hit(n, "recovery-codes-done-btn"):
+		disp("recovery-codes-area", false, "")
+		disp("recovery-generate-area", true, "")
+		clr("recovery-gen-password")
+		return true
+	if hit(n, "revoke-sessions-btn"):
+		mem::askpass("sessrev|", page::tr("settings.sessions_section.title")[..], page::tr("settings.sessions_section.confirm_prompt")[..], page::tr("modals.common.ok")[..])
+		return true
+	if hit(n, "delete-account-btn"):
+		opendel()
+		return true
+	if hit(n, "self-purge-btn"):
+		purge()
+		return true
+	if hit(n, "export-data-btn"):
+		dom::setattr(dom::upid(n, "export-data-btn"), "disabled", "")
+		say("export-data-status", page::tr("settings.data_privacy.export_working")[..], "")
+		req(s, "export", "GET", "/api/me/export", "")
+		return true
+	false
+step(s core::Srv&):
+	if FT > 0.0 && clock() > FT:
+		FT = 0.0
+		page::text(FB, FS[..])
+	if PWW && s.pw == 4:
+		PWW = false
+		say("password-status", str("✅ ", page::tr("settings.password_section.changed")[..])[..], "success")
+		clr("current-password")
+		clr("new-password")
+		clr("confirm-password")
+	if PWW && s.pw == 0:
+		PWW = false
+		say("password-status", s.note[..], "error")
+	if LS != look::CHN:
+		LS = look::CHN
+		if look::CHG[..] == "auto-delete-select": autochg(s)
+	if QH.len > 0 && net::http_pump(QH[0]) != net::HTTP_PENDING:
+		k := str(QK[0][..])
+		st := QH[0].status
+		b byte[>..] ~= []
+		b.append(QH[0].body[..])
+		hd byte[>..] ~= []
+		hd.append(net::http_header(QH[0].head, "content-disposition")[..])
+		remove_at(QH, 0)
+		remove_at(QK, 0)
+		done(s, k[..], st, b[..], hd[..])
+	b2 byte[>..] ~= []
+	if OL >= 0 && net::sio_ack(s.ss[0], OL, b2):
+		OL = -1
+		ovack(s, b2[..])
+	b3 byte[>..] ~= []
+	if AL >= 0 && net::sio_ack(s.ss[0], AL, b3):
+		AL = -1
+		autoack(b3[..])
+	b4 byte[>..] ~= []
+	if DL >= 0 && net::sio_ack(s.ss[0], DL, b4):
+		DL = -1
+		d json::Doc ~= json::Doc{}
+		r := alg::top(b4[..], d)
+		er := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+		if r >= 0 && er.len == 0:
+			closeov()
+			GONE = true
+		else:
+			page::text(dom::firstcls(OV, "self-delete-status"), er[..])
+			dom::unset(dom::firstcls(OV, "self-delete-confirm"), "disabled")

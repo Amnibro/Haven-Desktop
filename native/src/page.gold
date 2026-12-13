@@ -1,0 +1,474 @@
+into page.he
+lang he
+namespace page
+use std, os, gfx, json, net.http
+
+```he
+use hv_dom
+use hv_css
+use hv_style
+use hv_font
+use hv_layout
+use hv_paint
+use hv_anim
+use vfmt
+use hv_ua
+use hv_img
+use hv_input
+use core
+struct Job { url byte[>..] = [], img byte[>..] = [], h net::Http[>..] = [], body byte[>..] = [], st int = 0 }
+BASE byte[>..] ~= []
+TOKEN byte[>..] ~= []
+CACHE byte[>..] ~= []
+SHEET byte[>..] ~= []
+PAGE byte[>..] ~= []
+JOBS Job[>..] ~= []
+DICT json::Doc ~= json::Doc{}
+DROOT ~= -1
+ROOT ~= 0
+TOP ~= 0
+STAGE ~= 0
+WIDE ~= 0
+TALL ~= 0
+SCALE ~= 1.0
+BOTTOM ~= 0
+AGAIN ~= false
+KEEP ~= -1.0
+STICK ~= 0
+STUCK ~= true
+PLUGINS byte[>..][>..] ~= []
+PAINTED ~= 0
+copyof(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	o.append(s)
+	o
+job(url const byte[:]) int:
+	for i JOBS.len: if JOBS[i].url[..] == url: return i
+	-1
+want(url const byte[:]) int:
+	k := job(url)
+	if k >= 0: return k
+	JOBS.push(Job{url: copyof(url)})
+	JOBS.len - 1
+body(url const byte[:]) const byte[:]:
+	k := job(url)
+	if k >= 0 { JOBS[k].body[..] } else { "" }
+done(url const byte[:]) bool:
+	k := job(url)
+	k >= 0 && JOBS[k].st >= 2
+cachefile(url const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	o.append(CACHE[..]); o.push('/')
+	for i min(url.len, 80):
+		c := url[i]
+		o.push(if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' { c } else { '_' })
+	o.append(str("-", (hash(url) as int) & 0xffffffff)[..])
+	o
+local() bool: BASE.len > 0 && BASE[0] != 'h'
+resolve(u const byte[:], dir const byte[:]) byte[>..]:
+	if starts_with(u, "http://") || starts_with(u, "https://") || starts_with(u, "data:") || (u.len > 0 && u[0] == '/'): return copyof(u)
+	full := str(dir, "/", u)
+	parts byte[>..][>..] ~= []
+	i ~= 0
+	while i <= full.len:
+		j ~= i
+		while j < full.len && full[j] != '/': j += 1
+		seg := full[i..j]
+		if seg == "..":
+			if parts.len > 0: parts.pop()
+		else if seg.len > 0 && seg != ".": parts.push(copyof(seg))
+		i = j + 1
+	o byte[>..] ~= []
+	for k parts.len: o.push('/'); o.append(parts[k][..])
+	o
+start(i int):
+	let j .= JOBS[i]
+	u := j.url[..]
+	if local():
+		path := str(BASE, u)
+		q := find(path[..], "?")
+		j.st = if read_file(path[0..if q < 0 { path.len } else { q }], j.body) { 2 } else { 3 }
+		return
+	if (find(u, "?v=") >= 0 || find(u, "/fonts/") >= 0) && read_file(cachefile(u)[..], j.body) && j.body.len > 0: j.st = 2; return
+	own := u.len > 0 && u[0] == '/'
+	if !own && !starts_with(u, "https://") && !starts_with(u, "http://"): j.st = 3; return
+	full := if own { str(BASE, u) } else { str(u) }
+	head := if own && TOKEN.len > 0 { str("Authorization: Bearer ", TOKEN[..], "\r\n") } else { str("") }
+	j.h.push(net::http_start("GET", full[..], head[..], ""))
+	j.st = 1
+finish(i int, ok bool):
+	path := cachefile(JOBS[i].url[..])
+	if ok:
+		JOBS[i].body = copy(JOBS[i].h[0].body)
+		if !local(): write_file_atomic(path[..], JOBS[i].body[..])
+	else: read_file(path[..], JOBS[i].body)
+	JOBS[i].st = if ok || JOBS[i].body.len > 0 { 2 } else { 3 }
+	JOBS[i].h.clear()
+pump() bool:
+	busy ~= 0
+	got ~= false
+	for i JOBS.len: if JOBS[i].st == 1: busy += 1
+	for i JOBS.len:
+		if JOBS[i].st == 0 && busy < 7:
+			start(i)
+			if JOBS[i].st == 1: busy += 1
+			else: got = true; arrived(i)
+		else if JOBS[i].st == 1:
+			if net::http_pump(JOBS[i].h[0]) == net::HTTP_PENDING: continue
+			finish(i, JOBS[i].h[0].status >= 200 && JOBS[i].h[0].status < 300); got = true; arrived(i)
+	got
+arrived(i int):
+	u := copyof(JOBS[i].url[..])
+	if find(u[..], ".css") >= 0 && JOBS[i].img.len == 0:
+		list byte[>..][>..] ~= []
+		imports(JOBS[i].body[..], list)
+		for k list.len: want(resolve(list[k][..], parent(u[..]))[..])
+	if JOBS[i].img.len > 0 && JOBS[i].st == 2:
+		if img::admit(JOBS[i].img[..], JOBS[i].body[..]): hin::RELAYOUT = true
+parent(u const byte[:]) byte[>..]:
+	i ~= u.len
+	while i > 0 && u[i - 1] != '/': i -= 1
+	copyof(u[0..max(i - 1, 0)])
+imports(src const byte[:], out byte[>..][>..]&):
+	at ~= 0
+	while at < src.len:
+		k := find(src[at..src.len], "@import")
+		if k < 0: break
+		i ~= at + k + 7
+		while i < src.len && src[i] != '\'' && src[i] != '"' && src[i] != '(' && src[i] != ';': i += 1
+		if i < src.len && src[i] == '(':
+			i += 1
+			while i < src.len && (src[i] == '\'' || src[i] == '"' || src[i] == ' '): i += 1
+		else: i += 1
+		j ~= i
+		while j < src.len && src[j] != '\'' && src[j] != '"' && src[j] != ')' && src[j] != ';': j += 1
+		if j > i: out.push(copyof(src[i..j]))
+		at = j + 1
+recursive expand(url const byte[:], seen byte[>..][>..]&, out byte[>..]&):
+	for k seen.len: if seen[k][..] == url: return
+	seen.push(copyof(url))
+	k := job(url)
+	if k < 0: return
+	list byte[>..][>..] ~= []
+	imports(JOBS[k].body[..], list)
+	for q list.len: expand(resolve(list[q][..], parent(url))[..], seen, out)
+	out.append(JOBS[k].body[..]); out.push('\n')
+cssready() bool:
+	for i JOBS.len:
+		if find(JOBS[i].url[..], ".css") >= 0 && JOBS[i].st < 2: return false
+	true
+open(base const byte[:], token const byte[:], page const byte[:], sheet const byte[:], lang const byte[:], cache const byte[:]):
+	BASE = copyof(base); TOKEN = copyof(token); CACHE = copyof(cache); PAGE = copyof(page); SHEET = copyof(sheet)
+	make_dir(CACHE[..])
+	JOBS.clear(); STAGE = 1; DROOT = -1
+	want(page); want(sheet)
+	for p PLUGINS: want(p[..])
+	if lang.len > 0: want((if lang[0] == '/' { copyof(lang) } else { str("/locales/", lang, ".json") })[..])
+member(key const byte[:]) int:
+	n ~= DROOT
+	i ~= 0
+	while i <= key.len && n >= 0:
+		j ~= i
+		while j < key.len && key[j] != '.': j += 1
+		n = if json::kind(DICT, n) == json::K_OBJ { json::member(DICT, n, key[i..j]) } else { -1 }
+		i = j + 1
+	n
+tr(key const byte[:]) byte[>..]:
+	flat := if DROOT >= 0 { json::member(DICT, DROOT, key) } else { -1 }
+	n := if flat >= 0 { flat } else { member(key) }
+	if n >= 0:
+		s, ok := json::as_string(DICT, n)
+		if ok: return copyof(s)
+	copyof(key)
+sub(s const byte[:], name const byte[:], val const byte[:]) byte[>..]:
+	tag := str("{{", name, "}}")
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		k := find(s[i..s.len], tag[..])
+		if k < 0: o.append(s[i..s.len]); break
+		o.append(s[i..i + k]); o.append(val); i += k + tag.len
+	o
+t1(key const byte[:], name const byte[:], val const byte[:]) byte[>..]: sub(tr(key)[..], name, val)
+translated(m int, key const byte[:], out byte[>..]&) bool:
+	if !dom::hasattr(m, key): return false
+	n := member(dom::attrv(m, key))
+	if n < 0: return false
+	s, ok := json::as_string(DICT, n)
+	if ok: out.clear(); out.append(s)
+	ok
+translate(root int):
+	if DROOT < 0: return
+	m ~= root
+	v byte[>..] ~= []
+	while m != 0:
+		if dom::NODES[m].tag != 0:
+			if translated(m, "data-i18n", v): dom::text(m, v[..])
+			if translated(m, "data-i18n-html", v): dom::inner(m, v[..])
+			if translated(m, "data-i18n-placeholder", v): dom::setattr(m, "placeholder", v[..])
+			if translated(m, "data-i18n-title", v): dom::setattr(m, "title", v[..])
+			if translated(m, "data-i18n-aria-label", v): dom::setattr(m, "aria-label", v[..])
+			if translated(m, "data-i18n-alt", v): dom::setattr(m, "alt", v[..])
+			if translated(m, "data-i18n-label", v): dom::setattr(m, "label", v[..])
+		m = dom::step(m, root)
+icon(g const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	d := if g == "+" { "M12 6.25v11.5M6.25 12h11.5" } else if g == "−" { "M6.25 12h11.5" } else if g == "×" { "M7 7l10 10M17 7L7 17" } else if g == "✕" { "M4 4l16 16M20 4L4 20" } else if g == "‹" { "M14 8l-4 4 4 4" } else if g == "›" { "M10 8l4 4-4 4" } else if g == "☰" { "M3.5 5h17M3.5 12h17M3.5 19h17" } else if g == "⋯" { "." } else { "" }
+	if d.len == 0: return o
+	adv := if g == "+" || g == "−" || g == "×" { "0.68" } else if g == "✕" { "0.82" } else if g == "‹" || g == "›" { "0.32" } else if g == "☰" { "0.9" } else { "0.86" }
+	o.append(str("<svg class=\"glyph-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\" style=\"--glyph-adv: ", adv, "em;\">")[..])
+	if d == ".": o.append("<circle cx=\"5\" cy=\"12\" r=\"1.6\"></circle><circle cx=\"12\" cy=\"12\" r=\"1.6\"></circle><circle cx=\"19\" cy=\"12\" r=\"1.6\"></circle></svg>")
+	else: o.append(str("<path d=\"", d, "\"></path></svg>")[..])
+	o.append(str("<span class=\"glyph-icon-label\">", g, "</span>")[..])
+	o
+glyph(btn int):
+	t ~= 0
+	m ~= dom::step(btn, btn)
+	while m != 0:
+		if dom::NODES[m].tag != 0:
+			tag := dom::tagname(m)
+			if tag == "svg" || tag == "img" || dom::iscls(m, "glyph-icon-label"): return
+		else if t == 0 && !blank(dom::view(dom::NODES[m].text)): t = m
+		m = dom::step(m, btn)
+	if t == 0: return
+	all byte[>..] ~= []
+	dom::content(btn, all)
+	html := icon(trim(all[..]))
+	if html.len == 0: return
+	tmp := dom::element("span")
+	dom::inner(tmp, html[..])
+	up := dom::NODES[t].up as int
+	while dom::NODES[tmp].first != 0:
+		c := dom::NODES[tmp].first as int
+		dom::detach(c)
+		dom::before(up, c, t)
+	dom::drop(t); dom::drop(tmp)
+blank(s const byte[:]) bool:
+	for i s.len: if s[i] != ' ' && s[i] != '\n' && s[i] != '\t' && s[i] != '\r': return false
+	true
+trim(s const byte[:]) const byte[:]:
+	a ~= 0
+	b ~= s.len
+	while a < b && (s[a] == ' ' || s[a] == '\n' || s[a] == '\t' || s[a] == '\r'): a += 1
+	while b > a && (s[b - 1] == ' ' || s[b - 1] == '\n' || s[b - 1] == '\t' || s[b - 1] == '\r'): b -= 1
+	s[a..b]
+glyphs(root int):
+	if dom::NODES[root].tag != 0 && dom::tagname(root) == "button": glyph(root)
+	m ~= dom::step(root, root)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::tagname(m) == "button": glyph(m)
+		m = dom::step(m, root)
+ALLCSS byte[>..] ~= []
+EXTRA byte[>..] ~= []
+HOMES ~= dictionary<i32, int>{}
+AFTERS ~= dictionary<i32, int>{}
+lift(g int, left int, edge const byte[:], v int):
+	if g == 0: return
+	if HOMES.get(g as i32, 0) == 0:
+		HOMES.insert(g as i32, dom::NODES[g].up as int)
+		AFTERS.insert(g as i32, dom::NODES[g].next as int)
+		dom::detach(g)
+		dom::before(ROOT, g, 0)
+	setstyle(g, "position", "fixed")
+	setstyle(g, "z-index", "100030")
+	setstyle(g, "left", str(left, "px")[..])
+	setstyle(g, edge, str(max(v, 4), "px")[..])
+	setstyle(g, if edge == "top" { "bottom" } else { "top" }, "auto")
+	setstyle(g, "margin", "0")
+	dom::DIRTY = 1
+drop(g int):
+	if g == 0: return
+	home := HOMES.get(g as i32, 0)
+	if home == 0: return
+	dom::detach(g)
+	dom::before(home, g, AFTERS.get(g as i32, 0))
+	for k ["position", "z-index", "left", "top", "bottom", "margin"]: setstyle(g, k, "")
+	HOMES.insert(g as i32, 0)
+	dom::DIRTY = 1
+sheets():
+	css::sheet(ALLCSS[..]); css::sheet(dom::STYLES[..])
+	for p PLUGINS:
+		src := body(p[..])
+		k := find(src, ".CSS = `")
+		if k < 0: continue
+		rest := src[k + 8..src.len]
+		z := find(rest, "`")
+		if z > 0: css::sheet(rest[0..z])
+	if EXTRA.len > 0: css::sheet(EXTRA[..])
+extra(text const byte[:]):
+	if EXTRA[..] == text: return
+	EXTRA = vfmt::cp(text)
+	css::reset(); style::flush(); ua::load(); sheets()
+	css::viewport(WIDE as real / SCALE, TALL as real / SCALE)
+	dom::DIRTY = 1
+build():
+	css::reset(); dom::reset(); layout::reset()
+	ROOT = dom::document(body(PAGE[..]))
+	ua::load()
+	seen byte[>..][>..] ~= []
+	all byte[>..] ~= []
+	expand(SHEET[..], seen, all)
+	ALLCSS = vfmt::cp(all[..])
+	sheets()
+	css::viewport(WIDE as real / SCALE, TALL as real / SCALE)
+	for i JOBS.len:
+		if (find(JOBS[i].url[..], "/locales/") >= 0 || find(JOBS[i].url[..], "/i18n/") >= 0) && JOBS[i].st == 2:
+			DICT = json::Doc{}
+			r, e := json::parse(JOBS[i].body[..], DICT)
+			DROOT = r
+	translate(ROOT)
+	for f css::FACES:
+		u := copyof(dom::view(f.url))
+		if !starts_with(u[..], "data:"): want(resolve(u[..], parent(SHEET[..]))[..])
+fontsready() bool:
+	for f css::FACES:
+		u := copyof(dom::view(f.url))
+		if !starts_with(u[..], "data:") && !done(resolve(u[..], parent(SHEET[..]))[..]): return false
+	true
+register():
+	for f css::FACES:
+		u := copyof(dom::view(f.url))
+		if starts_with(u[..], "data:"): continue
+		full := resolve(u[..], parent(SHEET[..]))
+		path := if local() { str(BASE, full[..]) } else { cachefile(full[..]) }
+		q := find(path[..], "?")
+		font::web(u[..], if local() && q >= 0 { path[0..q] } else { path[..] })
+loadstep() bool:
+	got := pump()
+	if STAGE == 1:
+		for i JOBS.len: if JOBS[i].st < 2: return got
+		if !done(PAGE[..]) || body(PAGE[..]).len == 0: STAGE = -1; return true
+		build(); STAGE = 2; return true
+	if STAGE == 2 && fontsready():
+		register(); glyphs(ROOT); STAGE = 3; dom::DIRTY = 1
+		return true
+	got
+images():
+	for u img::WANT:
+		url := copyof(dom::name(u))
+		if url.len == 0 || starts_with(url[..], "data:"): continue
+		if starts_with(url[..], "file:"):
+			fp := url[5..url.len]
+			okf := (local() || (CACHE.len > 0 && starts_with(fp, CACHE[..]))) && find(fp, "..") < 0
+			b byte[>..] ~= []
+			if okf && read_file(fp, b) && img::admit(url[..], b[..]): hin::RELAYOUT = true
+			continue
+		full := resolve(url[..], "/")
+		if job(full[..]) >= 0: continue
+		JOBS.push(Job{url: full, img: url})
+	img::WANT.clear()
+LASTDRAW ~= 0.0
+render() bool:
+	if STAGE < 3: return false
+	sz := gfx::screen_size()
+	if sz.x as int != WIDE || sz.y as int != TALL:
+		WIDE = sz.x as int; TALL = sz.y as int
+		css::viewport(WIDE as real / SCALE, TALL as real / SCALE); dom::DIRTY = 1
+	hin::SC = SCALE
+	if dom::DIRTY != 0 || style::bloated():
+		style::restyle(ROOT); dom::DIRTY = 0; hin::STYLES.clear(); hin::RELAYOUT = true
+	else if hin::STYLES.len > 0:
+		for i hin::STYLES.len: style::sub(hin::STYLES[i] as int)
+		hin::STYLES.clear(); hin::RELAYOUT = true
+	if hin::RELAYOUT:
+		img::scan(ROOT); images()
+		hin::forget()
+		TOP = layout::run(ROOT, WIDE as real / SCALE, TALL as real / SCALE)
+		hin::RELAYOUT = false; hin::REPAINT = true
+	if BOTTOM != 0: hin::scrollend(BOTTOM, 0.0); BOTTOM = 0
+	if KEEP >= 0.0 && STICK != 0: hin::scrollend(STICK, KEEP); KEEP = -1.0
+	if STICK != 0 && STUCK && hin::fromend(STICK) > 0.5: hin::scrollend(STICK, 0.0)
+	if anim::RUNNING && gfx::focused() && clock() - LASTDRAW >= 0.033: hin::REPAINT = true
+	if !hin::REPAINT: return false
+	hin::caret()
+	anim::apply(clock())
+	paint::begin(WIDE, TALL)
+	paint::tree(TOP)
+	paint::draw(gfx::screen(), paint::canvas(ROOT))
+	anim::restore()
+	LASTDRAW = clock()
+	AGAIN = paint::FULL && !AGAIN
+	hin::REPAINT = AGAIN
+	hin::reveal()
+	PAINTED += 1
+	true
+begin(scale real):
+	SCALE = scale
+	font::init()
+	paint::init(scale)
+el(id const byte[:]) int: dom::byid(id)
+text(n int, s const byte[:]):
+	if n == 0: return
+	now byte[>..] ~= []
+	dom::content(n, now)
+	if now[..] == s: return
+	v := copyof(s)
+	keep := dom::DIRTY
+	dom::text(n, v[..])
+	dom::DIRTY = keep
+	hin::dirty(n)
+fill(n int, html const byte[:]):
+	if n == 0: return
+	v := copyof(html)
+	keep := dom::DIRTY
+	dom::inner(n, v[..])
+	glyphs(n)
+	dom::DIRTY = keep
+	hin::dirty(n)
+more(n int, html const byte[:]):
+	if n == 0: return
+	v := copyof(html)
+	keep := dom::DIRTY
+	dom::append_html(n, v[..])
+	glyphs(n)
+	dom::DIRTY = keep
+	hin::dirty(n)
+cls(n int, c const byte[:], on bool):
+	if n == 0 || dom::iscls(n, c) == on: return
+	keep := dom::DIRTY
+	dom::cls(n, c, on)
+	dom::DIRTY = keep
+	hin::dirty(dom::NODES[n].up as int)
+attr(n int, k const byte[:], v const byte[:]):
+	if n == 0 || (dom::hasattr(n, k) && dom::attrv(n, k) == v): return
+	c := copyof(v)
+	keep := dom::DIRTY
+	dom::setattr(n, k, c[..])
+	dom::DIRTY = keep
+	hin::dirty(dom::NODES[n].up as int)
+noattr(n int, k const byte[:]):
+	if n == 0 || !dom::hasattr(n, k): return
+	keep := dom::DIRTY
+	dom::unset(n, k)
+	dom::DIRTY = keep
+	hin::dirty(dom::NODES[n].up as int)
+flag(n int, k const byte[:], on bool):
+	if on: attr(n, k, "")
+	else: noattr(n, k)
+setstyle(n int, prop const byte[:], val const byte[:]):
+	if n == 0: return
+	old := copyof(dom::attrv(n, "style"))
+	o byte[>..] ~= []
+	i ~= 0
+	while i < old.len:
+		j ~= i
+		depth ~= 0
+		while j < old.len && (depth > 0 || old[j] != ';'):
+			if old[j] == '(': depth += 1
+			else if old[j] == ')': depth -= 1
+			j += 1
+		d := trim(old[i..j])
+		c := find(d, ":")
+		if c > 0 && trim(d[0..c]) != prop: o.append(d); o.append("; ")
+		i = j + 1
+	if val.len > 0: o.append(prop); o.append(": "); o.append(val); o.push(';')
+	if trim(o[..]) == trim(old[..]): return
+	keep := dom::DIRTY
+	if o.len > 0: dom::setattr(n, "style", o[..])
+	else: dom::unset(n, "style")
+	dom::DIRTY = keep
+	hin::dirty(n)
+show(n int, display const byte[:]): setstyle(n, "display", display)
+hide(n int): setstyle(n, "display", "none")
+visible(n int) bool: n != 0 && n < style::STY.len && layout::boxof(n) != 0
+```

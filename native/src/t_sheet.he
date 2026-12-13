@@ -1,0 +1,39 @@
+use core
+use sheet
+use defs
+use os
+use json
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+spin(v sheet::View&, s core::Srv&, sec real, until int) bool:
+	t0 := clock(); r0 := v.rev
+	while clock() - t0 < sec:
+		core::pump(s); sheet::step(v, s)
+		if until == 1 && v.rev != r0 && v.raw.len > 0: return true
+		if until == 2 && v.ack < 0 && v.hs.len == 0 && v.reload == 0.0 && v.rev != r0: return true
+		if until == 3 && s.st == core::S_LIVE && s.chans.len > 0 && s.cur.len > 0: return true
+		sleep_ms(4)
+	false
+main():
+	s core::Srv ~= core::Srv{}; v sheet::View ~= sheet::View{}; d json::Doc ~= json::Doc{}; ok ~= 0; n ~= 0; bad byte[>..] ~= []
+	sheet::load(v, defs::text()[..]); core::sign_in(s, envs("HN_URL")[..], envs("HN_USER")[..], envs("HN_PASS")[..])
+	print(if spin(v, s, 9.0, 3) { "PASS" } else { "FAIL" }, " live, screens=", v.defs.len, " actions=", v.acts.len)
+	sheet::open(v, s, "Roles", ""); print(if spin(v, s, 4.0, 1) && find(v.raw[..], "roles") >= 0 { "PASS" } else { "FAIL" }, " roles load by reply: ", v.raw[0..min(v.raw.len, 90)])
+	a := sheet::act_of(v, "Roles", "New role"); sheet::put(v, a, "name", "natrole"); sheet::put(v, a, "level", "7"); v.act = a; t := sheet::fill(v, s, d, -1, v.acts[a].tpl[..], false); v.act = -1
+	print(if t[..] == "{\"name\":\"natrole\",\"level\":7}" { "PASS" } else { "FAIL" }, " blank fields are left out: ", t[..])
+	sheet::run(v, s, a, -1); spin(v, s, 4.0, 2); r := sheet::row_of(v, "natrole")
+	print(if r >= 0 { "PASS" } else { "FAIL" }, " role made: row=", r, " note=", v.note[..])
+	sheet::run(v, s, sheet::act_of(v, "Roles", "Delete"), r); spin(v, s, 4.0, 2)
+	print(if r >= 0 && sheet::row_of(v, "natrole") < 0 { "PASS" } else { "FAIL" }, " role deleted: note=", v.note[..])
+	sheet::open(v, s, "All members", ""); spin(v, s, 4.0, 1); r2 := sheet::row_of(v, "nat_two")
+	sheet::run(v, s, sheet::act_of(v, "All members", "Profile"), r2); spin(v, s, 4.0, 2)
+	print(if r2 >= 0 && find(v.res[..], "nat_two") >= 0 { "PASS" } else { "FAIL" }, " member row action: ", v.res[0..min(v.res.len, 80)])
+	sheet::open(v, s, "My preferences", ""); spin(v, s, 4.0, 1); a3 := sheet::act_of(v, "My preferences", "Add a preference"); sheet::put(v, a3, "key", "hide_nsfw"); sheet::put(v, a3, "value", "true")
+	sheet::run(v, s, a3, -1); spin(v, s, 4.0, 2)
+	print(if find(v.raw[..], "hide_nsfw") >= 0 { "PASS" } else { "FAIL" }, " preference saved: ", v.raw[0..min(v.raw.len, 80)])
+	sheet::open(v, s, "Version", ""); print(if spin(v, s, 4.0, 1) && find(v.raw[..], "version") >= 0 { "PASS" } else { "FAIL" }, " http screen: ", v.raw[0..min(v.raw.len, 60)])
+	for i v.defs.len:
+		if v.defs[i].ctx || v.defs[i].ev.len == 0 || v.defs[i].ev[0] == '!': continue
+		tt := sheet::own(v.defs[i].title[..]); sheet::open(v, s, tt[..], ""); n += 1; got := spin(v, s, 3.0, 1); er := find(v.raw[..], "\"error\":\"") >= 0 && v.raw.len < 300 && find(v.raw[..], "not found") < 0 && find(v.raw[..], "\"mode\"") < 0
+		if got && !er: ok += 1
+		if !got || er: bad.append(tt[..]); bad.append(if got { " (error: " } else { " (no answer" }); bad.append(if got { v.raw[0..min(v.raw.len, 70)] } else { "" }); bad.append("); ")
+	print(if ok == n { "PASS" } else { "FAIL" }, " every screen loads: ", ok, " of ", n); print("NOT LOADED: ", bad[..])

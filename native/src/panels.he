@@ -1,0 +1,305 @@
+namespace panels
+use core
+use pcard
+use usr
+use prefs
+use page
+use vmsg
+use vfmt
+use hv_dom
+use hv_input
+use view
+use hv_layout
+use json
+use os
+GEN ~= -1
+SEARCH ~= false
+PINS ~= false
+WAIT ~= 0.0
+QUERY byte[>..] ~= []
+NOTED ~= 0.0
+PROFILE ~= 0
+HEL ~= 0
+HAT real ~= 0.0
+GONE real ~= 0.0
+PEEK bool ~= false
+ANCHOR ~= 0
+CARD ~= 0
+PLACE ~= false
+TOASTS int[>..] ~= []
+UNTIL real[>..] ~= []
+word(js const byte[:], k const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(js, d)
+	core::gs(d, root, k)
+count(js const byte[:], k const byte[:]) int:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(js, d)
+	core::gi(d, root, k)
+display(id const byte[:], how const byte[:]):
+	n := page::el(id)
+	if n != 0: page::setstyle(n, "display", how)
+reset():
+	GEN = -1; SEARCH = false; PINS = false; WAIT = 0.0; QUERY.clear(); TOASTS.clear(); UNTIL.clear(); PROFILE = 0; ANCHOR = 0; CARD = 0; PLACE = false
+who(m core::Msg&, class const byte[:]) byte[>..]: str("<span class=\"", class, "\" style=\"color:", vmsg::tint(m.user[..]), "\">", vfmt::e(m.user[..])[..], "</span>")
+pins(s core::Srv&):
+	w ~= vmsg::me(s)
+	n := s.side.len
+	head := page::tr(if n != 1 { "pinned_panel.count_other" } else { "pinned_panel.count_one" })
+	page::text(page::el("pinned-count"), str("📌 ", page::sub(head[..], "count", str(n)[..]))[..])
+	copylabel := page::tr("common.copy")
+	spoiler := page::tr("app.messages.spoiler")
+	o byte[>..] ~= []
+	if n == 0: o.append(str("<p class=\"muted-text\" style=\"padding:12px\">", vfmt::e(page::tr("pinned_panel.no_messages")[..])[..], "</p>")[..])
+	for i n:
+		let m .= s.side[i]
+		by := page::tr("pinned_panel.pinned_by")
+		o.append(str("<div class=\"pinned-item\" data-msg-id=\"", m.id, "\"><div class=\"pinned-item-header\">", who(m, "pinned-item-author")[..], "<span class=\"pinned-item-time\">", vmsg::stamp(m.at)[..], "</span></div><div class=\"pinned-item-content\">", vfmt::format(m.text[..], copylabel[..], spoiler[..])[..], "</div><div class=\"pinned-item-footer\" style=\"display:flex;align-items:center;justify-content:space-between\"><span>", page::sub(by[..], "user", vfmt::e(word(m.js[..], "pinned_by")[..])[..])[..], "</span>")[..])
+		if vmsg::has(w, "pin_message"): o.append(str("<button class=\"pinned-unpin-btn btn-xs\" data-msg-id=\"", m.id, "\" title=\"", vfmt::e(page::tr("msg_toolbar.unpin")[..])[..], "\">", vfmt::e(page::tr("msg_toolbar.unpin")[..])[..], "</button>")[..])
+		o.append("</div></div>")
+	page::fill(page::el("pinned-list"), o[..])
+	display("pinned-panel", "block")
+results(s core::Srv&):
+	total := max(s.stotal, s.side.len)
+	pages := max(1, (total + 24) / 25)
+	label ~= page::tr(if total == 1 { "header.search_results_one" } else { "header.search_results_other" })
+	label = page::sub(label[..], "count", str(total)[..])
+	label = page::sub(label[..], "query", vfmt::e(QUERY[..])[..])
+	page::fill(page::el("search-panel-count"), label[..])
+	copylabel := page::tr("common.copy")
+	spoiler := page::tr("app.messages.spoiler")
+	o byte[>..] ~= []
+	for i s.side.len:
+		let m .= s.side[i]
+		o.append(str("<div class=\"search-result-item\" data-msg-id=\"", m.id, "\" data-user-id=\"", m.uid, "\" data-channel-code=\"", vfmt::e(m.chan[..])[..], "\">")[..])
+		if m.chan.len > 0: o.append(str("<div class=\"search-result-channel\">#", vfmt::e(if m.cname.len > 0 { m.cname[..] } else { m.chan[..] })[..], " <span class=\"search-result-channel-code\">(", vfmt::e(m.chan[..])[..], ")</span></div>")[..])
+		o.append(str(who(m, "search-result-author")[..], "<span class=\"search-result-time\">", vmsg::stamp(m.at)[..], "</span>")[..])
+		replies := count(m.js[..], "thread_count")
+		if replies > 0:
+			title := page::tr("header.search_thread_replies")
+			o.append(str("<span class=\"search-result-thread\" title=\"", page::sub(title[..], "count", str(replies)[..])[..], "\">🧵 ", replies, "</span>")[..])
+		o.append(str("<div class=\"message-content search-result-content\">", vfmt::format(m.text[..], copylabel[..], spoiler[..])[..], "</div></div>")[..])
+	page::fill(page::el("search-panel-list"), o[..])
+	pager := page::el("search-panel-pager")
+	if pager != 0: page::setstyle(pager, "display", if pages > 1 { "flex" } else { "none" })
+	box := page::el("search-page-input")
+	if box != 0 && hin::FOCUSED != box: hin::setvalue(box, str(s.spage)[..])
+	of := page::tr("header.search_page_of")
+	page::text(page::el("search-page-total"), page::sub(of[..], "pages", str(pages)[..])[..])
+	flag("search-page-prev", s.spage <= 1)
+	flag("search-page-next", s.spage >= pages)
+	display("search-panel-banner", "none")
+	display("search-panel", "flex")
+flag(id const byte[:], off bool):
+	n := page::el(id)
+	if n != 0:
+		if off: page::attr(n, "disabled", "")
+		else: dom::unset(n, "disabled")
+	dom::DIRTY = 1
+run(s core::Srv&, page_no int):
+	box := page::el("search-input")
+	q ~= hin::value(box)
+	while q.len > 0 && q[q.len - 1] == ' ': q.pop()
+	if q.len == 0: return
+	QUERY = copy(q)
+	WAIT = 0.0
+	core::search(s, q[..], page_no)
+typed(s core::Srv&):
+	q := hin::value(page::el("search-input"))
+	if q.len == 0:
+		display("search-panel", "none")
+		WAIT = 0.0
+		return
+	WAIT = clock() + 0.4
+toast(text const byte[:], kind const byte[:]):
+	holder := page::el("toast-container")
+	if holder == 0 || text.len == 0: return
+	n := dom::element("div")
+	page::attr(n, "class", str("toast ", kind)[..])
+	dom::before(holder, n, 0)
+	page::text(n, text)
+	TOASTS.push(n); UNTIL.push(clock() + 4.0)
+	dom::DIRTY = 1
+tick(s core::Srv&):
+	if s.noted != NOTED:
+		NOTED = s.noted
+		toast(s.note[..], if s.nbad { "error" } else { "info" })
+	while TOASTS.len > 0 && clock() >= UNTIL[0]:
+		dom::detach(TOASTS[0]); remove_at(TOASTS, 0); remove_at(UNTIL, 0)
+		dom::DIRTY = 1
+	if WAIT > 0.0 && clock() >= WAIT:
+		WAIT = 0.0
+		if hin::value(page::el("search-input")).len >= 2: run(s, 1)
+close_search():
+	SEARCH = false; WAIT = 0.0
+	display("search-container", "none")
+	display("search-panel", "none")
+toggle_search():
+	if SEARCH:
+		close_search()
+		return
+	SEARCH = true
+	display("search-container", "flex")
+	box := page::el("search-input")
+	if box != 0:
+		page::attr(box, "data-submit", "1")
+		hin::focus(box, false)
+mentions(s core::Srv&):
+	k := core::find_chan(s, s.cur[..])
+	home ~= -1
+	if k < 0 || s.chans[k].dm:
+		for i s.chans.len { if home < 0 && !s.chans[i].dm && s.chans[i].code.len > 0 { home = i } }
+		if home < 0: return
+		code := copy(s.chans[home].code)
+		core::enter(s, code[..])
+	if !SEARCH: toggle_search()
+	hin::setvalue(page::el("search-input"), "mentions:me")
+	run(s, 1)
+close_pins():
+	PINS = false
+	display("pinned-panel", "none")
+toggle_pins(s core::Srv&):
+	if PINS:
+		close_pins()
+		return
+	PINS = true
+	GEN = s.sidegen
+	core::pins(s)
+sidebar():
+	bar := page::el("right-sidebar")
+	button := page::el("sidebar-toggle-btn")
+	if bar == 0 || button == 0: return
+	shut := !dom::iscls(bar, "collapsed")
+	dom::cls(bar, "collapsed", shut)
+	dom::cls(button, "is-collapsed", shut)
+	page::text(button, if shut { "❮" } else { "❯" })
+	dom::DIRTY = 1
+trigger(hot int) int:
+	if hot == 0 || dom::up_cls(hot, "msg-toolbar") != 0 || dom::up_cls(hot, "user-action-btn") != 0 || dom::up_cls(hot, "user-admin-actions") != 0: return 0
+	if dom::upid(hot, "messages") == 0: return dom::up_cls(hot, "user-item")
+	e ~= dom::up_cls(hot, "message-author")
+	if e == 0: e = dom::up_cls(hot, "message-avatar")
+	if e == 0: e = dom::up_cls(hot, "message-avatar-img")
+	e
+peek(s core::Srv&, hot int):
+	if prefs::get(s, "ctl.hover-profile-card", "1")[..] == "0": return
+	if PEEK && CARD != 0 && dom::up_cls(hot, "profile-popup") != 0:
+		GONE = 0.0
+		return
+	e := trigger(hot)
+	if e != HEL:
+		HEL = e
+		HAT = clock()
+	if PEEK && PROFILE != 0 && e != ANCHOR:
+		if GONE == 0.0: GONE = clock()
+		else if clock() - GONE > 0.3: close_profile()
+	else: GONE = 0.0
+	if e == 0 || PROFILE != 0 || clock() - HAT < 0.35: return
+	n ~= e
+	while n != 0 && !dom::hasattr(n, "data-user-id"): n = dom::NODES[n].up as int
+	if n == 0: return
+	uid, ok := parse_int(dom::attrv(n, "data-user-id"))
+	if !ok: return
+	open_profile(s, uid, e)
+	PEEK = true
+open_profile(s core::Srv&, uid int, anchor int):
+	close_profile()
+	if uid <= 0: return
+	PROFILE = uid; ANCHOR = anchor
+	core::profile(s, uid)
+close_profile() bool:
+	PROFILE = 0
+	PEEK = false
+	if CARD == 0: return false
+	dom::detach(CARD); CARD = 0; dom::DIRTY = 1
+	true
+profile(s core::Srv&):
+	if PROFILE == 0 || CARD != 0 || s.pr.len == 0: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.pr[..], d)
+	if core::gi(d, root, "id") != PROFILE: return
+	w ~= vmsg::me(s)
+	mine := PROFILE == s.uid
+	user := core::gs(d, root, "username")
+	display_name := core::gs(d, root, "displayName")
+	shape ~= core::gs(d, root, "avatarShape")
+	if shape.len == 0: shape.append("circle")
+	color := vmsg::tint(user[..])
+	initial := vmsg::initial(user[..])
+	picture := core::gs(d, root, "avatar")
+	avatar := if picture.len > 0 { str("<img class=\"profile-popup-avatar avatar-", vfmt::e(shape[..])[..], "\" src=\"", vfmt::e(picture[..])[..], "\" alt=\"", vfmt::e(initial[..])[..], "\">") } else { str("<div class=\"profile-popup-avatar profile-popup-avatar-fallback avatar-", vfmt::e(shape[..])[..], "\" style=\"background-color:", color, "\">", vfmt::e(initial[..])[..], "</div>") }
+	online := !(json::member(d, root, "online") >= 0 && !core::gb(d, root, "online"))
+	status := core::gs(d, root, "status")
+	dot := if !online { "offline" } else if status[..] == "dnd" { "dnd" } else if status[..] == "away" { "away" } else if status[..] == "invisible" { "invisible" } else { "" }
+	label := page::tr(if dot.len == 0 { "app.profile.online" } else if dot == "dnd" { "app.profile.dnd" } else if dot == "away" { "app.profile.away" } else if dot == "invisible" { "app.profile.invisible" } else { "app.profile.offline" })
+	roles byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, root, "roles"))
+	while c >= 0:
+		name := core::gs(d, c, "name")
+		tone := core::gs(d, c, "color")
+		icon := core::gs(d, c, "icon")
+		mark := if icon.len > 0 { str("<img class=\"role-icon\" src=\"", vfmt::e(icon[..])[..], "\" alt=\"\">") } else { str("<span class=\"profile-role-dot\" style=\"background:", vmsg::safecolor(tone[..], "var(--text-muted)")[..], "\"></span>") }
+		roles.append(str("<span class=\"profile-popup-role\" style=\"border-color:", vmsg::safecolor(tone[..], "var(--border-light)")[..], "; color:", vmsg::safecolor(tone[..], "var(--text-secondary)")[..], "\">", mark[..], vfmt::e(name[..])[..], "</span>")[..])
+		c = d.nodes[c].next
+	text := core::gs(d, root, "statusText")
+	bio := core::gs(d, root, "bio")
+	cut ~= min(bio.len, 80)
+	while cut > 0 && cut < bio.len && ((bio[cut] as int) & 0xc0) == 0x80: cut -= 1
+	about byte[>..] ~= []
+	if bio.len > 0:
+		more := if cut < bio.len { str("<span class=\"profile-bio-full\" style=\"display:none\">", vfmt::e(bio[..])[..], "</span><button class=\"profile-bio-toggle\">", vfmt::e(page::tr("users.view_full_bio")[..])[..], "</button>") } else { str("") }
+		about = str("<div class=\"profile-popup-bio\"><span class=\"profile-bio-short\">", vfmt::e(bio[0..cut])[..], if cut < bio.len { "…" } else { "" }, "</span>", more[..], "</div>")
+	else if mine: about = str("<div class=\"profile-popup-bio profile-bio-empty\">", vfmt::e(page::tr("users.no_bio")[..])[..], "</div>")
+	created := core::gs(d, root, "createdAt")
+	joined byte[>..] ~= []
+	when := pcard::joined(created[..])
+	if when.len > 0: joined = str(pcard::section("users.member_since_label")[..], "<div class=\"profile-popup-join-date\">", when[..], pcard::birthday(core::gs(d, root, "birthday")[..])[..], "</div>")
+	actions byte[>..] ~= []
+	if mine:
+		notes := vfmt::e(page::tr("users.notes_to_self")[..])
+		actions = str("<button class=\"profile-popup-action-btn profile-edit-btn\" id=\"profile-popup-edit-btn\">✏️ ", vfmt::e(page::tr("users.edit_profile")[..])[..], "</button><button class=\"profile-popup-action-btn profile-dm-btn\" data-dm-uid=\"", PROFILE, "\" title=\"", notes[..], "\">📝 ", notes[..], "</button>")
+	else:
+		actions = str("<button class=\"profile-popup-action-btn profile-dm-btn\" data-dm-uid=\"", PROFILE, "\">💬 ", vfmt::e(page::tr("users.message_btn")[..])[..], "</button>")
+		if vmsg::has(w, "kick_user") || vmsg::has(w, "ban_user") || vmsg::has(w, "promote_user"): actions.append(str("<button class=\"profile-popup-action-btn profile-gear-btn\" title=\"", vfmt::e(page::tr("users.more_actions")[..])[..], "\">⚙️ ", vfmt::e(page::tr("users.more_actions")[..])[..], "</button>")[..])
+		actions.append(str("<button class=\"profile-popup-action-btn profile-block-btn\" data-block-uid=\"", PROFILE, "\">", if usr::blocked(s, PROFILE) { "✅ " } else { "🚫 " }, vfmt::e(page::tr(if usr::blocked(s, PROFILE) { "blocks.unblock" } else { "blocks.block" })[..])[..], "</button>")[..])
+	banner := core::gs(d, root, "bannerColor")
+	picturebar := core::gs(d, root, "banner")
+	paint := str("--profile-banner:", vmsg::safecolor(banner[..], color)[..], if picturebar.len > 0 { str(";background-image:url('", picturebar[..], "');background-size:cover;background-position:center") } else { str("") })
+	o := str("<div class=\"profile-popup-banner\" style=\"", vfmt::e(paint[..])[..], "\"><button class=\"profile-popup-close\" title=\"", vfmt::e(page::tr("modals.common.close")[..])[..], "\">&times;</button></div><div class=\"profile-popup-avatar-wrapper\">", avatar[..], "<span class=\"profile-popup-status-dot ", dot, "\" title=\"", vfmt::e(label[..])[..], "\"></span></div><div class=\"profile-popup-body\"><div class=\"profile-popup-names\">", pcard::nickname(s, PROFILE, user[..], mine)[..], "<span class=\"profile-popup-displayname\">", pcard::mark(core::gs(d, root, "birthday")[..]), vfmt::e((if display_name.len > 0 { copy(display_name) } else { copy(user) })[..])[..], "</span><span class=\"profile-popup-username\">@", vfmt::e(user[..])[..], "</span></div>", pcard::past(d, root)[..], "<div id=\"profile-popup-status-slot\">", if text.len > 0 { str("<div class=\"profile-popup-status-text\">", vfmt::e(text[..])[..], "</div>") } else { str("") }, "</div>", about[..], pcard::links(d, root)[..], "<div class=\"profile-popup-divider\"></div><div id=\"profile-popup-activity-slot\">", pcard::activity(d, root)[..], "</div>", if roles.len > 0 { str("<div class=\"profile-popup-section-label\">", vfmt::e(page::tr("users.profile_roles_label")[..])[..], "</div><div class=\"profile-popup-roles\">", roles[..], "</div>") } else { str("") }, pcard::badges(d, root)[..], joined[..], "<div class=\"profile-popup-actions\">", actions[..], "</div></div>")
+	CARD = dom::element("div")
+	page::attr(CARD, "id", "profile-popup")
+	page::attr(CARD, "class", if PEEK { "profile-popup profile-popup-hover" } else { "profile-popup" })
+	look ~= str("left:-2000px;top:0px")
+	pcard::theme(CARD, d, root, look)
+	page::attr(CARD, "style", look[..])
+	dom::before(view::body(), CARD, 0)
+	page::fill(CARD, o[..])
+	PLACE = true
+	dom::DIRTY = 1
+place():
+	if !PLACE || CARD == 0 || layout::boxof(CARD) == 0: return
+	PLACE = false
+	pos real[>..] ~= []
+	seen int[>..] ~= []
+	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
+	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	wide := page::WIDE as real / page::SCALE
+	tall := page::TALL as real / page::SCALE
+	pw := pos[CARD * 4 + 2] - pos[CARD * 4]
+	ph := pos[CARD * 4 + 3] - pos[CARD * 4 + 1]
+	a := if ANCHOR != 0 && seen[ANCHOR] != 0 { ANCHOR } else { 0 }
+	left ~= (wide - pw) / 2.0
+	top ~= (tall - ph) / 2.0
+	if a != 0:
+		left = pos[a * 4 + 2] + 8.0
+		if left + pw > wide - 8.0: left = if pos[a * 4] - pw - 8.0 >= 8.0 { pos[a * 4] - pw - 8.0 } else { max(8.0, wide - pw - 8.0) }
+		top = max(8.0, min(pos[a * 4 + 1], tall - ph - 8.0))
+	page::setstyle(CARD, "left", str(left as int, "px")[..])
+	page::setstyle(CARD, "top", str(top as int, "px")[..])
+	dom::DIRTY = 1
+sync(s core::Srv&):
+	profile(s)
+	if s.sidegen == GEN: return
+	GEN = s.sidegen
+	if s.smode == 2 && PINS: pins(s)
+	if s.smode == 1 && SEARCH: results(s)

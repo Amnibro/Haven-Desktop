@@ -1,0 +1,361 @@
+into thr.he
+lang he
+namespace thr
+use std, json
+
+```he
+use core
+use page
+use hv_dom
+use hv_input
+use hv_layout
+use vmsg
+use vfmt
+use view
+use tstamp
+use panels
+use modals
+use lprev
+use frm
+OPEN ~= false
+GEN ~= -1
+SIDE ~= -1
+LQ byte[>..] ~= []
+LS byte[>..] ~= []
+LU ~= false
+PCH byte[>..] ~= []
+PU byte[>..] ~= []
+PA byte[>..] ~= []
+PT byte[>..] ~= []
+PS byte[>..] ~= []
+SCR ~= 0
+RID ~= 0
+WANT byte[>..] ~= []
+WID ~= 0
+WNODE ~= 0
+LOADED ~= false
+shape(v const byte[:]) byte[>..]: str(" avatar-", if v == "rounded" || v == "squircle" || v == "hex" || v == "diamond" || v == "square" { v } else { "circle" })
+vpath(s core::Srv&) byte[>..]: str(s.kdir[..], "/thread-view-", s.uid)
+vload(s core::Srv&):
+	if LOADED: return
+	LOADED = true
+	b byte[>..] ~= []
+	read_file(vpath(s)[..], b)
+	LS.clear(); LS.append(if starts_with(b[..], "unread") { "unread" } else { "latest" })
+	LU = find(b[..], "\n1") >= 0
+vsave(s core::Srv&):
+	write_file_atomic(vpath(s)[..], str(LS[..], "\n", if LU { "1" } else { "0" })[..])
+sel(id const byte[:]) byte[>..]:
+	n := page::el(id)
+	hin::value(n)
+checked(id const byte[:]) bool: dom::hasattr(page::el(id), "checked")
+setbox(id const byte[:], on bool):
+	n := page::el(id)
+	if n == 0: return
+	if on: dom::setattr(n, "checked", "")
+	else: dom::unset(n, "checked")
+newhtml(n int) byte[>..]:
+	if n <= 0: return str("")
+	mark := vfmt::e(page::tr("thread_list.mark_read")[..])
+	str("<span class=\"thread-list-new\" role=\"button\" data-mark-read=\"x\" title=\"", mark[..], "\" aria-label=\"", mark[..], "\"><span class=\"thread-list-new-count\">", str("<span class=\"thread-preview-new\">", n, " new</span>")[..], "</span><span class=\"thread-list-new-mark thread-preview-new\" aria-hidden=\"true\">", mark[..], "</span></span>")
+rows(s core::Srv&, filter const byte[:], unread bool, first bool) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.thl[..], d)
+	items int[>..] ~= []
+	c ~= if root >= 0 { core::kids(d, root) } else { -1 }
+	total ~= 0
+	needle := vfmt::lower(filter)
+	while c >= 0:
+		total += 1
+		hit := needle.len == 0 || find(vfmt::lower(core::gs(d, c, "content")[..])[..], needle[..]) >= 0 || find(vfmt::lower(core::gs(d, c, "username")[..])[..], needle[..]) >= 0
+		fresh := core::gi(d, c, "new_count") > 0
+		if hit && (!unread || fresh): items.push(c)
+		c = d.nodes[c].next
+	if first:
+		ord int[>..] ~= []
+		for i items.len: if core::gi(d, items[i], "new_count") > 0: ord.push(items[i])
+		for i items.len: if core::gi(d, items[i], "new_count") <= 0: ord.push(items[i])
+		items = ord
+	cnt := page::el("threads-list-count")
+	shown := if needle.len > 0 || unread { str(items.len, " / ", total) } else if total > 0 { str(total) } else { str("") }
+	if cnt != 0: page::text(cnt, shown[..])
+	o byte[>..] ~= []
+	if items.len == 0:
+		key := if total == 0 { "thread_list.empty" } else if unread && needle.len == 0 { "thread_list.no_unread" } else { "thread_list.no_matches" }
+		return str("<div class=\"media-gallery-empty muted-text\">", vfmt::e(page::tr(key)[..])[..], "</div>")
+	for i items.len:
+		x := items[i]
+		replies := core::gi(d, x, "reply_count")
+		label := if replies == 1 { page::tr("thread_list.reply_one") } else { page::t1("thread_list.reply_other", "count", str(replies)[..]) }
+		when := tstamp::parse_iso(core::gs(d, x, "last_reply_at")[..])
+		o.append(str("<div class=\"thread-list-row\" role=\"button\" tabindex=\"0\" data-parent-id=\"", core::gi(d, x, "id"), "\"><span class=\"thread-list-preview\">", vfmt::e(vmsg::cut(vmsg::preview(core::gs(d, x, "content")[..])[..], 300)[..])[..], "</span><span class=\"thread-list-row-top\"><span class=\"thread-list-author\">", vfmt::e(core::gs(d, x, "username")[..])[..], "</span><span class=\"thread-list-replies\">", vfmt::e(label[..])[..], "</span><span class=\"thread-list-when\">", vfmt::e(vmsg::stamp(when)[..])[..], "</span>", newhtml(core::gi(d, x, "new_count"))[..], "</span></div>")[..])
+	o
+paint(s core::Srv&):
+	body := page::el("threads-list-body")
+	if body != 0: page::fill(body, rows(s, hin::value(page::el("threads-list-search"))[..], checked("threads-list-unread-only"), sel("threads-list-sort")[..] == "unread")[..])
+	LQ.clear(); LQ.append(hin::value(page::el("threads-list-search"))[..]); GEN = s.thlgen
+	dom::DIRTY = 1
+list_open(s core::Srv&):
+	root := page::el("threads-list-modal")
+	if root == 0 || s.cur.len == 0: return
+	vload(s)
+	s.thl.clear(); s.thlgen += 1
+	hin::setvalue(page::el("threads-list-search"), "")
+	hin::setvalue(page::el("threads-list-sort"), LS[..])
+	setbox("threads-list-unread-only", LU)
+	page::fill(page::el("threads-list-body"), str("<div class=\"media-gallery-empty muted-text\">", vfmt::e(page::tr("thread_list.loading")[..])[..], "</div>")[..])
+	page::setstyle(root, "display", "flex")
+	OPEN = true
+	net::sio_emit(s.ss[0], "get-channel-threads", str("{\"code\":", core::jq(s.cur[..])[..], "}")[..])
+	hin::focus(page::el("threads-list-search"), false)
+	dom::DIRTY = 1
+list_close():
+	root := page::el("threads-list-modal")
+	if root != 0: page::setstyle(root, "display", "none")
+	OPEN = false
+	dom::DIRTY = 1
+header(s core::Srv&):
+	wrap := page::el("thread-parent-avatar-wrap")
+	name := page::el("thread-parent-name")
+	if wrap == 0 || name == 0: return
+	who := if PU.len > 0 { str(PU[..]) } else { page::tr("thread_runtime.starter") }
+	pic := if PA.len > 0 { str("<img class=\"thread-parent-avatar", PS[..], "\" src=\"", vfmt::e(PA[..])[..], "\" alt=\"", vfmt::e(who[..])[..], "\">") } else { str("<div class=\"thread-parent-avatar-initial", PS[..], "\" style=\"background:", vmsg::tint(who[..]), "\">", vmsg::initial(who[..])[..], "</div>") }
+	page::fill(wrap, pic[..])
+	page::text(name, who[..])
+	page::attr(name, "title", who[..])
+	page::text(page::el("thread-parent-preview"), vmsg::cut(vmsg::preview(PT[..])[..], 120)[..])
+	page::text(page::el("thread-panel-title"), page::tr("msg_toolbar.thread")[..])
+close():
+	p := page::el("thread-panel")
+	if p != 0 && PCH.len > 0: page::setstyle(p, "display", "none")
+	PCH.clear()
+	SIDE = -1
+	reply_clear()
+	dom::DIRTY = 1
+open(s core::Srv&, id int):
+	p := page::el("thread-panel")
+	k := core::find_msg(s, id)
+	if p == 0 || (k < 0 && PU.len == 0): return
+	if s.smode == 3 && s.sparent == id && PCH.len > 0: close(); s.smode = 0; s.sparent = 0; return
+	if k >= 0:
+		d json::Doc ~= json::Doc{}
+		root, err := json::parse(s.msgs[k].js[..], d)
+		PU.clear(); PU.append(s.msgs[k].user[..])
+		av := if s.msgs[k].avatar.len > 0 { str(s.msgs[k].avatar[..]) } else { core::gs(d, root, "avatar") }
+		PA.clear(); PA.append(av[..])
+		PS.clear(); PS.append(shape(core::gs(d, root, "avatar_shape")[..])[..])
+		PT.clear(); PT.append(s.msgs[k].text[..])
+	PCH.clear(); PCH.append(s.cur[..])
+	core::thread(s, id)
+	page::setstyle(p, "display", "flex")
+	header(s)
+	w ~= vmsg::me(s)
+	sb := page::el("thread-panel-select")
+	if sb != 0: page::setstyle(sb, "display", if !s.chans[core::find_chan(s, s.cur[..])].dm && (w.admin || w.level >= 25 || vmsg::has(w, "move_messages")) { "" } else { "none" })
+	sr := modal::rectof(page::el("status-bar"))
+	topmost ~= p
+	while topmost != 0 && dom::tagname(topmost) != "html": topmost = dom::NODES[topmost].up as int
+	if sr[3] > sr[1]: page::setstyle(topmost, "--thread-footer-offset", str((sr[3] - sr[1]) as int, "px")[..])
+	dom::setattr(page::el("thread-input"), "data-submit", "")
+	hin::focus(page::el("thread-input"), false)
+	SIDE = -1
+	dom::DIRTY = 1
+tmsg(s core::Srv&, k int, w vmsg::Me&, prev int, r vmsg::Room&) byte[>..]:
+	let m .= s.side[k]
+	compact := prev >= 0 && s.side[prev].uid == m.uid && m.at - s.side[prev].at < 300
+	more byte[>..] ~= []
+	if m.uid == w.id || w.admin || w.level >= 25:
+		more.append(str("<div class=\"thread-msg-more\"><button class=\"thread-msg-more-btn\" type=\"button\" aria-label=\"", vfmt::e(page::tr("app.actions.message_actions")[..])[..], "\">", vmsg::icon("more")[..], "</button><div class=\"thread-msg-overflow\">")[..])
+		if m.uid == w.id: more.append(tbtn("edit", "msg_toolbar.edit")[..])
+		more.append(tbtn("delete", "msg_toolbar.delete")[..])
+		more.append("</div></div>")
+	tools := str("<div class=\"thread-msg-toolbar\"><div class=\"msg-toolbar-group\">", tbtn("react", "msg_toolbar.react")[..], tbtn("reply", "msg_toolbar.reply")[..], tbtn("quote", "msg_toolbar.quote")[..], "</div>", more[..], "</div>")
+	id := if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }
+	copy := page::tr("common.copy")
+	spoil := page::tr("app.messages.spoiler")
+	body0 := vmsg::body(m, copy[..], spoil[..])
+	body1 := lprev::dress(s, body0[..])
+	pvh := if frm::blog_on(s) && frm::votes_mode(s) > 0 { frm::piece_votes_html(s, m.id) } else { str("") }
+	body := str("<div class=\"thread-msg-content\">", body1[..], "</div>", pvh[..], vmsg::reactions(m)[..])
+	if compact: return str("<div class=\"thread-message thread-compact\"", id[..], " data-user-id=\"", m.uid, "\"><div class=\"thread-msg-row\"><div class=\"thread-msg-avatar thread-msg-compact-spacer\"><span class=\"thread-compact-time\">", vmsg::timetext(m.at)[..], "</span></div><div class=\"thread-msg-body\">", tools[..], body[..], "</div></div></div>")
+	tone := vmsg::tint(m.user[..])
+	ink := vmsg::namecolor(s, m.uid, m.user[..])
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(m.js[..], d)
+	pic ~= if m.avatar.len > 0 { str(m.avatar[..]) } else { core::gs(d, root, "avatar") }
+	sh := shape(core::gs(d, root, "avatar_shape")[..])
+	avatar := if pic.len > 0 { str("<img class=\"thread-msg-avatar", sh[..], "\" src=\"", vfmt::e(pic[..])[..], "\" alt=\"", vmsg::initial(m.user[..])[..], "\">") } else { str("<div class=\"thread-msg-avatar thread-msg-avatar-initial", sh[..], "\" style=\"background:", tone, "\">", vmsg::initial(m.user[..])[..], "</div>") }
+	when := vmsg::stamp(m.at)
+	str("<div class=\"thread-message\"", id[..], " data-user-id=\"", m.uid, "\" data-raw-content=\"", vfmt::e(m.text[..])[..], "\"><div class=\"thread-msg-row\">", avatar[..], "<div class=\"thread-msg-body\"><div class=\"thread-msg-header\"><span class=\"thread-msg-author\" style=\"color:", ink[..], "\">", vfmt::e(m.user[..])[..], "</span><span class=\"thread-msg-time\">", vfmt::e(when[..])[..], "</span><span class=\"thread-msg-header-spacer\"></span>", tools[..], "</div>", body[..], "</div></div></div>")
+tbtn(a const byte[:], key const byte[:]) byte[>..]: str("<button data-thread-action=\"", a, "\" title=\"", vfmt::e(page::tr(key)[..])[..], "\">", vmsg::icon(a)[..], "</button>")
+UNSEEN ~= 0
+HAD ~= 0
+TOLD ~= 0
+jumper():
+	box := page::el("thread-messages")
+	btn := page::el("thread-jump-latest")
+	if box == 0 || btn == 0: return
+	gap := hin::fromend(box)
+	if gap <= 40.0: UNSEEN = 0
+	page::cls(btn, "visible", UNSEEN > 0 || gap > 400.0)
+	page::cls(btn, "has-count", UNSEEN > 0)
+	if UNSEEN == TOLD: return
+	TOLD = UNSEEN
+	many ~= str(min(UNSEEN, 99))
+	if UNSEEN > 99: many = str("99+")
+	text := if UNSEEN == 0 { str("") } else { page::t1(if UNSEEN == 1 { "thread_runtime.new_replies_one" } else { "thread_runtime.new_replies_other" }, "count", many[..]) }
+	page::text(page::el("thread-jump-count"), text[..])
+pipflip():
+	p := page::el("thread-panel")
+	b := page::el("thread-panel-pip")
+	if p == 0 || b == 0: return
+	on := !dom::iscls(p, "pip")
+	dom::cls(p, "pip", on)
+	page::text(b, if on { "▣" } else { "⧉" })
+	page::attr(b, "title", page::tr(if on { "thread_runtime.dock_panel" } else { "thread_runtime.pop_out" })[..])
+	page::attr(b, "aria-pressed", if on { "true" } else { "false" })
+	dom::DIRTY = 1
+render(s core::Srv&):
+	box := page::el("thread-messages")
+	if box == 0: return
+	count := s.side.len
+	follow ~= SIDE < 0 || hin::fromend(box) <= 40.0
+	if count > 0 && s.side[count - 1].uid == s.uid: follow = true
+	if follow: UNSEEN = 0
+	else: UNSEEN += max(count - HAD, 0)
+	HAD = count
+	w ~= vmsg::me(s)
+	r ~= vmsg::room(s, w)
+	blog := frm::blog_on(s)
+	pk := core::find_msg(s, s.sparent)
+	op := if pk >= 0 { s.msgs[pk].uid } else { 0 }
+	split_done ~= false
+	o byte[>..] ~= []
+	for k s.side.len:
+		if blog && !split_done && op > 0 && s.side[k].uid != op:
+			split_done = true
+			o.append(str("<div class=\"blog-comments-divider\">", vfmt::e(page::tr("forum.blog_comments_header")[..])[..], "</div>")[..])
+		o.append(tmsg(s, k, w, if split_done && k > 0 && s.side[k - 1].uid == op { -1 } else { k - 1 }, r)[..])
+	page::fill(box, o[..])
+	SIDE = s.sidegen
+	if follow: SCR = 3
+	dom::DIRTY = 1
+reply_clear():
+	RID = 0
+	bar := page::el("thread-reply-bar")
+	if bar != 0: page::setstyle(bar, "display", "none")
+	dom::DIRTY = 1
+slot(s core::Srv&, id int) int:
+	for k s.side.len: if s.side[k].id == id: return k
+	-1
+reply_set(s core::Srv&, id int):
+	k := slot(s, id)
+	bar := page::el("thread-reply-bar")
+	txt := page::el("thread-reply-preview-text")
+	if k < 0 || bar == 0 || txt == 0: return
+	RID = id
+	prev := if s.side[k].text.len > 70 { str(s.side[k].text[0..70], "…") } else { str(s.side[k].text[..]) }
+	line := page::sub(page::sub(page::tr("thread_runtime.replying_to")[..], "author", vfmt::e(s.side[k].user[..])[..])[..], "preview", vfmt::e(prev[..])[..])
+	page::setstyle(bar, "display", "flex")
+	page::fill(txt, line[..])
+	hin::focus(page::el("thread-input"), false)
+	dom::DIRTY = 1
+quote_set(s core::Srv&, id int):
+	k := slot(s, id)
+	n := page::el("thread-input")
+	if k < 0 || n == 0: return
+	q byte[>..] ~= []
+	q.append(page::t1("thread_runtime.wrote", "author", s.side[k].user[..])[..])
+	q.push('\n')
+	for ln split(s.side[k].text[..], '\n'): q.append(str("> ", ln, "\n")[..])
+	cur := hin::value(n)
+	merged := if cur.len > 0 { str(cur[..], "\n", q[..]) } else { str(q[..]) }
+	hin::setvalue(n, merged[..])
+	hin::focus(n, false)
+	dom::DIRTY = 1
+act(s core::Srv&, a const byte[:], row int, node int):
+	idr, ok := parse_int(str(dom::attrv(row, "data-msg-id"))[..])
+	if a == "reply": reply_set(s, idr)
+	else if a == "quote": quote_set(s, idr)
+	else: WANT.clear(); WANT.append(a); WID = idr; WNODE = node
+take() byte[>..]:
+	o := str(WANT[..])
+	WANT.clear()
+	o
+send(s core::Srv&):
+	n := page::el("thread-input")
+	t := modal::clean(hin::value(n)[..])
+	if n == 0 || t.len == 0 || s.sparent <= 0: return
+	post_reply(s, t[..])
+	hin::setvalue(n, "")
+	reply_clear()
+post_reply(s core::Srv&, t const byte[:]):
+	if t.len == 0 || s.sparent <= 0: return
+	b byte[>..] ~= []
+	b.append(str("{\"parentId\":", s.sparent, ",\"content\":")[..])
+	json::format_string(b, t)
+	if RID != 0: b.append(str(",\"replyTo\":", RID)[..])
+	b.push('}')
+	net::sio_emit(s.ss[0], "send-thread-message", b[..])
+seed(s core::Srv&, id int):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.thl[..], d)
+	c ~= if root >= 0 { core::kids(d, root) } else { -1 }
+	while c >= 0:
+		if core::gi(d, c, "id") == id:
+			PU.clear(); PU.append(core::gs(d, c, "username")[..])
+			PA.clear()
+			PS.clear(); PS.append(" avatar-circle")
+			PT.clear(); PT.append(core::gs(d, c, "content")[..])
+		c = d.nodes[c].next
+key(name const byte[:]) bool:
+	if OPEN && name == "Escape": list_close(); return true
+	false
+click(s core::Srv&, n int) bool:
+	if n == 0: return false
+	root := page::el("threads-list-modal")
+	if OPEN:
+		if dom::upid(n, "threads-list-close") != 0 || n == root: list_close(); return true
+		row := dom::up_cls(n, "thread-list-row")
+		raw := if row != 0 { str(dom::attrv(row, "data-parent-id")) } else { str("0") }
+		id, idok := parse_int(raw[..])
+		if row != 0 && dom::up_cls(n, "thread-list-new") != 0:
+			net::sio_emit(s.ss[0], "mark-thread-read", str("{\"parentId\":", id, "}")[..])
+			net::sio_emit(s.ss[0], "get-channel-threads", str("{\"code\":", core::jq(s.cur[..])[..], "}")[..])
+			return true
+		if row != 0:
+			list_close()
+			PU.clear()
+			seed(s, id)
+			open(s, id)
+			return true
+		return modal::inside(root, n)
+	if dom::upid(n, "threads-toggle-btn") != 0: list_open(s); return true
+	if dom::upid(n, "thread-send-btn") != 0: send(s); return true
+	if dom::upid(n, "thread-reply-close-btn") != 0: reply_clear(); return true
+	ta := modal::owner(n, "data-thread-action")
+	trow := dom::up_cls(n, "thread-message")
+	if ta != 0 && trow != 0: act(s, str(dom::attrv(ta, "data-thread-action"))[..], trow, ta); return true
+	if dom::upid(n, "thread-panel-close") != 0 || dom::upid(n, "thread-panel-back") != 0: close(); s.smode = 0; s.sparent = 0; return true
+	if dom::upid(n, "thread-panel-pip") != 0: pipflip(); return true
+	if dom::upid(n, "thread-jump-latest") != 0: UNSEEN = 0; hin::scrollend(page::el("thread-messages"), 0.0); hin::REPAINT = true; return true
+	tp := dom::up_cls(n, "thread-preview")
+	if tp != 0 && page::el("messages") != 0 && modal::inside(page::el("messages"), tp):
+		pid, pok := parse_int(str(dom::attrv(tp, "data-thread-parent"))[..])
+		open(s, pid)
+		return true
+	return false
+step(s core::Srv&):
+	if OPEN && s.thlgen != GEN: paint(s)
+	if OPEN:
+		q := hin::value(page::el("threads-list-search"))
+		if q[..] != LQ[..] || sel("threads-list-sort")[..] != LS[..] || checked("threads-list-unread-only") != LU:
+			LS.clear(); LS.append(sel("threads-list-sort")[..]); LU = checked("threads-list-unread-only"); vsave(s); paint(s)
+	if PCH.len > 0 && s.cur[..] != PCH[..]: close(); s.smode = 0; s.sparent = 0
+	if PCH.len > 0 && s.smode == 3 && s.sidegen != SIDE: render(s)
+	if PCH.len > 0: jumper()
+	if SCR > 0:
+		b := layout::boxof(page::el("thread-messages"))
+		SCR = if b != 0 { SCR - 1 } else { SCR }
+		hin::scrollend(page::el("thread-messages"), 0.0)
+```

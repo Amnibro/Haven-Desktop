@@ -1,0 +1,96 @@
+namespace shell
+use os
+use ffi
+use gfx
+extern "libSDL3.so.0" {
+	t_new(icon uint, tip uint) uint = "SDL_CreateTray";
+	t_menu(t uint) uint = "SDL_CreateTrayMenu";
+	t_add(m uint, pos i32, label uint, flags u32) uint = "SDL_InsertTrayEntryAt";
+	t_on(e uint) bool = "SDL_GetTrayEntryChecked";
+	t_set(e uint, on bool) = "SDL_SetTrayEntryChecked";
+	t_click(e uint) = "SDL_ClickTrayEntry";
+	t_icon(t uint, icon uint) = "SDL_SetTrayIcon";
+	t_tip(t uint, tip uint) = "SDL_SetTrayTooltip";
+	t_pump() = "SDL_UpdateTrays";
+	t_free(t uint) = "SDL_DestroyTray";
+	s_from(w i32, h i32, fmt u32, px uint, pitch i32) uint = "SDL_CreateSurfaceFrom";
+	s_free(s uint) = "SDL_DestroySurface";
+	w_hide(w uint) bool = "SDL_HideWindow";
+	w_show(w uint) bool = "SDL_ShowWindow";
+	w_raise(w uint) bool = "SDL_RaiseWindow";
+}
+extern "libc.so.6?" {
+	c_open(p uint, fl i32, mode i32) i32 = "open";
+	c_flock(fd i32, op i32) i32 = "flock";
+	c_readlink(p uint, b uint, n uint) int = "readlink";
+}
+TR ~= 0
+NOTES ~= 0
+ES ~= 0
+EM ~= 0
+ED ~= 0
+EL ~= 0
+EQ ~= 0
+PX byte[>..] ~= []
+cz(s const byte[:]) byte[>..]: o byte[>..] ~= []; o.append(s); o.push(0); o
+paint(n int):
+	PX.resize(32 * 32 * 4, 0)
+	for y 32:
+		for x 32:
+			i := (y * 32 + x) * 4; cx := min(x, 31 - x); cy := min(y, 31 - y); inb := cx + cy >= 5; h := (x >= 9 && x <= 12 || x >= 19 && x <= 22) && y >= 8 && y <= 23 || x >= 9 && x <= 22 && y >= 14 && y <= 17; dx := x - 24; dy := y - 7; dot := n > 0 && dx * dx + dy * dy <= 49
+			PX[i] = (if dot { 255 } else if h { 255 } else { 124 }) as! byte; PX[i + 1] = (if dot { 70 } else if h { 255 } else { 108 }) as! byte; PX[i + 2] = (if dot { 90 } else { 255 }) as! byte; PX[i + 3] = (if inb || dot { 255 } else { 0 }) as! byte
+face(n int) uint: paint(n); s_from(32 as i32, 32 as i32, 0x16762004 as! u32, ffi::ptr(PX[..]), 128 as i32)
+tray(tip const byte[:]) bool:
+	z := cz(tip); a := cz("Show Haven"); b := cz("Mute or unmute"); d := cz("Deafen or undeafen"); l := cz("Disconnect call"); q := cz("Quit")
+	if TR != 0: return true
+	t := t_new(face(0), ffi::ptr(z[..])); m := if t != 0 { t_menu(t) } else { 0 as uint }
+	if t == 0 || m == 0: return false
+	TR = t as int; ES = t_add(m, -1 as i32, ffi::ptr(a[..]), 2 as! u32) as int; EM = t_add(m, -1 as i32, ffi::ptr(b[..]), 2 as! u32) as int; ED = t_add(m, -1 as i32, ffi::ptr(d[..]), 2 as! u32) as int; EL = t_add(m, -1 as i32, ffi::ptr(l[..]), 2 as! u32) as int; EQ = t_add(m, -1 as i32, ffi::ptr(q[..]), 2 as! u32) as int
+	true
+took(e int) bool:
+	if e == 0 || !t_on(e as uint): return false
+	t_set(e as uint, false); true
+poll() int:
+	if TR == 0: return 0
+	t_pump()
+	if took(ES) { 1 } else if took(EM) { 2 } else if took(EQ) { 3 } else if took(ED) { 4 } else if took(EL) { 5 } else { 0 }
+badge(n int, tip const byte[:]):
+	z := cz(tip)
+	if TR != 0: t_icon(TR as uint, face(n)); t_tip(TR as uint, ffi::ptr(z[..]))
+hide(): w_hide(gfx::WIN)
+show(): w_show(gfx::WIN); w_raise(gfx::WIN)
+drop():
+	if TR != 0: t_free(TR as uint)
+	TR = 0
+only(dir const byte[:], word const byte[:]) bool:
+	if os_kind() == 2: make_dir(dir); return true
+	p := cz(str(dir, "/lock")[..]); make_dir(dir); fl := if os_kind() == 1 { 514 } else { 66 }; fd := c_open(ffi::ptr(p[..]), fl as i32, 384 as i32) as int
+	if fd < 0 || c_flock(fd as i32, (2 | 4) as i32) == 0: return true
+	write_file_atomic(str(dir, "/wake")[..], if word.len > 0 { word } else { "show" }); false
+woke(dir const byte[:]) byte[>..]:
+	b byte[>..] ~= []; p := str(dir, "/wake")
+	if !read_file(p[..], b): return b
+	delete_file(p[..]); b
+exe() byte[>..]:
+	b byte[>..] ~= []
+	if os_kind() == 0:
+		b.resize(1024, 0); p := cz("/proc/self/exe"); n := c_readlink(ffi::ptr(p[..]), ffi::ptr(b[..]), 1023 as uint)
+		b.resize(max(n, 0), 0)
+		if b.len > 0: return b
+	if arg_count() > 0: arg(0, b)
+	if b.len > 0: return b
+	resource_dir(b); b
+auto_path() byte[>..]:
+	h byte[>..] ~= []; env("HOME", h)
+	if os_kind() == 1 { str(h, "/Library/LaunchAgents/com.haven.desktop.plist") } else { str(h, "/.config/autostart/haven-desktop.desktop") }
+auto_on() bool: b byte[>..] ~= []; read_file(auto_path()[..], b)
+auto_set(on bool, hidden bool = true):
+	if os_kind() == 2: return
+	h byte[>..] ~= []; env("HOME", h); p := auto_path()
+	if !on: delete_file(p[..]); return
+	if os_kind() == 1:
+		make_dir(str(h, "/Library")[..]); make_dir(str(h, "/Library/LaunchAgents")[..])
+		ha := if hidden { "<string>--hidden</string>" } else { "" }
+		write_file_atomic(p[..], str("<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>Label</key><string>com.haven.desktop</string><key>ProgramArguments</key><array><string>", exe(), "</string>", ha, "</array><key>RunAtLoad</key><true/></dict></plist>\n")[..])
+		return
+	make_dir(str(h, "/.config")[..]); make_dir(str(h, "/.config/autostart")[..]); write_file_atomic(p[..], str("[Desktop Entry]\nType=Application\nName=Haven\nComment=Haven chat\nExec=\"", exe(), "\"", if hidden { " --hidden" } else { "" }, "\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")[..])

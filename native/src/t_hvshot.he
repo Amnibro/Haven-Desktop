@@ -1,0 +1,83 @@
+use hv_dom
+use hv_css
+use hv_value
+use hv_style
+use hv_font
+use hv_layout
+use hv_paint
+use hv_ua
+use hv_img
+use os
+use gfx
+fonts(dir const byte[:]):
+	for f css::FACES:
+		u := dom::view(f.url)
+		i ~= u.len
+		while i > 0 && u[i - 1] != '/': i -= 1
+		e ~= i
+		while e < u.len && u[e] != '?' && u[e] != '#': e += 1
+		path byte[>..] ~= []
+		format(path, dir, "/", u[i..e])
+		font::web(u, path[..])
+pair(n int, k const byte[:]) real, real:
+	v := dom::attrv(n, k)
+	comma ~= 0
+	while comma < v.len && v[comma] != ',': comma += 1
+	if comma >= v.len: return 0.0, 0.0
+	a, ok1 := value::number(v[..comma])
+	b, ok2 := value::number(v[comma + 1..])
+	return a, b
+prepare(root int):
+	n ~= dom::step(root, root)
+	while n != 0:
+		if dom::NODES[n].tag != 0:
+			x, y := pair(n, "data-hv-scroll")
+			if x != 0.0 || y != 0.0: layout::scroll(n, x, y)
+			if dom::tagname(n) == "img":
+				w, h := pair(n, "data-hv-natural")
+				if w > 0.0: layout::image(dom::attrv(n, "src"), w as int, h as int)
+		n = dom::step(n, root)
+fulfill(uploads const byte[:], web const byte[:]):
+	for u img::WANT:
+		url := dom::name(u)
+		if url.len < 2 || url[0] != '/': continue
+		path byte[>..] ~= []
+		if url.len > 9 && url[..9] == "/uploads/": format(path, uploads, url)
+		else: format(path, web, url)
+		data byte[>..] ~= []
+		ok := read_file(path[..], data) && img::admit(url, data[..])
+		if !ok: print("missing ", url)
+	img::WANT.clear()
+main():
+	a := args()
+	src byte[>..] ~= []
+	read_file(a[1][..], src)
+	root := dom::document(src[..])
+	sh byte[>..] ~= []
+	read_file(a[2][..], sh)
+	ua::load()
+	css::sheet(sh[..])
+	css::sheet(dom::STYLES[..])
+	css::viewport(1280.0, 800.0)
+	font::init()
+	fonts(a[4][..])
+	if !gfx::open("hv", 1280, 800, gfx::PRESENT_ON_WORK as int): exit(2)
+	paint::init(1.0)
+	prepare(root)
+	style::restyle(root)
+	img::scan(root)
+	web byte[>..] ~= []
+	format(web, a[4][..], "/..")
+	fulfill(a[5][..], web[..])
+	r := layout::run(root, 1280.0, 800.0)
+	i ~= 0
+	while gfx::frame() && i < 3:
+		t0 := clock()
+		paint::begin(1280, 800)
+		paint::tree(r)
+		t1 := clock()
+		paint::draw(gfx::screen(), paint::canvas(root))
+		if i == 2:
+			gfx::save_png(gfx::screen(), a[3][..])
+			print("paint ms ", (t1 - t0) * 1000.0, " instances ", paint::INSTS.len, " batches ", paint::BATCHES.len)
+		i += 1

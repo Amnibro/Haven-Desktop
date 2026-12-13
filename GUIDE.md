@@ -17,21 +17,19 @@ Welcome to **Haven Desktop**, the standalone desktop client for [Haven](https://
 
 ### Windows
 
-1. Download the `.exe` installer from the [Latest Release](https://github.com/ancsemi/Haven-Desktop/releases/latest)
-2. Double-click the `.exe` — Haven installs and launches automatically
-3. That's it. No terminal, no dependencies, no setup wizards.
+1. Download `Haven-Desktop-x64.zip` from the [Latest Release](https://github.com/Amnibro/Haven-Desktop/releases/latest)
+2. Extract the archive and double-click `Haven.exe`
+3. That's it. Pure native Vulkan client — no WebView2, no Chromium, no runtime installers needed.
 
-The installer creates a desktop shortcut and start menu entry. Uninstall from **Settings → Apps** like any other program.
+### macOS (Apple Silicon)
 
-### macOS (Apple Silicon & Intel)
-
-1. Download `Haven_<version>_aarch64.dmg` from the [latest release](https://github.com/Amnibro/Haven-Desktop/releases/latest)
+1. Download `Haven-Desktop-arm64.dmg` from the [latest release](https://github.com/Amnibro/Haven-Desktop/releases/latest)
 2. Open the disk image and drag **Haven** into **Applications**
 3. Launch Haven from Launchpad, Applications, or Spotlight
 
-The Mac build supports the menu bar tray icon, notifications with a dock badge, and self-signed HTTPS from your Haven server. System audio capture for screen share is not available on macOS yet.
+The Mac build is a self-contained signed native Metal app with menu bar tray icon, notifications, Opus/VP8 media, and self-signed HTTPS support.
 
-Linux builds come in two CPU flavors: x86_64 (`amd64`) and ARM64 (`arm64` / `aarch64`, for Raspberry Pi 4 and 5, Ampere servers and ARM laptops). Pick the file whose name ends in your CPU: `_amd64` or `_x86_64` for Intel and AMD, `_arm64` or `_aarch64` for ARM. `uname -m` prints `x86_64` or `aarch64`. The ARM64 builds need a 64-bit OS with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Raspberry Pi OS Bookworm or newer).
+Linux builds come in two CPU flavors: x86_64 (`amd64`) and ARM64 (`arm64` / `aarch64`, for Raspberry Pi 4 and 5, Ampere servers and ARM laptops). Pick the file whose name ends in your CPU: `_amd64` or `_x86_64` for Intel and AMD, `_arm64` or `_aarch64` for ARM. `uname -m` prints `x86_64` or `aarch64`. Both x86_64 and ARM64 packages bundle portable SDL3 and run on glibc 2.34+ (Ubuntu 22.04, Debian 12, Raspberry Pi OS Bookworm, Arch, Fedora, or newer).
 
 ### Linux (AppImage)
 

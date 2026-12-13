@@ -1,0 +1,447 @@
+into mem.he
+lang he
+namespace mem
+use std, json
+
+```he
+use core
+use chm
+use page
+use hv_dom
+use hv_input
+use vfmt
+use look
+use modals
+use tstamp
+use adl
+use adc
+use cty
+use ssrv
+use cview
+use ctx
+use abk
+use mlg
+use usr
+use acct
+use rac
+use ivl
+use amx
+use frm
+AK ~= 0
+AC byte[>..] ~= []
+AT byte[>..] ~= []
+AX byte[>..] ~= []
+AO byte[>..] ~= []
+AD ~= false
+AE ~= false
+AP ~= false
+AF byte[>..] ~= []
+MD byte[>..] ~= []
+MQ ~= -1
+LQ byte[>..] ~= []
+LF byte[>..] ~= []
+mods() const byte[:]: "view-all-members-btn||\naml-view-bans-btn|bans-modal|get-bans\naml-view-deleted-btn|deleted-users-modal|get-deleted-users\nview-bans-btn|bans-modal|get-bans\nview-ip-bans-btn|ip-bans-modal|get-ip-bans\nview-deleted-users-btn|deleted-users-modal|get-deleted-users\nclose-bans-btn|bans-modal|\nclose-ip-bans-btn|ip-bans-modal|\nclose-deleted-users-btn|deleted-users-modal|\nclose-all-members-btn|all-members-modal|"
+askpass(code const byte[:], title const byte[:], text const byte[:], ok const byte[:]):
+	askfor(code, title, text, ok, false, true, "")
+	AP = true
+askfor(code const byte[:], title const byte[:], text const byte[:], ok const byte[:], danger bool, edit bool, def const byte[:]):
+	AK = 1
+	AC.clear(); AC.append(code)
+	AT.clear(); AT.append(title)
+	AX.clear(); AX.append(text)
+	AO.clear(); AO.append(ok)
+	AD = danger
+	AE = edit
+	AF.clear(); AF.append(def)
+fd(t int) byte[>..]:
+	c := tstamp::civil(tstamp::localsecs(t))
+	str(c.m, "/", c.d, "/", c.y)
+dn(v const byte[:]) byte[>..]:
+	t := tstamp::parse_iso(v)
+	if t < 0: return str("")
+	c := tstamp::civil(t)
+	str(c.m, "/", c.d, "/", c.y)
+du(v const byte[:]) byte[>..]:
+	t := tstamp::parse_iso(v)
+	if t < 0: return str("")
+	fd(t)
+muted(key const byte[:]) byte[>..]: str("<p class=\"muted-text\">", vfmt::e(page::tr(key)[..])[..], "</p>")
+rsn(d json::Doc&, c int) byte[>..]:
+	r := core::gs(d, c, "reason")
+	if r.len > 0 { vfmt::e(r[..]) } else { vfmt::e(page::tr("settings.admin.no_reason")[..]) }
+bans(d json::Doc&, a int):
+	l := page::el("bans-list")
+	if l == 0: return
+	c ~= core::kids(d, a)
+	if c < 0: page::fill(l, muted("settings.admin.no_banned_users")[..]); return
+	o byte[>..] ~= []
+	while c >= 0:
+		un := core::gs(d, c, "username")
+		ap := core::gs(d, c, "appeal")
+		aa := core::gs(d, c, "appeal_at")
+		uid := core::gi(d, c, "user_id")
+		ca := core::gs(d, c, "created_at")
+		rs := rsn(d, c)
+		eu := vfmt::e(un[..])
+		aat := if aa.len > 0 { str(" · ", dn(aa[..])[..]) } else { str("") }
+		apl := if ap.len > 0 { str("<div class=\"ban-appeal\"><span class=\"ban-appeal-label\">📝 ", vfmt::e(page::tr("settings.admin.ban_appeal_label")[..])[..], aat[..], "</span><span class=\"ban-appeal-text\">", vfmt::e(ap[..])[..], "</span></div>") } else { str("") }
+		dap := if ap.len > 0 { str("<button class=\"btn-sm btn-dismiss-appeal\" data-uid=\"", uid, "\" title=\"", vfmt::e(page::tr("settings.admin.dismiss_appeal_title")[..])[..], "\">", vfmt::e(page::tr("settings.admin.dismiss_appeal_btn")[..])[..], "</button>") } else { str("") }
+		o.append(str("<div class=\"ban-item", if ap.len > 0 { " has-appeal" } else { "" }, "\"><div class=\"ban-info\"><strong>", eu[..], "</strong><span class=\"ban-reason\">", rs[..], "</span><span class=\"ban-date\">", dn(ca[..])[..], "</span>", apl[..], "</div><div class=\"ban-actions\"><button class=\"btn-sm btn-unban\" data-uid=\"", uid, "\">", vfmt::e(page::tr("settings.admin.unban_btn")[..])[..], "</button><button class=\"btn-sm btn-scrub-user\" data-uid=\"", uid, "\" data-uname=\"", eu[..], "\" title=\"", vfmt::e(page::tr("settings.admin.scrub_title")[..])[..], "\">🧹 ", vfmt::e(page::tr("settings.admin.scrub_btn")[..])[..], "</button>", dap[..], "<button class=\"btn-sm btn-delete-user\" data-uid=\"", uid, "\" data-uname=\"", eu[..], "\" title=\"", vfmt::e(page::tr("settings.admin.delete_user_title")[..])[..], "\">🗑️</button></div></div>")[..])
+		c = d.nodes[c].next
+	page::fill(l, o[..])
+ipbans(d json::Doc&, a int):
+	l := page::el("ip-bans-list")
+	if l == 0: return
+	c ~= core::kids(d, a)
+	if c < 0: page::fill(l, muted("settings.admin.no_banned_ips")[..]); return
+	o byte[>..] ~= []
+	while c >= 0:
+		ip := core::gs(d, c, "ip")
+		by := core::gs(d, c, "banned_by_name")
+		ca := core::gs(d, c, "created_at")
+		rs := rsn(d, c)
+		ei := vfmt::e(ip[..])
+		bt := if by.len > 0 { str(" by ", vfmt::e(by[..])[..]) } else { str("") }
+		o.append(str("<div class=\"ban-item\"><div class=\"ban-info\"><strong>", ei[..], "</strong><span class=\"ban-reason\">", rs[..], "</span><span class=\"ban-date\">", dn(ca[..])[..], bt[..], "</span></div><div class=\"ban-actions\"><button class=\"btn-sm btn-unban\" data-ip=\"", ei[..], "\">", vfmt::e(page::tr("settings.admin.unban_btn")[..])[..], "</button></div></div>")[..])
+		c = d.nodes[c].next
+	page::fill(l, o[..])
+dels(d json::Doc&, a int):
+	l := page::el("deleted-users-list")
+	if l == 0: return
+	c ~= core::kids(d, a)
+	if c < 0: page::fill(l, muted("settings.admin.no_deleted_users")[..]); return
+	o byte[>..] ~= []
+	while c >= 0:
+		un := core::gs(d, c, "username")
+		dp := core::gs(d, c, "display_name")
+		db := core::gs(d, c, "deleted_by_name")
+		da := core::gs(d, c, "deleted_at")
+		rs := rsn(d, c)
+		nm := if dp.len > 0 { vfmt::e(dp[..]) } else { vfmt::e(un[..]) }
+		by := if db.len > 0 { str(" ", page::t1("settings.admin.deleted_by", "name", vfmt::e(db[..])[..])[..]) } else { str("") }
+		lg := if dp.len > 0 { str("<span class=\"ban-reason\">@", vfmt::e(un[..])[..], "</span>") } else { str("") }
+		o.append(str("<div class=\"ban-item\"><div class=\"ban-info\"><strong>", nm[..], "</strong>", lg[..], "<span class=\"ban-reason\">", rs[..], "</span><span class=\"ban-date\">", dn(da[..])[..], by[..], "</span></div></div>")[..])
+		c = d.nodes[c].next
+	page::fill(l, o[..])
+fsz(n int) byte[>..]:
+	if n < 1024: return str(n, " B")
+	if n < 1048576:
+		t := (n * 20 + 1024) / 2048
+		return str(t / 10, ".", t % 10, " KB")
+	u := (n * 20 + 1048576) / 2097152
+	str(u / 10, ".", u % 10, " MB")
+safec(c const byte[:]) byte[>..]:
+	if c.len >= 4 && c.len <= 7 && c[0] == '#': return str(c)
+	if starts_with(c, "rgb") || starts_with(c, "hsl") || starts_with(c, "var(--"): return str(c)
+	str("#888")
+first(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	if s.len == 0: return o
+	if s[0] < 128:
+		o.push(if s[0] >= 'a' && s[0] <= 'z' { s[0] - 32 } else { s[0] })
+		return o
+	o.push(s[0])
+	i ~= 1
+	while i < s.len && (s[i] & 192) == 128:
+		o.push(s[i])
+		i += 1
+	o
+has(h const byte[:], q const byte[:]) bool: q.len == 0 || find(vfmt::lower(h)[..], q) >= 0
+mrow(d json::Doc&, m int, pm int, me int) byte[>..]:
+	uid := core::gi(d, m, "id")
+	un := core::gs(d, m, "username")
+	dn := core::gs(d, m, "displayName")
+	eu := vfmt::e(un[..])
+	ed := vfmt::e(dn[..])
+	av := core::gs(d, m, "avatar")
+	sq := core::gs(d, m, "avatarShape")
+	banned := core::gb(d, m, "banned")
+	adm := core::gb(d, m, "isAdmin")
+	online := core::gb(d, m, "online")
+	st := core::gs(d, m, "status")
+	pres := if online && !banned { if st[..] == "away" || st[..] == "dnd" || st[..] == "invisible" { str(st[..]) } else { str("online") } } else { str("offline") }
+	ca := core::gs(d, m, "createdAt")
+	cs := tstamp::parse_iso(ca[..])
+	now := time() as int
+	isnew := cs >= 0 && now - cs < 604800
+	joined := if cs >= 0 { page::t1("settings.admin.joined_date", "date", fd(cs)[..]) } else { str("") }
+	shape := if sq[..] == "square" { "border-radius:4px" } else { "border-radius:50%" }
+	ini := first(if dn.len > 0 { dn[..] } else { un[..] })
+	avh := if av.len > 0 { str("<img src=\"", vfmt::e(av[..])[..], "\" class=\"aml-avatar\" style=\"", shape, "\" alt=\"\">") } else { str("<div class=\"aml-avatar aml-avatar-default\" style=\"", shape, "\">", vfmt::e(ini)[..], "</div>") }
+	roles byte[>..] ~= []
+	rc ~= core::kids(d, json::member(d, m, "roles"))
+	while rc >= 0:
+		col := core::gs(d, rc, "color")
+		sc := safec(col[..])
+		rn := core::gs(d, rc, "name")
+		roles.append(str("<span class=\"aml-role-badge\" style=\"border-color:", sc[..], ";color:", sc[..], "\">", vfmt::e(rn[..])[..], "</span>")[..])
+		rc = d.nodes[rc].next
+	chn := core::gi(d, m, "channels")
+	chh := if chn > 0 { str("<span class=\"aml-member-channels\">", page::t1(if chn == 1 { "settings.admin.channel_count_one" } else { "settings.admin.channel_count_other" }, "count", str(chn)[..])[..], "</span>") } else { str("") }
+	sto := json::member(d, m, "storage")
+	stt := if sto >= 0 { core::gi(d, sto, "total") } else { 0 }
+	sth byte[>..] ~= []
+	if stt > 0:
+		sch := core::gi(d, sto, "channel")
+		sdm := core::gi(d, sto, "dm")
+		spf := core::gi(d, sto, "profile")
+		parts byte[>..] ~= []
+		if sch > 0: parts.append(page::t1("settings.admin.storage_public", "size", fsz(sch)[..])[..])
+		if sdm > 0: parts.append(str(if parts.len > 0 { ", " } else { "" }, page::t1("settings.admin.storage_private", "size", fsz(sdm)[..])[..])[..])
+		if spf > 0: parts.append(str(if parts.len > 0 { ", " } else { "" }, page::t1("settings.admin.storage_profile", "size", fsz(spf)[..])[..])[..])
+		tt := page::sub(page::t1("settings.admin.storage_tooltip", "files", str(core::gi(d, sto, "files"))[..])[..], "breakdown", parts[..])
+		sth.append(str("<span class=\"aml-member-storage\" title=\"", vfmt::e(tt[..])[..], "\">💾 ", fsz(stt)[..], "</span>")[..])
+		if sdm > 0: sth.append(str("<span class=\"aml-member-storage aml-member-storage-dm\" title=\"", vfmt::e(page::t1("settings.admin.storage_dm_chip", "size", fsz(sdm)[..])[..])[..], "\">✉️ ", fsz(sdm)[..], "</span>")[..])
+	canp := core::gb(d, pm, "canPromote")
+	canb := core::gb(d, pm, "canBan")
+	cank := core::gb(d, pm, "canKick")
+	isad := core::gb(d, pm, "isAdmin")
+	act byte[>..] ~= []
+	bt := str("<button class=\"aml-action-btn aml-btn-")
+	ua := str("\" data-uid=\"", uid, "\" data-uname=\"", eu[..], "\"")
+	if uid != me:
+		act.append(str(bt[..], "dm", ua[..], " title=\"", vfmt::e(page::tr("users.direct_message")[..])[..], "\">💬</button>", bt[..], "nick\" data-uid=\"", uid, "\" data-uname=\"", eu[..], "\" data-dname=\"", ed[..], "\" title=\"", vfmt::e(page::tr("users.set_nickname")[..])[..], "\">🏷️</button>")[..])
+		if canp && !banned: act.append(str(bt[..], "role", ua[..], " title=\"", vfmt::e(page::tr("users.gear_menu.assign_role")[..])[..], "\">👑</button>")[..])
+		if canb: act.append(str(bt[..], "sessions\" data-uid=\"", uid, "\" data-uname=\"", ed[..], "\" title=\"", vfmt::e(page::t1("settings.admin.member_sessions_title", "name", dn[..])[..])[..], "\">🖥️</button>")[..])
+		if cank && !banned: act.append(str(bt[..], "addch", ua[..], " title=\"", vfmt::e(page::tr("settings.admin.add_to_channel_title")[..])[..], "\">➕</button>", bt[..], "remch", ua[..], " title=\"", vfmt::e(page::tr("settings.admin.remove_from_channel_title")[..])[..], "\">➖</button>")[..])
+		if canb && !banned: act.append(str(bt[..], "ban", ua[..], " title=\"", vfmt::e(page::tr("settings.admin.ban_from_server_title")[..])[..], "\">⛔</button>")[..])
+		if isad && banned: act.append(str(bt[..], "unban", ua[..], " title=\"", vfmt::e(page::tr("settings.admin.unban_btn")[..])[..], "\">✅</button>")[..])
+		if isad && !adm: act.append(str(bt[..], "delete", ua[..], " title=\"", vfmt::e(page::tr("settings.admin.delete_from_server_title")[..])[..], "\">🗑️</button>")[..])
+	else if isad: act.append(str(bt[..], "role", ua[..], " title=\"", vfmt::e(page::tr("users.gear_menu.assign_role")[..])[..], "\">👑</button>")[..])
+	ah := if act.len > 0 { str("<div class=\"aml-actions\">", act[..], "</div>") } else { str("") }
+	lg := if un[..] != dn[..] { str(" <span class=\"aml-login-name\">@", eu[..], "</span>") } else { str("") }
+	abg := if adm { str("<span class=\"aml-admin-badge\">", vfmt::e(page::tr("settings.admin.badge_admin")[..])[..], "</span>") } else { str("") }
+	bbg := if banned { str("<span class=\"aml-banned-badge\">", vfmt::e(page::tr("settings.admin.badge_banned")[..])[..], "</span>") } else { str("") }
+	nbg := if isnew { str("<span class=\"aml-new-badge\">", vfmt::e(page::tr("settings.admin.badge_new")[..])[..], "</span>") } else { str("") }
+	plabel := if pres[..] == "invisible" { str(" title=\"", vfmt::e(page::tr("app.profile.invisible")[..])[..], "\"") } else { str("") }
+	str("<div class=\"aml-member-row\"><div class=\"aml-member-left\"><div class=\"aml-avatar-wrap\">", avh[..], "<span class=\"aml-status-dot aml-", pres[..], "\"", plabel[..], "></span></div><div class=\"aml-member-info\"><div class=\"aml-member-name\">", ed[..], lg[..], abg[..], bbg[..], nbg[..], "</div><div class=\"aml-member-meta\">", roles[..], "<span class=\"aml-member-joined\">", vfmt::e(joined[..])[..], "</span>", chh[..], sth[..], "</div></div></div>", ah[..], "</div>")
+members(s core::Srv&):
+	l := page::el("all-members-list")
+	if l == 0 || MD.len == 0: return
+	d json::Doc ~= json::Doc{}
+	r0, e := json::parse(MD[..], d)
+	if r0 < 0: return
+	root := if json::kind(d, r0) == json::K_ARR { d.nodes[r0].first } else { r0 }
+	er := core::gs(d, root, "error")
+	if er.len > 0: page::fill(l, str("<p class=\"muted-text\" style=\"text-align:center;padding:20px\">", vfmt::e(er[..])[..], "</p>")[..]); return
+	pm := json::member(d, root, "callerPerms")
+	flt := hin::value(page::el("all-members-filter"))
+	q := vfmt::lower(vfmt::trim(hin::value(page::el("all-members-search"))[..])[..])
+	all := core::kids(d, json::member(d, root, "members"))
+	now := time() as int
+	o byte[>..] ~= []
+	shown ~= 0
+	total ~= 0
+	m ~= all
+	while m >= 0:
+		total += 1
+		m = d.nodes[m].next
+	order int[>..] ~= []
+	m = all
+	while m >= 0:
+		banned := core::gb(d, m, "banned")
+		online := core::gb(d, m, "online")
+		cs := tstamp::parse_iso(core::gs(d, m, "createdAt")[..])
+		sto := json::member(d, m, "storage")
+		stt := if sto >= 0 { core::gi(d, sto, "total") } else { 0 }
+		ok ~= true
+		if flt[..] == "online": ok = online && !banned
+		else if flt[..] == "offline": ok = !online && !banned
+		else if flt[..] == "new": ok = cs >= 0 && now - cs < 604800
+		else if flt[..] == "banned": ok = banned
+		else if flt[..] == "storage": ok = stt > 0
+		if ok && q.len > 0:
+			hit ~= has(core::gs(d, m, "username")[..], q[..]) || has(core::gs(d, m, "displayName")[..], q[..])
+			rc ~= core::kids(d, json::member(d, m, "roles"))
+			while rc >= 0:
+				if has(core::gs(d, rc, "name")[..], q[..]): hit = true
+				rc = d.nodes[rc].next
+			ok = hit
+		if ok: order.push(m)
+		m = d.nodes[m].next
+	if flt[..] == "storage":
+		for i order.len:
+			for j i + 1..order.len:
+				a := json::member(d, order[i], "storage")
+				b := json::member(d, order[j], "storage")
+				if core::gi(d, b, "total") > core::gi(d, a, "total"):
+					t := order[i]
+					order[i] = order[j]
+					order[j] = t
+	me := s.uid
+	for i order.len: o.append(mrow(d, order[i], pm, me)[..])
+	if order.len == 0: o.append(str("<p class=\"muted-text\" style=\"text-align:center;padding:20px\">", vfmt::e(page::tr("settings.admin.no_members_found")[..])[..], "</p>")[..])
+	page::fill(l, o[..])
+	ct := page::el("all-members-count")
+	cnt := if flt[..] == "all" && q.len == 0 { str("(", total, ")") } else { str("(", order.len, "/", total, ")") }
+	if ct != 0: page::text(ct, cnt[..])
+	LQ.clear(); LQ.append(q[..])
+	LF.clear(); LF.append(flt[..])
+	dom::DIRTY = 1
+mopen(s core::Srv&):
+	l := page::el("all-members-list")
+	if l == 0: return
+	page::fill(l, str("<p class=\"muted-text\" style=\"text-align:center;padding:20px\">", vfmt::e(page::tr("modals.common.loading")[..])[..], "</p>")[..])
+	hin::setvalue(page::el("all-members-search"), "")
+	hin::setvalue(page::el("all-members-filter"), "all")
+	page::text(page::el("all-members-count"), "")
+	page::setstyle(page::el("all-members-storage-summary"), "display", "none")
+	modal::open("all-members-modal")
+	MD.clear()
+	LQ.clear()
+	LF.clear()
+	LF.append("all")
+	pl := if s.cur.len > 0 { str("{\"channelCode\":", core::jq(s.cur[..])[..], "}") } else { str("{}") }
+	MQ = net::sio_call(s.ss[0], "get-all-members", pl[..])
+step(s core::Srv&):
+	mb byte[>..] ~= []
+	if MQ >= 0 && net::sio_ack(s.ss[0], MQ, mb):
+		MQ = -1
+		MD.clear()
+		MD.append(mb[..])
+		d0 json::Doc ~= json::Doc{}
+		q0, e0 := json::parse(MD[..], d0)
+		root0 := if q0 >= 0 && json::kind(d0, q0) == json::K_ARR { d0.nodes[q0].first } else { q0 }
+		pm0 := json::member(d0, root0, "callerPerms")
+		for ln split("aml-view-invite-btn|canInvite\naml-view-bans-btn|canBan\naml-view-deleted-btn|\naml-bulk-cleanup-btn|", '\n'):
+			bn := page::el(look::fld(ln, 0))
+			ok := core::gb(d0, pm0, "isAdmin") || (look::fld(ln, 1).len > 0 && core::gb(d0, pm0, look::fld(ln, 1)))
+			page::setstyle(bn, "display", if ok { "" } else { "none" })
+		sm := json::member(d0, root0, "storageSummary")
+		live := if sm >= 0 { core::gi(d0, sm, "liveBytes") } else { 0 }
+		se := page::el("all-members-storage-summary")
+		if live > 0 && se != 0:
+			tx byte[>..] ~= []
+			tx.append(page::sub(page::t1("settings.admin.storage_summary", "total", fsz(live)[..])[..], "files", str(core::gi(d0, sm, "fileCount"))[..])[..])
+			ua := core::gi(d0, sm, "unattributedBytes")
+			dmb := core::gi(d0, sm, "dmBytes")
+			if ua > 0: tx.append(str(" ", page::t1("settings.admin.storage_summary_unattributed", "size", fsz(ua)[..])[..])[..])
+			if dmb > 0: tx.append(str(" ", page::t1("settings.admin.storage_summary_dm", "size", fsz(dmb)[..])[..])[..])
+			page::text(se, tx[..])
+			page::setstyle(se, "display", "")
+		members(s)
+	if MD.len > 0 && page::el("all-members-search") != 0:
+		cq := vfmt::lower(vfmt::trim(hin::value(page::el("all-members-search"))[..])[..])
+		cf := hin::value(page::el("all-members-filter"))
+		if cq[..] != LQ[..] || cf[..] != LF[..]: members(s)
+	while s.evn.len > 0:
+		nm := str(s.evn[0][..])
+		dt := str(s.evd[0][..])
+		remove_at(s.evn, 0)
+		remove_at(s.evd, 0)
+		d json::Doc ~= json::Doc{}
+		r0, e := json::parse(dt[..], d)
+		if r0 < 0: continue
+		a := if json::kind(d, r0) == json::K_ARR { d.nodes[r0].first } else { r0 }
+		if chm::event(s, nm[..], d, a): continue
+		if nm[..] == "ban-list": bans(d, a)
+		else if nm[..] == "ip-ban-list": ipbans(d, a)
+		else if nm[..] == "deleted-users-list": dels(d, a)
+		else:
+			adl::event(nm[..], d, a)
+			adc::event(nm[..], d, a)
+			ssrv::event(nm[..])
+			cview::heard(s, nm[..], dt[..])
+			frm::heard(s, nm[..], dt[..])
+			cty::event(nm[..], d, a)
+			ivl::event(nm[..], d, a)
+			amx::event(nm[..], d, a)
+		dom::DIRTY = 1
+click(s core::Srv&, n int) bool:
+	cd := dom::up_cls(n, "ct-delete")
+	if cd != 0:
+		cc := dom::up_cls(cd, "ct-card")
+		cnm := dom::attrv(cc, "data-name")
+		ccode := str("ctdel|", dom::attrv(cc, "data-id"))
+		ctt := cty::labp("delete_confirm_title", "Delete \"{name}\"?", "name", cnm[..])
+		ctb := cty::lab("delete_confirm_body", "Its channels keep their functions and show them as separate icons again.")
+		cto := cty::lab("delete", "Delete")
+		askfor(ccode[..], ctt[..], ctb[..], cto[..], true, false, "")
+		return true
+	b := dom::up_cls(n, "btn-sm")
+	for ln split(mods(), '\n'):
+		if dom::attrv(n, "id") == look::fld(ln, 0) || (b != 0 && dom::attrv(b, "id") == look::fld(ln, 0)):
+			if look::fld(ln, 0) == "view-all-members-btn": mopen(s)
+			else if look::fld(ln, 2).len > 0:
+				net::sio_emit(s.ss[0], look::fld(ln, 2), "")
+				modal::open(look::fld(ln, 1))
+			else: modal::close(look::fld(ln, 1))
+			return true
+	mb := dom::up_cls(n, "aml-action-btn")
+	if mb != 0:
+		uid := dom::attrv(mb, "data-uid")
+		ui, uok := parse_int(uid[..])
+		if dom::iscls(mb, "aml-btn-dm"):
+			net::sio_emit(s.ss[0], "start-dm", str("{\"targetUserId\":", uid, "}")[..])
+			modal::close("all-members-modal")
+			core::note(s, page::t1("users.opening_dm", "name", dom::attrv(mb, "data-uname"))[..])
+		else if dom::iscls(mb, "aml-btn-ban"):
+			modal::close("all-members-modal")
+			ctx::aact(s, "ban", ui, dom::attrv(mb, "data-uname")[..])
+		else if dom::iscls(mb, "aml-btn-delete"):
+			modal::close("all-members-modal")
+			ctx::aact(s, "delete-user", ui, dom::attrv(mb, "data-uname")[..])
+		else if dom::iscls(mb, "aml-btn-nick"): usr::opennick(s, ui, dom::attrv(mb, "data-uname"), dom::attrv(mb, "data-dname"))
+		else if dom::iscls(mb, "aml-btn-sessions"): usr::opensess(s, ui, dom::attrv(mb, "data-uname"))
+		else if dom::iscls(mb, "aml-btn-role"):
+			modal::close("all-members-modal")
+			rac::open(s, ui)
+		else if dom::iscls(mb, "aml-btn-addch"): usr::openpick(s, ui, dom::attrv(mb, "data-uname"), 0, true)
+		else if dom::iscls(mb, "aml-btn-remch"): usr::openpick(s, ui, dom::attrv(mb, "data-uname"), 1, true)
+		else if dom::iscls(mb, "aml-btn-unban"):
+			net::sio_emit(s.ss[0], "unban-user", str("{\"userId\":", uid, "}")[..])
+			core::note(s, page::tr("settings.admin.user_unbanned")[..])
+			MQ = net::sio_call(s.ss[0], "get-all-members", "{}")
+		return true
+	ub := dom::up_cls(n, "btn-unban")
+	if ub != 0:
+		if dom::hasattr(ub, "data-ip"): net::sio_emit(s.ss[0], "unban-ip", str("{\"ip\":", core::jq(dom::attrv(ub, "data-ip"))[..], "}")[..])
+		else: net::sio_emit(s.ss[0], "unban-user", str("{\"userId\":", dom::attrv(ub, "data-uid"), "}")[..])
+		return true
+	db := dom::up_cls(n, "btn-dismiss-appeal")
+	if db != 0:
+		net::sio_emit(s.ss[0], "dismiss-ban-appeal", str("{\"userId\":", dom::attrv(db, "data-uid"), "}")[..])
+		return true
+	sb := dom::up_cls(n, "btn-scrub-user")
+	if sb != 0:
+		askfor(str("scrub|", dom::attrv(sb, "data-uid"))[..], page::t1("settings.admin.scrub_confirm", "name", dom::attrv(sb, "data-uname"))[..], page::tr("settings.admin.scrub_confirm_hint")[..], page::tr("settings.admin.scrub_btn")[..], true, false, "")
+		return true
+	xb := dom::up_cls(n, "btn-delete-user")
+	if xb != 0:
+		askfor(str("del|", dom::attrv(xb, "data-uid"))[..], page::t1("settings.admin.confirm_delete_user", "name", dom::attrv(xb, "data-uname"))[..], "", page::tr("modals.common.delete")[..], true, false, "")
+		return true
+	ab := dom::up_cls(n, "ip-ban-add-btn")
+	if dom::attrv(n, "id") == "ip-ban-add-btn" || ab != 0:
+		iv := hin::value(page::el("ip-ban-input"))
+		ip := vfmt::trim(iv[..])
+		rv := hin::value(page::el("ip-ban-reason-input"))
+		rs := vfmt::trim(rv[..])
+		if ip.len > 0:
+			net::sio_emit(s.ss[0], "ban-ip", str("{\"ip\":", core::jq(ip)[..], ",\"reason\":", core::jq(rs)[..], "}")[..])
+			hin::setvalue(page::el("ip-ban-input"), "")
+			hin::setvalue(page::el("ip-ban-reason-input"), "")
+			net::sio_emit(s.ss[0], "get-ip-bans", "")
+		return true
+	false
+confirmed(s core::Srv&, code const byte[:], typed const byte[:]):
+	k := find(code, "|")
+	if k < 0: return
+	w := code[0..k]
+	v := code[k + 1..code.len]
+	if w == "scrub": net::sio_emit(s.ss[0], "scrub-user-messages", str("{\"userId\":", v, "}")[..])
+	else if w == "del": net::sio_emit(s.ss[0], "delete-user", str("{\"userId\":", v, "}")[..])
+	else if w == "ctxdel": ctx::finish(s)
+	else if w == "abdel": abk::del(s, v[..])
+	else if w == "adcmd": adc::command(s, v[..])
+	else if w == "ivdel": ivl::remove(s, v[..])
+	else if starts_with(w, "amx"): amx::confirmed(s, w, v[..])
+	else if w == "mlunp": mlg::setpres(s, parse_int(v[..]), false)
+	else if w == "mlwipe": mlg::dowipe(s, parse_int(v[..]))
+	else if w == "usblk": usr::doblock(s, parse_int(v[..]))
+	else if w == "acctdel": acct::dodel(s)
+	else if w == "sessrev": acct::revoke(s, typed)
+	else if w == "usrev": usr::revoke(s, parse_int(v[..]))
+	else if w == "ussess": usr::dosess(s, parse_int(v[..]))
+	else if w == "bkheavy": abk::reauth("backup", "", v[..])
+	else if w == "ctdel": cty::DQ = net::sio_call(s.ss[0], "delete-channel-type", str("{\"id\":", v, "}")[..])
+```

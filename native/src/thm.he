@@ -1,0 +1,399 @@
+namespace thm
+use core
+use page
+use view
+use look
+use hv_dom
+use hv_layout
+use hv_input
+use modals
+use pickers
+use vfmt
+use gfx
+use json
+use os
+use net.http
+use net.sio
+BUILT byte[>..][>..] ~= []
+SHUT byte[>..] ~= []
+FILES byte[>..] ~= []
+SEEN byte[>..] ~= []
+REQ net::Http[>..] ~= []
+admin(s core::Srv&) bool:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.info[..], d)
+	root >= 0 && (core::gb(d, root, "isAdmin") || find(s.info[..], "\"manage_server\"") >= 0)
+popup() int: page::el("theme-popup")
+isopen() bool:
+	p := popup()
+	p != 0 && dom::attrv(p, "data-shown") == "1"
+saved(s core::Srv&, key const byte[:], fallback const byte[:]) byte[>..]:
+	v := look::prefstr(s, key)
+	if v.len > 0: vfmt::cp(v[..]) else: str(fallback)
+save(s core::Srv&, key const byte[:], v const byte[:]):
+	net::sio_emit(s.ss[0], "set-preference", str("{\"key\":", core::jq(key)[..], ",\"value\":", core::jq(v)[..], "}")[..])
+	look::prefpatch(s, key, v)
+gather():
+	if BUILT.len > 0: return
+	root := page::el("theme-selector")
+	if root == 0: return
+	btns int[>..] ~= []
+	modal::all(root, "theme-btn", btns)
+	for b btns:
+		id := vfmt::cp(dom::attrv(b, "data-theme"))
+		if id.len == 0 || starts_with(id[..], "file:"): continue
+		title := vfmt::cp(dom::attrv(b, "title"))
+		name ~= vfmt::cp(if title.len > 0 { title[..] } else { id[..] })
+		keys byte[>..] ~= []
+		open := find(title[..], "(")
+		if open > 0 && title[title.len - 1] == ')':
+			name = vfmt::cp(trim(title[0..open]))
+			keys = vfmt::cp(title[open + 1..title.len - 1])
+		icon byte[>..] ~= []
+		mark := view::classed(b, "theme-icon")
+		if mark != 0: dom::content(mark, icon)
+		BUILT.push(str(id[..], "\t", name[..], "\t", keys[..], "\t", trim(icon[..])))
+	source := view::classed(root, "tp-builtin-source")
+	if source != 0: dom::detach(source)
+card(id const byte[:], name const byte[:], icon const byte[:], author const byte[:], style const byte[:], on bool) byte[>..]:
+	cls := if on { " active tp-on" } else { "" }
+	who := if author.len > 0 { str("<span class=\"tp-author\">", vfmt::e(author)[..], "</span>") } else { str("") }
+	str("<div class=\"tp-card-wrap\"><button type=\"button\" class=\"theme-btn tp-card", cls, "\" data-theme=\"", vfmt::e(id)[..], "\" aria-label=\"", vfmt::e(name)[..], "\" aria-pressed=\"", if on { "true" } else { "false" }, "\" style=\"", style, "\"><span class=\"tp-preview\" aria-hidden=\"true\"><span class=\"tp-p-side\"></span><span class=\"tp-p-main\"><span class=\"tp-p-accent\"></span><span class=\"tp-p-line\"></span><span class=\"tp-p-line tp-p-short\"></span></span><span class=\"theme-icon\">", vfmt::e(icon)[..], "</span></span><span class=\"tp-label\"><span class=\"tp-name\">", vfmt::e(name)[..], "</span>", who[..], "</span><span class=\"tp-check\" aria-hidden=\"true\">✓</span></button></div>")
+hit(text const byte[:], query const byte[:]) bool:
+	hay := lower(text)
+	for w split(query, ' '):
+		if w.len > 0 && find(hay[..], w) < 0: return false
+	true
+section(key const byte[:], title const byte[:], cards const byte[:], shown int, total int, searching bool, hint const byte[:]) byte[>..]:
+	closed := !searching && contains(SHUT[..], str("|", key, "|")[..])
+	count := if searching { str(shown, "/", total) } else { str(total) }
+	note := if hint.len > 0 && !closed { str("<p class=\"tp-hint\">", vfmt::e(hint)[..], "</p>") } else { str("") }
+	str("<section class=\"tp-section\" data-section=\"", key, "\" role=\"group\"><h6 class=\"tp-section-head\"><button type=\"button\" class=\"tp-section-toggle\" aria-expanded=\"", if closed { "false" } else { "true" }, "\"><span class=\"tp-section-name\">", vfmt::e(title)[..], "</span><span class=\"tp-count\">", count[..], "</span><span class=\"tp-chevron\" aria-hidden=\"true\">▾</span></button></h6>", note[..], "<div class=\"tp-grid\"", if closed { " hidden style=\"display:none\"" } else { "" }, ">", cards, "</div></section>")
+swatch(d json::Doc&, node int) byte[>..]:
+	o byte[>..] ~= []
+	sw := json::member(d, node, "swatch")
+	if sw < 0: return o
+	for name, i in ["bg", "panel", "accent", "text"]:
+		v ~= core::gs(d, sw, name)
+		if v.len == 0 && i == 1: v = core::gs(d, sw, "bg")
+		if v.len > 0: o.append(str("--tp-sw-", name, ":", vfmt::e(v[..])[..], ";")[..])
+	o
+render(s core::Srv&):
+	gather()
+	host := page::el("theme-gallery-sections")
+	if host == 0: return
+	search := page::el("theme-search")
+	query := lower(trim(hin::value(search)[..]))
+	searching := query.len > 0
+	active := saved(s, "theme", "haven")
+	staff := admin(s)
+	out byte[>..] ~= []
+	open byte[>..] ~= []
+	pub byte[>..] ~= []
+	pubn ~= 0
+	pubt ~= 0
+	avail byte[>..] ~= []
+	availn ~= 0
+	availt ~= 0
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(FILES[..], d)
+	if root >= 0:
+		it ~= core::kids(d, root)
+		while it >= 0:
+			file := core::gs(d, it, "file")
+			name := core::gs(d, it, "name")
+			if file.len > 0 && json::member(d, it, "compatible") >= 0:
+				id := str("file:", file[..])
+				on := id[..] == active[..]
+				listed := core::gb(d, it, "published")
+				found := hit(str(name[..], " ", core::gs(d, it, "author")[..], " ", core::gs(d, it, "description")[..])[..], query[..])
+				html ~= card(id[..], name[..], core::gs(d, it, "icon")[..], core::gs(d, it, "author")[..], swatch(d, it)[..], on)
+				if staff && html.len > 6:
+					body := vfmt::cp(html[0..html.len - 6])
+					label ~= page::tr("app.theme.picker.publish")
+					hint ~= page::tr("app.theme.picker.unpublished_hint")
+					mark ~= ""
+					if listed:
+						label = page::tr("app.theme.picker.published")
+						hint = page::tr("app.theme.picker.published_hint")
+						mark = " checked"
+					html = str(body[..], "<label class=\"tp-publish-row\" data-file=\"", vfmt::e(file[..])[..], "\" title=\"", vfmt::e(hint[..])[..], "\"><span class=\"plugin-toggle tp-publish\"><input type=\"checkbox\" role=\"switch\"", mark, "><span class=\"plugin-toggle-slider\"></span></span><span class=\"tp-publish-text\">", vfmt::e(label[..])[..], "</span></label></div>")
+					admin_cls := "<div class=\"tp-card-wrap\">"
+					if starts_with(html[..], admin_cls): html = str("<div class=\"tp-card-wrap tp-admin\">", html[admin_cls.len..html.len])
+				if listed || !staff && on:
+					pubt += 1
+					if found:
+						pub.append(html[..])
+						pubn += 1
+				else if staff:
+					availt += 1
+					if found:
+						avail.append(html[..])
+						availn += 1
+			it = d.nodes[it].next
+	if pubn > 0: out.append(section("community", page::tr("app.theme.picker.section_community")[..], pub[..], pubn, pubt, searching, "")[..])
+	if availn > 0: out.append(section("available", page::tr("app.theme.picker.section_available")[..], avail[..], availn, availt, searching, page::tr("app.theme.picker.available_hint")[..])[..])
+	cards byte[>..] ~= []
+	shown ~= 0
+	for row BUILT:
+		f ~= 0
+		id byte[>..] ~= []
+		name byte[>..] ~= []
+		keys byte[>..] ~= []
+		icon byte[>..] ~= []
+		for part split(row[..], '\t'):
+			if f == 0: id.append(part)
+			else if f == 1: name.append(part)
+			else if f == 2: keys.append(part)
+			else: icon.append(part)
+			f += 1
+		if hit(str(name[..], " ", keys[..])[..], query[..]):
+			cards.append(card(id[..], name[..], icon[..], "", "", id[..] == active[..])[..])
+			shown += 1
+	if shown > 0: out.append(section("builtin", page::tr("app.theme.picker.section_builtin")[..], cards[..], shown, BUILT.len, searching, "")[..])
+	page::fill(host, out[..])
+	empty := page::el("theme-gallery-empty")
+	if empty != 0:
+		if out.len > 0: dom::setattr(empty, "hidden", "")
+		else: dom::unset(empty, "hidden")
+		page::setstyle(empty, "display", if out.len > 0 { "none" } else { "" })
+	publish := page::el("theme-publish-mode")
+	if publish == 0: return
+	if staff: dom::unset(publish, "hidden")
+	else: dom::setattr(publish, "hidden", "")
+	page::setstyle(publish, "display", if staff { "" } else { "none" })
+mode(s core::Srv&) byte[>..]: saved(s, "effects", "auto")
+defaults(theme const byte[:]) const byte[:]:
+	if theme == "matrix": return "matrix,matrixbars"
+	if theme == "file:christmas.theme.css": return "christmas"
+	for t ["fallout", "ffx", "ice", "nord", "darksouls", "eldenring", "bloodborne", "cyberpunk", "lotr", "abyss", "scripture", "chapel", "gospel"]:
+		if theme == t: return t
+	""
+chosen(s core::Srv&) byte[>..][>..]:
+	m := mode(s)
+	out byte[>..][>..] ~= []
+	if m[..] == "none": return out
+	if m[..] == "auto":
+		for name split(defaults(saved(s, "theme", "haven")[..]), ','):
+			if name.len > 0: out.push(vfmt::cp(name))
+		return out
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(m[..], d)
+	if root >= 0 && json::kind(d, root) == json::K_ARR:
+		it ~= core::kids(d, root)
+		while it >= 0:
+			v, ok := json::as_string(d, it)
+			if ok: out.push(vfmt::cp(v[..]))
+			it = d.nodes[it].next
+	else: out.push(vfmt::cp(m[..]))
+	out
+marks(s core::Srv&):
+	host := page::el("effect-selector")
+	if host == 0: return
+	m := mode(s)
+	list := chosen(s)
+	btns int[>..] ~= []
+	modal::all(host, "effect-btn", btns)
+	for b btns:
+		fx := vfmt::cp(dom::attrv(b, "data-effect"))
+		on ~= false
+		if m[..] == "auto" || m[..] == "none": on = fx[..] == m[..]
+		else:
+			for name list:
+				if name[..] == fx[..]: on = true
+		dom::cls(b, "active", on)
+effect(s core::Srv&, fx const byte[:]):
+	if fx == "auto" || fx == "none": save(s, "effects", fx)
+	else:
+		list := chosen(s)
+		o byte[>..] ~= []
+		had ~= false
+		for name list:
+			if name[..] == fx:
+				had = true
+				continue
+			o.append(str(if o.len > 0 { "," } else { "" }, core::jq(name[..])[..])[..])
+		if !had: o.append(str(if o.len > 0 { "," } else { "" }, core::jq(fx)[..])[..])
+		if o.len == 0: save(s, "effects", "none")
+		else: save(s, "effects", str("[", o[..], "]")[..])
+	marks(s)
+show(s core::Srv&, on bool):
+	p := popup()
+	if p == 0: return
+	dom::setattr(p, "data-shown", if on { "1" } else { "0" })
+	page::setstyle(p, "display", if on { "flex" } else { "none" })
+	if !on: return
+	fetch(s)
+	render(s)
+	marks(s)
+	search := page::el("theme-search")
+	if search != 0: hin::focus(search, true)
+choose(s core::Srv&, id const byte[:]):
+	save(s, "theme", id)
+	if !starts_with(id, "file:"): page::attr(view::htmlel(), "data-theme", id)
+	else: page::attr(view::htmlel(), "data-theme", "haven")
+	render(s)
+	marks(s)
+	s.rev += 1
+typed(e gfx::Event):
+	if e.kind != gfx::EVENT_TEXT || !isopen(): return
+	at := hin::FOCUSED
+	if at != 0 && !modal::inside(popup(), at): return
+	search := page::el("theme-search")
+	if search != 0 && at != search: hin::focus(search, true)
+cards() int[>..]:
+	all int[>..] ~= []
+	modal::all(popup(), "tp-card", all)
+	o int[>..] ~= []
+	for n all:
+		b := layout::boxof(n)
+		if b != 0 && layout::BOXES[b].h > 0.0: o.push(n)
+	o
+centre(n int) real, real, real:
+	b := layout::boxof(n)
+	x, y := layout::origin(b)
+	return x as real + layout::BOXES[b].w as real * 0.5, y as real + layout::BOXES[b].h as real * 0.5, layout::BOXES[b].h as real
+hop(list int[>..]&, from int, name const byte[:]) int:
+	if name == "Home": return 0
+	if name == "End": return list.len - 1
+	if from < 0: return 0
+	if name == "Right": return min(from + 1, list.len - 1)
+	if name == "Left": return max(from - 1, 0)
+	hx, hy, hh := centre(list[from])
+	down := name == "Down"
+	tol := max(2.0, hh * 0.5)
+	line ~= 0.0
+	found ~= false
+	for n list:
+		x, y, h := centre(n)
+		ahead := if down { y > hy + tol } else { y < hy - tol }
+		if ahead && (!found || down && y < line || !down && y > line): line = y; found = true
+	if !found: return from
+	best ~= from
+	far ~= 1000000000.0
+	for n, i in list:
+		x, y, h := centre(n)
+		if abs(y - line) <= tol && abs(x - hx) < far: far = abs(x - hx); best = i
+	best
+nav(e gfx::Event) bool:
+	if e.kind != gfx::EVENT_KEY || !e.down || !isopen(): return false
+	at := hin::FOCUSED
+	if at == 0: return false
+	name := gfx::key_name(e.scancode as int)
+	list := cards()
+	from ~= -1
+	for n, i in list:
+		if n == at: from = i
+	next ~= -1
+	search := page::el("theme-search")
+	if at == search && (name[..] == "Down" || name[..] == "Return" && trim(hin::value(search)[..]).len > 0):
+		next = 0
+		for n, i in list:
+			if dom::attrv(n, "aria-pressed") == "true": next = i
+	else if from >= 0 && (name[..] == "Up" || name[..] == "Down" || name[..] == "Left" || name[..] == "Right" || name[..] == "Home" || name[..] == "End"):
+		next = hop(list, from, name[..])
+	if next < 0 || next >= list.len: return false
+	hin::focus(list[next], true)
+	pick::reveal(popup(), list[next])
+	true
+click(s core::Srv&, n int) bool:
+	if n == 0: return false
+	toggle := dom::up_cls(n, "sidebar-bottom-btn")
+	if toggle != 0 && dom::attrv(toggle, "id") == "theme-popup-toggle":
+		show(s, !isopen())
+		if isopen(): hin::focus(page::el("theme-search"), true)
+		return true
+	if !isopen(): return false
+	p := popup()
+	if !modal::inside(p, n): return false
+	if modal::named(n, "theme-popup-close"):
+		show(s, false)
+		return true
+	row := dom::up_cls(n, "tp-publish-row")
+	if row != 0:
+		publish(s, vfmt::cp(dom::attrv(row, "data-file"))[..])
+		return true
+	card := dom::up_cls(n, "tp-card")
+	if card != 0:
+		id := vfmt::cp(dom::attrv(card, "data-theme"))
+		choose(s, id[..])
+		return true
+	head := dom::up_cls(n, "tp-section-toggle")
+	if head != 0:
+		key := str("|", dom::attrv(dom::up_cls(head, "tp-section"), "data-section"), "|")
+		at := find(SHUT[..], key[..])
+		if at < 0: SHUT.append(key[..])
+		else:
+			rest := str(SHUT[0..at], SHUT[at + key.len..SHUT.len])
+			SHUT = vfmt::cp(rest[..])
+		render(s)
+		return true
+	publish := dom::up_cls(n, "tp-publish-mode")
+	if publish != 0:
+		root := page::el("theme-selector")
+		page::cls(root, "tp-publishing", find(dom::attrv(root, "class"), "tp-publishing") < 0)
+		return true
+	fx := dom::up_cls(n, "effect-btn")
+	if fx != 0:
+		name := vfmt::cp(dom::attrv(fx, "data-effect"))
+		effect(s, name[..])
+		return true
+	false
+WORN byte[>..] ~= []
+SHEETS net::Http[>..] ~= []
+AGAIN real ~= 0.0
+escaped(name const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for b name:
+		if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '.' || b == '-' || b == '_': o.push(b)
+		else:
+			o.push('%')
+			o.push("0123456789ABCDEF"[(b as int) / 16])
+			o.push("0123456789ABCDEF"[(b as int) % 16])
+	o
+wear(s core::Srv&):
+	t := saved(s, "theme", "haven")
+	if t[..] != WORN[..]:
+		WORN = vfmt::cp(t[..])
+		SHEETS.clear()
+		if starts_with(t[..], "file:"):
+			page::attr(view::htmlel(), "data-theme", "haven")
+			SHEETS.push(net::http_start("GET", str(s.base[..], "/themes/", escaped(t[5..t.len])[..])[..], "", ""))
+		else: page::extra("")
+	if SHEETS.len == 0 || net::http_pump(SHEETS[0]) == net::HTTP_PENDING: return
+	if SHEETS[0].status == 200: page::extra(SHEETS[0].body[..])
+	SHEETS.clear()
+publish(s core::Srv&, file const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(FILES[..], d)
+	if root < 0: return
+	list byte[>..] ~= []
+	had ~= false
+	it ~= core::kids(d, root)
+	while it >= 0:
+		name := core::gs(d, it, "file")
+		on ~= core::gb(d, it, "published")
+		if name[..] == file:
+			on = !on
+			had = true
+		if on:
+			if list.len > 0: list.push(',')
+			list.append(core::jq(name[..])[..])
+		it = d.nodes[it].next
+	if !had: return
+	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"published_themes\",\"value\":", core::jq(str("[", list[..], "]")[..])[..], "}")[..])
+	AGAIN = clock() + 0.7
+fetch(s core::Srv&):
+	REQ.clear()
+	REQ.push(net::http_start("GET", str(s.base[..], "/api/themes")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+step(s core::Srv&):
+	wear(s)
+	if !isopen(): return
+	if REQ.len > 0 && net::http_pump(REQ[0]) != net::HTTP_PENDING:
+		if REQ[0].status == 200: FILES = vfmt::cp(REQ[0].body[..])
+		REQ.clear()
+		render(s)
+	now := vfmt::cp(hin::value(page::el("theme-search"))[..])
+	if now[..] != SEEN[..]:
+		SEEN = vfmt::cp(now[..])
+		render(s)

@@ -1,0 +1,506 @@
+into org.he
+lang he
+namespace org
+use std, json, net.http
+```he
+use core
+use page
+use hv_dom
+use hv_input
+use modals
+use panels
+use prefs
+use vfmt
+use vmsg
+use look
+use thm
+use cty
+SEL byte[>..] ~= []
+DMSEL byte[>..] ~= []
+PCODE byte[>..] ~= []
+CSCODE byte[>..] ~= []
+SRVL ~= true
+CSORT byte[>..] ~= []
+TPLGEN ~= -1
+DMOPEN ~= false
+opt(v const byte[:], lb const byte[:], sel bool) byte[>..]: str("<option value=\"", vfmt::e(v)[..], "\"", if sel { " selected" } else { "" }, ">", vfmt::e(lb)[..], "</option>")
+dm_sort_mode(s core::Srv&) byte[>..]:
+	v := prefs::get(s, "dm.sort", "")
+	if v[..] == "alpha" || v[..] == "manual" { v } else { str("recent") }
+dm_order_str(s core::Srv&) byte[>..]: prefs::get(s, "dm.order", "")
+dm_tags_str(s core::Srv&) byte[>..]: prefs::get(s, "dm.tags", "")
+dm_tag_of(s core::Srv&, code const byte[:]) byte[>..]:
+	raw := dm_tags_str(s)
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(raw[..], d)
+	if r >= 0 { core::gs(d, r, code) } else { str("") }
+dm_tag_set(s core::Srv&, code const byte[:], tag const byte[:]):
+	raw := dm_tags_str(s)
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(raw[..], d)
+	o ~= str("{")
+	c ~= if r >= 0 { core::kids(d, r) } else { -1 }
+	while c >= 0:
+		k := json::name_of(d, c)
+		v, ok := json::as_string(d, c)
+		if ok && k != code && v.len > 0:
+			if o.len > 1: o.push(',')
+			o.append(str(core::jq(k)[..], ":", core::jq(v)[..])[..])
+		c = d.nodes[c].next
+	if tag.len > 0:
+		if o.len > 1: o.push(',')
+		o.append(str(core::jq(code)[..], ":", core::jq(tag)[..])[..])
+	o.push('}')
+	prefs::set(s, "dm.tags", o[..])
+	thm::save(s, "dm_tags", o[..])
+dm_order_pos(s core::Srv&, code const byte[:]) int:
+	raw := dm_order_str(s)
+	i ~= 0
+	for p split(raw[..], ','):
+		if p == code: return i
+		if p.len > 0: i += 1
+	999999
+open_org(s core::Srv&, parent const byte[:], srv bool):
+	SRVL = srv
+	PCODE = vfmt::cp(parent)
+	SEL.clear()
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.settings[..], d)
+	gs := if r >= 0 { core::gs(d, r, "channel_sort_mode") } else { str("manual") }
+	cs := if r >= 0 { core::gs(d, r, "channel_cat_sort") } else { str("az") }
+	CSORT = if cs.len > 0 { cs } else { str("az") }
+	page::text(page::el("organize-modal-title"), str("📋 ", page::tr(if srv { "channels.organize_channels" } else { "channels.organize_subs" })[..])[..])
+	page::text(page::el("organize-modal-parent-name"), page::tr(if srv { "channels.organize_desc" } else { "channels.organize_subs_desc" })[..])
+	page::setstyle(page::el("organize-back-btn"), "display", if srv { "none" } else { "" })
+	page::setstyle(page::el("organize-cat-toolbar"), "display", if srv { "flex" } else { "none" })
+	hin::setvalue(page::el("organize-global-sort"), if gs.len > 0 { gs[..] } else { "manual" })
+	hin::setvalue(page::el("organize-cat-sort"), CSORT[..])
+	hin::setvalue(page::el("organize-tag-input"), "")
+	render_org(s)
+	modal::open("organize-modal")
+org_list(s core::Srv&) int[>..]:
+	o int[>..] ~= []
+	pid := if !SRVL && PCODE.len > 0 { k := core::find_chan(s, PCODE[..]); if k >= 0 { s.chans[k].id } else { -1 } } else { 0 }
+	for i s.chans.len:
+		if s.chans[i].dm: continue
+		if SRVL && s.chans[i].parent == 0: o.push(i)
+		if !SRVL && pid > 0 && s.chans[i].parent == pid: o.push(i)
+	for i 1..o.len:
+		j ~= i
+		while j > 0 && s.chans[o[j]].pos < s.chans[o[j - 1]].pos:
+			t := o[j]; o[j] = o[j - 1]; o[j - 1] = t; j -= 1
+	o
+render_org(s core::Srv&):
+	list := org_list(s)
+	o byte[>..] ~= []
+	for k list:
+		let c .= s.chans[k]
+		sel := c.code[..] == SEL[..]
+		o.append(str("<div class=\"organize-item", if sel { " selected" } else { "" }, "\" data-org-code=\"", vfmt::e(c.code[..])[..], "\"><span class=\"organize-item-name\">", if c.priv { "🔒 " } else { "# " }, vfmt::e(c.name[..])[..], "</span>", if c.cat.len > 0 { str("<span class=\"organize-tag-badge\">", vfmt::e(c.cat[..])[..], "</span>") } else { str("") }, "</div>")[..])
+	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("channels.no_channels")[..])[..], "</p>")[..])
+	page::fill(page::el("organize-channel-list"), o[..])
+	org_btns()
+org_btns():
+	off := SEL.len == 0
+	for id ["organize-move-up", "organize-move-down", "organize-set-tag", "organize-remove-tag"]:
+		el := page::el(id)
+		if el != 0:
+			if off: dom::setattr(el, "disabled", "")
+			else: dom::unset(el, "disabled")
+	dom::DIRTY = 1
+org_move(s core::Srv&, dir int):
+	if SEL.len == 0: return
+	list := org_list(s)
+	at ~= -1
+	for i list.len: if s.chans[list[i]].code[..] == SEL[..]: at = i
+	to := at + dir
+	if at < 0 || to < 0 || to >= list.len: return
+	t := list[at]; list[at] = list[to]; list[to] = t
+	arr byte[>..] ~= []
+	for i list.len:
+		s.chans[list[i]].pos = i
+		arr.append(str(if i > 0 { "," } else { "" }, core::jq(s.chans[list[i]].code[..])[..])[..])
+	if SRVL: net::sio_emit(s.ss[0], "reorder-channels", str("{\"order\":[", arr[..], "]}")[..])
+	else: net::sio_emit(s.ss[0], "reorder-sub-channels", str("{\"parentCode\":", core::jq(PCODE[..])[..], ",\"order\":[", arr[..], "]}")[..])
+	render_org(s)
+	s.rev += 1
+org_tag(s core::Srv&, tag const byte[:]):
+	if SEL.len == 0: return
+	net::sio_emit(s.ss[0], "set-channel-category", str("{\"code\":", core::jq(SEL[..])[..], ",\"category\":", core::jq(tag)[..], "}")[..])
+	k := core::find_chan(s, SEL[..])
+	if k >= 0: s.chans[k].cat = vfmt::cp(tag)
+	render_org(s)
+	s.rev += 1
+open_dm_org(s core::Srv&):
+	DMSEL.clear()
+	hin::setvalue(page::el("dm-organize-sort"), dm_sort_mode(s)[..])
+	hin::setvalue(page::el("dm-organize-tag-input"), "")
+	render_dm_org(s)
+	modal::open("dm-organize-modal")
+dm_list(s core::Srv&) int[>..]:
+	o int[>..] ~= []
+	for i s.chans.len: if s.chans[i].dm: o.push(i)
+	m := dm_sort_mode(s)
+	for i 1..o.len:
+		j ~= i
+		while j > 0 && dm_ahead(s, o[j], o[j - 1], m[..]):
+			t := o[j]; o[j] = o[j - 1]; o[j - 1] = t; j -= 1
+	o
+dm_ahead(s core::Srv&, a int, b int, m const byte[:]) bool:
+	if m == "alpha": return vfmt::lower(s.chans[a].name[..])[..] < vfmt::lower(s.chans[b].name[..])[..]
+	if m == "manual": return dm_order_pos(s, s.chans[a].code[..]) < dm_order_pos(s, s.chans[b].code[..])
+	s.chans[a].id > s.chans[b].id
+render_dm_org(s core::Srv&):
+	list := dm_list(s)
+	o byte[>..] ~= []
+	for k list:
+		let c .= s.chans[k]
+		sel := c.code[..] == DMSEL[..]
+		tg := dm_tag_of(s, c.code[..])
+		o.append(str("<div class=\"organize-item", if sel { " selected" } else { "" }, "\" data-dmorg-code=\"", vfmt::e(c.code[..])[..], "\"><span class=\"organize-item-name\">", if c.group { "👥 " } else { "@ " }, vfmt::e(c.name[..])[..], "</span>", if tg.len > 0 { str("<span class=\"organize-tag-badge\">", vfmt::e(tg[..])[..], "</span>") } else { str("") }, "</div>")[..])
+	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("channels.no_dms_to_organize")[..])[..], "</p>")[..])
+	page::fill(page::el("dm-organize-list"), o[..])
+	dm_btns(s)
+dm_btns(s core::Srv&):
+	man := dm_sort_mode(s)[..] == "manual"
+	off := DMSEL.len == 0
+	for id ["dm-organize-move-up", "dm-organize-move-down"]:
+		el := page::el(id)
+		if el != 0:
+			if off || !man: dom::setattr(el, "disabled", "")
+			else: dom::unset(el, "disabled")
+	for id ["dm-organize-set-tag", "dm-organize-remove-tag"]:
+		el := page::el(id)
+		if el != 0:
+			if off: dom::setattr(el, "disabled", "")
+			else: dom::unset(el, "disabled")
+	dom::DIRTY = 1
+dm_move(s core::Srv&, dir int):
+	if DMSEL.len == 0: return
+	list := dm_list(s)
+	at ~= -1
+	for i list.len: if s.chans[list[i]].code[..] == DMSEL[..]: at = i
+	to := at + dir
+	if at < 0 || to < 0 || to >= list.len: return
+	t := list[at]; list[at] = list[to]; list[to] = t
+	o byte[>..] ~= []
+	for i list.len: o.append(str(if i > 0 { "," } else { "" }, s.chans[list[i]].code[..])[..])
+	prefs::set(s, "dm.order", o[..])
+	thm::save(s, "dm_order", o[..])
+	render_dm_org(s)
+	s.rev += 1
+toggle_dm_sort(s core::Srv&, anchor int):
+	m := page::el("dm-sort-menu")
+	if m == 0: return
+	DMOPEN = !DMOPEN
+	if !DMOPEN: page::setstyle(m, "display", "none"); return
+	cur := dm_sort_mode(s)
+	items int[>..] ~= []
+	modal::all(m, "channel-ctx-item", items)
+	for it items: page::attr(it, "aria-checked", if dom::attrv(it, "data-dm-sort") == cur[..] { "true" } else { "false" })
+	r := modal::rectof(anchor)
+	page::setstyle(m, "left", str(r[0] as int, "px")[..])
+	page::setstyle(m, "top", str((r[3] + 4.0) as int, "px")[..])
+	page::setstyle(m, "display", "block")
+	dom::DIRTY = 1
+open_sub_panel(s core::Srv&):
+	render_sub_panel(s)
+	modal::open("sub-panel-modal")
+render_sub_panel(s core::Srv&):
+	o byte[>..] ~= []
+	for i s.chans.len:
+		if s.chans[i].dm || s.chans[i].parent != 0: continue
+		subs int[>..] ~= []
+		for j s.chans.len: if !s.chans[j].dm && s.chans[j].parent == s.chans[i].id: subs.push(j)
+		if subs.len == 0: continue
+		o.append(str("<div class=\"sub-panel-parent-section\"><h4 class=\"sub-panel-parent-header\"># ", vfmt::e(s.chans[i].name[..])[..], "</h4><div class=\"sub-panel-grid\">")[..])
+		for k subs:
+			let ch .= s.chans[k]
+			subbed := !core::coded(s, 0, ch.code[..])
+			o.append(str("<div class=\"sub-panel-tile", if subbed { " subbed" } else { " unsubbed" }, "\" data-subp-code=\"", vfmt::e(ch.code[..])[..], "\"><label class=\"sub-panel-toggle\"><input type=\"checkbox\" class=\"subp-cb\" data-subp-code=\"", vfmt::e(ch.code[..])[..], "\"", if subbed { " checked" } else { "" }, "><span class=\"sub-panel-toggle-label\">", if subbed { "🔔" } else { "🔕" }, "</span></label><span class=\"sub-panel-tile-name\">", if ch.priv { "🔒 " } else { "" }, vfmt::e(ch.name[..])[..], "</span></div>")[..])
+		o.append("</div></div>")
+	if o.len == 0: o.append(str("<p style=\"text-align:center;opacity:0.5;padding:24px\">", vfmt::e(page::tr("channels.no_sub_channels")[..])[..], "</p>")[..])
+	page::fill(page::el("sub-panel-content"), o[..])
+open_hidden(s core::Srv&):
+	render_hidden(s)
+	modal::open("hidden-channels-modal")
+render_hidden(s core::Srv&):
+	o byte[>..] ~= []
+	for i s.chans.len:
+		if s.chans[i].dm || !core::coded(s, 1, s.chans[i].code[..]): continue
+		o.append(str("<div class=\"organize-item\" style=\"display:flex;align-items:center;justify-content:space-between\"><span># ", vfmt::e(s.chans[i].name[..])[..], "</span><button type=\"button\" class=\"btn-sm unhide-ch-btn\" data-unhide-code=\"", vfmt::e(s.chans[i].code[..])[..], "\">", vfmt::e(page::tr("channels.unhide")[..])[..], "</button></div>")[..])
+	if o.len == 0: o.append(str("<p class=\"muted-text\" style=\"text-align:center;padding:20px\">", vfmt::e(page::tr("channels.no_hidden")[..])[..], "</p>")[..])
+	page::fill(page::el("hidden-channels-content"), o[..])
+open_code_settings(s core::Srv&, code const byte[:]):
+	k := core::find_chan(s, code)
+	if k < 0: return
+	CSCODE = vfmt::cp(code)
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	vis := core::gs(d, r, "code_visibility")
+	mode := core::gs(d, r, "code_mode")
+	rtype := core::gs(d, r, "code_rotation_type")
+	rint := core::gi(d, r, "code_rotation_interval")
+	page::text(page::el("code-settings-channel-name"), str("# ", s.chans[k].name[..])[..])
+	hin::setvalue(page::el("code-visibility-select"), if vis[..] == "private" { "private" } else { "public" })
+	hin::setvalue(page::el("code-mode-select"), if mode[..] == "dynamic" { "dynamic" } else { "static" })
+	hin::setvalue(page::el("code-rotation-type-select"), if rtype[..] == "joins" { "joins" } else { "time" })
+	hin::setvalue(page::el("code-rotation-interval"), str(if rint > 0 { rint } else { 60 })[..])
+	sync_code_vis()
+	modal::open("code-settings-modal")
+sync_code_vis():
+	dyn := hin::value(page::el("code-mode-select"))[..] == "dynamic"
+	page::setstyle(page::el("rotation-type-group"), "display", if dyn { "" } else { "none" })
+	page::setstyle(page::el("rotation-interval-group"), "display", if dyn { "" } else { "none" })
+	dom::DIRTY = 1
+save_code_settings(s core::Srv&):
+	vis := hin::value(page::el("code-visibility-select"))
+	mode := hin::value(page::el("code-mode-select"))
+	rtype := hin::value(page::el("code-rotation-type-select"))
+	ivraw := hin::value(page::el("code-rotation-interval"))
+	iv, ok := parse_int(ivraw[..])
+	n := if ok && iv >= 1 && iv <= 10000 { iv } else { 60 }
+	net::sio_emit(s.ss[0], "update-channel-code-settings", str("{\"code\":", core::jq(CSCODE[..])[..], ",\"codeVisibility\":", core::jq(vis[..])[..], ",\"codeMode\":", core::jq(mode[..])[..], ",\"rotationType\":", core::jq(rtype[..])[..], ",\"rotationInterval\":", n, "}")[..])
+	modal::close("code-settings-modal")
+sync_templates(s core::Srv&):
+	if s.setgen == TPLGEN: return
+	TPLGEN = s.setgen
+	sel := page::el("new-channel-template")
+	if sel == 0: return
+	o byte[>..] ~= []
+	for pair ["chat=💬", "announcements=📢", "forum=🗂️", "team=🔒", "event=🎉", "slow=🐢", "text_only=📝"]:
+		k := find(pair, "=")
+		key := pair[0..k]
+		o.append(str("<option value=\"b:", key, "\"", if key == "chat" { " selected" } else { "" }, ">", pair[k + 1..pair.len], " ", vfmt::e(page::tr(str("app.sidebar.templates.", key)[..])[..])[..], "</option>")[..])
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.settings[..], d)
+	raw := if r >= 0 { core::gs(d, r, "channel_templates") } else { str("") }
+	td json::Doc ~= json::Doc{}
+	tr, te := json::parse(raw[..], td)
+	c ~= core::kids(td, tr)
+	while c >= 0:
+		nm := core::gs(td, c, "name")
+		if nm.len > 0: o.append(str("<option value=\"s:", vfmt::e(nm[..])[..], "\">⭐ ", vfmt::e(nm[..])[..], "</option>")[..])
+		c = td.nodes[c].next
+	page::fill(sel, o[..])
+apply_template(s core::Srv&, val const byte[:]):
+	delbtn := page::el("new-channel-template-del")
+	if delbtn != 0: page::setstyle(delbtn, "display", if starts_with(val, "s:") { "" } else { "none" })
+	for id ["new-channel-private", "new-channel-forum", "new-channel-readonly", "new-channel-temporary"]: dom::unset(page::el(id), "checked")
+	for id ["new-channel-media", "new-channel-voice"]: dom::setattr(page::el(id), "checked", "")
+	hin::setvalue(page::el("new-channel-slowmode"), "0")
+	hin::setvalue(page::el("new-channel-topic"), "")
+	if val == "b:announcements": dom::setattr(page::el("new-channel-readonly"), "checked", "")
+	else if val == "b:forum": dom::setattr(page::el("new-channel-forum"), "checked", "")
+	else if val == "b:team": dom::setattr(page::el("new-channel-private"), "checked", "")
+	else if val == "b:event": dom::setattr(page::el("new-channel-temporary"), "checked", "")
+	else if val == "b:slow": hin::setvalue(page::el("new-channel-slowmode"), "30")
+	else if val == "b:text_only": dom::unset(page::el("new-channel-voice"), "checked")
+	else if starts_with(val, "s:"):
+		nm := val[2..val.len]
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(s.settings[..], d)
+		td json::Doc ~= json::Doc{}
+		tr, te := json::parse(core::gs(d, r, "channel_templates")[..], td)
+		c ~= core::kids(td, tr)
+		while c >= 0:
+			if core::gs(td, c, "name")[..] == nm:
+				f := json::member(td, c, "fields")
+				if core::gb(td, f, "isPrivate"): dom::setattr(page::el("new-channel-private"), "checked", "")
+				if core::gb(td, f, "isForum"): dom::setattr(page::el("new-channel-forum"), "checked", "")
+				if core::gb(td, f, "readOnly"): dom::setattr(page::el("new-channel-readonly"), "checked", "")
+				if json::member(td, f, "mediaEnabled") >= 0 && !core::gb(td, f, "mediaEnabled"): dom::unset(page::el("new-channel-media"), "checked")
+				if json::member(td, f, "voiceEnabled") >= 0 && !core::gb(td, f, "voiceEnabled"): dom::unset(page::el("new-channel-voice"), "checked")
+				hin::setvalue(page::el("new-channel-slowmode"), str(core::gi(td, f, "slowMode"))[..])
+				hin::setvalue(page::el("new-channel-topic"), core::gs(td, f, "topic")[..])
+			c = td.nodes[c].next
+	dom::DIRTY = 1
+del_template(s core::Srv&):
+	v := hin::value(page::el("new-channel-template"))
+	if !starts_with(v[..], "s:"): return
+	nm := v[2..v.len]
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.settings[..], d)
+	td json::Doc ~= json::Doc{}
+	tr, te := json::parse(core::gs(d, r, "channel_templates")[..], td)
+	o ~= str("[")
+	c ~= core::kids(td, tr)
+	while c >= 0:
+		if core::gs(td, c, "name")[..] != nm:
+			if o.len > 1: o.push(',')
+			o.append(core::node(td, c)[..])
+		c = td.nodes[c].next
+	o.push(']')
+	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"channel_templates\",\"value\":", core::jq(o[..])[..], "}")[..])
+	page::setstyle(page::el("new-channel-template-del"), "display", "none")
+	panels::toast(page::t1("channel_functions.template_deleted", "name", nm)[..], "success")
+click(s core::Srv&, n int) bool:
+	if DMOPEN:
+		sb := modal::owner(n, "data-dm-sort")
+		if sb != 0:
+			m := dom::attrv(sb, "data-dm-sort")
+			prefs::set(s, "dm.sort", m)
+			thm::save(s, "dm_sort", m)
+			DMOPEN = false
+			page::setstyle(page::el("dm-sort-menu"), "display", "none")
+			s.rev += 1
+			return true
+		if !modal::named(n, "dm-sort-btn"):
+			DMOPEN = false
+			page::setstyle(page::el("dm-sort-menu"), "display", "none")
+	if modal::named(n, "organize-channels-btn"): CMSEL.clear(); render_cm(s); modal::open("channel-manager-modal"); return true
+	if modal::named(n, "arrange-channels-btn"): open_org(s, "", true); return true
+	if modal::named(n, "organize-dms-btn"): open_dm_org(s); return true
+	if modal::named(n, "dm-sort-btn"): toggle_dm_sort(s, page::el("dm-sort-btn")); return true
+	if modal::named(n, "sub-channel-panel-btn"): open_sub_panel(s); return true
+	if modal::named(n, "channel-code-settings-btn"): open_code_settings(s, s.cur[..]); return true
+	if modal::named(n, "new-channel-template-del"): del_template(s); return true
+	if modal::named(n, "code-settings-modal"):
+		if modal::named(n, "code-settings-cancel-btn"): modal::close("code-settings-modal"); return true
+		if modal::named(n, "code-rotate-now-btn"): net::sio_emit(s.ss[0], "rotate-channel-code", core::arg(CSCODE[..], "")[..]); panels::toast(page::tr("channels.code_rotated")[..], "success"); return true
+		if modal::named(n, "code-settings-save-btn"): save_code_settings(s); return true
+		return true
+	if modal::named(n, "sub-panel-modal"):
+		if modal::named(n, "sub-panel-close-btn"): modal::close("sub-panel-modal"); return true
+		cb := dom::up_cls(n, "subp-cb")
+		if cb != 0:
+			cc := dom::attrv(cb, "data-subp-code")
+			muted := !dom::hasattr(cb, "checked")
+			if core::coded(s, 0, cc) != muted: core::codeflip(s, 0, cc)
+			render_sub_panel(s); s.rev += 1
+			return true
+		tile := dom::up_cls(n, "sub-panel-tile")
+		if tile != 0 && dom::up_cls(n, "sub-panel-toggle") == 0:
+			cc := vfmt::cp(dom::attrv(tile, "data-subp-code"))
+			modal::close("sub-panel-modal")
+			core::enter(s, cc[..])
+			return true
+		return true
+	if modal::named(n, "hidden-channels-modal"):
+		if modal::named(n, "hidden-channels-close-btn"): modal::close("hidden-channels-modal"); return true
+		ub := modal::owner(n, "data-unhide-code")
+		if ub != 0:
+			uc := dom::attrv(ub, "data-unhide-code")
+			if core::coded(s, 1, uc): core::codeflip(s, 1, uc)
+			render_hidden(s); s.rev += 1
+			return true
+		return true
+	if modal::named(n, "organize-modal"):
+		if modal::named(n, "organize-done-btn") || modal::named(n, "organize-back-btn"): modal::close("organize-modal"); return true
+		if modal::named(n, "organize-move-up"): org_move(s, -1); return true
+		if modal::named(n, "organize-move-down"): org_move(s, 1); return true
+		if modal::named(n, "organize-set-tag"):
+			traw := hin::value(page::el("organize-tag-input"))
+			org_tag(s, vfmt::trim(traw[..]))
+			return true
+		if modal::named(n, "organize-remove-tag"): org_tag(s, ""); return true
+		it := modal::owner(n, "data-org-code")
+		if it != 0:
+			SEL = vfmt::cp(dom::attrv(it, "data-org-code"))
+			k := core::find_chan(s, SEL[..])
+			hin::setvalue(page::el("organize-tag-input"), if k >= 0 { s.chans[k].cat[..] } else { "" })
+			render_org(s)
+			return true
+		return true
+	if modal::named(n, "dm-organize-modal"):
+		if modal::named(n, "dm-organize-done-btn"): modal::close("dm-organize-modal"); return true
+		if modal::named(n, "dm-organize-move-up"): dm_move(s, -1); return true
+		if modal::named(n, "dm-organize-move-down"): dm_move(s, 1); return true
+		if modal::named(n, "dm-organize-set-tag"):
+			traw := hin::value(page::el("dm-organize-tag-input"))
+			if DMSEL.len > 0: dm_tag_set(s, DMSEL[..], vfmt::trim(traw[..])); render_dm_org(s); s.rev += 1
+			return true
+		if modal::named(n, "dm-organize-remove-tag"):
+			if DMSEL.len > 0: dm_tag_set(s, DMSEL[..], ""); render_dm_org(s); s.rev += 1
+			return true
+		it := modal::owner(n, "data-dmorg-code")
+		if it != 0:
+			DMSEL = vfmt::cp(dom::attrv(it, "data-dmorg-code"))
+			hin::setvalue(page::el("dm-organize-tag-input"), dm_tag_of(s, DMSEL[..])[..])
+			render_dm_org(s)
+			return true
+		return true
+	if modal::named(n, "channel-manager-modal"):
+		if modal::named(n, "cm-cancel"): modal::close("channel-manager-modal"); return true
+		if modal::named(n, "cm-save"):
+			modal::close("channel-manager-modal"); s.rev += 1
+			panels::toast(page::tr("channel_manager.saved")[..], "success")
+			return true
+		if modal::named(n, "cm-sorting"): modal::close("channel-manager-modal"); open_org(s, "", true); return true
+		if modal::named(n, "cm-select-shown"):
+			CMSEL.clear()
+			for i s.chans.len:
+				if !s.chans[i].dm: CMSEL.push(vfmt::cp(s.chans[i].code[..]))
+			render_cm(s); return true
+		if modal::named(n, "cm-clear"): CMSEL.clear(); render_cm(s); return true
+		if modal::named(n, "cm-tag-apply"):
+			tv := hin::value(page::el("cm-tag"))
+			t := vfmt::trim(tv[..])
+			for c CMSEL: net::sio_emit(s.ss[0], "set-channel-category", str("{\"code\":", core::jq(c[..])[..], ",\"category\":", core::jq(t)[..], "}")[..])
+			render_cm(s); return true
+		if modal::named(n, "cm-tag-remove"):
+			for c CMSEL: net::sio_emit(s.ss[0], "set-channel-category", str("{\"code\":", core::jq(c[..])[..], ",\"category\":\"\"}")[..])
+			render_cm(s); return true
+		if modal::named(n, "cm-up") || modal::named(n, "cm-down"):
+			if CMSEL.len > 0: SEL = vfmt::cp(CMSEL[0][..]); org_move(s, if modal::named(n, "cm-up") { -1 } else { 1 }); render_cm(s)
+			return true
+		ci := modal::owner(n, "data-cm-code")
+		if ci != 0:
+			cc := dom::attrv(ci, "data-cm-code")
+			got ~= -1
+			for i CMSEL.len: if CMSEL[i][..] == cc: got = i
+			if got >= 0: remove_at(CMSEL, got)
+			else: CMSEL.push(vfmt::cp(cc))
+			render_cm(s); return true
+		return true
+	false
+CMSEL byte[>..][>..] ~= []
+cm_has(code const byte[:]) bool:
+	for c CMSEL: if c[..] == code: return true
+	false
+render_cm(s core::Srv&):
+	lst := page::el("cm-list")
+	if lst == 0: return
+	qv := hin::value(page::el("cm-filter"))
+	q := vfmt::lower(vfmt::trim(qv[..]))
+	o byte[>..] ~= []
+	for i s.chans.len:
+		if s.chans[i].dm: continue
+		if q.len > 0 && find(vfmt::lower(s.chans[i].name[..])[..], q[..]) < 0 && find(vfmt::lower(s.chans[i].cat[..])[..], q[..]) < 0: continue
+		on := cm_has(s.chans[i].code[..])
+		o.append(str("<div class=\"cm-row", if on { " selected" } else { "" }, "\" data-cm-code=\"", vfmt::e(s.chans[i].code[..])[..], "\"><input type=\"checkbox\"", if on { " checked" } else { "" }, "><span># ", vfmt::e(s.chans[i].name[..])[..], "</span><span class=\"muted-text\"> ", vfmt::e(s.chans[i].cat[..])[..], "</span></div>")[..])
+	page::fill(lst, o[..])
+	ct := page::el("cm-count")
+	if ct != 0: page::text(ct, str(CMSEL.len, " selected")[..])
+	dom::DIRTY = 1
+changed(s core::Srv&, n int) bool:
+	if n == 0: return false
+	id := dom::attrv(n, "id")
+	if id == "cm-filter": render_cm(s); return true
+	if id == "cm-move":
+		dest := hin::value(n)
+		if dest.len > 0:
+			for c CMSEL: net::sio_emit(s.ss[0], "reparent-channel", str("{\"code\":", core::jq(c[..])[..], ",\"parentCode\":", core::jq(dest[..])[..], "}")[..])
+		return true
+	if id == "cm-tag": return true
+	if id == "code-mode-select": sync_code_vis(); return true
+	if id == "new-channel-template":
+		v := hin::value(n)
+		apply_template(s, v[..])
+		return true
+	if id == "organize-global-sort":
+		v := hin::value(n)
+		net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"channel_sort_mode\",\"value\":", core::jq(v[..])[..], "}")[..])
+		render_org(s); s.rev += 1; return true
+	if id == "organize-cat-sort":
+		CSORT = hin::value(n)
+		net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"channel_cat_sort\",\"value\":", core::jq(CSORT[..])[..], "}")[..])
+		render_org(s); s.rev += 1; return true
+	if id == "dm-organize-sort":
+		v := hin::value(n)
+		prefs::set(s, "dm.sort", v[..])
+		thm::save(s, "dm_sort", v[..])
+		render_dm_org(s); s.rev += 1; return true
+	false
+step(s core::Srv&): sync_templates(s)
+```

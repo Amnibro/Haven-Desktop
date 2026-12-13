@@ -1,0 +1,309 @@
+into vcui.he
+lang he
+namespace vcui
+use std, json, gfx
+```he
+use core
+use app
+use calls
+use page
+use hv_dom
+use hv_input
+use modals
+use panels
+use prefs
+use mgr
+use vfmt
+use vmsg
+VSOPEN ~= false
+VSMOUNTED ~= false
+MMIN ~= false
+MMUTE ~= false
+MVOL ~= 80
+MVOL0 ~= 80
+WMIN ~= false
+SMIN ~= false
+OLOPEN ~= false
+URLSHOW ~= false
+LASTREV ~= -1
+LASTSEC ~= -1
+WCURL byte[>..] ~= []
+show(id const byte[:], on bool, d const byte[:] = ""):
+	n := page::el(id)
+	if n != 0: page::setstyle(n, "display", if on { d } else { "none" })
+mmss(t real) byte[>..]:
+	v := max(0, t as int)
+	str(v / 60, ":", if v % 60 < 10 { "0" } else { "" }, v % 60)
+voice_allowed(s core::Srv&) bool:
+	k := core::find_chan(s, s.cur[..])
+	w := vmsg::me(s)
+	k >= 0 && s.chans[k].voice && vmsg::has(w, "use_voice")
+sync_voice(a app::App&, s core::Srv&):
+	in_c := core::in_call(s)
+	can_v := voice_allowed(s)
+	show("voice-join-btn", !in_c && can_v, "")
+	show("voice-join-mobile", !in_c && can_v, "")
+	show("voice-active-indicator", in_c, "flex")
+	show("voice-panel", in_c, "flex")
+	for id ["voice-mute-btn", "voice-deafen-btn", "voice-mute-btn-header", "voice-deafen-btn-header"]: show(id, in_c, "")
+	if in_c:
+		mt := s.call[0].mute
+		df := s.call[0].deaf
+		for id ["voice-mute-btn", "voice-mute-btn-header"]:
+			b := page::el(id)
+			if b != 0: page::text(b, if mt { "🔇" } else { "🎙️" }); page::cls(b, "active", mt); page::cls(b, "muted", mt)
+		for id ["voice-deafen-btn", "voice-deafen-btn-header"]:
+			b := page::el(id)
+			if b != 0: page::text(b, if df { "🔕" } else { "🔊" }); page::cls(b, "active", df); page::cls(b, "deafened", df)
+		cb := page::el("voice-cam-btn")
+		if cb != 0: page::cls(cb, "active", s.call[0].vid == 1)
+		sb := page::el("screen-share-btn")
+		if sb != 0: page::cls(sb, "active", s.call[0].vid == 2)
+		k := core::find_chan(s, s.call[0].code[..])
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(if k >= 0 { s.chans[k].js[..] } else { "" }, d)
+		show("screen-share-btn", r < 0 || json::member(d, r, "streams_enabled") < 0 || core::gi(d, r, "streams_enabled") != 0, "")
+		show("voice-listen-together-btn", r < 0 || json::member(d, r, "music_enabled") < 0 || core::gi(d, r, "music_enabled") != 0, "")
+		show("voice-soundboard-btn", k < 0 || !s.chans[k].nosb, "")
+		if !VSMOUNTED && page::el("voice-settings-panel") != 0:
+			page::fill(page::el("voice-settings-panel"), calls::panel())
+			page::translate(page::el("voice-settings-panel"))
+			VSMOUNTED = true
+	else:
+		VSOPEN = false
+		show("voice-settings-panel", false)
+	sync_roster(s)
+	sync_tiles(s)
+sync_roster(s core::Srv&):
+	el := page::el("voice-users")
+	if el == 0: return
+	if !core::in_call(s) || s.vu.len == 0:
+		page::fill(el, str("<p class=\"muted-text\">", vfmt::e(page::tr("right_sidebar.no_one_in_voice")[..])[..], "</p>")[..])
+		return
+	w := vmsg::me(s)
+	cank := w.admin || w.level >= 25 || vmsg::has(w, "kick_user")
+	o byte[>..] ~= []
+	for i s.vu.len:
+		let v .= s.vu[i]
+		tk := core::talking(s, i)
+		vol := core::vol_of(s, v.id)
+		st := str(if v.deaf { " 🔕" } else if v.mute { " 🔇" } else { "" }, if v.listen { " 🎧" } else { "" }, if v.lost { " ⚠️" } else { "" })
+		o.append(str("<div class=\"user-item voice-user-item", if tk { " speaking" } else { "" }, "\" data-voice-uid=\"", v.id, "\"><span class=\"voice-user-dot", if tk { " speaking" } else { "" }, "\">●</span><span class=\"user-item-name\">", vfmt::e(v.name[..])[..], st[..], "</span>")[..])
+		if v.id != s.uid:
+			o.append(str("<input type=\"range\" class=\"voice-user-vol\" data-vvol=\"", v.id, "\" min=\"0\" max=\"200\" value=\"", vol, "\" style=\"width:58px\">")[..])
+			if cank: o.append(str("<button type=\"button\" class=\"btn-xs voice-kick-btn\" data-vkick=\"", v.id, "\" title=\"", vfmt::e(page::tr("voice.kick")[..])[..], "\">✕</button>")[..])
+		o.append("</div>")
+	page::fill(el, o[..])
+sync_tiles(s core::Srv&):
+	if !core::in_call(s):
+		show("webcam-container", false)
+		show("screen-share-container", false)
+		return
+	cams byte[>..] ~= []; scrs byte[>..] ~= []
+	nc ~= 0; ns ~= 0
+	for i s.vst.len:
+		let t .= s.vst[i]
+		nm := core::uname(s, t.id)
+		if t.camon && !t.hidec:
+			nc += 1
+			cams.append(str("<div class=\"webcam-tile\" data-tile-uid=\"", t.id, "\"><div class=\"tile-badge\">📷 ", vfmt::e(nm[..])[..], "</div><button type=\"button\" class=\"btn-xs tile-hide-btn\" data-thide-cam=\"", t.id, "\">✕</button></div>")[..])
+		if t.scron && !t.hide:
+			ns += 1
+			scrs.append(str("<div class=\"screen-share-tile\" data-tile-uid=\"", t.id, "\"><div class=\"tile-badge\">🖥️ ", vfmt::e(nm[..])[..], "</div><button type=\"button\" class=\"btn-xs tile-hide-btn\" data-thide-scr=\"", t.id, "\">✕</button></div>")[..])
+	if s.call[0].vid == 1: nc += 1; cams.append(str("<div class=\"webcam-tile own-tile\"><div class=\"tile-badge\">📷 ", vfmt::e(s.me[..])[..], " (live)</div></div>")[..])
+	if s.call[0].vid == 2: ns += 1; scrs.append(str("<div class=\"screen-share-tile own-tile\"><div class=\"tile-badge\">🖥️ ", vfmt::e(s.me[..])[..], " (live)</div></div>")[..])
+	show("webcam-container", nc > 0 && !WMIN, "block")
+	if nc > 0: page::fill(page::el("webcam-grid"), cams[..])
+	show("screen-share-container", ns > 0 && !SMIN, "block")
+	if ns > 0: page::fill(page::el("screen-share-grid"), scrs[..])
+sync_music(a app::App&, s core::Srv&):
+	on := core::in_call(s) && s.mus.on
+	show("music-panel", on && !MMIN, "block")
+	if !on: MMIN = false; return
+	ttl := if s.mus.title.len > 0 { s.mus.title[..] } else { s.mus.url[..] }
+	page::text(page::el("music-panel-label"), str("🎶 ", ttl)[..])
+	up := if s.mus.q.len > 0 { str(page::tr("media.music_up_next")[..], ": ", s.mus.q[0].title[..]) } else { page::tr("media.music_up_next_empty") }
+	page::text(page::el("music-up-next"), up[..])
+	pp := page::el("music-play-pause-btn")
+	if pp != 0: page::text(pp, if s.mus.play { "⏸" } else { "▶" })
+	show("music-next-btn", s.mus.q.len > 0, "")
+	pos := core::mus_pos(s)
+	page::text(page::el("music-time-current"), mmss(pos)[..])
+	page::text(page::el("music-time-duration"), mmss(s.mus.dur)[..])
+	sk := page::el("music-seek-slider")
+	if sk != 0 && hin::SLIDE != sk && s.mus.dur > 0.0:
+		pct := clamp(pos * 100.0 / s.mus.dur, 0.0, 100.0)
+		hin::setvalue(sk, str(pct as int)[..])
+	mb := page::el("music-mute-btn")
+	if mb != 0: page::text(mb, if MMUTE || a.mvol == 0 { "🔇" } else { "🔊" })
+	if modal::isopen("music-queue-modal"): render_queue(s)
+render_queue(s core::Srv&):
+	sum := if s.mus.q.len == 0 { page::tr("media.music_queue_empty_summary") } else { str(s.mus.q.len, " queued") }
+	page::text(page::el("music-queue-summary"), sum[..])
+	show("shuffle-music-queue-btn", s.mus.q.len > 1, "")
+	o byte[>..] ~= []
+	if s.mus.q.len == 0: o.append(str("<tr><td colspan=\"5\" class=\"music-queue-empty\">", vfmt::e(page::tr("media.music_queue_is_empty")[..])[..], "</td></tr>")[..])
+	for i s.mus.q.len:
+		let q .= s.mus.q[i]
+		o.append(str("<tr><td><button type=\"button\" class=\"btn-xs mq-up\" data-mq-i=\"", i, "\">▲</button></td><td>", i + 1, "</td><td>", vfmt::e(q.by[..])[..], "</td><td>", vfmt::e(if q.title.len > 0 { q.title[..] } else { q.url[..] })[..], "</td><td><button type=\"button\" class=\"btn-xs mq-rm\" data-mq-id=\"", vfmt::e(q.id[..])[..], "\">✕</button></td></tr>")[..])
+	page::fill(page::el("music-queue-body"), o[..])
+open_music_modal(s core::Srv&):
+	if !core::in_call(s): panels::toast(page::tr("toasts.join_voice_first")[..], "error"); return
+	hin::setvalue(page::el("music-link-input"), "")
+	page::fill(page::el("music-link-preview"), "")
+	show("share-music-playlist-btn", false)
+	modal::open("music-modal")
+	hin::focus(page::el("music-link-input"), false)
+render_online(s core::Srv&):
+	o byte[>..] ~= []
+	for i s.users.len:
+		if !s.users[i].on: continue
+		o.append(str("<div class=\"online-overlay-item\" data-user-id=\"", s.users[i].id, "\"><span class=\"user-status-dot\"></span><span>", vfmt::e(s.users[i].name[..])[..], "</span></div>")[..])
+	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("users.no_one_here")[..])[..], "</p>")[..])
+	page::fill(page::el("online-overlay-list"), o[..])
+click(a app::App&, n int) bool:
+	let s .= a.srv[a.at]
+	if modal::named(n, "voice-join-btn") || modal::named(n, "voice-join-mobile"): a.ring = 1; WMIN = false; SMIN = false; return true
+	if modal::named(n, "voice-leave-sidebar-btn"): a.ring = 2; return true
+	if modal::named(n, "voice-mute-btn") || modal::named(n, "voice-mute-btn-header"): a.ring = 3; return true
+	if modal::named(n, "voice-deafen-btn") || modal::named(n, "voice-deafen-btn-header"): a.ring = 7; return true
+	if modal::named(n, "voice-cam-btn"): a.ring = 8; WMIN = false; return true
+	if modal::named(n, "screen-share-btn"): a.ring = 9; SMIN = false; return true
+	if modal::named(n, "voice-soundboard-btn"): mgr::opensounds(s, "soundboard"); return true
+	if modal::named(n, "voice-listen-together-btn") || modal::named(n, "music-share-btn"): open_music_modal(s); return true
+	if modal::named(n, "voice-settings-toggle"):
+		VSOPEN = !VSOPEN
+		show("voice-settings-panel", VSOPEN, "")
+		page::cls(page::el("voice-settings-toggle"), "active", VSOPEN)
+		dom::DIRTY = 1
+		return true
+	if modal::named(n, "webcam-collapse-btn"): WMIN = true; show("webcam-container", false); return true
+	if modal::named(n, "webcam-close-btn"): WMIN = true; if core::in_call(s) && s.call[0].vid == 1 { a.ring = 8 }; show("webcam-container", false); return true
+	if modal::named(n, "screen-share-minimize"): SMIN = true; show("screen-share-container", false); return true
+	if modal::named(n, "screen-share-close"): SMIN = true; if core::in_call(s) && s.call[0].vid == 2 { a.ring = 9 }; show("screen-share-container", false); return true
+	if modal::named(n, "webcam-layout-btn"):
+		m := page::el("webcam-layout-menu")
+		if m != 0: page::cls(m, "open", !dom::iscls(m, "open")); dom::DIRTY = 1
+		return true
+	if modal::named(n, "stream-layout-btn"):
+		m := page::el("stream-layout-menu")
+		if m != 0: page::cls(m, "open", !dom::iscls(m, "open")); dom::DIRTY = 1
+		return true
+	lo := dom::up_cls(n, "stream-layout-opt")
+	if lo != 0:
+		lay := dom::attrv(lo, "data-layout")
+		inw := modal::inside(page::el("webcam-container"), lo)
+		grid := page::el(if inw { "webcam-grid" } else { "screen-share-grid" })
+		if grid != 0: page::attr(grid, "data-layout", lay)
+		menu := dom::up_cls(lo, "stream-layout-menu")
+		if menu != 0: page::cls(menu, "open", false)
+		dom::DIRTY = 1
+		return true
+	hc := modal::owner(n, "data-thide-cam")
+	if hc != 0:
+		uid, ok := parse_int(dom::attrv(hc, "data-thide-cam"))
+		if ok: core::tile_set(s, uid, 1, true)
+		return true
+	hs := modal::owner(n, "data-thide-scr")
+	if hs != 0:
+		uid, ok := parse_int(dom::attrv(hs, "data-thide-scr"))
+		if ok: core::tile_set(s, uid, 2, true)
+		return true
+	vk := modal::owner(n, "data-vkick")
+	if vk != 0:
+		uid, ok := parse_int(dom::attrv(vk, "data-vkick"))
+		if ok: core::call_kick(s, uid)
+		return true
+	if modal::named(n, "music-play-pause-btn"): core::mus_ctl(s, !s.mus.play); return true
+	if modal::named(n, "music-next-btn"): core::mus_done(s, true, s.mus.dur); return true
+	if modal::named(n, "music-stop-btn"): core::mus_stop(s); return true
+	if modal::named(n, "music-close-btn"): MMIN = true; show("music-panel", false); return true
+	if modal::named(n, "music-popout-btn"):
+		p := page::el("music-panel")
+		if p != 0: page::cls(p, "popout", !dom::iscls(p, "popout")); dom::DIRTY = 1
+		return true
+	if modal::named(n, "music-mute-btn"):
+		MMUTE = !MMUTE
+		if MMUTE: MVOL0 = a.mvol; a.mvol = 0
+		else: a.mvol = if MVOL0 > 0 { MVOL0 } else { 80 }
+		hin::setvalue(page::el("music-volume-slider"), str(a.mvol)[..])
+		s.rev += 1
+		return true
+	if modal::named(n, "music-queue-btn"): render_queue(s); modal::open("music-queue-modal"); return true
+	if modal::named(n, "close-music-queue-btn"): modal::close("music-queue-modal"); return true
+	if modal::named(n, "shuffle-music-queue-btn"): core::mus_shuffle(s); return true
+	qu := dom::up_cls(n, "mq-up")
+	if qu != 0:
+		qi, ok := parse_int(dom::attrv(qu, "data-mq-i"))
+		if ok: core::mus_up(s, qi)
+		return true
+	qr := dom::up_cls(n, "mq-rm")
+	if qr != 0: core::mus_rm(s, dom::attrv(qr, "data-mq-id")); return true
+	if modal::named(n, "cancel-music-btn"): modal::close("music-modal"); return true
+	if modal::named(n, "share-music-btn") || modal::named(n, "share-music-playlist-btn"):
+		uraw := hin::value(page::el("music-link-input"))
+		u := vfmt::trim(uraw[..])
+		if u.len == 0: panels::toast(page::tr("toasts.paste_music_link")[..], "error"); return true
+		core::mus_share(s, u, "")
+		modal::close("music-modal")
+		return true
+	if modal::named(n, "status-online-trigger"):
+		OLOPEN = !OLOPEN
+		if OLOPEN: render_online(s)
+		show("online-overlay", OLOPEN, "block")
+		dom::DIRTY = 1
+		return true
+	if modal::named(n, "online-overlay-close"): OLOPEN = false; show("online-overlay", false); return true
+	if modal::named(n, "status-url-toggle"):
+		URLSHOW = !URLSHOW
+		page::text(page::el("status-url-text"), if URLSHOW { s.base[..] } else { "••••••••" })
+		dom::DIRTY = 1
+		return true
+	false
+changed(a app::App&, n int) bool:
+	if n == 0: return false
+	let s .= a.srv[a.at]
+	id := dom::attrv(n, "id")
+	if id == "music-volume-slider":
+		vraw := hin::value(n)
+		v, ok := parse_int(vraw[..])
+		if ok: a.mvol = clamp(v, 0, 100); MMUTE = a.mvol == 0; s.rev += 1
+		return true
+	if id == "music-seek-slider" && s.mus.dur > 0.0:
+		vraw := hin::value(n)
+		v, ok := parse_int(vraw[..])
+		if ok: core::mus_seek(s, s.mus.dur * (clamp(v, 0, 100) as real) / 100.0)
+		return true
+	if id == "music-link-input":
+		vraw := hin::value(n)
+		show("share-music-playlist-btn", find(vraw[..], "list=") >= 0, "")
+		return true
+	if id == "webcam-size-slider":
+		vraw := hin::value(n)
+		page::setstyle(page::el("webcam-container"), "max-height", str(vraw[..], "vh")[..])
+		return true
+	if id == "stream-size-slider":
+		vraw := hin::value(n)
+		page::setstyle(page::el("screen-share-container"), "max-height", str(vraw[..], "vh")[..])
+		return true
+	if id == "sidebar-voice-controls":
+		on := dom::hasattr(n, "checked")
+		prefs::set(s, "ctl.sidebar-voice-controls", if on { "1" } else { "0" })
+		return true
+	if dom::hasattr(n, "data-vvol"):
+		uid, ok1 := parse_int(dom::attrv(n, "data-vvol"))
+		vraw := hin::value(n)
+		pct, ok2 := parse_int(vraw[..])
+		if ok1 && ok2: core::call_vol(s, uid, clamp(pct, 0, 200))
+		return true
+	false
+step(a app::App&):
+	let s .= a.srv[a.at]
+	sec := clock() as int
+	if s.rev != LASTREV || (core::in_call(s) && s.mus.on && s.mus.play && sec != LASTSEC):
+		LASTREV = s.rev
+		LASTSEC = sec
+		sync_voice(a, s)
+		sync_music(a, s)
+		if OLOPEN: render_online(s)
+```

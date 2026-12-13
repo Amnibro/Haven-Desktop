@@ -1,0 +1,63 @@
+into t_live.he
+lang he
+use std, os, gfx
+
+```he
+use page
+use hv_dom
+use hv_layout
+use view
+use core
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+main():
+	if !gfx::open("t_live", 1280, 800, gfx::PRESENT_ON_WORK as int): exit(2)
+	page::begin(1.0)
+	plug byte[>..] ~= []
+	plug.append("/plugins/CompactLayout.plugin.js")
+	page::PLUGINS.push(plug)
+	s core::Srv ~= core::Srv{}
+	base := envs("HN_URL"); user := envs("HN_USER"); pass := envs("HN_PASS"); cache := envs("PCACHE"); out := envs("POUT"); want := envs("HN_CHAN")
+	core::sign_in(s, base[..], user[..], pass[..])
+	opened ~= false
+	rev ~= -1
+	quiet ~= 0
+	picked ~= want.len == 0
+	t0 := clock()
+	while clock() - t0 < 45.0:
+		if !gfx::frame(): break
+		core::pump(s)
+		if !opened && s.token.len > 0:
+			page::open(base[..], s.token[..], "/app.html", "/css/style.css", "en", cache[..])
+			opened = true
+		if !picked && s.chans.len > 0 && s.st == core::S_LIVE:
+			for i s.chans.len:
+				if s.chans[i].name[..] == want[..]:
+					picked = true
+					if s.cur[..] != s.chans[i].code[..]: core::enter(s, s.chans[i].code[..])
+		moved := page::loadstep()
+		ready := page::STAGE == 3 && s.st == core::S_LIVE
+		if ready && s.rev != rev:
+			rev = s.rev
+			view::sync(s)
+		painted := page::render()
+		quiet = if painted || moved { 0 } else { quiet + 1 }
+		if ready && picked && quiet > 200 && s.msgs.len > 0 && clock() - t0 > 4.0: break
+		sleep_ms(8)
+	gfx::save_png(gfx::screen(), out[..])
+	tsv := envs("PTSV")
+	if tsv.len > 0:
+		pos real[>..] ~= []; seen int[>..] ~= []; at int[>..] ~= []
+		pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0); at.resize(dom::NODES.len, -1)
+		layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+		o byte[>..] ~= []
+		count ~= 0
+		m ~= dom::step(page::ROOT, page::ROOT)
+		while m != 0:
+			if dom::NODES[m].tag != 0:
+				at[m] = count; count += 1
+				p ~= dom::NODES[m].up as int
+				format(o, dom::tagname(m), "\t", dom::attrv(m, "id"), "\t", dom::attrv(m, "class"), "\t", pos[m * 4], "\t", pos[m * 4 + 1], "\t", pos[m * 4 + 2] - pos[m * 4], "\t", pos[m * 4 + 3] - pos[m * 4 + 1], "\t", seen[m], "\t", at[p], "\n")
+			m = dom::step(m, page::ROOT)
+		write_file(tsv[..], o[..])
+	print("stage ", page::STAGE, " st ", s.st, " chans ", s.chans.len, " msgs ", s.msgs.len, " users ", s.users.len, " ms ", ((clock() - t0) * 1000.0) as int)
+```

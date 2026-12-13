@@ -1,0 +1,106 @@
+namespace selpop
+use page
+use hv_dom
+use hv_input
+use hv_css
+use modals
+use vfmt
+use view
+SEL ~= 0
+POP ~= 0
+HI ~= -1
+SHEET ~= false
+OPT int[>..] ~= []
+sheet() const byte[:]: ".native-select-opt { padding: 4px 12px; color: var(--text, #e0e0f0); white-space: nowrap; cursor: default; font-size: 0.8rem; line-height: 18px; } .native-select-group { padding: 4px 12px; color: var(--text, #e0e0f0); font-weight: 700; white-space: nowrap; cursor: default; font-size: 0.8rem; line-height: 18px; } .native-select-opt.is-sub { padding-left: 24px; } .native-select-opt.hi { background: var(--accent, #7c5cff); color: #fff; } .native-select-opt.is-dis { opacity: 0.45; }"
+close() bool:
+	if POP == 0: return false
+	dom::detach(POP)
+	POP = 0
+	SEL = 0
+	HI = -1
+	dom::DIRTY = 1
+	true
+mark(i int):
+	k ~= 0
+	m ~= dom::NODES[POP].first as int
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::iscls(m, "native-select-opt"): dom::cls(m, "hi", k == i); k += 1
+		m = dom::NODES[m].next as int
+	HI = i
+	dom::DIRTY = 1
+open(n int):
+	close()
+	if !SHEET: SHEET = true; css::sheet(sheet())
+	SEL = n
+	OPT.clear()
+	o byte[>..] ~= []
+	cur := hin::selopt(n)
+	c ~= dom::step(n, n)
+	k ~= 0
+	at ~= 0
+	heads ~= 0
+	while c != 0:
+		if dom::NODES[c].tag != 0 && dom::tagname(c) == "optgroup":
+			o.append(str("<div class=\"native-select-group\">", vfmt::e(dom::attrv(c, "label"))[..], "</div>")[..])
+			heads += 1
+		if dom::NODES[c].tag != 0 && dom::tagname(c) == "option":
+			t byte[>..] ~= []
+			dom::content(c, t)
+			tx := vfmt::trim(t[..])
+			dis := dom::hasattr(c, "disabled")
+			sub := dom::tagname(dom::NODES[c].up as int) == "optgroup"
+			o.append(str("<div class=\"native-select-opt", if dis { " is-dis" } else { "" }, if sub { " is-sub" } else { "" }, "\">", vfmt::e(tx[..])[..], "</div>")[..])
+			OPT.push(c)
+			if c == cur: at = k
+			k += 1
+		c = dom::step(c, n)
+	if k == 0: SEL = 0; return
+	POP = dom::element("div")
+	dom::setattr(POP, "class", "native-select-popup")
+	r := modal::rectof(n)
+	vb := modal::rectof(view::body())
+	h := min((k + heads) * 26 + 8, 300)
+	top := if r[3] as int + 4 + h > vb[3] as int && r[1] as int - h - 4 > 0 { r[1] as int - h - 4 } else { r[3] as int + 4 }
+	w := max(r[2] as int - r[0] as int, 40)
+	dom::setattr(POP, "style", str("position:fixed;left:", r[0] as int, "px;top:", top, "px;min-width:", w, "px;max-height:300px;overflow-y:auto;z-index:100003;padding:4px 0;border-radius:4px;background:var(--bg-secondary, #25253a);border:1px solid var(--border, #3a3a5a);box-shadow:0 4px 16px rgba(0,0,0,0.5)")[..])
+	page::fill(POP, o[..])
+	dom::before(view::body(), POP, 0)
+	mark(at)
+	dom::DIRTY = 1
+pick(i int):
+	if i < 0 || i >= OPT.len || dom::hasattr(OPT[i], "disabled"): return
+	sl := SEL
+	op := OPT[i]
+	close()
+	hin::choose(sl, op)
+upsel(n int) int:
+	m ~= n
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::tagname(m) == "select": return m
+		m = dom::NODES[m].up as int
+	0
+click(n int) bool:
+	if POP != 0:
+		k ~= 0
+		hit ~= -1
+		m ~= dom::NODES[POP].first as int
+		while m != 0:
+			if dom::NODES[m].tag != 0 && dom::iscls(m, "native-select-opt"):
+				if n == m || dom::NODES[n].up as int == m: hit = k
+				k += 1
+			m = dom::NODES[m].next as int
+		sl := SEL
+		close()
+		if hit >= 0: hin::choose(sl, OPT[hit])
+		return true
+	sl := upsel(n)
+	if sl == 0 || dom::hasattr(sl, "disabled"): return false
+	open(sl)
+	true
+key(name const byte[:]) bool:
+	if POP == 0: return false
+	if name == "Escape": close(); return true
+	if name == "Return": pick(HI); return true
+	if name == "Down" && HI + 1 < OPT.len: mark(HI + 1); return true
+	if name == "Up" && HI > 0: mark(HI - 1); return true
+	name == "Down" || name == "Up" || name == "Tab"

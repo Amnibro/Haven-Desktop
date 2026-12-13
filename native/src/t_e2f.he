@@ -1,0 +1,18 @@
+use rtc
+use e2e
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+main():
+	c rtc::Call ~= rtc::Call{}; p rtc::Peer ~= rtc::Peer{}; raw byte[>..] ~= []; good ~= 0; bad ~= 0; tam ~= 0; dump := envs("HN_DUMP").len > 0
+	for i 32 { raw.push((i * 7 + 3) as! byte) }
+	c.sk = rtc::ederive(raw[..]); c.skid = 5; c.uid = 1; c.sctr = 1; p.id = 1; rtc::ekput(p, 5, c.sk[..])
+	for z 300:
+		f byte[>..] ~= []
+		for i z + 11 { f.push(((i * 31 + z * 7) & 255) as! byte) }
+		a := rtc::eseal(c, f[..], false); v := rtc::eseal(c, f[..], true); oa, ka := rtc::eopen(p, a[..], false); ov, kv := rtc::eopen(p, v[..], true)
+		good += (if ka && oa[..] == f[..] { 1 } else { 0 }) + (if kv && ov[..] == f[..] { 1 } else { 0 }); bad += (if ka && oa[..] == f[..] { 0 } else { 1 }) + (if kv && ov[..] == f[..] { 0 } else { 1 })
+		a[a.len / 2] = (((a[a.len / 2] as int) ^ 1) & 255) as! byte; ot, kt := rtc::eopen(p, a[..], false); tam += if kt { 1 } else { 0 }
+		if dump: print("A ", e2e::hex(f[..]), " ", e2e::hex(rtc::eseal(c, f[..], false)[..])); print("V ", e2e::hex(f[..]), " ", e2e::hex(v[..]))
+	plain byte[>..] ~= []; plain.append("plain audio frame bytes here"); o1, k1 := rtc::eopen(p, plain[..], false); p.sen = true; o2, k2 := rtc::eopen(p, plain[..], false)
+	print(if good == 600 && bad == 0 { "PASS" } else { "FAIL" }, " sealed audio and video frames open again: ", good, " of 600")
+	print(if tam == 0 { "PASS" } else { "FAIL" }, " a changed frame is refused: accepted=", tam)
+	print(if k1 && o1.len == plain.len && !k2 { "PASS" } else { "FAIL" }, " plain frames pass until the call is encrypted, then they are dropped")

@@ -1,0 +1,130 @@
+into tzm.he
+lang he
+namespace tzm
+use std, ffi, os, net.sio
+
+```he
+use core
+use page
+use hv_dom
+use hv_input
+use modals
+use look
+use view
+use tstamp
+use vfmt
+extern "libc.so.6?" {
+	c_readlink(path uint, buf uint, n uint) int = "readlink";
+}
+SEEN byte[>..] ~= []
+zone() byte[>..]:
+	if os_kind() == 2: return str("UTC")
+	p := tstamp::cz("/etc/localtime")
+	b byte[>..] ~= []
+	b.resize(512, 0)
+	got := c_readlink(ffi::ptr(p[..]), ffi::ptr(b[..]), 512 as uint)
+	if got <= 0: return str("UTC")
+	at := find(b[0..got], "zoneinfo/")
+	if at < 0: str("UTC") else: vfmt::cp(b[at + 9..got])
+options() byte[>..]:
+	raw byte[>..] ~= []
+	read_file("/usr/share/zoneinfo/zone.tab", raw)
+	names byte[>..][>..] ~= []
+	for ln split(raw[..], '\n'):
+		if ln.len == 0 || ln[0] == '#': continue
+		col ~= 0
+		for part split(ln, '\t'):
+			if col == 2: names.push(vfmt::cp(part))
+			col += 1
+	for i 1..names.len:
+		j ~= i
+		while j > 0 && view::before(names[j][..], names[j - 1][..]):
+			t := vfmt::cp(names[j][..])
+			names[j] = vfmt::cp(names[j - 1][..])
+			names[j - 1] = vfmt::cp(t[..])
+			j -= 1
+	here := zone()
+	have ~= false
+	utc ~= false
+	for i names.len:
+		if names[i][..] == here[..]: have = true
+		if names[i][..] == "UTC": utc = true
+	o byte[>..] ~= []
+	if !utc: o.append(option("UTC")[..])
+	if !have && here[..] != "UTC": o.append(option(here[..])[..])
+	for i names.len: o.append(option(names[i][..])[..])
+	o
+option(z const byte[:]) byte[>..]:
+	label ~= vfmt::cp(z)
+	for i label.len: if label[i] == '_': label[i] = ' '
+	str("<option value=\"", vfmt::e(z)[..], "\">", vfmt::e(label[..])[..], "</option>")
+preview():
+	el := page::el("timezone-preview")
+	sel := page::el("timezone-select")
+	fmt := page::el("timeformat-select")
+	if el == 0 || sel == 0 || fmt == 0: return
+	was := vfmt::cp(tstamp::ZONE[..])
+	h24 := tstamp::H24
+	z := vfmt::cp(hin::value(sel)[..])
+	f := vfmt::cp(hin::value(fmt)[..])
+	tstamp::setzone(z[..], f[..] == "24")
+	ls := tstamp::localsecs(time() as int)
+	c := tstamp::civil(ls)
+	line := str(tstamp::weekday(ls)[..], ", ", tstamp::month(c.m, true)[..], " ", c.d, ", ", c.y, " at ", tstamp::clock(ls, true)[..])
+	tstamp::setzone(was[..], h24)
+	page::text(el, line[..])
+shown() bool:
+	m := page::el("timezone-modal")
+	m != 0 && modal::top() == m
+open(s core::Srv&):
+	sel := page::el("timezone-select")
+	fmt := page::el("timeformat-select")
+	if sel == 0 || fmt == 0: return
+	if dom::NODES[sel].first == 0:
+		o := options()
+		page::fill(sel, o[..])
+	saved := look::prefstr(s, "timezone")
+	has := saved.len > 0
+	want := if has { vfmt::cp(saved[..]) } else { zone() }
+	hin::setvalue(sel, want[..])
+	tf := look::prefstr(s, "time_format")
+	hin::setvalue(fmt, if tf[..] == "24" { "24" } else { "12" })
+	erase := page::el("timezone-erase-btn")
+	if erase != 0: page::setstyle(erase, "display", if has { "" } else { "none" })
+	modal::close("settings-modal")
+	modal::open("timezone-modal")
+	SEEN.clear()
+	preview()
+put(s core::Srv&, key const byte[:], v const byte[:]):
+	if v.len == 0: net::sio_emit(s.ss[0], "delete-preference", str("{\"key\":", core::jq(key)[..], "}")[..])
+	else: net::sio_emit(s.ss[0], "set-preference", str("{\"key\":", core::jq(key)[..], ",\"value\":", core::jq(v)[..], "}")[..])
+	look::prefpatch(s, key, v)
+click(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "btn-sm")
+	if b != 0 && dom::attrv(b, "id") == "configure-time-btn": open(s); return true
+	if !shown(): return false
+	m := page::el("timezone-modal")
+	id := vfmt::cp(if b != 0 { dom::attrv(b, "id") } else { "" })
+	if n == m || id[..] == "timezone-cancel-btn": modal::close("timezone-modal"); return true
+	if id[..] == "timezone-confirm-btn":
+		z := vfmt::cp(hin::value(page::el("timezone-select"))[..])
+		f := vfmt::cp(hin::value(page::el("timeformat-select"))[..])
+		if z.len > 0: put(s, "timezone", z[..])
+		put(s, "time_format", if f[..] == "24" { "24" } else { "12" })
+		modal::close("timezone-modal")
+		look::zoned(s)
+		return true
+	if id[..] == "timezone-erase-btn":
+		put(s, "timezone", "")
+		put(s, "time_format", "")
+		modal::close("timezone-modal")
+		look::zoned(s)
+		return true
+	false
+step(s core::Srv&):
+	if !shown(): return
+	now := str(hin::value(page::el("timezone-select"))[..], "|", hin::value(page::el("timeformat-select"))[..])
+	if now[..] != SEEN[..]:
+		SEEN.clear(); SEEN.append(now[..])
+		preview()
+```

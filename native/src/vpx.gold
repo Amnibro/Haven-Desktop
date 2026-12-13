@@ -1,0 +1,78 @@
+into vpx.he
+lang he
+namespace vpx
+use std, ffi
+
+```he
+extern "libvpx.so.12?" {
+	v_iface() uint = "vpx_codec_vp8_dx";
+	v_init(ctx uint, iface uint, cfg uint, flags int, ver i32) i32 = "vpx_codec_dec_init_ver";
+	v_decode(ctx uint, data uint, size u32, user uint, deadline int) i32 = "vpx_codec_decode";
+	v_frame(ctx uint, iter uint) uint = "vpx_codec_get_frame";
+	v_destroy(ctx uint) i32 = "vpx_codec_destroy";
+	e_iface() uint = "vpx_codec_vp8_cx";
+	e_default(iface uint, cfg uint, usage u32) i32 = "vpx_codec_enc_config_default";
+	e_init(ctx uint, iface uint, cfg uint, flags int, ver i32) i32 = "vpx_codec_enc_init_ver";
+	e_ctl(ctx uint, id i32, v i32) i32 = "vpx_codec_control_";
+	e_wrap(img uint, fmt i32, w u32, h u32, align u32, data uint) uint = "vpx_img_wrap";
+	e_encode(ctx uint, img uint, pts int, dur uint, flags int, deadline uint) i32 = "vpx_codec_encode";
+	e_data(ctx uint, iter uint) uint = "vpx_codec_get_cx_data";
+}
+struct Enc { ctx byte[>..] = [], cfg byte[>..] = [], img byte[>..] = [], it byte[>..] = [], yuv byte[>..] = [], w int = 0, h int = 0, ok bool = false }
+struct Dec { ctx byte[>..] = [], it byte[>..] = [], ok bool = false }
+g32(b const byte[:], i int) int: (b[i] as int) | ((b[i + 1] as int) << 8) | ((b[i + 2] as int) << 16) | ((b[i + 3] as int) << 24)
+gp(b const byte[:], i int) uint: ((g32(b, i) as uint) & 0xffffffff as uint) | ((g32(b, i + 4) as uint) << 32 as uint)
+open(d Dec&) bool:
+	d.ctx.clear(); d.ctx.resize(512, 0); d.it.clear(); d.it.resize(8, 0)
+	d.ok = v_iface() != 0 && (v_init(ffi::ptr(d.ctx[..]), v_iface(), 0 as uint, 0, 12 as i32) as int) == 0
+	d.ok
+close(d Dec&):
+	if d.ok: v_destroy(ffi::ptr(d.ctx[..]))
+	d.ok = false
+clip(v int) byte: (if v < 0 { 0 } else if v > 255 { 255 } else { v }) as! byte
+decode(d Dec&, data const byte[:], px byte[>..]&) int, int, bool:
+	h byte[>..] ~= []; h.resize(96, 0); yr byte[>..] ~= []; ur byte[>..] ~= []; vr byte[>..] ~= []
+	if !d.ok || data.len == 0 || (v_decode(ffi::ptr(d.ctx[..]), ffi::ptr(data), data.len as! u32, 0 as uint, 0) as int) != 0: return 0, 0, false
+	for i 8 { d.it[i] = 0 }
+	img := v_frame(ffi::ptr(d.ctx[..]), ffi::ptr(d.it[..]))
+	if img == 0: return 0, 0, false
+	ffi::read(img, h[..]); fmt := g32(h, 0); W := g32(h, 24); H := g32(h, 28); py := gp(h, 48); pu := gp(h, 56); pv := gp(h, 64); sy := g32(h, 80); su := g32(h, 84); sv := g32(h, 88)
+	if fmt != 258 || W <= 0 || H <= 0 || W > 4096 || H > 4096 || sy < W || su < (W + 1) / 2 || sv < (W + 1) / 2 || py == 0 || pu == 0 || pv == 0: return 0, 0, false
+	px.resize(W * H * 4, 0); yr.resize(W, 0); ur.resize((W + 1) / 2, 0); vr.resize((W + 1) / 2, 0)
+	for y H:
+		ffi::read(py + (y * sy) as uint, yr[..]); o ~= y * W * 4
+		if y % 2 == 0: ffi::read(pu + ((y / 2) * su) as uint, ur[..]); ffi::read(pv + ((y / 2) * sv) as uint, vr[..])
+		for x W:
+			c := ((yr[x] as int) - 16) * 298 + 128; e := (ur[x / 2] as int) - 128; f := (vr[x / 2] as int) - 128
+			px[o] = clip((c + 409 * f) >> 8); px[o + 1] = clip((c - 100 * e - 208 * f) >> 8); px[o + 2] = clip((c + 516 * e) >> 8); px[o + 3] = 255; o += 4
+	return W, H, true
+p32(b byte[>..]&, i int, v int): b[i] = (v & 255) as! byte; b[i + 1] = ((v >> 8) & 255) as! byte; b[i + 2] = ((v >> 16) & 255) as! byte; b[i + 3] = ((v >> 24) & 255) as! byte
+eopen(e Enc&, w int, h int, kbps int) bool:
+	e.ctx.clear(); e.ctx.resize(128, 0); e.cfg.clear(); e.cfg.resize(640, 0); e.img.clear(); e.img.resize(192, 0); e.it.clear(); e.it.resize(8, 0); e.yuv.clear(); e.yuv.resize(w * h * 3 / 2, 0); e.w = w; e.h = h; e.ok = false
+	if e_iface() == 0 || (e_default(e_iface(), ffi::ptr(e.cfg[..]), 0 as u32) as int) != 0: return false
+	p32(e.cfg, 4, 2); p32(e.cfg, 12, w); p32(e.cfg, 16, h); p32(e.cfg, 28, 1); p32(e.cfg, 32, 1000); p32(e.cfg, 36, 1); p32(e.cfg, 44, 0); p32(e.cfg, 72, 1); p32(e.cfg, 112, kbps); p32(e.cfg, 116, 4); p32(e.cfg, 120, 52); p32(e.cfg, 132, 1000); p32(e.cfg, 136, 500); p32(e.cfg, 140, 700); p32(e.cfg, 168, 3000)
+	e.ok = (e_init(ffi::ptr(e.ctx[..]), e_iface(), ffi::ptr(e.cfg[..]), 0, 39 as i32) as int) == 0
+	if e.ok: e_ctl(ffi::ptr(e.ctx[..]), 13 as i32, 8 as i32)
+	e.ok
+eclose(e Enc&):
+	if e.ok: v_destroy(ffi::ptr(e.ctx[..]))
+	e.ok = false
+encode(e Enc&, px const byte[:], pts int, key bool, out byte[>..]&) bool:
+	out.clear(); w := e.w; h := e.h; hd byte[>..] ~= []; hd.resize(24, 0); cw := w / 2; uo := w * h; vo := uo + cw * (h / 2)
+	if !e.ok || px.len < w * h * 4: return false
+	for y h:
+		o ~= y * w * 4; yo := y * w; co := (y / 2) * cw; even := y % 2 == 0
+		for x w:
+			r := px[o] as int; g := px[o + 1] as int; b := px[o + 2] as int; e.yuv[yo + x] = (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16) as! byte
+			if even && x % 2 == 0: e.yuv[uo + co + x / 2] = (((0 - 38 * r - 74 * g + 112 * b + 128) >> 8) + 128) as! byte; e.yuv[vo + co + x / 2] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128) as! byte
+			o += 4
+	im := e_wrap(ffi::ptr(e.img[..]), 258 as i32, w as! u32, h as! u32, 1 as u32, ffi::ptr(e.yuv[..]))
+	if im == 0 || (e_encode(ffi::ptr(e.ctx[..]), im, pts, 66 as uint, if key { 1 } else { 0 }, 1 as uint) as int) != 0: return false
+	for i 8 { e.it[i] = 0 }
+	pk ~= e_data(ffi::ptr(e.ctx[..]), ffi::ptr(e.it[..]))
+	while pk != 0:
+		ffi::read(pk, hd[..]); n := g32(hd, 16); bp := gp(hd, 8); k := out.len
+		if g32(hd, 0) == 0 && n > 0 && bp != 0: out.resize(k + n, 0); ffi::read(bp, out[k..k + n])
+		pk = e_data(ffi::ptr(e.ctx[..]), ffi::ptr(e.it[..]))
+	out.len > 0
+```

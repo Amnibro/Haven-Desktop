@@ -1,0 +1,651 @@
+namespace hin
+use hv_dom
+use hv_css
+use hv_style
+use hv_layout
+use hv_font
+use hv_paint
+use vec
+use os
+use gfx
+extern "libSDL3.so.0" {
+	s_syscur(id i32) uint = "SDL_CreateSystemCursor";
+	s_setcur(c uint) bool = "SDL_SetCursor";
+}
+CLICK := 1
+CONTEXT := 2
+DOUBLE := 3
+CHANGE := 4
+SUBMIT := 5
+BLUR := 7
+struct Ev { kind int = 0, node int = 0, x f32 = 0.0, y f32 = 0.0 }
+struct Piece { a int = 0, b int = 0, x f32 = 0.0, y f32 = 0.0, w f32 = 0.0, h f32 = 0.0 }
+OUT Ev[>..] ~= []
+SC ~= 1.0
+HOT ~= 0
+HKIND ~= 0
+DOWN ~= 0
+FOCUSED ~= 0
+MX ~= -1.0
+MY ~= -1.0
+CARET ~= 0
+ANCHOR ~= 0
+SELALL ~= false
+SELECTING ~= false
+HSCROLL ~= 0.0
+BLINK ~= 0.0
+PHASE ~= 0
+DRAGNODE ~= 0
+DRAGSIDE ~= false
+DRAGY ~= 0.0
+DRAGFROM ~= 0.0
+DRAGK ~= 0.0
+SLIDE ~= 0
+STYLES i32[>..] ~= []
+RELAYOUT ~= true
+REPAINT ~= true
+SHAPE ~= -1
+CURSORS uint[16] ~= []
+UNDOV byte[>..][>..] ~= []
+UNDOC int[>..] ~= []
+emit(kind int, n int): OUT.push(Ev{kind: kind, node: n, x: (MX / SC) as f32, y: (MY / SC) as f32})
+dirty(n int): STYLES.push(n as i32); RELAYOUT = true
+under(x real, y real) int, int:
+	i ~= paint::HITS.len - 1
+	while i >= 0:
+		h := paint::HITS[i]
+		if x >= h.r.x && x < h.r.z && y >= h.r.y && y < h.r.w: return h.node as int, h.kind as int
+		i -= 1
+	return 0, 0
+up(n int) int: dom::NODES[n].up as int
+kindof(n int) const byte[:]: if n == 0 { "" } else { dom::attrv(n, "type") }
+field(n int) bool:
+	if n == 0: return false
+	t := dom::tagname(n)
+	if t == "textarea": return true
+	if t != "input": return false
+	k := dom::attrv(n, "type")
+	k == "" || k == "text" || k == "password" || k == "search" || k == "email" || k == "url" || k == "number" || k == "tel"
+focusable(n int) bool:
+	t := dom::tagname(n)
+	t == "input" || t == "textarea" || t == "select" || t == "button" || dom::hasattr(n, "tabindex") || (t == "a" && dom::hasattr(n, "href"))
+mark(n int, f int, on bool):
+	if n == 0: return
+	keep := dom::DIRTY
+	dom::flag(n, f, on)
+	dom::DIRTY = keep
+restate(n int):
+	s := css::stateful(n)
+	if s == 0: return
+	dirty(if (s & 2) != 0 { up(n) } else { n })
+states(old int, new int, f int):
+	if old == new: return
+	m ~= old
+	top ~= 0
+	while m != 0:
+		if new == 0 || !dom::inside(new, m):
+			mark(m, f, false)
+			if css::stateful(m) != 0: top = m
+		m = up(m)
+	if top != 0: restate(top)
+	top = 0
+	m = new
+	while m != 0:
+		if old == 0 || !dom::inside(old, m):
+			mark(m, f, true)
+			if css::stateful(m) != 0: top = m
+		m = up(m)
+	if top != 0: restate(top)
+common(a int, b int) int:
+	m ~= a
+	while m != 0 && (b == 0 || !dom::inside(b, m)): m = up(m)
+	m
+shape():
+	want ~= 0
+	if (HKIND == 0 || HKIND == 5) && HOT != 0 && HOT < style::STY.len:
+		c := style::STY[HOT].cursor as int
+		want = if c == 1 { 11 } else if c == 2 || (c == 0 && (field(HOT) || HKIND == 5)) { 1 } else if c == 3 { 9 } else if c == 4 { 7 } else { 0 }
+	if want == SHAPE: return
+	SHAPE = want
+	if CURSORS[want] == 0: CURSORS[want] = s_syscur(want as i32)
+	s_setcur(CURSORS[want])
+scroller(n int, wide bool = false) int, int:
+	m ~= n
+	while m != 0:
+		b := layout::boxof(m)
+		if b != 0:
+			let B .= layout::BOXES[b]
+			if wide && layout::st(b).ovx >= style::OV_AUTO && B.sw > B.w - B.bl - B.br + 0.5: return m, b
+			if !wide && layout::st(b).ovy >= style::OV_AUTO && B.sh > B.h - B.bt - B.bb + 0.5: return m, b
+		m = up(m)
+	return 0, 0
+scrollby(n int, b int, dy real, dx real = 0.0):
+	x, y := layout::scrolled(b)
+	mx, my := layout::reach(b)
+	ny := min(max(y + dy, 0.0), my)
+	nx := min(max(x + dx, 0.0), mx)
+	if ny != y || nx != x: layout::scroll(n, nx, ny); REPAINT = true
+scrollend(n int, back real):
+	b := layout::boxof(n)
+	if b == 0: return
+	x, y := layout::scrolled(b)
+	mx, my := layout::reach(b)
+	layout::scroll(n, x, max(my - back, 0.0)); REPAINT = true
+fromend(n int) real:
+	b := layout::boxof(n)
+	if b == 0: return 0.0
+	x, y := layout::scrolled(b)
+	mx, my := layout::reach(b)
+	my - y
+wheel(dy real, dx real = 0.0):
+	side := if dx != 0.0 { dx } else if gfx::mods() & 1 != 0 { -dy } else { 0.0 }
+	if side != 0.0:
+		wn, wb := scroller(HOT, true)
+		if wn != 0: scrollby(wn, wb, 0.0, side * 100.0)
+		return
+	n, b := scroller(HOT)
+	if n != 0: scrollby(n, b, -dy * 100.0)
+grab(n int, kind int):
+	b := layout::boxof(n)
+	if b == 0: return
+	let B .= layout::BOXES[b]
+	view := (B.h - B.bt - B.bb) as real
+	content := max(B.sh as real, view)
+	btn := min(B.bar as real, view / 2.0)
+	room := view - 2.0 * btn
+	th := min(max(room * view / content, 17.0), room)
+	x, y := layout::scrolled(b)
+	if kind == 7:
+		wide := (B.w - B.bl - B.br - B.bar) as real
+		all := max(B.sw as real, wide)
+		grip := min(max(wide * wide / all, 17.0), wide)
+		DRAGNODE = n; DRAGSIDE = true; DRAGY = MX; DRAGFROM = x; DRAGK = if wide > grip { (all - wide) / (wide - grip) } else { 0.0 }
+	else if kind == 8:
+		ox, oy := layout::origin(b)
+		wide := (B.w - B.bl - B.br - B.bar) as real
+		at := wide * (x / max(B.sw as real, 1.0))
+		scrollby(n, b, 0.0, if MX / SC - ox - B.bl < at { -wide * 0.875 } else { wide * 0.875 })
+	else if kind == 1: DRAGNODE = n; DRAGSIDE = false; DRAGY = MY; DRAGFROM = y; DRAGK = if room > th { (content - view) / (room - th) } else { 0.0 }
+	else if kind == 3: scrollby(n, b, -40.0)
+	else if kind == 4: scrollby(n, b, 40.0)
+	else:
+		ox, oy := layout::origin(b)
+		at := btn + (room - th) * (if content > view { y / (content - view) } else { 0.0 })
+		scrollby(n, b, if MY / SC - oy - B.bt < at { -view * 0.875 } else { view * 0.875 })
+drag():
+	b := layout::boxof(DRAGNODE)
+	if b == 0: DRAGNODE = 0; return
+	x, y := layout::scrolled(b)
+	if DRAGSIDE: scrollby(DRAGNODE, b, 0.0, DRAGFROM + (MX - DRAGY) / SC * DRAGK - x)
+	else: scrollby(DRAGNODE, b, DRAGFROM + (MY - DRAGY) / SC * DRAGK - y)
+selopt(n int) int:
+	first ~= 0
+	pick ~= 0
+	c ~= dom::step(n, n)
+	while c != 0:
+		if dom::NODES[c].tag != 0 && dom::tagname(c) == "option":
+			if first == 0: first = c
+			if dom::hasattr(c, "selected"): pick = c
+		c = dom::step(c, n)
+	r := if pick == 0 { first } else { pick }
+	r
+optval(c int) byte[>..]:
+	o byte[>..] ~= []
+	if dom::hasattr(c, "value"): o.append(dom::attrv(c, "value")); return o
+	t byte[>..] ~= []
+	dom::content(c, t)
+	a ~= 0
+	b ~= t.len
+	while a < b && (t[a] == ' ' || t[a] == '\n' || t[a] == '\t'): a += 1
+	while b > a && (t[b - 1] == ' ' || t[b - 1] == '\n' || t[b - 1] == '\t'): b -= 1
+	o.append(t[a..b])
+	o
+choose(n int, opt int):
+	c ~= dom::step(n, n)
+	while c != 0:
+		if dom::NODES[c].tag != 0 && dom::tagname(c) == "option":
+			if c == opt: dom::setattr(c, "selected", "")
+			else: dom::unset(c, "selected")
+		c = dom::step(c, n)
+	RELAYOUT = true
+	REPAINT = true
+	emit(CHANGE, n)
+value(n int) byte[>..]:
+	v byte[>..] ~= []
+	if n == 0: return v
+	if dom::tagname(n) == "select":
+		o := selopt(n)
+		if o != 0: v.append(optval(o)[..])
+		return v
+	if dom::hasattr(n, "value"): v.append(dom::attrv(n, "value"))
+	else if dom::tagname(n) == "textarea" && dom::NODES[n].first != 0: v.append(dom::view(dom::NODES[dom::NODES[n].first].text))
+	v
+setvalue(n int, v const byte[:]):
+	if n == 0: return
+	if dom::tagname(n) == "select":
+		c ~= dom::step(n, n)
+		while c != 0:
+			if dom::NODES[c].tag != 0 && dom::tagname(c) == "option":
+				ov := optval(c)
+				if ov[..] == v: choose(n, c); return
+			c = dom::step(c, n)
+		return
+	c byte[>..] ~= []
+	c.append(v)
+	keep := dom::DIRTY
+	dom::setattr(n, "value", c[..])
+	dom::DIRTY = keep
+	RELAYOUT = true
+	if n == FOCUSED: CARET = min(CARET, c.len); ANCHOR = min(ANCHOR, c.len)
+back(v const byte[:], i int) int:
+	j ~= i - 1
+	while j > 0 && (v[j] & 0xc0) == 0x80: j -= 1
+	max(j, 0)
+fwd(v const byte[:], i int) int:
+	j ~= i + 1
+	while j < v.len && (v[j] & 0xc0) == 0x80: j += 1
+	min(j, v.len)
+gap(c byte) bool: c == ' ' || c == '\n' || c == '\t' || c == '.' || c == ',' || c == '!' || c == '?'
+wordb(v const byte[:], i int) int:
+	j ~= i
+	while j > 0 && gap(v[j - 1]): j -= 1
+	while j > 0 && !gap(v[j - 1]): j -= 1
+	j
+wordf(v const byte[:], i int) int:
+	j ~= i
+	while j < v.len && gap(v[j]): j += 1
+	while j < v.len && !gap(v[j]): j += 1
+	j
+chars(v const byte[:]) int:
+	c ~= 0
+	for i v.len: if (v[i] & 0xc0) != 0x80: c += 1
+	c
+atchar(v const byte[:], k int) int:
+	i ~= 0
+	for _ k:
+		if i >= v.len: break
+		i = fwd(v, i)
+	i
+limit(n int) int:
+	v := dom::attrv(n, "maxlength")
+	x ~= 0
+	for i v.len: if v[i] >= '0' && v[i] <= '9': x = x * 10 + (v[i] - '0') as int
+	if v.len == 0 { 100000 } else { x }
+snapshot(v const byte[:]):
+	c byte[>..] ~= []
+	c.append(v)
+	if UNDOV.len > 100: UNDOV.clear(); UNDOC.clear()
+	UNDOV.push(c); UNDOC.push(CARET)
+splice(s const byte[:]):
+	n := FOCUSED
+	if !field(n) || dom::hasattr(n, "readonly") || dom::hasattr(n, "disabled"): return
+	v := value(n)
+	lo := min(min(CARET, ANCHOR), v.len)
+	hi := min(max(CARET, ANCHOR), v.len)
+	room := limit(n) - chars(v[0..lo]) - chars(v[hi..v.len])
+	add := atchar(s, max(room, 0))
+	out byte[>..] ~= []
+	out.append(v[0..lo]); out.append(s[0..add]); out.append(v[hi..v.len])
+	snapshot(v[..])
+	setvalue(n, out[..])
+	CARET = lo + add; ANCHOR = CARET; BLINK = clock(); REPAINT = true
+	emit(CHANGE, n)
+utf8(cp int, out byte[>..]&):
+	if cp < 0x80: out.push(cp as! byte)
+	else if cp < 0x800: out.push((0xc0 | (cp >> 6)) as! byte); out.push((0x80 | (cp & 0x3f)) as! byte)
+	else if cp < 0x10000: out.push((0xe0 | (cp >> 12)) as! byte); out.push((0x80 | ((cp >> 6) & 0x3f)) as! byte); out.push((0x80 | (cp & 0x3f)) as! byte)
+	else: out.push((0xf0 | (cp >> 18)) as! byte); out.push((0x80 | ((cp >> 12) & 0x3f)) as! byte); out.push((0x80 | ((cp >> 6) & 0x3f)) as! byte); out.push((0x80 | (cp & 0x3f)) as! byte)
+typed(cp int):
+	if cp < 32 || !field(FOCUSED): return
+	b byte[>..] ~= []
+	utf8(cp, b)
+	splice(b[..])
+secret(n int) bool: dom::tagname(n) == "input" && dom::attrv(n, "type") == "password"
+valuebox(n int) int:
+	b := layout::boxof(n)
+	if b == 0: return 0
+	c ~= layout::BOXES[b].first as int
+	while c != 0:
+		if (layout::BOXES[c].flags & layout::ANON) != 0 && layout::BOXES[c].node == n: return c
+		c = layout::BOXES[c].next
+	b
+toview(v const byte[:], i int, hide bool) int: if hide { chars(v[0..min(i, v.len)]) * 3 } else { min(i, v.len) }
+fromview(v const byte[:], j int, hide bool) int: if hide { atchar(v, j / 3) } else { min(j, v.len) }
+display(v const byte[:], hide bool) byte[>..]:
+	out byte[>..] ~= []
+	if !hide:
+		out.append(v)
+		return out
+	for _ chars(v): out.append("•")
+	out
+pieces(vb int, shown const byte[:], out Piece[>..]&):
+	let B .= layout::BOXES[vb]
+	pos ~= 0
+	for k B.fa..B.fa + B.fc:
+		f := layout::FR[k]
+		if f.kind != 1 || pos > shown.len: continue
+		s := layout::TXT[f.a..f.b]
+		at := find(shown[pos..shown.len], s)
+		if at < 0: continue
+		out.push(Piece{pos + at, pos + at + s.len, f.x, f.y, f.w, f.h}); pos += at + s.len
+fieldfont(vb int) int, real, real, real:
+	let s .= layout::st(vb)
+	ch := layout::chain(s)
+	return ch, s.fsize as real, font::ascent(ch, s.fsize) + font::descent(ch, s.fsize), layout::lineheight(s)
+spot(vb int, shown const byte[:], ps Piece[:], j int) real, real:
+	ch, size, tall, lh := fieldfont(vb)
+	let B .= layout::BOXES[vb]
+	left := if ps.len > 0 { ps[0].x as real } else { (B.pl + B.bl) as real }
+	top := if ps.len > 0 { ps[0].y as real } else { (B.pt + B.bt) as real }
+	at ~= -1
+	for i ps.len: if ps[i].a <= j && j <= ps[i].b: at = i
+	if at >= 0: return (ps[at].x as real) + font::width(ch, size, shown[ps[at].a..j]), ps[at].y as real
+	last ~= -1
+	for i ps.len: if ps[i].b <= j: last = i
+	from := if last >= 0 { ps[last].b } else { 0 }
+	lines ~= 0
+	start ~= from
+	for i from..j: if shown[i] == '\n': lines += 1; start = i + 1
+	base := if last >= 0 { ps[last].y as real } else { top }
+	if lines > 0: return left + font::width(ch, size, shown[start..j]), base + lines * lh
+	x := if last >= 0 { (ps[last].x + ps[last].w) as real } else { left }
+	return x + font::width(ch, size, shown[from..j]), base
+locate(n int, x real, y real) int:
+	vb := valuebox(n)
+	if vb == 0: return 0
+	v := value(n); hide := secret(n)
+	if v.len == 0: return 0
+	shown := display(v[..], hide)
+	ps Piece[>..] ~= []
+	pieces(vb, shown[..], ps)
+	ch, size, tall, lh := fieldfont(vb)
+	ox, oy := layout::origin(vb)
+	rx := x - ox + (if n == FOCUSED { HSCROLL } else { 0.0 })
+	ry := y - oy
+	top := if ps.len > 0 { ps[0].y as real } else { 0.0 }
+	row := max(floor((ry - top) / max(lh, 1.0)) as int, 0)
+	want := top + row * lh
+	best ~= -1
+	for i ps.len:
+		if abs((ps[i].y as real) - want) < lh * 0.5:
+			best = i
+			if rx < ps[i].x + ps[i].w: break
+	if best < 0:
+		lines ~= 0
+		for i shown.len:
+			if lines == row: return fromview(v[..], i, hide)
+			if shown[i] == '\n': lines += 1
+		return v.len
+	p := ps[best]
+	j ~= p.a
+	near ~= abs(rx - p.x)
+	k ~= p.a
+	while k < p.b:
+		k = fwd(shown[..], k)
+		d := abs(rx - (p.x + font::width(ch, size, shown[p.a..k])))
+		if d < near: near = d; j = k
+	fromview(v[..], j, hide)
+caret():
+	paint::EDITBOX = 0; paint::SELR.clear(); paint::CARETC = 0 as u32; paint::EDITSCROLL = 0.0
+	n := FOCUSED
+	if !field(n): return
+	vb := valuebox(n)
+	if vb == 0: return
+	v := value(n); hide := secret(n)
+	shown := display(v[..], hide)
+	ps Piece[>..] ~= []
+	if v.len > 0: pieces(vb, shown[..], ps)
+	ch, size, tall, lh := fieldfont(vb)
+	CARET = min(CARET, v.len); ANCHOR = min(ANCHOR, v.len)
+	cx, cy := spot(vb, shown[..], ps[..], toview(v[..], CARET, hide))
+	area := dom::tagname(n) == "textarea"
+	b := layout::boxof(n)
+	let B .= layout::BOXES[b]
+	wide := (B.w - B.bl - B.br - B.pl - B.pr - B.bar) as real
+	if !area:
+		if cx - HSCROLL > wide - 1.0: HSCROLL = cx - wide + 1.0
+		if cx < HSCROLL: HSCROLL = max(cx - 1.0, 0.0)
+		if font::width(ch, size, shown[..]) < wide: HSCROLL = 0.0
+		paint::EDITSCROLL = HSCROLL
+	paint::EDITBOX = vb
+	paint::CARETR = float4{cx as f32, (cy + (if ps.len > 0 { (ps[0].h - tall) * 0.5 } else { (lh - tall) * 0.5 })) as f32, 1.0, tall as f32}
+	let s .= layout::st(b)
+	on := ((((clock() - BLINK) * 1000.0) as int) / 530) % 2 == 0
+	paint::CARETC = if on && ANCHOR == CARET { s.color } else { 0 as u32 }
+	paint::SELC = if s.sel > 0 { style::PST[s.sel - 1].bg } else { 0x80d78f3a as u32 }
+	lo := toview(v[..], min(CARET, ANCHOR), hide)
+	hi := toview(v[..], max(CARET, ANCHOR), hide)
+	if hi > lo:
+		for i ps.len:
+			a := max(ps[i].a, lo); z := min(ps[i].b, hi)
+			if z > a: paint::SELR.push(float4{(ps[i].x + font::width(ch, size, shown[ps[i].a..a])) as f32, ps[i].y, font::width(ch, size, shown[a..z]) as f32, ps[i].h})
+reveal():
+	n := FOCUSED
+	if !field(n) || dom::tagname(n) != "textarea" || paint::EDITBOX == 0: return
+	b := layout::boxof(n)
+	if b == 0: return
+	let B .= layout::BOXES[b]
+	x, y := layout::scrolled(b)
+	top := paint::CARETR.y as real
+	view := (B.h - B.bt - B.bb - B.pt - B.pb) as real
+	if top - y < 0.0: layout::scroll(n, x, top); REPAINT = true
+	else if top + paint::CARETR.w - y > view: layout::scroll(n, x, top + paint::CARETR.w - view); REPAINT = true
+within(n int, on bool):
+	m ~= up(n)
+	top ~= 0
+	while m != 0:
+		mark(m, 64, on)
+		if css::stateful(m) != 0: top = m
+		m = up(m)
+	if top != 0: restate(top)
+focus(n int, ring bool):
+	if n == FOCUSED: return
+	old := FOCUSED
+	if old != 0:
+		mark(old, dom::FOCUS | dom::RING, false); within(old, false); restate(old); emit(BLUR, old)
+	FOCUSED = n
+	if n != 0:
+		mark(n, dom::FOCUS, true)
+		if ring || field(n): mark(n, dom::RING, true)
+		within(n, true); restate(n)
+		if field(n): CARET = value(n).len; ANCHOR = if SELALL { 0 } else { CARET }
+	HSCROLL = 0.0; BLINK = clock(); REPAINT = true; UNDOV.clear(); UNDOC.clear()
+forget():
+	for k dom::RELEASED.len:
+		g := dom::RELEASED[k] as int
+		if g == FOCUSED: FOCUSED = 0
+		if g == HOT: HOT = 0
+		if g == DOWN: DOWN = 0
+		if g == DRAGNODE: DRAGNODE = 0
+		if g == SLIDE: SLIDE = 0
+tabbable(n int) bool: focusable(n) && !dom::hasattr(n, "disabled") && dom::attrv(n, "tabindex") != "-1" && kindof(n) != "hidden" && layout::boxof(n) != 0
+recursive gather(n int, out i32[>..]&):
+	if dom::NODES[n].tag == 0 || (n < style::STY.len && style::STY[n].display == style::D_NONE): return
+	if tabbable(n): out.push(n as i32)
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		gather(c, out)
+		c = dom::NODES[c].next
+tabto(rev bool, root int):
+	all i32[>..] ~= []
+	gather(root, all)
+	if all.len == 0: return
+	at ~= -1
+	for i all.len: if all[i] == FOCUSED: at = i
+	nx := if at < 0 { if rev { all.len - 1 } else { 0 } } else { (at + (if rev { all.len - 1 } else { 1 })) % all.len }
+	focus(all[nx], true)
+	if field(FOCUSED): ANCHOR = 0
+keyed(name const byte[:], ctrl bool, shift bool, root int):
+	if name == "Tab" && !ctrl: tabto(shift, root); return
+	n := FOCUSED
+	if !field(n):
+		if (name == "Return" || name == "Keypad Enter" || name == "Space") && n != 0: click(n)
+		return
+	v := value(n)
+	to ~= -1
+	if name == "Backspace":
+		if CARET == ANCHOR: ANCHOR = if ctrl { wordb(v[..], CARET) } else { back(v[..], CARET) }
+		if ANCHOR != CARET: splice("")
+	else if name == "Delete":
+		if CARET == ANCHOR: ANCHOR = if ctrl { wordf(v[..], CARET) } else { fwd(v[..], CARET) }
+		if ANCHOR != CARET: splice("")
+	else if name == "Left": to = if CARET != ANCHOR && !shift { min(CARET, ANCHOR) } else if ctrl { wordb(v[..], CARET) } else { back(v[..], CARET) }
+	else if name == "Right": to = if CARET != ANCHOR && !shift { max(CARET, ANCHOR) } else if ctrl { wordf(v[..], CARET) } else { fwd(v[..], CARET) }
+	else if name == "Home" || name == "End":
+		j ~= CARET
+		if name == "Home":
+			while j > 0 && (ctrl || v[j - 1] != '\n'): j -= 1
+		else:
+			while j < v.len && (ctrl || v[j] != '\n'): j += 1
+		to = j
+	else if (name == "Up" || name == "Down") && dom::tagname(n) == "textarea":
+		vb := valuebox(n)
+		ps Piece[>..] ~= []
+		if v.len > 0: pieces(vb, v[..], ps)
+		ch, size, tall, lh := fieldfont(vb)
+		cx, cy := spot(vb, v[..], ps[..], CARET)
+		ox, oy := layout::origin(vb)
+		to = locate(n, ox + cx, oy + cy + lh * 0.5 + (if name == "Up" { -lh } else { lh }))
+	else if name == "Up": to = 0
+	else if name == "Down": to = v.len
+	else if name == "Return" || name == "Keypad Enter":
+		if dom::tagname(n) == "textarea" && (shift || !dom::hasattr(n, "data-submit")): splice("\n")
+		else: emit(SUBMIT, n)
+	else if ctrl && name == "A": ANCHOR = 0; CARET = v.len
+	else if ctrl && (name == "C" || name == "X"):
+		if CARET != ANCHOR && !secret(n):
+			gfx::set_clipboard(v[min(CARET, ANCHOR)..max(CARET, ANCHOR)])
+			if name == "X": splice("")
+	else if ctrl && name == "V":
+		t := gfx::clipboard()
+		c byte[>..] ~= []
+		area := dom::tagname(n) == "textarea"
+		for i t.len: if t[i] != '\r': c.push(if t[i] == '\n' && !area { ' ' } else { t[i] })
+		splice(c[..])
+	else if ctrl && name == "Z" && UNDOV.len > 0:
+		last := UNDOV.pop()
+		setvalue(n, last[..]); CARET = min(UNDOC.pop(), last.len); ANCHOR = CARET; emit(CHANGE, n)
+	if to >= 0:
+		CARET = to
+		if !shift: ANCHOR = to
+	BLINK = clock(); REPAINT = true
+labelled(l int) int:
+	f := dom::attrv(l, "for")
+	if f.len > 0: return dom::byid(f)
+	m ~= dom::step(l, l)
+	while m != 0:
+		t := dom::tagname(m)
+		if t == "input" || t == "select" || t == "textarea": return m
+		m = dom::step(m, l)
+	0
+toggle(n int):
+	k := dom::attrv(n, "type")
+	if k == "radio":
+		name := dom::attrv(n, "name")
+		nm byte[>..] ~= []
+		nm.append(name)
+		r := dom::byid("app")
+		m ~= 1
+		while m < dom::NODES.len:
+			if m != n && dom::NODES[m].tag != 0 && dom::tagname(m) == "input" && dom::attrv(m, "type") == "radio" && dom::attrv(m, "name") == nm[..]: dom::unset(m, "checked"); dirty(up(m))
+			m += 1
+		dom::setattr(n, "checked", "")
+	else if dom::hasattr(n, "checked"): dom::unset(n, "checked")
+	else: dom::setattr(n, "checked", "")
+	dom::DIRTY = 0; dirty(up(n)); emit(CHANGE, n)
+click(n int):
+	m ~= n
+	while m != 0:
+		if dom::hasattr(m, "disabled"): return
+		t := dom::tagname(m)
+		if t == "input" && (dom::attrv(m, "type") == "checkbox" || dom::attrv(m, "type") == "radio"): toggle(m); break
+		if t == "button" || t == "a": break
+		if t == "label":
+			c := labelled(m)
+			if c != 0 && !dom::inside(n, c): click(c); return
+		m = up(m)
+	emit(CLICK, n)
+slide():
+	b := layout::boxof(SLIDE)
+	if b == 0: return
+	ox, oy := layout::origin(b)
+	let B .= layout::BOXES[b]
+	knob := 16.0
+	frac := min(max((MX / SC - ox - knob / 2.0) / max((B.w as real) - knob, 1.0), 0.0), 1.0)
+	lo := paint::attrnumber(SLIDE, "min", 0.0)
+	hi := paint::attrnumber(SLIDE, "max", 100.0)
+	step := paint::attrnumber(SLIDE, "step", 1.0)
+	val := lo + round(frac * (hi - lo) / step) * step
+	txt := if step >= 1.0 { str(val as int) } else { str(val) }
+	old := value(SLIDE)
+	if old[..] != txt[..]:
+		keep := dom::DIRTY
+		dom::setattr(SLIDE, "value", txt[..])
+		dom::DIRTY = keep
+		REPAINT = true; emit(CHANGE, SLIDE)
+point(x real, y real):
+	MX = x; MY = y
+	if DRAGNODE != 0: drag(); return
+	n, k := under(x, y)
+	if SLIDE != 0: slide(); return
+	if SELECTING && field(FOCUSED):
+		CARET = locate(FOCUSED, x / SC, y / SC); REPAINT = true; BLINK = clock()
+		return
+	HKIND = k
+	if n != HOT: states(HOT, n, dom::HOVER); HOT = n
+	shape()
+leave():
+	if HOT != 0: states(HOT, 0, dom::HOVER); HOT = 0
+press(button int, clicks int, shift bool):
+	n, k := under(MX, MY)
+	if button == 3: emit(CONTEXT, n); return
+	if button != 1: return
+	if k >= 1 && k <= 4 || k == 7 || k == 8: grab(n, k); return
+	DOWN = n
+	states(0, n, dom::ACTIVE)
+	f ~= n
+	while f != 0 && !focusable(f) && dom::tagname(f) != "label": f = up(f)
+	if f != 0 && dom::tagname(f) == "label": f = labelled(f)
+	keep := f == FOCUSED
+	focus(f, false)
+	if field(f):
+		at := locate(f, MX / SC, MY / SC)
+		CARET = at
+		if !(shift && keep): ANCHOR = at
+		v := value(f)
+		if clicks == 2: ANCHOR = wordb(v[..], at); CARET = wordf(v[..], at)
+		if clicks >= 3: ANCHOR = 0; CARET = v.len
+		SELECTING = clicks < 2; BLINK = clock(); REPAINT = true
+	if f != 0 && dom::tagname(f) == "input" && dom::attrv(f, "type") == "range": SLIDE = f; slide()
+	if clicks == 2: emit(DOUBLE, n)
+release(button int):
+	if button != 1: return
+	SELECTING = false
+	if DRAGNODE != 0: DRAGNODE = 0; return
+	if SLIDE != 0: emit(SUBMIT, SLIDE); SLIDE = 0
+	n, k := under(MX, MY)
+	d := DOWN
+	DOWN = 0
+	if d == 0: return
+	states(d, 0, dom::ACTIVE)
+	c := common(d, n)
+	if c != 0: click(c)
+feed(e gfx::Event, root int):
+	mods := e.mods as int
+	ctrl := (mods & (gfx::MOD_CTRL | gfx::MOD_GUI) as int) != 0
+	shift := (mods & gfx::MOD_SHIFT as int) != 0
+	if e.kind == gfx::EVENT_MOUSE_MOTION: point(e.x as real, e.y as real)
+	else if e.kind == gfx::EVENT_MOUSE_BUTTON:
+		point(e.x as real, e.y as real)
+		if e.down: press(e.button as int, e.clicks as int, shift)
+		else: release(e.button as int)
+	else if e.kind == gfx::EVENT_MOUSE_WHEEL: wheel(e.y as real, e.x as real)
+	else if e.kind == gfx::EVENT_TEXT:
+		if !ctrl: typed(e.codepoint as int)
+	else if e.kind == gfx::EVENT_KEY && e.down:
+		kn := gfx::key_name(e.scancode as int)
+		keyed(kn[..], ctrl, shift, root)
+blink():
+	if !field(FOCUSED): return
+	p := ((((clock() - BLINK) * 1000.0) as int) / 530) % 2
+	if p != PHASE: PHASE = p; REPAINT = true

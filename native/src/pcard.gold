@@ -1,0 +1,169 @@
+into pcard.he
+lang he
+namespace pcard
+use std, json, os
+
+```he
+use core
+use page
+use vfmt
+use usr
+use tstamp
+use hv_dom
+use ptheme
+section(key const byte[:]) byte[>..]: str("<div class=\"profile-popup-section-label\">", vfmt::e(page::tr(key)[..])[..], "</div>")
+nickname(s core::Srv&, uid int, user const byte[:], mine bool) byte[>..]:
+	o byte[>..] ~= []
+	nk := usr::nick(s, uid, user)
+	if !mine && nk[..] != user: o.append(str("<span class=\"profile-popup-nickname\">🏷️ ", vfmt::e(nk[..])[..], "</span>")[..])
+	o
+past(d json::Doc&, root int) byte[>..]:
+	rows byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, root, "pastNames"))
+	while c >= 0:
+		n, ok := json::as_string(d, c)
+		if ok: rows.append(str("<li dir=\"auto\">", vfmt::e(n)[..], "</li>")[..])
+		c = d.nodes[c].next
+	o byte[>..] ~= []
+	if rows.len > 0: o.append(str("<details class=\"profile-past-names\"><summary class=\"profile-popup-section-label\">", vfmt::e(page::tr("users.previously_known_as")[..])[..], "</summary><ul>", rows[..], "</ul></details>")[..])
+	o
+links(d json::Doc&, root int) byte[>..]:
+	rows byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, root, "profileLinks"))
+	n ~= 0
+	while c >= 0 && n < 5:
+		label := core::gs(d, c, "label")
+		url := core::gs(d, c, "url")
+		if label.len > 0 && label.len <= 32 && starts_with(url[..], "https://") && url.len <= 300 && find(url[..], " ") < 0:
+			rest := url[8..url.len]
+			e ~= 0
+			while e < rest.len && (rest[e] as int) != 47 && (rest[e] as int) != 63 && (rest[e] as int) != 35: e += 1
+			eu := vfmt::e(url[..])
+			rows.append(str("<a class=\"profile-link-btn\" href=\"", eu[..], "\" target=\"_blank\" rel=\"noopener noreferrer\" data-masked-link title=\"", eu[..], "\"><span class=\"profile-link-label\">", vfmt::e(label[..])[..], "</span><span class=\"profile-link-host\">", vfmt::e(rest[0..e])[..], "</span></a>")[..])
+			n += 1
+		c = d.nodes[c].next
+	o byte[>..] ~= []
+	if rows.len > 0: o.append(str("<div class=\"profile-popup-links\">", rows[..], "</div>")[..])
+	o
+clockt(ms int) byte[>..]:
+	t := max(0, ms / 1000)
+	str(t / 60, ":", if t % 60 < 10 { "0" } else { "" }, t % 60)
+marquee(t const byte[:]) byte[>..]:
+	e := vfmt::e(t)
+	if t.len <= 30: return str(e[..])
+	str("<span class=\"pa-marquee\" style=\"--pa-marquee-dur:", max(8, (t.len * 4 + 5) / 10), "s\"><span class=\"pa-marquee-track\"><span class=\"pa-marquee-seg\">", e[..], "</span><span class=\"pa-marquee-seg\" aria-hidden=\"true\">", e[..], "</span></span></span>")
+act(d json::Doc&, a int) byte[>..]:
+	o byte[>..] ~= []
+	if a < 0 || !core::obj(d, a): return o
+	kind := core::gs(d, a, "type")
+	game := kind[..] == "playing"
+	image := core::gs(d, a, "image")
+	details := core::gs(d, a, "details")
+	name := core::gs(d, a, "name")
+	paused := core::gb(d, a, "paused")
+	art := if image.len > 0 { str("<img class=\"profile-activity-art\" src=\"", vfmt::e(image[..])[..], "\" alt=\"\">") } else { str("<span class=\"profile-activity-icon\">", if game { "🎮" } else { "🎵" }, "</span>") }
+	verb := if kind[..] == "listening" && paused { str("⏸ ", page::tr("users.activity_paused")[..]) } else { str(page::tr(if game { "users.activity_playing" } else { "users.activity_listening" })[..]) }
+	link byte[>..] ~= []
+	m := find(image[..], "steamstatic.com/steam/apps/")
+	if game && m >= 0:
+		b := m + 27
+		e ~= b
+		while e < image.len && (image[e] as int) >= 48 && (image[e] as int) <= 57: e += 1
+		if e > b: link.append(str("https://store.steampowered.com/app/", image[b..e], "/")[..])
+	o.append(if link.len > 0 { str("<a class=\"profile-activity-row profile-activity-link\" href=\"", vfmt::e(link[..])[..], "\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"", vfmt::e(page::tr("users.activity_open_steam")[..])[..], "\">") } else { str("<div class=\"profile-activity-row\">") })
+	o.append(str(art[..], "<span class=\"profile-activity-text\"><span class=\"profile-activity-verb\">", verb[..], "</span><span class=\"profile-activity-name\">", marquee(name[..])[..], "</span>")[..])
+	if details.len > 0: o.append(str("<span class=\"profile-activity-details\">", marquee(details[..])[..], "</span>")[..])
+	dur := core::gi(d, a, "duration")
+	started := core::gi(d, a, "startedAt")
+	if kind[..] == "listening" && dur > 0 && started > 0:
+		el := if paused { min(dur, max(0, core::gi(d, a, "positionMs"))) } else { min(dur, max(0, time() as int * 1000 - started)) }
+		pct := el * 100 / dur
+		o.append(str("<span class=\"profile-activity-progress", if paused { " is-paused" } else { "" }, "\"><span class=\"pap-track\"><span class=\"pap-fill\" style=\"width:", pct, "%\"></span><span class=\"pap-dot\" style=\"left:", pct, "%\"></span></span><span class=\"pap-times\"><span class=\"pap-elapsed\">", clockt(el)[..], "</span><span class=\"pap-total\">", clockt(dur)[..], "</span></span></span>")[..])
+	o.append("</span>")
+	o.append(if link.len > 0 { "</a>" } else { "</div>" })
+	o
+activity(d json::Doc&, root int) byte[>..]:
+	a := json::member(d, root, "activity")
+	o byte[>..] ~= []
+	if a < 0: return o
+	o.append(act(d, json::member(d, a, "playing"))[..])
+	o.append(act(d, json::member(d, a, "listening"))[..])
+	o
+badges(d json::Doc&, root int) byte[>..]:
+	rows byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, root, "badges"))
+	while c >= 0:
+		name := core::gs(d, c, "name")
+		desc := core::gs(d, c, "description")
+		kind := core::gs(d, c, "iconType")
+		icon := core::gs(d, c, "icon")
+		tip := if desc.len > 0 { str(name[..], ": ", desc[..]) } else { str(name[..]) }
+		img := if kind[..] == "builtin" { str("<img class=\"badge-icon\" src=\"/img/badges/", vfmt::e(icon[..])[..], ".svg\" alt=\"\">") } else if kind[..] == "image" && starts_with(icon[..], "/uploads/badges/") { str("<img class=\"badge-icon\" src=\"", vfmt::e(icon[..])[..], "\" alt=\"\">") } else { str("<span class=\"badge-icon badge-icon-emoji\" aria-hidden=\"true\">", vfmt::e(icon[..])[..], "</span>") }
+		rows.append(str("<button type=\"button\" class=\"profile-badge", if core::gb(d, c, "hidden") { " is-hidden" } else { "" }, "\" data-badge-id=\"", core::gi(d, c, "id"), "\" title=\"", vfmt::e(tip[..])[..], "\" aria-label=\"", vfmt::e(name[..])[..], "\">", img[..], "</button>")[..])
+		c = d.nodes[c].next
+	o byte[>..] ~= []
+	if rows.len > 0: o.append(str(section("badges.profile_label")[..], "<div class=\"profile-badges\">", rows[..], "</div><div class=\"profile-badge-detail\" hidden></div>")[..])
+	o
+pad2(v int) byte[>..]: str(if v < 10 { "0" } else { "" }, v)
+days(y int, m int, d int) int:
+	leap := (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+	dd := if m == 2 && d == 29 && !leap { 28 } else { d }
+	core::iso(str(y, "-", pad2(m)[..], "-", pad2(dd)[..], " 00:00:00")[..]) / 86400
+until(b const byte[:], age int&) int:
+	age = -1
+	if b.len < 5: return -1
+	tail := b[b.len - 5..b.len]
+	m, mok := parse_int(tail[0..2])
+	d, dok := parse_int(tail[3..5])
+	if !mok || !dok || m < 1 || m > 12: return -1
+	now := tstamp::civil(tstamp::localsecs(time() as int))
+	today := days(now.y, now.m, now.d)
+	year ~= now.y
+	if days(year, m, d) < today: year += 1
+	left := days(year, m, d) - today
+	if b.len == 10:
+		born, bok := parse_int(b[0..4])
+		less := if left == 0 { 0 } else { 1 }
+		if bok: age = year - born - less
+	left
+mark(b const byte[:]) const byte[:]:
+	age ~= 0
+	if until(b, age) == 0: return "<span class=\"birthday-mark\">🎉</span>"
+	""
+birthday(b const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	age ~= 0
+	left := until(b, age)
+	if left < 0: return o
+	tail := b[b.len - 5..b.len]
+	m, mok := parse_int(tail[0..2])
+	d, dok := parse_int(tail[3..5])
+	date := str(tstamp::month(m, false)[..], " ", d)
+	key := if left == 0 { "users.birthday_today" } else if left == 1 { "users.birthday_in_days_one" } else { "users.birthday_in_days_other" }
+	label := page::sub(page::t1(key, "date", date[..])[..], "count", str(left)[..])
+	full := if age >= 0 { str(label[..], " ", page::t1(if age == 1 { "users.birthday_age_one" } else { "users.birthday_age_other" }, "count", str(age)[..])[..]) } else { str(label[..]) }
+	o.append(str("<div class=\"profile-popup-birthday\">🎂 ", vfmt::e(full[..])[..], "</div>")[..])
+	o
+joined(created const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	if created.len < 10: return o
+	y, yok := parse_int(created[0..4])
+	m, mok := parse_int(created[5..7])
+	d, dok := parse_int(created[8..10])
+	if yok && mok && dok: o.append(str(tstamp::month(m, false)[..], " ", d, ", ", y)[..])
+	o
+theme(card int, d json::Doc&, root int, style byte[>..]&):
+	t := json::member(d, root, "profileTheme")
+	if t < 0 || !core::obj(d, t): return
+	top := core::gs(d, t, "top")
+	bottom := core::gs(d, t, "bottom")
+	x, okx := ptheme::color(top[..])
+	y, oky := ptheme::color(bottom[..])
+	if !okx || !oky: return
+	alpha, inkdark := ptheme::glass(x, y)
+	page::cls(card, "has-profile-theme", true)
+	page::attr(card, "data-ink", if inkdark { "dark" } else { "light" })
+	page::attr(card, "data-fade", "oklch")
+	pct := round(alpha * 100.0) as int
+	style.append(str(";--profile-theme-top:", top[..], ";--profile-theme-bottom:", bottom[..], ";--profile-theme-glass:0.", if pct < 10 { "0" } else { "" }, pct)[..])
+```

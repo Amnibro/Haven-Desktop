@@ -1,0 +1,110 @@
+into ntf.he
+lang he
+namespace ntf
+use std, json
+
+```he
+use core
+use page
+use hv_dom
+use hv_input
+use look
+use usr
+use snd
+use rtc
+ST ~= 0 as uint
+N ~= 0
+LS ~= 0
+LAST byte[>..] ~= []
+cfg() const byte[:]: "message|notif-msg-sound|notif-volume|ping|50\nsent|notif-sent-sound|notif-volume|swoosh|50\nmention|notif-mention-sound|notif-mention-volume|bell|80\nreply|notif-reply-sound|notif-reply-volume|chime|80\njoin|notif-join-sound|notif-join-volume|chime|80\nleave|notif-leave-sound|notif-leave-volume|drop|80\nannouncement||notif-volume|announcement|50"
+ival(id const byte[:], d int) int:
+	n := page::el(id)
+	if n == 0: return d
+	v, ok := parse_int(hin::value(n)[..])
+	if ok { v } else { d }
+on(id const byte[:], d bool) bool:
+	n := page::el(id)
+	if n == 0 { d } else { dom::hasattr(n, "checked") }
+sval(id const byte[:], d const byte[:]) byte[>..]:
+	n := page::el(id)
+	if n == 0 { str(d) } else { str(hin::value(n)[..]) }
+dnd(s core::Srv&) bool:
+	for i s.users.len: if s.users[i].id == s.uid: return s.users[i].status[..] == "dnd"
+	false
+lvl(vid const byte[:], dv int) f32:
+	r := (ival(vid, dv) as f32) / 100.0 * (ival("notif-master-volume", 100) as f32) / 100.0
+	if r > 1.0 { 1.0 } else if r < 0.0 { 0.0 } else { r }
+open():
+	if ST == 0 as uint:
+		rtc::a_init(0x10 as! u32)
+		ST = rtc::speaker()
+smode(s core::Srv&) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	if s.pref.len == 0: return str("off")
+	r, e := json::parse(s.pref[..], d)
+	v := if r >= 0 { core::gs(d, r, "server_mute") } else { str("") }
+	if v[..] == "all" || v[..] == "mentions" { v } else { str("off") }
+chmode(s core::Srv&, k int, code const byte[:]) int:
+	if core::coded(s, 0, code): return 2
+	dn := core::chprop(s, k, "default_notify")
+	if s.chans[k].dm { 0 } else if dn[..] == "muted" && !core::coded(s, 2, code) { 2 } else if dn[..] == "mentions" && !core::coded(s, 2, code) { 1 } else { 0 }
+play(s core::Srv&, ev const byte[:], mn bool, rp bool, dm bool, pv bool):
+	if ev != "sent" && dnd(s) && !pv: return
+	ok := (mn && on("notif-mentions-enabled", true)) || (rp && on("notif-replies-enabled", true)) || (dm && on("notif-dm-enabled", true))
+	if !ok && (ev == "message" || ev == "announcement") && !on("notif-enabled", false) && !pv: return
+	for r split(cfg(), '\n'):
+		if look::fld(r, 0) != ev: continue
+		dn, dok := parse_int(look::fld(r, 4))
+		sd := look::fld(r, 1)
+		so := if sd.len > 0 { sval(sd, look::fld(r, 3)) } else { str(look::fld(r, 3)) }
+		if so[..] == "none" || so.len == 0 || starts_with(so[..], "custom:"): return
+		lv := lvl(look::fld(r, 2), dn)
+		if lv <= 0.0: return
+		open()
+		snd::play(ST, so[..], lv)
+		N += 1
+		LAST.clear(); LAST.append(so[..])
+		return
+tone(nm const byte[:]):
+	if (nm == "mute_on" || nm == "mute_off" || nm == "deafen_on" || nm == "deafen_off") && !on("notif-voice-action-cues-enabled", true): return
+	lv := lvl("notif-volume", 50)
+	if lv <= 0.0: return
+	open()
+	snd::play(ST, nm, lv)
+	N += 1
+	LAST.clear(); LAST.append(nm)
+quiet(s core::Srv&, uid int, dm bool, mn bool, rp bool, k int, code const byte[:]) bool:
+	if usr::muted(s, uid) || usr::blocked(s, uid): return true
+	m := smode(s)
+	if m[..] == "all": return !dm
+	if m[..] == "mentions" && !dm && !mn: return true
+	!dm && !mn && !rp && chmode(s, k, code) == 1
+cue(s core::Srv&, c const byte[:]):
+	b := find(c, "|")
+	if b < 0:
+		if c == "sent" || c == "join" || c == "leave": play(s, c, false, false, false, false)
+		else: tone(c)
+		return
+	rest := c[b + 1..c.len]
+	b2 := find(rest, "|")
+	if b2 < 0: return
+	kind := c[0..b]
+	code := rest[0..b2]
+	uid, uok := parse_int(rest[b2 + 1..rest.len])
+	k := core::find_chan(s, code)
+	if k < 0 || chmode(s, k, code) == 2: return
+	dm := kind == "dm"
+	mn := kind == "mention"
+	rp := kind == "reply"
+	if quiet(s, uid, dm, mn, rp, k, code): return
+	ev := if kind == "announce" { "announcement" } else if mn { "mention" } else if rp { "reply" } else { "message" }
+	play(s, ev, mn, rp, dm, false)
+preview(s core::Srv&):
+	if LS == look::CHN: return
+	LS = look::CHN
+	for r split(cfg(), '\n'): if look::fld(r, 1)[..] == look::CHG[..] && look::fld(r, 1).len > 0: play(s, look::fld(r, 0), false, false, false, true)
+step(s core::Srv&):
+	for i s.cues.len: cue(s, s.cues[i][..])
+	s.cues.clear()
+	preview(s)
+```

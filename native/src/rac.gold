@@ -1,0 +1,642 @@
+into rac.he
+lang he
+namespace rac
+use std, json
+
+```he
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use vmsg
+use view
+use modals
+use mem
+use alg
+use usr
+struct Card { rid int = 0, nm byte[>..] = [], col byte[>..] = [], dl int = 0, dp byte[>..] = [], hl int = 0, held bool = false }
+struct Asg { uid int = 0, ch int = 0, rid int = 0, lv int = 0, pm byte[>..] = [], sub bool = false }
+struct Rem { uid int = 0, ch int = 0, rid int = 0 }
+RT byte[>..] ~= []
+RP ~= -1
+RU ~= 0
+RC ~= -1
+RO ~= false
+RQ byte[>..] ~= []
+RA Asg[>..] ~= []
+RR Rem[>..] ~= []
+RE Rem[>..] ~= []
+RX int[>..] ~= []
+SI int[>..] ~= []
+SE byte[>..][>..] ~= []
+SN ~= 0
+SD ~= 0.0
+perms() const byte[:]: "edit_own_messages,delete_own_messages,delete_message,delete_lower_messages,move_messages,pin_message,archive_messages,kick_user,mute_user,ban_user,ban_ip,rename_channel,rename_sub_channel,set_channel_topic,manage_sub_channels,manage_channel_settings,create_channel,create_temp_channel,invite_users,upload_files,use_voice,use_tts,send_self_destruct,manage_webhooks,manage_bots,use_ferry,mention_everyone,view_history,view_all_members,view_all_channels,view_channel_members,manage_emojis,manage_stickers,manage_soundboard,manage_music_queue,manage_tags,manage_badges,promote_user,manage_roles,manage_server,delete_channel,read_only_override,view_audit_log,manage_display_names,highlight_messages"
+aonly(p const byte[:]) bool: p == "transfer_admin" || p == "manage_roles" || p == "manage_server" || p == "delete_channel" || p == "view_all_channels"
+has(l const byte[:], p const byte[:]) bool: find(l, str(",", p, ",")[..]) >= 0
+tx(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
+rt(k const byte[:]) byte[>..]: tx(str("settings.admin.", k)[..])
+rt1(k const byte[:], nm const byte[:], v const byte[:]) byte[>..]: vfmt::e(page::t1(str("settings.admin.", k)[..], nm, v)[..])
+ph(k const byte[:]) byte[>..]: str("<p class=\"rac-placeholder\">", rt(k)[..], "</p>")
+plist(d json::Doc&, n int) byte[>..]:
+	o byte[>..] ~= []
+	o.push(',')
+	c ~= core::kids(d, n)
+	while c >= 0:
+		sv, ok := json::as_string(d, c)
+		if ok:
+			o.append(sv)
+			o.push(',')
+		c = d.nodes[c].next
+	o
+togl(l const byte[:], p const byte[:], on bool) byte[>..]:
+	o byte[>..] ~= []
+	o.push(',')
+	for it split(l, ','):
+		if it.len > 0 && it != p: o.append(it); o.push(',')
+	if on:
+		o.append(p)
+		o.push(',')
+	o
+cnt(l const byte[:]) int:
+	n ~= 0
+	for it split(l, ','): if it.len > 0: n += 1
+	n
+sameset(a const byte[:], b const byte[:]) bool:
+	if cnt(a) != cnt(b): return false
+	for it split(a, ','): if it.len > 0 && !has(b, it): return false
+	true
+up1(s const byte[:]) byte[>..]:
+	f := mem::first(s)
+	o byte[>..] ~= []
+	for i f.len: o.push(if i == 0 && f[i] >= 'a' && f[i] <= 'z' { f[i] - 32 } else { f[i] })
+	o
+unode(d json::Doc&, r int, uid int) int:
+	c ~= core::kids(d, json::member(d, r, "users"))
+	while c >= 0:
+		if core::gi(d, c, "id") == uid: return c
+		c = d.nodes[c].next
+	-1
+rnode(d json::Doc&, r int, rid int) int:
+	c ~= core::kids(d, json::member(d, r, "roles"))
+	while c >= 0:
+		if core::gi(d, c, "id") == rid: return c
+		c = d.nodes[c].next
+	-1
+cnode(d json::Doc&, r int, cid int) int:
+	c ~= core::kids(d, json::member(d, r, "channels"))
+	while c >= 0:
+		if core::gi(d, c, "id") == cid: return c
+		c = d.nodes[c].next
+	-1
+shared(d json::Doc&, r int, uid int, cid int) bool:
+	for i RE.len: if RE[i].uid == uid && RE[i].ch == cid: return true
+	mm := json::member(d, r, "userChannelMap")
+	if mm < 0: return false
+	c ~= core::kids(d, json::member(d, mm, str(uid)[..]))
+	while c >= 0:
+		v, ok := json::as_i64(d, c)
+		if ok && (v as int) == cid: return true
+		c = d.nodes[c].next
+	false
+pa(uid int, ch int, rid int) int:
+	for i RA.len: if RA[i].uid == uid && RA[i].ch == ch && RA[i].rid == rid: return i
+	-1
+pr(uid int, ch int, rid int) int:
+	for i RR.len: if RR[i].uid == uid && RR[i].ch == ch && RR[i].rid == rid: return i
+	-1
+ckey(uid int, ch int, rid int) int: (uid * 1048576 + ch) * 1048576 + rid
+coll(uid int, ch int, rid int) bool:
+	k := ckey(uid, ch, rid)
+	for i RX.len: if RX[i] == k: return true
+	false
+uncoll(uid int, ch int, rid int):
+	k := ckey(uid, ch, rid)
+	for i RX.len: if RX[i] == k: remove_at(RX, i); break
+rolecard(d json::Doc&, ro int, rid int) Card:
+	if ro < 0: return Card{rid: rid, nm: str("#", rid), col: str("#888"), dp: str(",")}
+	Card{rid: rid, nm: core::gs(d, ro, "name"), col: core::gs(d, ro, "color"), dl: core::gi(d, ro, "level"), dp: plist(d, json::member(d, ro, "permissions")), hl: 0, held: false}
+heldcard(d json::Doc&, r int, c int) Card:
+	rid := core::gi(d, c, "role_id")
+	ro := rnode(d, r, rid)
+	ef := json::member(d, c, "effectivePerms")
+	rp := if ro >= 0 { plist(d, json::member(d, ro, "permissions")) } else { str(",") }
+	hp := if ef >= 0 && json::kind(d, ef) == json::K_ARR { plist(d, ef) } else { rp }
+	nm := core::gs(d, c, "name")
+	rn := if ro >= 0 { core::gs(d, ro, "name") } else { str("#", rid) }
+	nn := if nm.len > 0 { nm } else { rn }
+	col := core::gs(d, c, "color")
+	rc := if ro >= 0 { core::gs(d, ro, "color") } else { str("#888") }
+	cc := if col.len > 0 { col } else { rc }
+	rl := if ro >= 0 { core::gi(d, ro, "level") } else { 0 }
+	hl := core::gi(d, c, "level")
+	Card{rid: rid, nm: nn, col: cc, dl: if rl != 0 { rl } else { hl }, dp: hp, hl: hl, held: true}
+cinfo(d json::Doc&, r int, u int, ch int, rid int) Card:
+	c ~= core::kids(d, json::member(d, u, "currentRoles"))
+	while c >= 0:
+		if core::gi(d, c, "role_id") == rid && core::gi(d, c, "channel_id") == ch: return heldcard(d, r, c)
+		c = d.nodes[c].next
+	rolecard(d, rnode(d, r, rid), rid)
+rsum(d json::Doc&, r int, u int, uid int, ch int) byte[>..]:
+	ids int[>..] ~= []
+	nm byte[>..][>..] ~= []
+	c ~= core::kids(d, json::member(d, u, "currentRoles"))
+	while c >= 0:
+		rid := core::gi(d, c, "role_id")
+		if core::gi(d, c, "channel_id") == ch && pr(uid, ch, rid) < 0:
+			ids.push(rid)
+			nm.push(core::gs(d, c, "name"))
+		c = d.nodes[c].next
+	ed ~= false
+	for i RA.len:
+		if RA[i].uid == uid && RA[i].ch == ch:
+			ed = true
+			k ~= false
+			for j ids.len: if ids[j] == RA[i].rid: k = true
+			if !k:
+				ro := rnode(d, r, RA[i].rid)
+				ids.push(RA[i].rid)
+				nm.push(if ro >= 0 { core::gs(d, ro, "name") } else { str("#", RA[i].rid) })
+	for i RR.len: if RR[i].uid == uid && RR[i].ch == ch: ed = true
+	o byte[>..] ~= []
+	for i nm.len:
+		if i > 0: o.append(", ")
+		o.append(nm[i][..])
+	if ed: o.append(" ✎")
+	o
+users(s core::Srv&):
+	l := page::el("rac-user-list")
+	if l == 0: return
+	d json::Doc ~= json::Doc{}
+	r := alg::top(RT[..], d)
+	if r < 0: return
+	q := vfmt::lower(vfmt::trim(hin::value(page::el("rac-user-search"))[..])[..])
+	o byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, r, "users"))
+	while c >= 0:
+		un := core::gs(d, c, "username")
+		dn := core::gs(d, c, "displayName")
+		if q.len == 0 || find(vfmt::lower(un[..])[..], q[..]) >= 0 || find(vfmt::lower(dn[..])[..], q[..]) >= 0:
+			id := core::gi(d, c, "id")
+			ini := up1(dn[..])
+			shp := if core::gs(d, c, "avatarShape")[..] == "square" { "border-radius:4px" } else { "" }
+			av := core::gs(d, c, "avatar")
+			inner := if av.len > 0 { str("<img src=\"", vfmt::e(av[..])[..], "\" alt=\"", vfmt::e(ini[..])[..], "\" style=\"", shp, "\">") } else { vfmt::e(ini[..]) }
+			act := if RU == id { " active" } else { "" }
+			rn byte[>..] ~= []
+			rc ~= core::kids(d, json::member(d, c, "currentRoles"))
+			while rc >= 0:
+				if core::gi(d, rc, "channel_id") == 0:
+					if rn.len > 0: rn.append(", ")
+					rn.append(core::gs(d, rc, "name")[..])
+				rc = d.nodes[rc].next
+			rs := if rn.len > 0 { vfmt::e(rn[..]) } else { rt("roles_no_role") }
+			nk := usr::nick(s, id, dn[..])
+			o.append(str("<div class=\"rac-user-item", act, "\" data-uid=\"", id, "\"><div class=\"rac-user-avatar\" style=\"background-color:", vmsg::tint(un[..]), ";", shp, "\">", inner[..], "</div><div class=\"rac-user-info\"><span class=\"rac-user-name\">", vfmt::e(nk[..])[..], "</span><span class=\"rac-user-level\">", rs[..], " (Lv.", core::gi(d, c, "serverLevel"), ")</span></div></div>")[..])
+		c = d.nodes[c].next
+	if o.len == 0: o.append(ph("roles_no_users")[..])
+	page::fill(l, o[..])
+channels(s core::Srv&):
+	l := page::el("rac-channel-list")
+	if l == 0: return
+	d json::Doc ~= json::Doc{}
+	r := alg::top(RT[..], d)
+	u := if r >= 0 { unode(d, r, RU) } else { -1 }
+	if r < 0 || RU == 0 || u < 0:
+		page::fill(l, ph("roles_select_user")[..])
+		return
+	o byte[>..] ~= []
+	cadm := core::gb(d, r, "callerIsAdmin")
+	cpl := plist(d, json::member(d, r, "callerPerms"))
+	if cadm || core::gb(d, r, "callerCanServerWide"):
+		sm := rsum(d, r, u, RU, 0)
+		sa := if RC == 0 { " active" } else { "" }
+		sh := if sm.len > 0 { str("<span class=\"rac-channel-current-role\">", vfmt::e(sm[..])[..], "</span>") } else { str("") }
+		o.append(str("<div class=\"rac-channel-item rac-server-wide", sa, "\" data-channel=\"server\"><span class=\"rac-channel-icon\">🌐</span><span>", rt("roles_server_wide")[..], "</span>", sh[..], "</div>")[..])
+	cs := json::member(d, r, "channels")
+	p ~= core::kids(d, cs)
+	while p >= 0:
+		pid := core::gi(d, p, "id")
+		if core::gi(d, p, "parentId") == 0 && shared(d, r, RU, pid):
+			pm := rsum(d, r, u, RU, pid)
+			pa2 := if RC == pid { " active" } else { "" }
+			ph2 := if pm.len > 0 { str("<span class=\"rac-channel-current-role\">", vfmt::e(pm[..])[..], "</span>") } else { str("") }
+			o.append(str("<div class=\"rac-channel-item", pa2, "\" data-channel=\"", pid, "\"><span class=\"rac-channel-icon\">#</span><span>", vfmt::e(core::gs(d, p, "name")[..])[..], "</span>", ph2[..], "</div>")[..])
+			sc ~= core::kids(d, cs)
+			while sc >= 0:
+				sid := core::gi(d, sc, "id")
+				if core::gi(d, sc, "parentId") == pid && shared(d, r, RU, sid):
+					sm2 := rsum(d, r, u, RU, sid)
+					sa2 := if RC == sid { " active" } else { "" }
+					sh2 := if sm2.len > 0 { str("<span class=\"rac-channel-current-role\">", vfmt::e(sm2[..])[..], "</span>") } else { str("") }
+					o.append(str("<div class=\"rac-channel-item rac-sub", sa2, "\" data-channel=\"", sid, "\"><span class=\"rac-channel-icon\">└</span><span>", vfmt::e(core::gs(d, sc, "name")[..])[..], "</span>", sh2[..], "</div>")[..])
+				sc = d.nodes[sc].next
+		p = d.nodes[p].next
+	if o.len == 0: o.append(ph("roles_no_shared_channels")[..])
+	if cadm || has(cpl[..], "*") || has(cpl[..], "manage_roles"):
+		opts byte[>..] ~= []
+		nm ~= 0
+		m ~= core::kids(d, cs)
+		while m >= 0:
+			mid := core::gi(d, m, "id")
+			if !shared(d, r, RU, mid):
+				nm += 1
+				pn := core::gi(d, m, "parentId")
+				pnode := if pn != 0 { cnode(d, r, pn) } else { -1 }
+				lb := if pnode >= 0 { str(core::gs(d, pnode, "name")[..], " / ", core::gs(d, m, "name")[..]) } else { str(core::gs(d, m, "name")[..]) }
+				opts.append(str("<option value=\"", mid, "\">", vfmt::e(lb[..])[..], "</option>")[..])
+			m = d.nodes[m].next
+		dsb := if nm > 0 { "" } else { " disabled" }
+		dl := rt(if nm > 0 { "roles_add_user_channel" } else { "roles_user_every_channel" })
+		o.append(str("<div class=\"rac-add-channel-row\" style=\"padding:8px;border-top:1px solid var(--border-color, rgba(255,255,255,0.08));margin-top:6px\"><select id=\"rac-add-channel-dropdown\" class=\"rac-role-select\" style=\"width:100%\"", dsb, "><option value=\"\">", dl[..], "</option>", opts[..], "</select></div>")[..])
+	page::fill(l, o[..])
+config(s core::Srv&):
+	b := page::el("rac-config-body")
+	if b == 0: return
+	d json::Doc ~= json::Doc{}
+	r := alg::top(RT[..], d)
+	u := if r >= 0 { unode(d, r, RU) } else { -1 }
+	if r < 0 || RU == 0 || RC < 0 || u < 0:
+		page::fill(b, ph("roles_select_channel")[..])
+		return
+	ch := RC
+	cadm := core::gb(d, r, "callerIsAdmin")
+	cpl := plist(d, json::member(d, r, "callerPerms"))
+	clv := core::gi(d, r, "callerLevel")
+	maxl := if cadm { 99 } else { clv - 1 }
+	chn := if ch != 0 { cnode(d, r, ch) } else { -1 }
+	isp ~= false
+	if ch != 0:
+		cc ~= core::kids(d, json::member(d, r, "channels"))
+		while cc >= 0:
+			if core::gi(d, cc, "parentId") == ch: isp = true
+			cc = d.nodes[cc].next
+	cards Card[>..] ~= []
+	seen int[>..] ~= []
+	c ~= core::kids(d, json::member(d, u, "currentRoles"))
+	while c >= 0:
+		if core::gi(d, c, "channel_id") == ch:
+			cards.push(heldcard(d, r, c))
+			seen.push(core::gi(d, c, "role_id"))
+		c = d.nodes[c].next
+	for i RA.len:
+		if RA[i].uid == RU && RA[i].ch == ch:
+			k ~= false
+			for j seen.len: if seen[j] == RA[i].rid: k = true
+			ro := rnode(d, r, RA[i].rid)
+			if !k && ro >= 0:
+				seen.push(RA[i].rid)
+				cards.push(rolecard(d, ro, RA[i].rid))
+	ord int[>..] ~= []
+	for i cards.len:
+		p ~= ord.len
+		ord.push(i)
+		while p > 0 && cards[ord[p - 1]].dl < cards[i].dl:
+			ord[p] = ord[p - 1]
+			p -= 1
+		ord[p] = i
+	cl byte[>..] ~= []
+	for k ord.len:
+		x := ord[k]
+		rid := cards[x].rid
+		rd := str(rid)
+		ai := pa(RU, ch, rid)
+		rm := pr(RU, ch, rid) >= 0
+		lv := if ai >= 0 { RA[ai].lv } else { if cards[x].held { cards[x].hl } else { cards[x].dl } }
+		ex := ai >= 0 && !coll(RU, ch, rid)
+		bd byte[>..] ~= []
+		if rm: bd.append(str("<span class=\"rac-state-badge rac-state-removed\">", rt("roles_pending_remove")[..], "</span>")[..])
+		else if ai >= 0 && !cards[x].held: bd.append(str("<span class=\"rac-state-badge rac-state-added\">", rt("roles_pending_add")[..], "</span>")[..])
+		else if ai >= 0: bd.append(str("<span class=\"rac-state-badge rac-state-edited\">", rt("roles_pending_edit")[..], "</span>")[..])
+		else if cards[x].held: bd.append(str("<span class=\"rac-state-badge rac-state-held\">", rt("roles_held")[..], "</span>")[..])
+		ab := if rm { str("<button type=\"button\" class=\"btn-sm rac-card-undo-remove\" data-role=\"", rd[..], "\">", rt("roles_undo")[..], "</button>") } else { if cards[x].held { str("<button type=\"button\" class=\"btn-sm rac-card-remove\" data-role=\"", rd[..], "\">", rt("roles_remove")[..], "</button>") } else { str("<button type=\"button\" class=\"btn-sm rac-card-discard\" data-role=\"", rd[..], "\">", rt("roles_discard")[..], "</button>") } }
+		et := if !rm { str("<button type=\"button\" class=\"btn-sm rac-card-edit\" data-role=\"", rd[..], "\">", rt(if ex { "roles_collapse" } else { "roles_configure" })[..], "</button>") } else { str("") }
+		eh byte[>..] ~= []
+		if ex:
+			ep := str(RA[ai].pm[..])
+			sbs := if isp { str("<label class=\"rac-perm-item\" style=\"padding:6px 0;\"><input type=\"checkbox\" class=\"rac-card-applysubs\" data-role=\"", rd[..], "\"", if RA[ai].sub { " checked" } else { "" }, "><strong>", rt("roles_apply_to_subs")[..], "</strong></label>") } else { str("") }
+			grid byte[>..] ~= []
+			for p split(perms(), ','):
+				ck := has(ep[..], p)
+				ch2 := cadm || has(cpl[..], "*") || has(cpl[..], p)
+				adn := aonly(p) && !cadm
+				rdo := adn || !ch2
+				tip := if rdo { vfmt::e(page::tr(if adn { "settings.admin.roles_owner_only" } else { "settings.admin.roles_permission_unavailable" })[..]) } else { str("") }
+				tt := if rdo { str(" title=\"", tip[..], "\"") } else { str("") }
+				lb := page::tr(str("permissions.", p)[..])
+				lt := if lb[..] == str("permissions.", p)[..] { str(p) } else { vfmt::e(lb[..]) }
+				grid.append(str("<label class=\"rac-perm-item", if rdo { " disabled" } else { "" }, if ck { " checked" } else { "" }, "\"", tt[..], "><input type=\"checkbox\" data-perm=\"", p, "\" ", if ck { "checked" } else { "" }, " ", if rdo { "disabled" } else { "" }, "> ", lt[..], "</label>")[..])
+			eh.append(str("<div class=\"rac-card-editor\" data-role=\"", rd[..], "\">", sbs[..], "<div class=\"rac-config-label\">", rt("roles_level_label")[..], " <span style=\"font-weight:400;text-transform:none;letter-spacing:0\">", rt1("roles_level_max_hint", "maxLevel", str(maxl)[..])[..], "</span></div><div class=\"rac-config-row\"><input type=\"number\" class=\"rac-card-level\" data-role=\"", rd[..], "\" min=\"1\" max=\"", maxl, "\" value=\"", lv, "\" style=\"width:80px\"><span class=\"rac-level-hint\" style=\"font-size:0.75rem;color:var(--text-muted)\">", rt1("roles_preset_default", "level", str(cards[x].dl)[..])[..], "</span></div><div class=\"rac-config-label\">", rt("roles_perms_label")[..], "</div><div class=\"rac-perms-grid rac-card-perms\" data-role=\"", rd[..], "\">", grid[..], "</div></div>")[..])
+		lk := if !cards[x].held && !(cadm || cards[x].dl < clv) { str("<span class=\"rac-card-locked\" title=\"", rt("roles_cannot_grant_level")[..], "\">🔒</span>") } else { str("") }
+		cl.append(str("<div class=\"rac-role-card", if ai >= 0 || rm { " rac-card-dirty" } else { "" }, if rm { " rac-card-removed" } else { "" }, "\" data-role=\"", rd[..], "\"><div class=\"rac-card-head\"><span class=\"rac-role-dot\" style=\"background:", mem::safec(cards[x].col[..])[..], "\"></span><span class=\"rac-card-name\">", vfmt::e(cards[x].nm[..])[..], "</span><span class=\"rac-card-level\">Lv.", lv, "</span>", bd[..], lk[..], "<span style=\"flex:1\"></span>", et[..], ab[..], "</div>", eh[..], "</div>")[..])
+	if cards.len == 0: cl.append(ph("roles_no_assigned")[..])
+	inh byte[>..] ~= []
+	if ch != 0:
+		ic ~= core::kids(d, json::member(d, u, "currentRoles"))
+		while ic >= 0:
+			if core::gi(d, ic, "channel_id") == 0:
+				inh.append(str("<div class=\"rac-role-card rac-role-inherited\"><div class=\"rac-card-head\"><span class=\"rac-role-dot\" style=\"background:", mem::safec(core::gs(d, ic, "color")[..])[..], "\"></span><span class=\"rac-card-name\" style=\"opacity:0.8\">", vfmt::e(core::gs(d, ic, "name")[..])[..], "</span><span class=\"rac-card-level\">Lv.", core::gi(d, ic, "level"), "</span><span class=\"rac-card-locked\" title=\"", rt1("roles_inherited_title", "role", page::tr("settings.admin.roles_server_wide")[..])[..], "\">↑ ", rt("roles_server_wide")[..], "</span></div></div>")[..])
+			ic = d.nodes[ic].next
+		pn := if chn >= 0 { core::gi(d, chn, "parentId") } else { 0 }
+		if pn != 0:
+			pnode := cnode(d, r, pn)
+			pname := if pnode >= 0 { core::gs(d, pnode, "name") } else { str("#", pn) }
+			pl := str("#", vfmt::e(pname[..])[..])
+			ic = core::kids(d, json::member(d, u, "currentRoles"))
+			while ic >= 0:
+				if core::gi(d, ic, "channel_id") == pn:
+					inh.append(str("<div class=\"rac-role-card rac-role-inherited\"><div class=\"rac-card-head\"><span class=\"rac-role-dot\" style=\"background:", mem::safec(core::gs(d, ic, "color")[..])[..], "\"></span><span class=\"rac-card-name\" style=\"opacity:0.8\">", vfmt::e(core::gs(d, ic, "name")[..])[..], "</span><span class=\"rac-card-level\">Lv.", core::gi(d, ic, "level"), "</span><span class=\"rac-card-locked\" title=\"", rt1("roles_inherited_title", "role", pl[..])[..], "\">↑ ", pl[..], "</span></div></div>")[..])
+				ic = d.nodes[ic].next
+	ih := if inh.len > 0 { str("<div class=\"rac-config-section rac-inherited-section\"><div class=\"rac-config-label\" style=\"opacity:0.7;margin-top:4px\">", rt("roles_inherited_label")[..], "</div>", inh[..], "</div>") } else { str("") }
+	ao byte[>..] ~= []
+	an ~= 0
+	ar ~= core::kids(d, json::member(d, r, "roles"))
+	while ar >= 0:
+		arid := core::gi(d, ar, "id")
+		sn ~= false
+		for j seen.len: if seen[j] == arid: sn = true
+		if !sn && (cadm || core::gi(d, ar, "level") < clv):
+			an += 1
+			ao.append(str("<option value=\"", arid, "\">● ", vfmt::e(core::gs(d, ar, "name")[..])[..], " (Lv.", core::gi(d, ar, "level"), ")</option>")[..])
+		ar = d.nodes[ar].next
+	scope := if ch != 0 && chn >= 0 { vfmt::e(core::gs(d, chn, "name")[..]) } else { if ch != 0 { str("#", ch) } else { rt("roles_server_wide") } }
+	dn := core::gs(d, u, "displayName")
+	hd := vfmt::e(page::t1("settings.admin.roles_assigning_to", "name", dn[..])[..])
+	page::fill(b, str("<div class=\"rac-config-section\"><div class=\"rac-config-label\">", hd[..], " (", scope[..], ")</div><p class=\"rac-card-hint\">", rt("roles_multi_hint")[..], "</p></div><div class=\"rac-config-section rac-roles-list\">", cl[..], "</div>", ih[..], "<div class=\"rac-config-section rac-add-role-section\"><div class=\"rac-config-label\">", rt("roles_add_label")[..], "</div><div class=\"rac-config-row\"><select class=\"rac-role-select\" id=\"rac-add-role-dropdown\"", if an > 0 { "" } else { " disabled" }, "><option value=\"\">", rt(if an > 0 { "roles_select_to_add" } else { "roles_no_addable" })[..], "</option>", ao[..], "</select></div></div>")[..])
+refresh(s core::Srv&, cfg bool):
+	page::flag(page::el("rac-save-btn"), "disabled", RA.len == 0 && RR.len == 0)
+	channels(s)
+	if cfg: config(s)
+	dom::DIRTY = 1
+open(s core::Srv&, pre int):
+	modal::open("role-assign-center-modal")
+	RO = true
+	RU = pre
+	RC = -1
+	RA.clear()
+	RR.clear()
+	RE.clear()
+	RX.clear()
+	RT.clear()
+	RQ.clear()
+	page::fill(page::el("rac-user-list"), str("<p class=\"rac-placeholder\">", tx("modals.common.loading")[..], "</p>")[..])
+	page::fill(page::el("rac-channel-list"), ph("roles_select_user")[..])
+	page::fill(page::el("rac-config-body"), ph("roles_select_channel")[..])
+	page::flag(page::el("rac-save-btn"), "disabled", true)
+	w := vmsg::me(s)
+	mb := page::el("rac-manage-roles-btn")
+	if mb != 0: page::setstyle(mb, "display", if w.admin || vmsg::has(w, "manage_roles") { "block" } else { "none" })
+	RP = net::sio_call(s.ss[0], "get-role-assignment-data", "{}")
+got(s core::Srv&, buf const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r := alg::top(buf, d)
+	if r < 0: return
+	er := core::gs(d, r, "error")
+	if er.len > 0:
+		core::note(s, er[..])
+		return
+	RT.clear()
+	RT.append(buf)
+	users(s)
+	if RU != 0: channels(s)
+	if RU != 0 && RC >= 0: config(s)
+	dom::DIRTY = 1
+cancel():
+	RA.clear()
+	RR.clear()
+	RO = false
+	modal::close("role-assign-center-modal")
+chv(ch int) byte[>..]: if ch == 0 { str("null") } else { str(ch) }
+parr(l const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	o.push('[')
+	for it split(l, ','):
+		if it.len > 0:
+			if o.len > 1: o.push(',')
+			o.append(core::jq(it)[..])
+	o.push(']')
+	o
+asg(s core::Srv&, uid int, ch int, rid int, lv int, pm const byte[:]):
+	SI.push(net::sio_call(s.ss[0], "assign-role", str("{\"userId\":", uid, ",\"roleId\":", rid, ",\"channelId\":", chv(ch)[..], ",\"customLevel\":", lv, ",\"customPerms\":", parr(pm)[..], "}")[..]))
+save(s core::Srv&):
+	if RA.len == 0 && RR.len == 0 || SI.len > 0: return
+	d json::Doc ~= json::Doc{}
+	r := alg::top(RT[..], d)
+	SE.clear()
+	for i RR.len: SI.push(net::sio_call(s.ss[0], "revoke-role", str("{\"userId\":", RR[i].uid, ",\"roleId\":", RR[i].rid, ",\"channelId\":", chv(RR[i].ch)[..], "}")[..]))
+	for i RA.len:
+		asg(s, RA[i].uid, RA[i].ch, RA[i].rid, RA[i].lv, RA[i].pm[..])
+		if RA[i].sub && RA[i].ch != 0 && r >= 0:
+			c ~= core::kids(d, json::member(d, r, "channels"))
+			while c >= 0:
+				if core::gi(d, c, "parentId") == RA[i].ch: asg(s, RA[i].uid, core::gi(d, c, "id"), RA[i].rid, RA[i].lv, RA[i].pm[..])
+				c = d.nodes[c].next
+	SN = SI.len
+	SD = clock() + 10.0
+finish(s core::Srv&, ok bool):
+	if !ok: core::note(s, page::tr("toasts.role_server_no_response")[..])
+	else if SE.len > 0: core::note(s, page::sub(page::sub(page::tr("settings.admin.roles_save_errors")[..], "count", str(SE.len)[..])[..], "error", SE[0][..])[..])
+	else:
+		core::note(s, page::t1(if SN == 1 { "settings.admin.roles_changes_saved_one" } else { "settings.admin.roles_changes_saved_other" }, "count", str(SN)[..])[..])
+		modal::close("role-assign-center-modal")
+		RO = false
+	SI.clear()
+	SN = 0
+	RA.clear()
+	RR.clear()
+	page::flag(page::el("rac-save-btn"), "disabled", true)
+	RP = net::sio_call(s.ss[0], "get-role-assignment-data", "{}")
+isopen() bool:
+	n := page::el("role-assign-center-modal")
+	for i modal::OPEN.len: if modal::OPEN[i] == n: return true
+	false
+within(n int, id const byte[:]) bool:
+	t := page::el(id)
+	c ~= n
+	while c != 0:
+		if c == t: return true
+		c = dom::NODES[c].up as int
+	false
+walk(n int, cls const byte[:], out int[>..]&):
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		if dom::NODES[c].tag != 0:
+			if dom::iscls(c, cls): out.push(c)
+			walk(c, cls, out)
+		c = dom::NODES[c].next as int
+inp(n int) int:
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		if dom::NODES[c].tag != 0: return c
+		c = dom::NODES[c].next as int
+	0
+rid_of(n int) int:
+	v, ok := parse_int(dom::attrv(n, "data-role"))
+	if ok { v } else { 0 }
+ensure(d json::Doc&, r int, u int, rid int) int:
+	i := pa(RU, RC, rid)
+	if i >= 0: return i
+	cd := cinfo(d, r, u, RC, rid)
+	RA.push(Asg{uid: RU, ch: RC, rid: rid, lv: if cd.held { cd.hl } else { cd.dl }, pm: cd.dp, sub: false})
+	RA.len - 1
+click(s core::Srv&, n int) bool:
+	if !RO || !within(n, "role-assign-center-modal"): return false
+	if n == page::el("role-assign-center-modal"):
+		cancel()
+		return true
+	ui := dom::up_cls(n, "rac-user-item")
+	if ui != 0:
+		v, ok := parse_int(dom::attrv(ui, "data-uid"))
+		RU = v
+		RC = -1
+		users(s)
+		channels(s)
+		config(s)
+		dom::DIRTY = 1
+		return true
+	ci := dom::up_cls(n, "rac-channel-item")
+	if ci != 0:
+		cv := dom::attrv(ci, "data-channel")
+		v, ok := parse_int(cv)
+		RC = if cv == "server" { 0 } else { v }
+		channels(s)
+		config(s)
+		dom::DIRTY = 1
+		return true
+	if within(n, "rac-cancel-btn"):
+		cancel()
+		return true
+	if within(n, "rac-save-btn"):
+		if !dom::hasattr(page::el("rac-save-btn"), "disabled"): save(s)
+		return true
+	bn ~= dom::up_cls(n, "rac-card-remove")
+	if bn != 0:
+		rid := rid_of(bn)
+		ai := pa(RU, RC, rid)
+		if ai >= 0: remove_at(RA, ai)
+		if pr(RU, RC, rid) < 0: RR.push(Rem{uid: RU, ch: RC, rid: rid})
+		refresh(s, true)
+		return true
+	bn = dom::up_cls(n, "rac-card-undo-remove")
+	if bn != 0:
+		ri := pr(RU, RC, rid_of(bn))
+		if ri >= 0: remove_at(RR, ri)
+		refresh(s, true)
+		return true
+	bn = dom::up_cls(n, "rac-card-discard")
+	if bn != 0:
+		ai := pa(RU, RC, rid_of(bn))
+		if ai >= 0: remove_at(RA, ai)
+		refresh(s, true)
+		return true
+	bn = dom::up_cls(n, "rac-card-edit")
+	if bn != 0:
+		rid := rid_of(bn)
+		d json::Doc ~= json::Doc{}
+		r := alg::top(RT[..], d)
+		u := if r >= 0 { unode(d, r, RU) } else { -1 }
+		if u < 0: return true
+		cd := cinfo(d, r, u, RC, rid)
+		ai := pa(RU, RC, rid)
+		if ai >= 0:
+			if coll(RU, RC, rid): uncoll(RU, RC, rid)
+			else:
+				same := cd.held && RA[ai].lv == cd.hl && sameset(RA[ai].pm[..], cd.dp[..]) && !RA[ai].sub
+				if same: remove_at(RA, ai)
+				else: RX.push(ckey(RU, RC, rid))
+		else:
+			uncoll(RU, RC, rid)
+			RA.push(Asg{uid: RU, ch: RC, rid: rid, lv: if cd.held { cd.hl } else { cd.dl }, pm: cd.dp, sub: false})
+		refresh(s, true)
+		return true
+	false
+poll(s core::Srv&):
+	q := hin::value(page::el("rac-user-search"))
+	if q[..] != RQ[..]:
+		RQ.clear()
+		RQ.append(q[..])
+		users(s)
+		dom::DIRTY = 1
+	ac := page::el("rac-add-channel-dropdown")
+	if ac != 0:
+		cv := hin::value(ac)
+		v, ok := parse_int(cv[..])
+		if ok && v > 0 && RU != 0:
+			net::sio_emit(s.ss[0], "invite-to-channel", str("{\"targetUserId\":", RU, ",\"channelId\":", v, "}")[..])
+			RE.push(Rem{uid: RU, ch: v, rid: 0})
+			RC = v
+			refresh(s, true)
+			return
+	b := page::el("rac-config-body")
+	if b == 0 || RU == 0 || RC < 0: return
+	ar := page::el("rac-add-role-dropdown")
+	if ar != 0:
+		cv := hin::value(ar)
+		v, ok := parse_int(cv[..])
+		if ok && v > 0:
+			d json::Doc ~= json::Doc{}
+			r := alg::top(RT[..], d)
+			ro := if r >= 0 { rnode(d, r, v) } else { -1 }
+			if ro >= 0:
+				RA.push(Asg{uid: RU, ch: RC, rid: v, lv: core::gi(d, ro, "level"), pm: plist(d, json::member(d, ro, "permissions")), sub: false})
+				refresh(s, true)
+				return
+	l int[>..] ~= []
+	walk(b, "rac-card-level", l)
+	for i l.len:
+		n := l[i]
+		ai := pa(RU, RC, rid_of(n))
+		if n == hin::FOCUSED || ai < 0: continue
+		v, ok := parse_int(hin::value(n)[..])
+		mx, mok := parse_int(dom::attrv(n, "max"))
+		top := if mok { mx } else { 99 }
+		val := if !ok || v < 1 { 1 } else { if v > top { top } else { v } }
+		if hin::value(n)[..] != str(val)[..]: hin::setvalue(n, str(val)[..])
+		if val != RA[ai].lv:
+			RA[ai].lv = val
+			refresh(s, false)
+	l.clear()
+	walk(b, "rac-card-applysubs", l)
+	for i l.len:
+		ai := pa(RU, RC, rid_of(l[i]))
+		on := dom::hasattr(l[i], "checked")
+		if ai >= 0 && RA[ai].sub != on:
+			RA[ai].sub = on
+			refresh(s, false)
+	l.clear()
+	walk(b, "rac-perm-item", l)
+	for i l.len:
+		cb := inp(l[i])
+		pn := dom::attrv(cb, "data-perm")
+		if cb == 0 || pn.len == 0: continue
+		on := dom::hasattr(cb, "checked")
+		if on == dom::iscls(l[i], "checked"): continue
+		g := dom::up_cls(cb, "rac-card-perms")
+		ai := pa(RU, RC, rid_of(g))
+		if ai >= 0:
+			RA[ai].pm = togl(RA[ai].pm[..], pn, on)
+			page::cls(l[i], "checked", on)
+			refresh(s, false)
+step(s core::Srv&):
+	b7 byte[>..] ~= []
+	if RP >= 0 && net::sio_ack(s.ss[0], RP, b7):
+		RP = -1
+		got(s, b7[..])
+	k ~= 0
+	while k < SI.len:
+		b8 byte[>..] ~= []
+		if net::sio_ack(s.ss[0], SI[k], b8):
+			remove_at(SI, k)
+			d json::Doc ~= json::Doc{}
+			r := alg::top(b8[..], d)
+			er := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+			if er.len > 0: SE.push(er)
+		else: k += 1
+	if SN > 0 && SI.len == 0: finish(s, true)
+	else if SN > 0 && clock() > SD:
+		SI.clear()
+		finish(s, false)
+	if RO && !isopen(): RO = false
+	if RO && RT.len > 0: poll(s)
+```

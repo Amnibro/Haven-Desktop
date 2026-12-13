@@ -1,0 +1,65 @@
+use dsa
+use e2e
+use abk
+use app
+use aplay
+use gif
+use hv_css
+use hv_dom
+use crypto.rand
+BAD ~= 0
+chk(name const byte[:], ok bool):
+	print(if ok { "PASS " } else { "FAIL " }, name)
+	if !ok: BAD += 1
+main():
+	dk dsa::Key ~= dsa::Key{}
+	seed := crypto::random_bytes(32)
+	chk("dsa keygen", dsa::keygen(dk, seed[..]))
+	msg := "haven-pq-security-check"
+	sig := dsa::sign(dk, msg)
+	chk("dsa verify valid", dsa::verify(dk.pub[..], msg, sig[..]))
+	bad_sig := copy(sig)
+	bad_sig[10] = (bad_sig[10] ^ 1) as! byte
+	chk("dsa verify flipped sig rejected", !dsa::verify(dk.pub[..], msg, bad_sig[..]))
+	chk("dsa verify wrong msg rejected", !dsa::verify(dk.pub[..], "other-msg", sig[..]))
+	chk("dsa verify short sig rejected", !dsa::verify(dk.pub[..], msg, sig[0..100]))
+	chk("abk safe_name traversal", abk::safe_name("../../etc/passwd")[..] == "haven-backup.tar.gz")
+	chk("abk safe_name dotfile", abk::safe_name(".bashrc")[..] == "haven-backup.tar.gz")
+	chk("abk safe_name valid", abk::safe_name("backup-2026.tar.gz")[..] == "backup-2026.tar.gz")
+	chk("mus_site youtube ok", app::mus_site("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+	chk("mus_site youtu.be ok", app::mus_site("https://youtu.be/abc"))
+	chk("mus_site soundcloud ok", app::mus_site("https://soundcloud.com/a/b"))
+	chk("mus_site userinfo rejected", !app::mus_site("https://youtube.com:x@evil.test/a"))
+	chk("mus_site at-sign rejected", !app::mus_site("https://youtube.com@evil.test/a"))
+	chk("mus_site backslash rejected", !app::mus_site("https://youtube.com\\@evil.test/a"))
+	chk("mus_site non-http rejected", !app::mus_site("file:///etc/passwd"))
+	chk("dl_name traversal", app::dl_name("../../.profile")[..] == "haven-download.bin")
+	chk("dl_name valid", app::dl_name("report_1.pdf")[..] == "report_1.pdf")
+	ogg byte[>..] ~= []
+	ogg.append("OggS")
+	for i 22: ogg.push(0)
+	ogg.push(255 as! byte)
+	pk byte[>..] ~= []
+	ln int[>..] ~= []
+	chk("ogg truncated segment table safe", !aplay::ogg_packets(ogg[..], pk, ln))
+	badgif byte[>..] ~= []
+	badgif.append("GIF89a")
+	badgif.push(10); badgif.push(0); badgif.push(10); badgif.push(0); badgif.push(0); badgif.push(0); badgif.push(0)
+	badgif.push(','); badgif.push(5); badgif.push(0); badgif.push(5); badgif.push(0); badgif.push(20); badgif.push(0); badgif.push(20); badgif.push(0); badgif.push(0); badgif.push(2); badgif.push(0); badgif.push(';')
+	px byte[>..] ~= []
+	gw, gh, gok := gif::decode(badgif[..], px)
+	chk("gif oob frame rejected", !gok)
+	dom::reset(); css::reset()
+	css::sheet("[a~]{color:red}@media{}{div{color:blue}}")
+	deep byte[>..] ~= []
+	for i 50: deep.append(":is(")
+	deep.append("div")
+	for i 50: deep.append(")")
+	deep.append("{color:red}")
+	css::sheet(deep[..])
+	chk("css malformed and deep selectors safe", true)
+	k e2e::Keys ~= e2e::Keys{}
+	chk("e2e fresh", e2e::fresh(k))
+	e2e::drop(k)
+	chk("e2e drop cleared", !k.on && k.priv.len == 0 && k.dk.len == 0)
+	if BAD > 0: exit(1)

@@ -1,0 +1,585 @@
+into cfn.he
+lang he
+namespace cfn
+use std, json, net.http
+
+```he
+use core
+use page
+use hv_dom
+use hv_input
+use hv_layout
+use modals
+use vmsg
+use vfmt
+use look
+use panels
+use tstamp
+use cty
+use cmenu
+CODE byte[>..] ~= []
+EDIT ~= 0
+GONE ~= 0
+EFN byte[>..] ~= []
+SIG byte[>..] ~= []
+PREV byte[>..] ~= []
+PAT ~= 0
+ERRS ~= 0.0
+GQ ~= -1
+ON ~= false
+PLACE ~= false
+WANT byte[>..] ~= []
+LOCKIDS int[>..] ~= []
+LOCKNAMES byte[>..][>..] ~= []
+TG byte[>..] ~= []
+table() const byte[:]: "voice|voice_enabled|voice|1\ntext|text_enabled|text|1\nstreams|streams_enabled|streams|1\nmusic|music_enabled|music|1\nmedia|media_enabled|media|1\nsoundboard|soundboard_enabled|soundboard|1\nreactions|reactions_enabled|reactions|1\nread-only|read_only|read_only|0\nforum|is_forum|forum|0\ncalendar|is_calendar|calendar|0\noverview|is_overview|overview|0\nbracket|is_bracket|bracket|0\ndocs|is_docs|docs|0\nprivate|is_private|private|0\nnsfw|is_nsfw|nsfw|0\nforum-blog|forum_blog|forum_blog|0\nforum-blog-pics-only|forum_blog_pics_only|forum_blog_pics_only|0\ncleanup-exempt|cleanup_exempt|cleanup|0\nwelcome|show_welcome|welcome|0"
+find_line(func const byte[:]) byte[>..]:
+	for ln split(table(), '\n'):
+		if look::fld(ln, 0) == func: return vfmt::cp(ln)
+	str("")
+pan() int: page::el("channel-functions-panel")
+visible() bool:
+	p := pan()
+	if p == 0 || !ON: return false
+	r := modal::rectof(p)
+	r[2] > r[0]
+hide():
+	stop()
+	p := pan()
+	if p != 0: page::setstyle(p, "display", "none")
+	ON = false
+	dom::DIRTY = 1
+stop():
+	if EDIT == 0: return
+	w := dom::NODES[EDIT].up as int
+	b := dom::firstcls(w, "cfn-badge")
+	if b != 0: page::setstyle(b, "display", "")
+	if hin::FOCUSED != 0 && modal::inside(EDIT, hin::FOCUSED): hin::FOCUSED = 0
+	dom::detach(EDIT)
+	GONE = EDIT
+	EDIT = 0
+	SIG.clear()
+idx(s core::Srv&) int: core::find_chan(s, CODE[..])
+val(d json::Doc&, r int, col const byte[:], def int) int:
+	m := json::member(d, r, col)
+	if m < 0 || json::kind(d, m) == json::K_NULL: def else: core::gi(d, r, col)
+onoff(on bool) byte[>..]: page::tr(if on { "channel_functions.on" } else { "channel_functions.off" })
+struct Row { on bool = false, text byte[>..] = [], vis bool = true, dis bool = false, stat bool = false }
+gate(d json::Doc&, r int, ids int[>..]&) bool:
+	ids.clear()
+	g := json::member(d, r, "role_gate")
+	if g < 0: return false
+	v, ok := json::as_string(d, g)
+	gd json::Doc ~= json::Doc{}
+	root ~= g
+	txt byte[>..] ~= []
+	if ok:
+		txt.append(v[..])
+		rr, e := json::parse(txt[..], gd)
+		root = rr
+	else:
+		txt.append(core::node(d, g)[..])
+		rr2, e2 := json::parse(txt[..], gd)
+		root = rr2
+	if root < 0: return false
+	c ~= core::kids(gd, json::member(gd, root, "roles"))
+	while c >= 0:
+		ids.push(num(core::node(gd, c)[..]))
+		c = gd.nodes[c].next
+	core::gs(gd, root, "mode")[..] == "all"
+num(t const byte[:]) int:
+	n ~= 0
+	any ~= false
+	for ch t:
+		if ch >= '0' && ch <= '9': n = n * 10 + (ch - '0') as int; any = true
+		else if any: break
+	if any: n else: -1
+rolename(s core::Srv&, id int) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.roles[..], d)
+	c ~= core::kids(d, r)
+	while c >= 0:
+		if core::gi(d, c, "id") == id: return core::gs(d, c, "name")
+		c = d.nodes[c].next
+	str("#", id)
+row(s core::Srv&, d json::Doc&, r int, k int, func const byte[:]) Row:
+	o Row ~= Row{}
+	dm := s.chans[k].dm
+	me := vmsg::me(s)
+	adm := me.admin
+	forum := val(d, r, "is_forum", 0) == 1
+	voff := val(d, r, "voice_enabled", 1) == 0
+	ln := find_line(func)
+	if ln.len > 0:
+		o.on = val(d, r, look::fld(ln[..], 1), if look::fld(ln[..], 3) == "1" { 1 } else { 0 }) != 0
+		o.text = onoff(o.on)
+	if func == "streams" || func == "music": o.dis = voff
+	if func == "forum-blog": o.vis = forum
+	if func == "forum-blog-pics-only": o.vis = forum && val(d, r, "forum_blog", 0) == 1
+	if func == "cleanup-exempt": o.vis = adm
+	if func == "welcome": o.vis = !dm && adm
+	if func == "forum-tags":
+		o.vis = forum
+		o.stat = true
+		tags := core::gs(d, r, "forum_tags")
+		n ~= 0
+		td json::Doc ~= json::Doc{}
+		tr, te := json::parse(tags[..], td)
+		c ~= core::kids(td, tr)
+		while c >= 0: n += 1; c = td.nodes[c].next
+		o.text = str(n)
+	if func == "forum-votes":
+		o.vis = forum
+		n := val(d, r, "forum_votes", 0)
+		o.on = n != 0
+		o.text = if n == 2 { page::tr("forum.votes_badge_both") } else if n == 1 { page::tr("forum.votes_badge_likes") } else { onoff(false) }
+	if func == "role-gate":
+		ids int[>..] ~= []
+		all := gate(d, r, ids)
+		o.on = ids.len > 0
+		o.text = if ids.len == 0 { onoff(false) } else { page::t1(if all { "channel_functions.role_gate_badge_all" } else { "channel_functions.role_gate_badge_any" }, "count", str(ids.len)[..]) }
+	if func == "save-template": o.vis = !dm && (adm || vmsg::has(me, "manage_server"))
+	if func == "slow-mode":
+		n := val(d, r, "slow_mode_interval", 0)
+		o.on = n > 0
+		o.text = if n > 0 { str(n, "s") } else { onoff(false) }
+	if func == "default-notify":
+		o.vis = !dm && adm
+		m := core::gs(d, r, "default_notify")
+		o.on = m[..] != "mentions" && m[..] != "muted"
+		o.text = page::tr(if m[..] == "mentions" { "channel_functions.default_notify_mentions" } else if m[..] == "muted" { "channel_functions.default_notify_muted" } else { "channel_functions.default_notify_all" })
+	if func == "user-limit":
+		n := val(d, r, "voice_user_limit", 0)
+		o.dis = voff
+		o.on = n >= 2
+		o.text = if n >= 2 { str(n) } else { str("∞") }
+	if func == "voice-bitrate":
+		n := val(d, r, "voice_bitrate", 0)
+		o.dis = voff
+		o.on = n > 0
+		o.text = if n > 0 { str(n, " kbps") } else { page::tr("channel_functions.voice_bitrate_auto") }
+	if func == "announcement":
+		o.on = core::gs(d, r, "notification_type")[..] == "announcement"
+		o.text = onoff(o.on)
+	if func == "default-role":
+		o.vis = !dm && (adm || vmsg::has(me, "manage_roles"))
+		id := val(d, r, "default_role_id", 0)
+		o.on = id != 0
+		o.text = if id != 0 { rolename(s, id) } else { str("None") }
+	if func == "self-destruct":
+		e := core::gs(d, r, "expires_at")
+		o.on = e.len > 0
+		h := if o.on { max(1, (tstamp::parse_iso(e[..]) - time() as int + 1800) / 3600) } else { 0 }
+		o.text = if o.on { str(h, "h", if core::gs(d, r, "auto_delete_mode")[..] == "clear" { " ↻" } else { "" }) } else { onoff(false) }
+	if func == "afk-sub":
+		c := core::gs(d, r, "afk_sub_code")
+		o.on = c.len > 0
+		if c[..] == "__leave__": o.text = page::tr("channel_functions.afk_leave_short")
+		else if c.len > 0:
+			j := core::find_chan(s, c[..])
+			o.text = if j >= 0 { vfmt::cp(s.chans[j].name[..]) } else { vfmt::cp(c[0..min(6, c.len)]) }
+		else: o.text = onoff(false)
+	if func == "afk-timeout":
+		n := val(d, r, "afk_timeout_minutes", 0)
+		o.on = n > 0
+		o.text = if n > 0 { str(n, "m") } else { onoff(false) }
+	o
+typenote(d json::Doc&, r int, p int):
+	id := val(d, r, "type_id", 0)
+	n ~= dom::firstcls(p, "cfn-type-note")
+	td json::Doc ~= json::Doc{}
+	root := cty::parse(cty::CT, td)
+	t ~= cty::list(td, root)
+	while t >= 0 && core::gi(td, t, "id") != id: t = td.nodes[t].next
+	if t < 0 || id == 0:
+		if n != 0: dom::drop(n)
+		return
+	if n == 0:
+		n = dom::element("div")
+		dom::setattr(n, "class", "cfn-type-note")
+		dom::before(p, n, dom::NODES[p].first as int)
+	a := page::sub(cty::lab("cfn_note", "This channel is {icon} {name}. Changing a function below takes it out of that type.")[..], "icon", core::gs(td, t, "icon")[..])
+	page::text(n, page::sub(a[..], "name", core::gs(td, t, "name")[..])[..])
+fill(s core::Srv&):
+	k := idx(s)
+	p := pan()
+	if k < 0 || p == 0: return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	top := s.chans[k].parent == 0 && !s.chans[k].dm
+	typenote(d, r, p)
+	c ~= dom::NODES[p].first as int
+	while c != 0:
+		x := dom::NODES[c].next as int
+		afk := dom::iscls(c, "cfn-afk-row") || dom::iscls(c, "cfn-afk-divider")
+		if afk: page::setstyle(c, "display", if top { "" } else { "none" })
+		func := vfmt::cp(dom::attrv(c, "data-fn"))
+		if func.len > 0:
+			w := row(s, d, r, k, func[..])
+			if !afk: page::setstyle(c, "display", if w.vis { "" } else { "none" })
+			dom::cls(c, "cfn-disabled", w.dis)
+			b := dom::firstcls(c, "cfn-badge")
+			if b != 0:
+				if w.text.len > 0: page::text(b, w.text[..])
+				if !w.stat: dom::cls(b, "cfn-on", w.on); dom::cls(b, "cfn-off", !w.on)
+				if EDIT != 0 && EFN[..] == func[..]: page::setstyle(b, "display", "none")
+		c = x
+	dom::DIRTY = 1
+patch(s core::Srv&, k int, key const byte[:], raw const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	if r < 0: return
+	nx byte[>..] ~= str("{", core::jq(key)[..], ":", raw)
+	c ~= core::kids(d, r)
+	while c >= 0:
+		nm := str(json::name_of(d, c))
+		if nm[..] != key:
+			v ~= core::node(d, c)
+			if v.len == 0: v.append("null")
+			nx.append(str(",", core::jq(nm[..])[..], ":", v[..])[..])
+		c = d.nodes[c].next
+	nx.push('}')
+	s.chans[k].js.clear()
+	s.chans[k].js.append(nx[..])
+	d2 json::Doc ~= json::Doc{}
+	r2, e2 := json::parse(nx[..], d2)
+	w := core::chan_of(d2, r2)
+	s.chans[k].ro = w.ro
+	s.chans[k].voice = w.voice
+	s.chans[k].priv = w.priv
+	s.chans[k].mode = w.mode
+	s.chans[k].forum = w.forum
+	s.chans[k].notify.clear()
+	s.chans[k].notify.append(w.notify[..])
+	s.rev += 1
+	SIG.clear()
+snapshot(s core::Srv&, k int):
+	PREV.clear()
+	PREV.append(s.chans[k].js[..])
+	PAT = time() as int
+	ERRS = s.noted
+emit(s core::Srv&, ev const byte[:], rest const byte[:]): net::sio_emit(s.ss[0], ev, str("{\"code\":", core::jq(CODE[..])[..], rest, "}")[..])
+toggle(s core::Srv&):
+	p := pan()
+	if p == 0: return
+	if visible() && CODE[..] == cmenu::CODE[..]: hide(); return
+	stop()
+	CODE.clear()
+	CODE.append(cmenu::CODE[..])
+	ON = true
+	PLACE = true
+	SIG.clear()
+	page::setstyle(p, "display", "block")
+	wantroles(s)
+	fill(s)
+wantroles(s core::Srv&): s.rla = net::sio_call(s.ss[0], "get-roles", "{}")
+place():
+	p := pan()
+	m := page::el("channel-ctx-menu")
+	pr := modal::rectof(p)
+	if pr[2] <= pr[0]: return
+	PLACE = false
+	mr := modal::rectof(m)
+	b := page::el("channel-ctx-menu")
+	c ~= dom::NODES[b].first as int
+	while c != 0 && dom::attrv(c, "data-action") != "channel-functions": c = dom::NODES[c].next as int
+	br := if c != 0 { modal::rectof(c) } else { modal::rectof(m) }
+	pw := pr[2] - pr[0]
+	ph := pr[3] - pr[1]
+	left := if mr[2] + 4.0 + pw > layout::VW - 8.0 { mr[0] - pw - 4.0 } else { mr[2] + 4.0 }
+	top := if br[1] + ph > layout::VH - 8.0 { max(4.0, layout::VH - ph - 8.0) } else { br[1] }
+	page::setstyle(p, "left", str(left as int, "px")[..])
+	page::setstyle(p, "top", str(top as int, "px")[..])
+	if ph > layout::VH - 8.0:
+		page::setstyle(p, "max-height", str((layout::VH - 8.0) as int, "px")[..])
+		page::setstyle(p, "overflow-y", "auto")
+	dom::DIRTY = 1
+take() byte[>..]:
+	w := vfmt::cp(WANT[..])
+	WANT.clear()
+	w
+click(s core::Srv&, n int) bool:
+	if dom::up_cls(n, "rg-act") != 0:
+		a := modal::owner(n, "data-rg")
+		if a != 0 && dom::attrv(a, "data-rg") == "save": gatesave(s)
+		modal::close("role-gate-modal")
+		return true
+	p := pan()
+	if p == 0: return false
+	b := modal::owner(n, "data-action")
+	if cmenu::ON && b != 0 && dom::attrv(b, "data-action") == "channel-functions": toggle(s); return true
+	if !visible(): return false
+	if !modal::inside(p, n): hide(); return false
+	if EDIT != 0 && modal::inside(EDIT, n): return true
+	w := modal::owner(n, "data-fn")
+	if w == 0 || dom::iscls(w, "cfn-disabled"): return true
+	if EDIT != 0: commit(s)
+	act(s, w, vfmt::cp(dom::attrv(w, "data-fn"))[..])
+	true
+act(s core::Srv&, w int, func const byte[:]):
+	k := idx(s)
+	if k < 0: return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	ln := find_line(func)
+	if ln.len > 0:
+		col := vfmt::cp(look::fld(ln[..], 1))
+		perm := vfmt::cp(look::fld(ln[..], 2))
+		nv := if val(d, r, col[..], if look::fld(ln[..], 3) == "1" { 1 } else { 0 }) != 0 { 0 } else { 1 }
+		snapshot(s, k)
+		patch(s, k, col[..], str(nv)[..])
+		if nv == 1 && (func == "forum" || func == "calendar" || func == "overview" || func == "bracket" || func == "docs"):
+			for other ["is_forum", "is_calendar", "is_overview", "is_bracket", "is_docs"]:
+				if other != col[..]: patch(s, k, other, "0")
+		if func == "voice" && nv == 0:
+			patch(s, k, "streams_enabled", "0")
+			patch(s, k, "music_enabled", "0")
+		if perm[..] == "cleanup": emit(s, "toggle-cleanup-exempt", "")
+		else if perm[..] == "welcome": emit(s, "toggle-welcome-channel", "")
+		else: emit(s, "toggle-channel-permission", str(",\"permission\":\"", perm[..], "\"")[..])
+		fill(s)
+		return
+	if func == "default-notify":
+		m := core::gs(d, r, "default_notify")
+		mode := if m[..] == "mentions" { "muted" } else if m[..] == "muted" { "all" } else { "mentions" }
+		snapshot(s, k)
+		patch(s, k, "default_notify", core::jq(mode)[..])
+		emit(s, "set-channel-default-notify", str(",\"mode\":\"", mode, "\"")[..])
+		fill(s)
+		return
+	if func == "announcement":
+		t := if core::gs(d, r, "notification_type")[..] == "announcement" { "default" } else { "announcement" }
+		snapshot(s, k)
+		patch(s, k, "notification_type", core::jq(t)[..])
+		emit(s, "set-notification-type", str(",\"type\":\"", t, "\"")[..])
+		fill(s)
+		return
+	if func == "role-gate": gatemodal(s, k); return
+	if func == "save-template" || func == "forum-tags" || func == "forum-votes": WANT = vfmt::cp(func); hide(); cmenu::close(); return
+	edit(s, w, func, d, r)
+opt(v const byte[:], label const byte[:], sel bool) byte[>..]: str("<option value=\"", vfmt::e(v)[..], "\"", if sel { " selected" } else { "" }, ">", vfmt::e(label)[..], "</option>")
+numinp(lo int, hi int, cur byte[>..], ph const byte[:], extra const byte[:]) byte[>..]: str("<input type=\"number\" min=\"", lo, "\" max=\"", hi, "\" class=\"cfn-input", extra, "\" value=\"", cur[..], "\" placeholder=\"", vfmt::e(ph)[..], "\">")
+edit(s core::Srv&, w int, func const byte[:], d json::Doc&, r int):
+	if EDIT != 0: return
+	k := idx(s)
+	h byte[>..] ~= []
+	if func == "slow-mode": h = numinp(0, 3600, str(val(d, r, "slow_mode_interval", 0)), "", "")
+	if func == "user-limit":
+		c := val(d, r, "voice_user_limit", 0)
+		h = numinp(2, 99, if c >= 2 { str(c) } else { str("") }, page::tr("channel_functions.voice_limit_placeholder")[..], "")
+	if func == "voice-bitrate":
+		c := val(d, r, "voice_bitrate", 0)
+		h = numinp(0, 512, if c > 0 { str(c) } else { str("") }, page::tr("channel_functions.bitrate_placeholder")[..], "")
+	if func == "afk-timeout":
+		c := val(d, r, "afk_timeout_minutes", 0)
+		h = numinp(0, 1440, if c > 0 { str(c) } else { str("") }, page::tr("channel_functions.afk_timeout_placeholder")[..], "")
+	if func == "self-destruct":
+		clear := core::gs(d, r, "auto_delete_mode")[..] == "clear"
+		h = numinp(0, 720, str(""), page::tr("channel_functions.self_destruct_placeholder")[..], " cfn-input-hours")
+		h.append(str("<select class=\"cfn-input cfn-mode-select\">", opt("delete", page::tr("channel_functions.self_destruct_mode_delete")[..], !clear)[..], opt("clear", page::tr("channel_functions.self_destruct_mode_clear")[..], clear)[..], "</select>")[..])
+	if func == "default-role":
+		cur := val(d, r, "default_role_id", 0)
+		h.append(str("<select class=\"cfn-select cfn-input\">", opt("", page::tr("channel_functions.none")[..], cur == 0)[..])[..])
+		rd json::Doc ~= json::Doc{}
+		rr, re := json::parse(s.roles[..], rd)
+		c ~= core::kids(rd, rr)
+		while c >= 0:
+			id := core::gi(rd, c, "id")
+			h.append(opt(str(id)[..], core::gs(rd, c, "name")[..], id == cur)[..])
+			c = rd.nodes[c].next
+		h.append("</select>")
+	if func == "afk-sub":
+		cur := core::gs(d, r, "afk_sub_code")
+		h.append(str("<select class=\"cfn-select cfn-input\">", opt("", page::tr("channel_functions.none_disabled")[..], cur.len == 0)[..], opt("__leave__", page::tr("channel_functions.afk_leave")[..], cur[..] == "__leave__")[..])[..])
+		pid := s.chans[k].id
+		for j s.chans.len:
+			if s.chans[j].parent == pid: h.append(opt(s.chans[j].code[..], s.chans[j].name[..], cur[..] == s.chans[j].code[..])[..])
+		h.append("</select>")
+	if h.len == 0: return
+	EDIT = dom::element("span")
+	dom::setattr(EDIT, "class", "cfn-input-wrap")
+	dom::attach(w, EDIT)
+	page::fill(EDIT, h[..])
+	EFN.clear()
+	EFN.append(func)
+	b := dom::firstcls(w, "cfn-badge")
+	if b != 0: page::setstyle(b, "display", "none")
+	f := dom::NODES[EDIT].first as int
+	hin::focus(f, false)
+	if dom::tagname(f) == "input": hin::ANCHOR = 0; hin::CARET = hin::value(f).len
+	dom::DIRTY = 1
+orq(v byte[>..]) byte[>..]: if v.len > 0 { core::jq(v[..]) } else { str("null") }
+commit(s core::Srv&):
+	if EDIT == 0: return
+	k := idx(s)
+	first := dom::NODES[EDIT].first as int
+	if k < 0 || first == 0: stop(); return
+	v := hin::value(first)
+	n := num(v[..])
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	func := vfmt::cp(EFN[..])
+	second := dom::NODES[first].next as int
+	mode := if second != 0 { hin::value(second) } else { str("") }
+	stop()
+	snapshot(s, k)
+	if func[..] == "slow-mode" && n >= 0 && n <= 3600:
+		patch(s, k, "slow_mode_interval", str(n)[..])
+		emit(s, "set-slow-mode", str(",\"interval\":", n)[..])
+	if func[..] == "user-limit":
+		lim := if n >= 2 && n <= 99 { n } else { 0 }
+		patch(s, k, "voice_user_limit", str(lim)[..])
+		emit(s, "set-voice-user-limit", str(",\"limit\":", lim)[..])
+	if func[..] == "voice-bitrate":
+		br ~= 0
+		if n > 0:
+			for x [0, 32, 64, 96, 128, 256, 512]:
+				if abs(x - n) < abs(br - n): br = x
+		patch(s, k, "voice_bitrate", str(br)[..])
+		emit(s, "set-voice-bitrate", str(",\"bitrate\":", br)[..])
+	if func[..] == "afk-timeout":
+		t := if n >= 0 && n <= 1440 { n } else { 0 }
+		sub := core::gs(d, r, "afk_sub_code")
+		patch(s, k, "afk_timeout_minutes", str(t)[..])
+		emit(s, "set-channel-afk", str(",\"subCode\":", core::jq(sub[..])[..], ",\"timeout\":", t)[..])
+	if func[..] == "self-destruct" && v.len > 0 && n >= 0:
+		m := if mode[..] == "clear" { "clear" } else { "delete" }
+		hours := if n == 0 { 0 } else { max(1, min(720, n)) }
+		patch(s, k, "expires_at", orq(if hours == 0 { str("") } else { tstamp::iso(time() as int + hours * 3600) })[..])
+		patch(s, k, "auto_delete_mode", core::jq(if hours == 0 { "delete" } else { m })[..])
+		emit(s, "set-channel-expiry", str(",\"hours\":", hours, ",\"mode\":\"", m, "\"")[..])
+	if func[..] == "default-role":
+		id := str(if v.len > 0 { str(n) } else { str("null") })
+		patch(s, k, "default_role_id", id[..])
+		emit(s, "set-channel-default-role", str(",\"roleId\":", id[..])[..])
+	if func[..] == "afk-sub":
+		t := val(d, r, "afk_timeout_minutes", 0)
+		patch(s, k, "afk_sub_code", orq(vfmt::cp(v[..]))[..])
+		emit(s, "set-channel-afk", str(",\"subCode\":", core::jq(v[..])[..], ",\"timeout\":", if t > 0 { t } else { 5 })[..])
+	fill(s)
+submit(s core::Srv&, n int) bool:
+	if EDIT == 0 || !modal::inside(EDIT, n): return false
+	commit(s)
+	true
+blur(s core::Srv&, n int) bool:
+	if EDIT == 0 || !modal::inside(EDIT, n): return false
+	if hin::FOCUSED != 0 && modal::inside(EDIT, hin::FOCUSED): return true
+	if dom::tagname(n) == "select" && (EFN[..] == "default-role" || EFN[..] == "afk-sub"): return true
+	commit(s)
+	true
+changed(s core::Srv&, n int) bool:
+	if EDIT == 0 || !modal::inside(EDIT, n): return false
+	if EFN[..] == "default-role" || EFN[..] == "afk-sub": commit(s)
+	true
+check(v const byte[:], name const byte[:], label const byte[:], kind const byte[:], on bool) byte[>..]: str("<label class=\"toggle-row\"><span>", label, "</span><input type=\"", kind, "\" name=\"", name, "\" class=\"", name, "\" value=\"", v, "\"", if on { " checked" } else { "" }, "></label>")
+rgfields(s core::Srv&, ids int[>..]&, all bool) byte[>..]:
+	h byte[>..] ~= str("<div class=\"rg-mode\">")
+	h.append(check("any", "rg-mode", vfmt::e(page::tr("channel_functions.role_gate_any")[..])[..], "radio", !all)[..])
+	h.append(check("all", "rg-mode", vfmt::e(page::tr("channel_functions.role_gate_all")[..])[..], "radio", all)[..])
+	h.append("</div><div class=\"rg-roles\">")
+	rd json::Doc ~= json::Doc{}
+	rr, re := json::parse(s.roles[..], rd)
+	c ~= core::kids(rd, rr)
+	any ~= false
+	while c >= 0:
+		if core::gs(rd, c, "scope")[..] != "channel":
+			any = true
+			id := core::gi(rd, c, "id")
+			col := core::gs(rd, c, "color")
+			on ~= false
+			for x ids:
+				if x == id: on = true
+			lb := str("<span class=\"role-color-dot\" style=\"background:", vmsg::safecolor(col[..], "#aaaaaa")[..], "\"></span> ", vfmt::e(core::gs(rd, c, "name")[..])[..], " <span class=\"muted-text\">Lv.", core::gi(rd, c, "level"), "</span>")
+			h.append(check(str(id)[..], "rg-role", lb[..], "checkbox", on)[..])
+		c = rd.nodes[c].next
+	if !any: h.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("settings.admin.roles_no_custom")[..])[..], "</p>")[..])
+	h.append("</div>")
+	h
+rgread(m int, ids byte[>..]&) bool:
+	all ~= false
+	ids.clear()
+	md int[>..] ~= []
+	modal::all(m, "rg-mode", md)
+	for x md:
+		if dom::hasattr(x, "checked") && dom::attrv(x, "value") == "all": all = true
+	rl int[>..] ~= []
+	modal::all(m, "rg-role", rl)
+	for x rl:
+		if dom::hasattr(x, "checked"): ids.append(str(if ids.len > 0 { "," } else { "" }, dom::attrv(x, "value"))[..])
+	all
+gatemodal(s core::Srv&, k int):
+	for i LOCKIDS.len:
+		if LOCKIDS[i] == s.chans[k].sub: panels::toast(page::t1("subservers.gate_locked", "name", LOCKNAMES[i][..])[..], "info"); return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	ids int[>..] ~= []
+	all := gate(d, r, ids)
+	h byte[>..] ~= []
+	h.append(str("<div class=\"modal tool-modal\"><h3>", vfmt::e(page::tr("channel_functions.role_gate")[..])[..], " · #", vfmt::e(s.chans[k].name[..])[..], "</h3><div class=\"tool-modal-body\"><p class=\"settings-hint\">", vfmt::e(page::tr("channel_functions.role_gate_hint")[..])[..], "</p>")[..])
+	h.append(rgfields(s, ids, all)[..])
+	h.append(str("<small class=\"settings-hint\">", vfmt::e(page::tr("channel_functions.role_gate_clear_hint")[..])[..], "</small></div><div class=\"tool-modal-actions rg-act\"><button class=\"btn-sm tool-cancel\" type=\"button\" data-rg=\"cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button class=\"btn-sm btn-accent tool-confirm\" type=\"button\" data-rg=\"save\">", vfmt::e(page::tr("settings.admin.roles_save")[..])[..], "</button></div></div>")[..])
+	hide()
+	cmenu::close()
+	cty::pop("role-gate-modal", h[..])
+gatesave(s core::Srv&):
+	m := page::el("role-gate-modal")
+	if m == 0: return
+	ids byte[>..] ~= []
+	all := rgread(m, ids)
+	GQ = net::sio_call(s.ss[0], "set-channel-role-gate", str("{\"code\":", core::jq(CODE[..])[..], ",\"mode\":\"", if all { "all" } else { "any" }, "\",\"roles\":[", ids[..], "]}")[..])
+confirmed(s core::Srv&, typed const byte[:]):
+	k := idx(s)
+	if k < 0 || typed.len == 0: return
+	clean := vfmt::cp(typed[0..min(30, typed.len)])
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	tf := str("{\"name\":", core::jq(clean[..])[..], ",\"fields\":{\"isPrivate\":", val(d, r, "is_private", 0) != 0, ",\"isForum\":", val(d, r, "is_forum", 0) == 1, ",\"readOnly\":", val(d, r, "read_only", 0) == 1, ",\"announcement\":", core::gs(d, r, "notification_type")[..] == "announcement", ",\"slowMode\":", val(d, r, "slow_mode_interval", 0), ",\"mediaEnabled\":", val(d, r, "media_enabled", 1) != 0, ",\"voiceEnabled\":", val(d, r, "voice_enabled", 1) != 0, ",\"topic\":", core::jq(core::gs(d, r, "topic")[..])[..], "}}")
+	sd json::Doc ~= json::Doc{}
+	sr, se := json::parse(s.settings[..], sd)
+	cur := core::gs(sd, sr, "channel_templates")
+	ld json::Doc ~= json::Doc{}
+	lr, le := json::parse(cur[..], ld)
+	keep byte[>..][>..] ~= []
+	c ~= core::kids(ld, lr)
+	while c >= 0:
+		if core::gs(ld, c, "name")[..] != clean[..]: keep.push(core::node(ld, c))
+		c = ld.nodes[c].next
+	keep.push(vfmt::cp(tf[..]))
+	o byte[>..] ~= []
+	o.push('[')
+	for i max(0, keep.len - 20)..keep.len:
+		if o.len > 1: o.push(',')
+		o.append(keep[i][..])
+	o.push(']')
+	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"channel_templates\",\"value\":", core::jq(o[..])[..], "}")[..])
+	panels::toast(page::t1("channel_functions.save_template_done", "name", clean[..])[..], "success")
+step(s core::Srv&):
+	if GONE != 0: dom::release(GONE); GONE = 0
+	if PAT > 0 && s.nbad && s.noted != ERRS:
+		k := idx(s)
+		if k >= 0 && time() as int - PAT <= 5:
+			s.chans[k].js.clear()
+			s.chans[k].js.append(PREV[..])
+			patch(s, k, "code", core::jq(CODE[..])[..])
+		PAT = 0
+	if GQ >= 0:
+		g byte[>..] ~= []
+		if net::sio_ack(s.ss[0], GQ, g):
+			GQ = -1
+			d json::Doc ~= json::Doc{}
+			r, e := json::parse(g[..], d)
+			t := if r >= 0 && json::kind(d, r) == json::K_ARR { d.nodes[r].first as int } else { r }
+			if t >= 0:
+				er := core::gs(d, t, "error")
+				if er.len > 0: panels::toast(er[..], "error")
+	if !ON: return
+	if !cmenu::ON || CODE[..] != cmenu::CODE[..]: hide(); return
+	k := idx(s)
+	if k < 0: hide(); return
+	sig := str(s.chans[k].js[..], "|", EDIT, "|", s.roles.len, "|", cty::CGEN)
+	if sig[..] != SIG[..]:
+		SIG.clear()
+		SIG.append(sig[..])
+		fill(s)
+	if PLACE: place()
+```

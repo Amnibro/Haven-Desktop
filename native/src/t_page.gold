@@ -1,0 +1,25 @@
+into t_page.he
+lang he
+use std, os, gfx
+
+```he
+use page
+use hv_input
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+main():
+	if !gfx::open("t_page", 1280, 800, gfx::PRESENT_ON_WORK as int): exit(2)
+	page::begin(1.0)
+	base := envs("PURL"); html := envs("PPAGE"); css := envs("PCSS"); cache := envs("PCACHE"); out := envs("POUT")
+	page::open(base[..], "", html[..], css[..], "en", cache[..])
+	m ~= 0; t0 := clock()
+	for _ 4000:
+		if !gfx::frame(): break
+		page::loadstep()
+		if page::render(): m += 1
+		else if page::STAGE == 3: m += 1
+		if m == 9: gfx::save_png(gfx::screen(), out[..]); break
+		sleep_ms(3)
+	print("stage ", page::STAGE, " jobs ", page::JOBS.len, " painted ", page::PAINTED, " ms ", ((clock() - t0) * 1000.0) as int)
+	for i page::JOBS.len:
+		if page::JOBS[i].st != 2: print("job ", page::JOBS[i].url[..], " st ", page::JOBS[i].st)
+```

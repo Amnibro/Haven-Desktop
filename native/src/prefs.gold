@@ -1,0 +1,38 @@
+into prefs.he
+lang he
+namespace prefs
+use std
+
+```he
+use core
+LOADED ~= -1
+DATA byte[>..] ~= []
+path(s core::Srv&) byte[>..]: str(s.kdir[..], "/prefs-", s.uid)
+load(s core::Srv&):
+	if LOADED == s.uid: return
+	LOADED = s.uid
+	DATA.clear()
+	read_file(path(s)[..], DATA)
+has(s core::Srv&, k const byte[:]) bool:
+	load(s)
+	for ln split(DATA[..], '\n'): if find(ln, "=") > 0 && ln[0..find(ln, "=")] == k: return true
+	false
+get(s core::Srv&, k const byte[:], d const byte[:]) byte[>..]:
+	load(s)
+	r byte[>..] ~= []
+	found ~= false
+	for ln split(DATA[..], '\n'):
+		e := find(ln, "=")
+		if e > 0 && ln[0..e] == k: r.clear(); r.append(ln[e + 1..]); found = true
+	if !found: r.append(d)
+	r
+set(s core::Srv&, k const byte[:], v const byte[:]):
+	load(s)
+	nw byte[>..] ~= []
+	for ln split(DATA[..], '\n'):
+		e := find(ln, "=")
+		if ln.len > 0 && !(e > 0 && ln[0..e] == k): nw.append(ln); nw.push('\n')
+	nw.append(str(k, "=", v)[..]); nw.push('\n')
+	DATA.clear(); DATA.append(nw[..])
+	write_file_atomic(path(s)[..], DATA[..])
+```

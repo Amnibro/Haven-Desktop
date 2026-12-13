@@ -1,0 +1,636 @@
+namespace chm
+use core
+use page
+use view
+use vmsg
+use vfmt
+use hv_dom
+use hv_input
+use modals
+use panels
+use ctl
+use cty
+use sett
+use lang
+use tstamp
+use json
+use net.http
+use gfx
+CODE byte[>..] ~= []
+OVER byte[>..] ~= []
+MQ ~= -1
+UQ ~= -1
+TQ ~= -1
+PQ ~= -1
+GQ ~= -1
+SEL ~= 0
+TGEN ~= -1
+SHOWN ~= false
+SEEN ~= 0
+ASKED ~= 0
+AM byte[>..] ~= []
+ADD byte[>..] ~= []
+REM byte[>..] ~= []
+INTO byte[>..] ~= []
+DROP byte[>..] ~= []
+display(id const byte[:], on bool):
+	if on: modal::open(id)
+	else: modal::close(id)
+muted(text const byte[:]) byte[>..]: str("<p style=\"opacity:0.5;font-size:0.85rem\">", vfmt::e(text)[..], "</p>")
+chan(s core::Srv&, code const byte[:]) int: core::find_chan(s, code)
+webhooks(s core::Srv&, code const byte[:]):
+	k := chan(s, code)
+	if k < 0: return
+	CODE = vfmt::cp(code)
+	page::text(page::el("webhook-modal-channel-name"), str("# ", s.chans[k].name[..])[..])
+	hin::setvalue(page::el("webhook-name-input"), "")
+	page::setstyle(page::el("webhook-token-reveal"), "display", "none")
+	page::fill(page::el("webhook-list"), muted(page::tr("channels.webhook_loading")[..])[..])
+	display("webhook-modal", true)
+	hooks(s)
+hooks(s core::Srv&): net::sio_emit(s.ss[0], "get-webhooks", str("{\"channelCode\":", core::jq(CODE[..])[..], "}")[..])
+hooklist(d json::Doc&, r int):
+	o byte[>..] ~= []
+	it ~= core::kids(d, r)
+	while it >= 0:
+		id := core::gi(d, it, "id")
+		token := core::gs(d, it, "token")
+		on := core::gi(d, it, "is_active") != 0 || core::gb(d, it, "is_active")
+		mask ~= str("Hidden - owner/admin only")
+		if token.len > 0: mask = str(token[0..min(token.len, 8)], "••••••••")
+		state := str(if on { "🟢 " } else { "🔴 " }, page::tr(if on { "channels.webhook_active" } else { "channels.webhook_disabled" })[..])
+		o.append("<div class=\"webhook-item\" style=\"display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:6px;background:rgba(255,255,255,0.04);margin-bottom:7px\"><div style=\"flex:1;min-width:0\"><div style=\"font-weight:600;font-size:0.9rem\">")
+		o.append(vfmt::e(core::gs(d, it, "name")[..])[..])
+		o.append("</div><div style=\"font-size:0.75rem;opacity:0.5;font-family:monospace\">")
+		o.append(vfmt::e(mask[..])[..])
+		o.append(str("</div></div><span style=\"font-size:0.75rem;white-space:nowrap\">", state[..], "</span><button class=\"btn-xs webhook-toggle-btn\" data-id=\"", id, "\" style=\"font-size:0.75rem\">")[..])
+		o.append(vfmt::e(page::tr(if on { "channels.webhook_disable" } else { "channels.webhook_enable" })[..])[..])
+		o.append(str("</button><button class=\"btn-xs webhook-delete-btn\" data-id=\"", id, "\" style=\"font-size:0.75rem;color:#ff4444\">🗑️</button></div>")[..])
+		it = d.nodes[it].next
+	if o.len == 0: o = muted(page::tr("channels.no_webhooks")[..])
+	page::fill(page::el("webhook-list"), o[..])
+event(s core::Srv&, nm const byte[:], d json::Doc&, a int) bool:
+	if nm == "channel-merged":
+		gone := core::gs(d, a, "code")
+		into := core::gs(d, a, "into")
+		net::sio_emit(s.ss[0], "get-channels", "")
+		if gone[..] == s.cur[..] && into.len > 0:
+			core::enter(s, into[..])
+			toast(page::t1("modals.merge_channel.merged_away", "name", core::gs(d, a, "name")[..])[..], "info")
+		return true
+	if nm == "webhooks-list":
+		if core::gs(d, a, "channelCode")[..] == CODE[..]: hooklist(d, json::member(d, a, "webhooks"))
+		return true
+	if nm == "webhook-created":
+		hin::setvalue(page::el("webhook-url-display"), str(s.base[..], "/api/webhooks/", core::gs(d, a, "token")[..])[..])
+		page::setstyle(page::el("webhook-token-reveal"), "display", "block")
+		dom::DIRTY = 1
+		hooks(s)
+		return true
+	if nm == "webhook-deleted" || nm == "webhook-toggled": hooks(s); return true
+	false
+reparent(s core::Srv&, code const byte[:]):
+	k := chan(s, code)
+	if k < 0: return
+	CODE = vfmt::cp(code)
+	w ~= vmsg::me(s)
+	let c .= s.chans[k]
+	page::text(page::el("reparent-modal-title"), str("📦 ", page::tr("channels.move_channel")[..])[..])
+	page::text(page::el("reparent-modal-desc"), page::t1("channels.move_channel_desc", "name", c.name[..])[..])
+	o byte[>..] ~= []
+	if c.parent != 0: o.append(str("<div class=\"organize-item reparent-option\" data-target=\"__top__\" style=\"border-bottom:1px solid rgba(255,255,255,0.08);margin-bottom:4px;padding-bottom:7px\"><span style=\"opacity:0.5\">⬆️</span><span style=\"flex:1\"><strong>", vfmt::e(page::tr("channels.promote_to_top_level")[..])[..], "</strong></span></div>")[..])
+	shown ~= 0
+	order int[>..] ~= []
+	for i s.chans.len:
+		let t .= s.chans[i]
+		if t.dm || t.parent != 0 || t.id == c.id || t.id == c.parent || !w.admin && !manages(t.js[..]): continue
+		order.push(i)
+	for i 1..order.len:
+		j ~= i
+		while j > 0 && s.chans[order[j]].pos < s.chans[order[j - 1]].pos:
+			t := order[j]
+			order[j] = order[j - 1]
+			order[j - 1] = t
+			j -= 1
+	for i order:
+		subs ~= 0
+		for x s.chans.len: if s.chans[x].parent == s.chans[i].id: subs += 1
+		badge ~= str("")
+		if subs > 0: badge = str(" <span style=\"opacity:0.4;font-size:0.8em\">", vfmt::e(page::t1("channels.sub_ch_count", "count", str(subs)[..])[..])[..], "</span>")
+		o.append(str("<div class=\"organize-item reparent-option\" data-target=\"", vfmt::e(s.chans[i].code[..])[..], "\"><span style=\"opacity:0.5\">#</span><span style=\"flex:1\">", vfmt::e(s.chans[i].name[..])[..], badge[..], "</span></div>")[..])
+		shown += 1
+	if shown == 0 && c.parent == 0: o.append(str("<p style=\"text-align:center;opacity:0.5;padding:17px;font-size:0.85rem\">", vfmt::e(page::tr("channels.no_valid_parents")[..])[..], "</p>")[..])
+	page::fill(page::el("reparent-channel-list"), o[..])
+	display("reparent-modal", true)
+manages(js const byte[:]) bool:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(js, d)
+	r >= 0 && core::gb(d, r, "canManageSubs")
+promote(s core::Srv&, code const byte[:]):
+	k := chan(s, code)
+	if k < 0 || s.chans[k].parent == 0: return
+	ctl::OVERCODE.clear(); ctl::OVERCODE.append(code)
+	ctl::ask(42, 0, page::tr("modals.common.confirm")[..], page::t1("confirm.promote_channel", "name", s.chans[k].name[..])[..], page::tr("modals.common.confirm")[..], false)
+move(s core::Srv&, code const byte[:], parent const byte[:]):
+	to ~= str("null")
+	if parent.len > 0: to = core::jq(parent)
+	net::sio_emit(s.ss[0], "reparent-channel", str("{\"code\":", core::jq(code)[..], ",\"newParentCode\":", to[..], "}")[..])
+	display("reparent-modal", false)
+pick(s core::Srv&, target const byte[:]):
+	k := chan(s, CODE[..])
+	if k < 0: return
+	top := target == "__top__"
+	OVER = vfmt::cp(if top { "" } else { target })
+	t := chan(s, target)
+	text ~= page::t1("channels.confirm_promote", "name", s.chans[k].name[..])
+	if !top: text = page::sub(page::t1("channels.confirm_move", "name", s.chans[k].name[..])[..], "parent", if t >= 0 { s.chans[t].name[..] } else { target })
+	ctl::OVERCODE.clear(); ctl::OVERCODE.append(CODE[..])
+	ctl::ask(43, 0, page::tr("modals.common.confirm")[..], text[..], page::tr("modals.common.confirm")[..], false)
+subnew(s core::Srv&, code const byte[:]):
+	k := chan(s, code)
+	if k < 0: return
+	CODE = vfmt::cp(code)
+	for id ["create-sub-name", "create-sub-tag"]: hin::setvalue(page::el(id), "")
+	for id ["create-sub-private", "create-sub-temporary"]: dom::unset(page::el(id), "checked")
+	page::setstyle(page::el("sub-temp-duration-row"), "display", "none")
+	page::text(page::el("create-sub-parent-name"), str("# ", s.chans[k].name[..])[..])
+	display("create-sub-modal", true)
+	hin::focus(page::el("create-sub-name"), false)
+subsend(s core::Srv&):
+	typed := hin::value(page::el("create-sub-name"))
+	name := vfmt::trim(typed[..])
+	if name.len == 0: return
+	hours ~= ctl::num(hin::value(page::el("create-sub-duration"))[..])
+	if hours <= 0: hours = 24
+	priv := dom::hasattr(page::el("create-sub-private"), "checked")
+	temp := dom::hasattr(page::el("create-sub-temporary"), "checked")
+	net::sio_emit(s.ss[0], "create-sub-channel", str("{\"parentCode\":", core::jq(CODE[..])[..], ",\"name\":", core::jq(name[..])[..], ",\"isPrivate\":", if priv { "true" } else { "false" }, ",\"temporary\":", if temp { "true" } else { "false" }, ",\"duration\":", hours, ",\"category\":", core::jq(vfmt::trim(hin::value(page::el("create-sub-tag"))[..])[..])[..], "}")[..])
+	display("create-sub-modal", false)
+shown(id const byte[:]) bool:
+	n := page::el(id)
+	n != 0 && modal::rectof(n)[2] > 0.0
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "merge-channel-cancel"): display("merge-channel-modal", false); return true
+	if modal::named(n, "merge-channel-back"): merge(s, str(CODE[..])[..]); return true
+	if modal::named(n, "merge-channel-go"): confirm_merge(s); return true
+	if dom::up_cls(n, "organize-item") != 0 && modal::inside(page::el("merge-channel-targets"), n): preview(s, str(dom::attrv(dom::up_cls(n, "organize-item"), "data-target"))[..]); return true
+	pv := page::el("merge-channel-preview")
+	if pv != 0 && modal::inside(pv, n) && dom::attrv(n, "data-tick") != "":
+		on := dom::attrv(n, "data-tick") == "all"
+		boxes int[>..] ~= []
+		modal::all(pv, "merge-box", boxes)
+		for x boxes: tick(x, on)
+		dom::DIRTY = 1
+		return true
+	pick_ov := page::el("ct-pick-overlay")
+	if pick_ov != 0 && modal::inside(pick_ov, n):
+		o := dom::up_cls(n, "ct-option")
+		b := dom::up_cls(n, "btn-sm")
+		if o != 0:
+			SEL = ctl::num(dom::attrv(o, "data-id"))
+			opts int[>..] ~= []
+			modal::all(pick_ov, "ct-option", opts)
+			for x opts:
+				on := ctl::num(dom::attrv(x, "data-id")) == SEL
+				page::cls(x, "selected", on)
+				page::attr(x, "aria-checked", if on { "true" } else { "false" })
+		else if b != 0 && dom::attrv(b, "data-ct") == "cancel": modal::close("ct-pick-overlay")
+		else if b != 0 && dom::attrv(b, "data-ct") == "apply": apply(s)
+		else if b != 0 && dom::attrv(b, "data-ct") == "manage":
+			modal::close("ct-pick-overlay")
+			sett::open(s)
+			sett::tab(s, "admin")
+			sett::showpage("admin", "section-channel-types")
+		return true
+	am := page::el("am-overlay")
+	if am != 0 && modal::inside(am, n):
+		if dom::up_cls(n, "tool-cancel") != 0: modal::close("am-overlay"); return true
+		if dom::up_cls(n, "tool-confirm") != 0: save(s); return true
+	for id ["webhook-modal", "reparent-modal", "create-sub-modal"]:
+		if n == page::el(id): display(id, false); return true
+	if modal::named(n, "webhook-close-btn"): display("webhook-modal", false); return true
+	if modal::named(n, "reparent-cancel-btn"): display("reparent-modal", false); return true
+	if modal::named(n, "create-sub-cancel-btn"): display("create-sub-modal", false); return true
+	if modal::named(n, "create-sub-confirm-btn"): subsend(s); return true
+	if modal::named(n, "webhook-create-btn"):
+		typed := hin::value(page::el("webhook-name-input"))
+		name := vfmt::trim(typed[..])
+		if name.len == 0: return true
+		net::sio_emit(s.ss[0], "create-webhook", str("{\"channelCode\":", core::jq(CODE[..])[..], ",\"name\":", core::jq(name[..])[..], "}")[..])
+		hin::setvalue(page::el("webhook-name-input"), "")
+		return true
+	if modal::named(n, "webhook-copy-url-btn"):
+		gfx::set_clipboard(hin::value(page::el("webhook-url-display"))[..])
+		page::text(page::el("webhook-copy-url-btn"), str("✅ ", page::tr("common.copied")[..])[..])
+		return true
+	option := dom::up_cls(n, "reparent-option")
+	if option != 0: pick(s, str(dom::attrv(option, "data-target"))[..]); return true
+	toggle := dom::up_cls(n, "webhook-toggle-btn")
+	if toggle != 0: net::sio_emit(s.ss[0], "toggle-webhook", str("{\"webhookId\":", ctl::num(dom::attrv(toggle, "data-id")), "}")[..]); return true
+	drop := dom::up_cls(n, "webhook-delete-btn")
+	if drop != 0:
+		ctl::ask(44, ctl::num(dom::attrv(drop, "data-id")), page::tr("modals.common.confirm")[..], page::tr("channels.webhook_delete_confirm")[..], page::tr("modals.common.confirm")[..], true)
+		return true
+	false
+confirmed(s core::Srv&, kind int, id int, code const byte[:]):
+	if kind == 42: move(s, code, "")
+	if kind == 43: move(s, code, OVER[..])
+	if kind == 44: net::sio_emit(s.ss[0], "delete-webhook", str("{\"webhookId\":", id, "}")[..])
+	if kind == 45: run(s)
+	if kind == 46: send(s)
+step(s core::Srv&):
+	if s.st == core::S_LIVE && ASKED != page::ROOT:
+		ASKED = page::ROOT
+		cty::open(s)
+	if SEEN != cty::CGEN:
+		SEEN = cty::CGEN
+		s.rev += 1
+	if SHOWN && TGEN != cty::CGEN && modal::top() == page::el("ct-pick-overlay"): picker(s)
+	SHOWN = modal::top() != 0 && modal::top() == page::el("ct-pick-overlay")
+	mb byte[>..] ~= []
+	if MQ >= 0 && net::sio_ack(s.ss[0], MQ, mb):
+		MQ = -1
+		AM.clear()
+		AM.append(mb[..])
+		memberlist(s)
+	ub byte[>..] ~= []
+	if UQ >= 0 && net::sio_ack(s.ss[0], UQ, ub):
+		UQ = -1
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(ub, d)
+		if !fail(d, r, "channels.manage_members_failed"): saved(s, d, r)
+	tb byte[>..] ~= []
+	if TQ >= 0 && net::sio_ack(s.ss[0], TQ, tb):
+		TQ = -1
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(tb, d)
+		er := core::gs(d, r, "error")
+		if er.len > 0: toast(er[..], "error")
+		else: applied(s)
+	pb byte[>..] ~= []
+	if PQ >= 0 && net::sio_ack(s.ss[0], PQ, pb):
+		PQ = -1
+		previewed(s, pb)
+	gb byte[>..] ~= []
+	if GQ >= 0 && net::sio_ack(s.ss[0], GQ, gb):
+		GQ = -1
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(gb, d)
+		merged(s, d, r)
+	temp := page::el("create-sub-temporary")
+	if temp != 0: page::setstyle(page::el("sub-temp-duration-row"), "display", if dom::hasattr(temp, "checked") { "" } else { "none" })
+esc(s const byte[:]) byte[>..]: vfmt::e(s)
+toast(text const byte[:], kind const byte[:]): panels::toast(text, kind)
+fail(d json::Doc&, r int, key const byte[:]) bool:
+	er := core::gs(d, r, "error")
+	if er.len > 0: toast(er[..], "error")
+	else if r < 0: toast(page::tr(key)[..], "error")
+	er.len > 0 || r < 0
+typeid(js const byte[:]) int:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(js, d)
+	if r >= 0 { core::gi(d, r, "type_id") } else { 0 }
+option(id int, icon const byte[:], name const byte[:], note const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	on := id == SEL
+	o.append(str("<button type=\"button\" class=\"ct-option", if on { " selected" } else { "" }, "\" data-id=\"", id, "\" role=\"radio\" aria-checked=\"", if on { "true" } else { "false" }, "\">")[..])
+	o.append(str("<span class=\"ct-option-icon\">", esc(icon)[..], "</span><span class=\"ct-option-text\"><span class=\"ct-option-name\">", esc(name)[..], "</span><span class=\"ct-option-summary\">", esc(note)[..], "</span></span></button>")[..])
+	o
+types(s core::Srv&, code const byte[:]):
+	k := chan(s, code)
+	if k < 0: return
+	CODE = vfmt::cp(code)
+	SEL = typeid(s.chans[k].js[..])
+	if cty::CT.len == 0: cty::open(s)
+	picker(s)
+picker(s core::Srv&):
+	k := chan(s, CODE[..])
+	if k < 0: return
+	TGEN = cty::CGEN
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(cty::CT, d)
+	o byte[>..] ~= []
+	o.append(str("<div class=\"modal ct-picker\"><h3 style=\"margin-top:0\">", esc(cty::labp("picker_title", "Channel type for #{name}", "name", s.chans[k].name[..])[..])[..], "</h3><div class=\"ct-options\" role=\"radiogroup\">")[..])
+	t ~= cty::list(d, r)
+	none := t < 0
+	while t >= 0:
+		o.append(option(core::gi(d, t, "id"), core::gs(d, t, "icon")[..], core::gs(d, t, "name")[..], cty::summ(d, json::member(d, t, "functions"))[..])[..])
+		t = d.nodes[t].next
+	if none: o.append(str("<p class=\"muted-text\">", esc(cty::lab("picker_empty", "There are no channel types yet.")[..])[..], "</p>")[..])
+	o.append(option(0, "⚙️", cty::lab("picker_none", "None")[..], cty::lab("picker_none_hint", "Set its functions one by one in Channel Functions")[..])[..])
+	o.append("</div><div class=\"modal-actions ct-picker-actions\" style=\"margin-top:12px\">")
+	w ~= vmsg::me(s)
+	if w.admin || vmsg::has(w, "manage_server"): o.append(str("<button type=\"button\" class=\"btn-sm ct-manage\" data-ct=\"manage\">", esc(cty::lab("picker_manage", "Manage types…")[..])[..], "</button>")[..])
+	o.append(str("<button type=\"button\" class=\"btn-sm\" data-ct=\"cancel\">", esc(page::tr("modals.common.cancel")[..])[..], "</button><button type=\"button\" class=\"btn-sm btn-accent\" data-ct=\"apply\">", esc(cty::lab("picker_apply", "Apply")[..])[..], "</button></div></div>")[..])
+	cty::pop("ct-pick-overlay", o[..])
+	hin::focus(dom::firstcls(page::el("ct-pick-overlay"), "selected"), true)
+apply(s core::Srv&):
+	k := chan(s, CODE[..])
+	if k < 0 || SEL == typeid(s.chans[k].js[..]):
+		modal::close("ct-pick-overlay")
+		return
+	id ~= str("null")
+	if SEL != 0: id = str(SEL)
+	TQ = net::sio_call(s.ss[0], "set-channel-type", str("{\"code\":", core::jq(CODE[..])[..], ",\"typeId\":", id[..], "}")[..])
+applied(s core::Srv&):
+	modal::close("ct-pick-overlay")
+	k := chan(s, CODE[..])
+	if k < 0: return
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(cty::CT, d)
+	t ~= cty::list(d, r)
+	while t >= 0 && core::gi(d, t, "id") != SEL: t = d.nodes[t].next
+	text ~= if t >= 0 { cty::labp("applied", "#{name} is now {type}", "name", s.chans[k].name[..]) } else { cty::labp("cleared", "#{name} no longer has a type", "name", s.chans[k].name[..]) }
+	if t >= 0: text = page::sub(text[..], "type", core::gs(d, t, "name")[..])
+	toast(text[..], "success")
+members(s core::Srv&, code const byte[:]):
+	CODE = vfmt::cp(code)
+	MQ = net::sio_call(s.ss[0], "get-channel-add-members", str("{\"code\":", core::jq(code)[..], "}")[..])
+labelled(name const byte[:]) byte[>..]: str("<div class=\"am-label\">", esc(page::tr(name)[..])[..], "</div>")
+memberlist(s core::Srv&):
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(AM, d)
+	if fail(d, r, "channels.manage_members_failed"): return
+	canadd := core::gb(d, r, "canAdd")
+	roles := json::member(d, r, "roles")
+	rows byte[>..] ~= []
+	holds byte[>..] ~= []
+	open ~= 0
+	u ~= core::kids(d, json::member(d, r, "users"))
+	while u >= 0:
+		inch := core::gb(d, u, "inChannel")
+		locked := if inch { !core::gb(d, u, "removable") } else { !canadd }
+		if !locked: open += 1
+		mine ~= str(",")
+		x ~= core::kids(d, json::member(d, u, "roles"))
+		while x >= 0:
+			mine.append(str(core::node(d, x)[..], ",")[..])
+			x = d.nodes[x].next
+		if !locked: holds.append(mine[..])
+		dn := core::gs(d, u, "displayName")
+		un := core::gs(d, u, "username")
+		id := core::gi(d, u, "id")
+		rows.append(str("<label class=\"am-user", if locked { " am-in" } else { "" }, "\" data-name=\"", esc(vfmt::lower(str(dn[..], " ", un[..])[..])[..])[..], "\"><input type=\"checkbox\" class=\"am-box\" data-user=\"", id, "\" data-roles=\"", mine[..], "\"")[..])
+		if inch: rows.append(" checked data-was=\"1\"")
+		if locked: rows.append(" disabled")
+		rows.append(str("><span class=\"am-name\">", esc(dn[..])[..], "</span>")[..])
+		if dn[..] != un[..]: rows.append(str(" <span class=\"muted-text\">@", esc(un[..])[..], "</span>")[..])
+		if inch: rows.append(str("<span class=\"am-here\">", esc(page::tr(if id == s.uid { "channels.manage_members_you" } else { "channels.manage_members_here" })[..])[..], "</span>")[..])
+		rows.append("</label>")
+		u = d.nodes[u].next
+	rr byte[>..] ~= []
+	x ~= core::kids(d, roles)
+	while x >= 0:
+		rid := core::gi(d, x, "id")
+		needle := str(",", rid, ",")
+		count ~= 0
+		at ~= 0
+		while at < holds.len:
+			hit := find(holds[at..], needle[..])
+			if hit < 0: break
+			count += 1
+			at += hit + needle.len - 1
+		if count > 0:
+			col ~= core::gs(d, x, "color")
+			if col.len == 0 || col[0] != '#': col = str("#aaa")
+			rr.append(str("<label class=\"am-role\"><input type=\"checkbox\" class=\"am-rbox\" data-role=\"", rid, "\"><span class=\"role-color-dot\" style=\"background:", esc(col[..])[..], "\"></span>", esc(core::gs(d, x, "name")[..])[..], " <span class=\"muted-text\">", count, "</span></label>")[..])
+		x = d.nodes[x].next
+	nm := core::gs(d, json::member(d, r, "channel"), "name")
+	o byte[>..] ~= []
+	o.append(str("<div class=\"modal tool-modal\"><h3>", esc(page::t1("channels.manage_members_title", "name", nm[..])[..])[..], "</h3><div class=\"tool-modal-body\"><div class=\"am-picker\"><input type=\"search\" class=\"settings-text-input am-search\" placeholder=\"", esc(page::tr("channels.manage_members_search")[..])[..], "\"><small class=\"settings-hint\">", esc(page::tr("channels.manage_members_hint")[..])[..], "</small>")[..])
+	if open > 0: o.append(str("<label class=\"am-all\"><input type=\"checkbox\" class=\"am-all-box\"> ", esc(page::tr("channels.manage_members_all")[..])[..], " <span class=\"muted-text\">", open, "</span></label>")[..])
+	if rr.len > 0: o.append(str(labelled("channels.manage_members_roles")[..], "<div class=\"am-roles\">", rr[..], "</div>")[..])
+	o.append(str(labelled("channels.manage_members_people")[..], "<div class=\"am-users\">", rows[..], "</div></div></div><div class=\"tool-modal-actions\"><button class=\"btn-sm tool-cancel\" type=\"button\">", esc(page::tr("modals.common.cancel")[..])[..], "</button><button class=\"btn-sm btn-accent tool-confirm\" type=\"button\">", esc(page::tr("channels.manage_members_save")[..])[..], "</button></div></div>")[..])
+	cty::pop("am-overlay", o[..])
+	refresh()
+	hin::focus(dom::firstcls(page::el("am-overlay"), "am-search"), false)
+inputs(cls const byte[:]) int[>..]:
+	o int[>..] ~= []
+	modal::all(page::el("am-overlay"), cls, o)
+	o
+ticked(n int) bool: dom::hasattr(n, "checked")
+tick(n int, on bool):
+	if on: dom::setattr(n, "checked", "")
+	else: dom::unset(n, "checked")
+reflect(n int, list int[>..]&):
+	on ~= 0
+	for x list: if ticked(x): on += 1
+	tick(n, on > 0 && on == list.len)
+	if on > 0 && on < list.len: dom::setattr(n, "data-indet", "")
+	else: dom::unset(n, "data-indet")
+free() int[>..]:
+	o int[>..] ~= []
+	all := inputs("am-box")
+	for x all: if !dom::hasattr(x, "disabled"): o.push(x)
+	o
+holders(rid const byte[:]) int[>..]:
+	o int[>..] ~= []
+	needle := str(",", rid, ",")
+	all := free()
+	for x all: if find(dom::attrv(x, "data-roles"), needle[..]) >= 0: o.push(x)
+	o
+changes():
+	ADD.clear()
+	REM.clear()
+	all := free()
+	for x all:
+		was := dom::hasattr(x, "data-was")
+		if ticked(x) && !was: ADD.append(str(if ADD.len > 0 { "," } else { "" }, dom::attrv(x, "data-user"))[..])
+		if !ticked(x) && was: REM.append(str(if REM.len > 0 { "," } else { "" }, dom::attrv(x, "data-user"))[..])
+many(l const byte[:]) int:
+	n ~= if l.len > 0 { 1 } else { 0 }
+	for ch l: if ch == ',': n += 1
+	n
+counted(key const byte[:], n int) byte[>..]: page::t1(key, "count", str(n)[..])
+refresh():
+	all := free()
+	boxes := inputs("am-all-box")
+	for b boxes: reflect(b, all)
+	roles := inputs("am-rbox")
+	for b roles:
+		held := holders(dom::attrv(b, "data-role"))
+		reflect(b, held)
+	changes()
+	na := many(ADD[..])
+	nr := many(REM[..])
+	text ~= page::tr("channels.manage_members_save")
+	if na > 0 && nr > 0: text = page::sub(page::t1("channels.manage_members_both_count", "added", str(na)[..])[..], "removed", str(nr)[..])
+	else if na > 0: text = counted("channels.manage_members_add_count", na)
+	else if nr > 0: text = counted("channels.manage_members_remove_count", nr)
+	ok := dom::firstcls(page::el("am-overlay"), "tool-confirm")
+	if ok == 0: return
+	page::text(ok, text[..])
+	page::cls(ok, "btn-danger", nr > 0 && na == 0)
+send(s core::Srv&):
+	UQ = net::sio_call(s.ss[0], "update-channel-members", str("{\"code\":", core::jq(CODE[..])[..], ",\"add\":[", ADD[..], "],\"remove\":[", REM[..], "]}")[..])
+save(s core::Srv&):
+	changes()
+	if ADD.len == 0 && REM.len == 0:
+		toast(page::tr("channels.manage_members_none")[..], "info")
+		return
+	if REM.len == 0:
+		send(s)
+		return
+	k := chan(s, CODE[..])
+	if k < 0: return
+	n := many(REM[..])
+	title := page::sub(counted("channels.manage_members_remove_confirm", n)[..], "name", s.chans[k].name[..])
+	ctl::ask(46, 0, title[..], "", counted("channels.manage_members_remove_count", n)[..], true)
+saved(s core::Srv&, d json::Doc&, r int):
+	modal::close("am-overlay")
+	k := chan(s, CODE[..])
+	added := core::gi(d, r, "added")
+	removed := core::gi(d, r, "removed")
+	key ~= str("channels.manage_members_done_added")
+	if removed > 0: key = str("channels.manage_members_done_removed")
+	if added > 0 && removed > 0: key = str("channels.manage_members_done_both")
+	text ~= page::t1(key[..], "added", str(added)[..])
+	text = page::sub(text[..], "removed", str(removed)[..])
+	if k >= 0: text = page::sub(text[..], "name", s.chans[k].name[..])
+	toast(text[..], "success")
+flag(js const byte[:], key const byte[:], fb int) int:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(js, d)
+	if r < 0 || json::member(d, r, key) < 0: return fb
+	if core::gb(d, r, key) { 1 } else { core::gi(d, r, key) }
+merge(s core::Srv&, code const byte[:]):
+	k := chan(s, code)
+	if k < 0: return
+	CODE = vfmt::cp(code)
+	INTO.clear()
+	let c .= s.chans[k]
+	blog := flag(c.js[..], "forum_blog", 0)
+	page::text(page::el("merge-channel-desc"), page::t1("modals.merge_channel.desc", "name", c.name[..])[..])
+	for id ["merge-channel-preview", "merge-channel-back", "merge-channel-go"]: page::setstyle(page::el(id), "display", "none")
+	page::setstyle(page::el("merge-channel-targets"), "display", "")
+	order int[>..] ~= []
+	for i s.chans.len:
+		let t .= s.chans[i]
+		if t.code[..] == c.code[..] || t.dm || t.forum != c.forum || flag(t.js[..], "forum_blog", 0) != blog || flag(t.js[..], "text_enabled", 1) == 0: continue
+		order.push(i)
+		at ~= order.len - 1
+		while at > 0 && lang::cmp(s.chans[i].name[..], s.chans[order[at - 1]].name[..]) < 0:
+			order[at] = order[at - 1]
+			at -= 1
+		order[at] = i
+	o byte[>..] ~= []
+	for i order:
+		let t .= s.chans[i]
+		parent byte[>..] ~= []
+		for p s.chans.len: if t.parent != 0 && s.chans[p].id == t.parent: parent = str(" <span class=\"merge-channel-dim\">", esc(s.chans[p].name[..])[..], " ›</span>")
+		o.append(str("<div class=\"organize-item\" data-target=\"", esc(t.code[..])[..], "\"><span class=\"merge-channel-dim\">#</span><span style=\"flex:1\">", parent[..], " ", esc(t.name[..])[..], "</span></div>")[..])
+	if o.len == 0: o = empty(page::tr("modals.merge_channel.no_targets")[..])
+	page::fill(page::el("merge-channel-targets"), o[..])
+	display("merge-channel-modal", true)
+empty(text const byte[:]) byte[>..]: str("<p class=\"merge-channel-empty\">", esc(text)[..], "</p>")
+preview(s core::Srv&, code const byte[:]):
+	INTO = vfmt::cp(code)
+	page::setstyle(page::el("merge-channel-targets"), "display", "none")
+	page::setstyle(page::el("merge-channel-back"), "display", "")
+	page::setstyle(page::el("merge-channel-preview"), "display", "")
+	page::fill(page::el("merge-channel-preview"), empty(page::tr("modals.merge_channel.loading")[..])[..])
+	PQ = net::sio_call(s.ss[0], "merge-channels-preview", str("{\"fromCode\":", core::jq(CODE[..])[..], ",\"toCode\":", core::jq(INTO[..])[..], "}")[..])
+when(at const byte[:]) byte[>..]: tstamp::fmtdt(core::iso(at))
+plural(n int, one const byte[:], more const byte[:]) byte[>..]: page::t1(if n == 1 { one } else { more }, "n", str(n)[..])
+side(d json::Doc&, v int, label const byte[:], from const byte[:], to const byte[:]) byte[>..]:
+	ch := str("#", if core::gb(d, v, "inSource") || core::gi(d, v, "inSource") != 0 { from } else { to })
+	str("<span class=\"merge-channel-dim\">", esc(page::tr(label)[..])[..], ": ", esc(core::gs(d, v, "author")[..])[..], " · ", esc(when(core::gs(d, v, "at")[..])[..])[..], " · ", esc(ch[..])[..], "</span>")
+previewed(s core::Srv&, buf byte[>..]&):
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(buf, d)
+	box := page::el("merge-channel-preview")
+	er := core::gs(d, r, "error")
+	k := chan(s, CODE[..])
+	t := chan(s, INTO[..])
+	if r < 0 || er.len > 0 || k < 0 || t < 0:
+		why ~= str(er[..])
+		if why.len == 0: why = page::tr("modals.merge_channel.failed")
+		page::fill(box, empty(why[..])[..])
+		return
+	n := json::member(d, r, "counts")
+	from := str(s.chans[k].name[..])
+	to := str(s.chans[t].name[..])
+	msgs := core::gi(d, n, "messages")
+	dup := core::gi(d, n, "duplicates")
+	sum ~= plural(msgs, "modals.merge_channel.summary_one", "modals.merge_channel.summary_many")
+	sum = page::sub(sum[..], "from", from[..])
+	sum = page::sub(sum[..], "to", to[..])
+	o byte[>..] ~= []
+	o.append(str("<p><strong>", esc(sum[..])[..], "</strong></p>")[..])
+	if dup > 0: o.append(str("<p>", esc(plural(dup, "modals.merge_channel.duplicates_one", "modals.merge_channel.duplicates_many")[..])[..], "</p>")[..])
+	wh := core::gi(d, n, "webhooks"); sch := core::gi(d, n, "scheduled"); menus := core::gi(d, n, "roleMenus"); links := core::gi(d, n, "ferryLinks")
+	if wh + sch + menus + links > 0:
+		carried ~= page::t1("modals.merge_channel.carried", "webhooks", str(wh)[..])
+		carried = page::sub(carried[..], "scheduled", str(sch)[..])
+		carried = page::sub(carried[..], "menus", str(menus)[..])
+		carried = page::sub(carried[..], "links", str(links)[..])
+		o.append(str("<p class=\"merge-channel-dim\">", esc(carried[..])[..], "</p>")[..])
+	total := core::gi(d, r, "repostCount")
+	if total > 0:
+		o.append(str("<h4>", esc(page::t1("modals.merge_channel.reposts_title", "n", str(total)[..])[..])[..], "</h4><p class=\"merge-channel-dim\">", esc(page::tr("modals.merge_channel.reposts_desc")[..])[..], "</p><div class=\"merge-channel-ticks\"><button class=\"btn-sm\" type=\"button\" data-tick=\"all\">", esc(page::tr("modals.merge_channel.select_all")[..])[..], "</button><button class=\"btn-sm\" type=\"button\" data-tick=\"none\">", esc(page::tr("modals.merge_channel.select_none")[..])[..], "</button></div>")[..])
+		p ~= core::kids(d, json::member(d, r, "reposts"))
+		count ~= 0
+		while p >= 0:
+			drop := json::member(d, p, "drop")
+			keep := json::member(d, p, "keep")
+			o.append(str("<label class=\"merge-repost\"><input type=\"checkbox\" class=\"merge-box\" value=\"", core::gi(d, drop, "id"), "\" checked><span class=\"merge-repost-body\"><span class=\"merge-repost-text\">", esc(core::gs(d, drop, "content")[..])[..], "</span>", side(d, drop, "modals.merge_channel.repost_drop", from[..], to[..])[..], side(d, keep, "modals.merge_channel.repost_keep", from[..], to[..])[..], "</span></label>")[..])
+			count += 1
+			p = d.nodes[p].next
+		if total > count:
+			rest ~= page::t1("modals.merge_channel.reposts_more", "shown", str(count)[..])
+			rest = page::sub(rest[..], "n", str(total)[..])
+			o.append(str("<p class=\"merge-channel-dim\">", esc(rest[..])[..], "</p>")[..])
+	page::fill(box, o[..])
+	page::setstyle(page::el("merge-channel-go"), "display", "")
+confirm_merge(s core::Srv&):
+	k := chan(s, CODE[..])
+	t := chan(s, INTO[..])
+	if k < 0 || t < 0: return
+	text := page::sub(page::t1("modals.merge_channel.confirm", "from", s.chans[k].name[..])[..], "to", s.chans[t].name[..])
+	title := str("⚠️ ", page::tr("modals.merge_channel.title")[..])
+	ctl::ask(45, 0, title[..], text[..], page::tr("modals.merge_channel.merge_btn")[..], true)
+run(s core::Srv&):
+	boxes int[>..] ~= []
+	modal::all(page::el("merge-channel-preview"), "merge-box", boxes)
+	DROP.clear()
+	for x boxes: if ticked(x): DROP.append(str(if DROP.len > 0 { "," } else { "" }, dom::attrv(x, "value"))[..])
+	GQ = net::sio_call(s.ss[0], "merge-channels", str("{\"fromCode\":", core::jq(CODE[..])[..], ",\"toCode\":", core::jq(INTO[..])[..], ",\"dropReposts\":[", DROP[..], "]}")[..])
+merged(s core::Srv&, d json::Doc&, r int):
+	if fail(d, r, "modals.merge_channel.failed"): return
+	display("merge-channel-modal", false)
+	t := chan(s, INTO[..])
+	if t < 0: return
+	text ~= page::t1("modals.merge_channel.done", "name", s.chans[t].name[..])
+	text = page::sub(text[..], "moved", str(core::gi(d, r, "moved"))[..])
+	text = page::sub(text[..], "dupes", str(core::gi(d, r, "duplicates") + core::gi(d, r, "reposts"))[..])
+	toast(text[..], "success")
+	if s.cur[..] == CODE[..]: core::enter(s, INTO[..])
+changed(s core::Srv&, n int) bool:
+	ov := page::el("am-overlay")
+	if ov == 0 || !modal::inside(ov, n): return false
+	if dom::iscls(n, "am-search"):
+		typed := hin::value(n)
+		q := vfmt::lower(vfmt::trim(typed[..]))
+		rows int[>..] ~= []
+		modal::all(ov, "am-user", rows)
+		for row rows: page::setstyle(row, "display", if q.len == 0 || find(dom::attrv(row, "data-name"), q[..]) >= 0 { "" } else { "none" })
+	else if dom::iscls(n, "am-all-box"):
+		on := ticked(n)
+		all := free()
+		for x all: tick(x, on)
+	else if dom::iscls(n, "am-rbox"):
+		on := ticked(n)
+		held := holders(dom::attrv(n, "data-role"))
+		for x held: tick(x, on)
+	if !dom::iscls(n, "am-search"): refresh()
+	dom::DIRTY = 1
+	true
+double(s core::Srv&, n int) bool:
+	if dom::up_cls(n, "ct-option") == 0: return false
+	apply(s)
+	true
+key(s core::Srv&, name const byte[:]) bool:
+	ov := page::el("ct-pick-overlay")
+	if ov == 0 || modal::top() != ov || name != "Return" && name != "Enter": return false
+	apply(s)
+	true

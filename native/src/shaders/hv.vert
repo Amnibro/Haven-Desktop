@@ -1,0 +1,54 @@
+layout(std430, set = 0, binding = 0) readonly buffer Insts { vec4 d[]; };
+layout(set = 1, binding = 0) uniform View { vec4 vp; };
+layout(location = 0) out vec2 v_p;
+layout(location = 1) out vec2 v_s;
+layout(location = 2) flat out vec4 f_size;
+layout(location = 3) flat out vec4 f_clip;
+layout(location = 4) flat out vec4 f_rclip;
+layout(location = 5) flat out vec4 f_radii;
+layout(location = 6) flat out vec4 f_cradii;
+layout(location = 7) flat out vec4 f_c0;
+layout(location = 8) flat out vec4 f_c1;
+layout(location = 9) flat out vec4 f_param;
+layout(location = 10) flat out vec4 f_uv;
+layout(location = 11) flat out vec4 f_ex;
+layout(location = 12) flat out vec4 f_fx;
+layout(location = 13) flat out vec4 f_p0;
+layout(location = 14) flat out vec4 f_p1;
+layout(location = 15) flat out vec4 f_p2;
+layout(location = 16) flat out vec4 f_p3;
+void main() {
+	int k = gl_InstanceIndex * 12;
+	vec4 rect = d[k];
+	vec4 xf = d[k + 9];
+	vec4 ex = d[k + 10];
+	vec2 corner = vec2(float(gl_VertexIndex & 1), float((gl_VertexIndex >> 1) & 1));
+	vec2 local = mix(vec2(-1.0), rect.zw + vec2(1.0), corner);
+	vec2 p = rect.xy + local;
+	vec2 s = vec2(xf.x * p.x + xf.z * p.y + ex.x, xf.y * p.x + xf.w * p.y + ex.y);
+	if (xf == vec4(1.0, 0.0, 0.0, 1.0)) {
+		vec4 cl = d[k + 1];
+		s = clamp(s, cl.xy - vec2(1.0), max(cl.zw + vec2(1.0), cl.xy - vec2(1.0)));
+		local = s - ex.xy - rect.xy;
+	}
+	v_p = local;
+	v_s = s;
+	f_size = rect;
+	f_clip = d[k + 1];
+	f_rclip = d[k + 2];
+	f_radii = d[k + 3];
+	f_cradii = d[k + 4];
+	f_c0 = d[k + 5];
+	f_c1 = d[k + 6];
+	f_param = d[k + 7];
+	f_uv = d[k + 8];
+	f_ex = ex;
+	f_fx = d[k + 11];
+	int poly = int(f_fx.w + 0.5);
+	int q = int(vp.x + 0.5) + (poly - 1) * 4;
+	f_p0 = poly > 0 ? d[q] : vec4(0.0);
+	f_p1 = poly > 0 ? d[q + 1] : vec4(0.0);
+	f_p2 = poly > 0 ? d[q + 2] : vec4(0.0);
+	f_p3 = poly > 0 ? d[q + 3] : vec4(0.0);
+	gl_Position = vec4(s.x * vp.z - 1.0, 1.0 - s.y * vp.w, 0.0, 1.0);
+}

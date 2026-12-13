@@ -1,0 +1,319 @@
+into avt.he
+lang he
+namespace avt
+use std, json
+
+```he
+use page
+use hv_dom
+use hv_input
+use core
+use vfmt
+use vmsg
+use mgr
+use look
+use modals
+use ptheme
+use hv_value
+use panels
+use view
+RQ net::Http[>..] ~= []
+GONE ~= 0
+SEEN ~= 0
+OPEN ~= false
+ANIM byte[>..] ~= []
+TONE byte[>..] ~= []
+TOP byte[>..] ~= []
+LOW byte[>..] ~= []
+SHOWN byte[>..] ~= []
+SHOWT byte[>..] ~= []
+SHOWB byte[>..] ~= []
+LL byte[>..][>..] ~= []
+LU byte[>..][>..] ~= []
+slots() const byte[:]: "11|avatar|avatar-upload-preview|1\n12|border|border-upload-preview|2\n13|banner|banner-color-preview|4"
+gone(bit const byte[:]) bool:
+	v, ok := parse_int(bit, 10)
+	ok && (GONE & v) != 0
+unsaved(key const byte[:], color const byte[:]):
+	n := page::el("avatar-save-status")
+	if n == 0: return
+	t := page::tr(key)
+	page::text(n, t[..])
+	page::setstyle(n, "color", color)
+preview(s core::Srv&):
+	for ln split(slots(), '\n'):
+		name := look::fld(ln, 1)
+		box := page::el(look::fld(ln, 2))
+		if box == 0: continue
+		p := mgr::picked(s, look::fld(ln, 0))
+		saved := if gone(look::fld(ln, 3)) { str("") } else { modal::info(s, name) }
+		url := if p.len > 0 { str("file:", p[..]) } else { saved }
+		if name == "border": enable("border-crop-btn", url.len > 0)
+		if name == "banner":
+			dom::cls(box, "has-banner-image", url.len > 0)
+			html := if url.len > 0 { str("<img class=\"profile-banner-img\" alt=\"\" src=\"", vfmt::e(url[..])[..], "\">") } else { str("") }
+			page::fill(box, html[..])
+			clear := page::el("banner-remove-btn")
+			if clear != 0 && url.len > 0: dom::unset(clear, "disabled")
+			else if clear != 0: dom::setattr(clear, "disabled", "")
+		else if url.len > 0: page::fill(box, str("<img src=\"", vfmt::e(url[..])[..], "\" alt=\"", vfmt::e(page::tr(if name == "border" { "media_runtime.avatar.border_alt" } else { "media_runtime.avatar.alt" })[..])[..], "\">")[..])
+		else if name == "border": page::fill(box, str("<div style=\"width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:0.7rem;color:var(--text-muted)\">", vfmt::e(page::tr("media_runtime.none")[..])[..], "</div>")[..])
+		else:
+			who := modal::info(s, "username")
+			page::fill(box, str("<div style=\"background-color:", vmsg::tint(who[..])[..], ";width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.125rem;color:white\">", vmsg::initial(who[..])[..], "</div>")[..])
+	dom::DIRTY = 1
+darker(h const byte[:]) byte[>..]:
+	c, ok := ptheme::color(h)
+	o byte[>..] ~= []
+	o.push('#')
+	for i 3:
+		v := if ok { round(value::chan(c, i) as real * 0.35) as int } else { 0 }
+		o.push("0123456789abcdef"[v / 16]); o.push("0123456789abcdef"[v % 16])
+	o
+saved(s core::Srv&, key const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.info[..], d)
+	t := json::member(d, root, "profileTheme")
+	if t < 0 || !core::obj(d, t): return str("")
+	str(core::gs(d, t, key))
+looks(s core::Srv&):
+	box := page::el("banner-color-preview")
+	if box == 0: return
+	fall := str(vmsg::tint(modal::info(s, "username")[..]))
+	shown := if TONE.len > 0 { str(TONE[..]) } else { fall }
+	page::setstyle(box, "--profile-banner", vmsg::safecolor(shown[..], "#000000")[..])
+	SHOWN.clear(); SHOWN.append(shown[..])
+	field := page::el("banner-color-input")
+	if field != 0: hin::setvalue(field, shown[..])
+	note := page::el("banner-color-note")
+	if note != 0: page::text(note, page::tr(if TONE.len > 0 { "modals.edit_profile.banner_color_picked" } else { "modals.edit_profile.banner_color_following" })[..])
+	enable("banner-color-auto-btn", TONE.len > 0)
+	on := TOP.len > 0
+	top := if on { str(TOP[..]) } else { str(shown[..]) }
+	low := if on { str(LOW[..]) } else { darker(shown[..]) }
+	view := page::el("profile-theme-preview")
+	if view != 0 && ptheme::apply(view, top[..], low[..]): dom::cls(view, "theme-off", !on)
+	SHOWT.clear(); SHOWT.append(top[..])
+	SHOWB.clear(); SHOWB.append(low[..])
+	a := page::el("profile-theme-top"); b := page::el("profile-theme-bottom")
+	if a != 0: hin::setvalue(a, top[..])
+	if b != 0: hin::setvalue(b, low[..])
+	enable("profile-theme-off-btn", on)
+	why := page::el("profile-theme-note")
+	if why != 0: page::text(why, page::tr(if on { "modals.edit_profile.theme_on_note" } else { "modals.edit_profile.theme_off_note" })[..])
+	hint := page::el("banner-hint")
+	cfg json::Doc ~= json::Doc{}
+	croot, cerr := json::parse(s.settings[..], cfg)
+	cap := str(core::gs(cfg, croot, "max_banner_mb"))
+	most, ok := parse_int(cap[..], 10)
+	if hint != 0: page::text(hint, page::t1("modals.edit_profile.banner_hint", "max", str(if ok && most >= 1 && most <= 20 { most } else { 5 })[..])[..])
+	dom::DIRTY = 1
+enable(id const byte[:], on bool):
+	n := page::el(id)
+	if n == 0: return
+	if on: dom::unset(n, "disabled")
+	else: dom::setattr(n, "disabled", "")
+unsure(): unsaved("media_runtime.avatar.unsaved", "var(--warning, orange)")
+rows(out int[>..]&): modal::all(page::el("edit-profile-links"), "profile-link-row", out)
+sync():
+	r int[>..] ~= []
+	rows(r)
+	for i r.len:
+		if i >= LL.len: continue
+		name := hin::value(view::seek(r[i], "class", "profile-link-label-input")); url := hin::value(view::seek(r[i], "class", "profile-link-url-input"))
+		LL[i] = vfmt::cp(name[..])
+		LU[i] = vfmt::cp(url[..])
+linkbtn(mark const byte[:], name const byte[:], key const byte[:], off bool) byte[>..]:
+	t := vfmt::e(page::tr(key)[..])
+	str("<button type=\"button\" class=\"btn-sm profile-link-btn-", name, "\"", if off { " disabled" } else { "" }, " title=\"", t[..], "\" aria-label=\"", t[..], "\">", mark, "</button>")
+linkrows():
+	box := page::el("edit-profile-links")
+	if box == 0: return
+	o byte[>..] ~= []
+	for i LL.len:
+		hint := vfmt::e(page::tr("modals.edit_profile.links_label_hint")[..])
+		up := linkbtn("↑", "up", "modals.edit_profile.links_up", i == 0)
+		down := linkbtn("↓", "down", "modals.edit_profile.links_down", i == LL.len - 1)
+		gone := linkbtn("✕", "remove", "modals.edit_profile.links_remove", false)
+		o.append(str("<div class=\"profile-link-row\"><input class=\"profile-link-label-input\" type=\"text\" maxlength=\"32\" placeholder=\"", hint[..], "\" value=\"", vfmt::e(LL[i][..])[..], "\"><input class=\"profile-link-url-input\" type=\"url\" maxlength=\"300\" placeholder=\"https://\" value=\"", vfmt::e(LU[i][..])[..], "\">", up[..], down[..], gone[..], "</div>")[..])
+	page::fill(box, o[..])
+	enable("edit-profile-link-add", LL.len < 5)
+	dom::DIRTY = 1
+links(s core::Srv&) bool:
+	LL.clear(); LU.clear()
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.info[..], d)
+	list := json::member(d, root, "profileLinks")
+	if list < 0 || json::kind(d, list) != json::K_ARR: return false
+	c ~= core::kids(d, list)
+	while c >= 0:
+		name := str(core::gs(d, c, "label")); url := str(core::gs(d, c, "url"))
+		LL.push(vfmt::cp(name[..])); LU.push(vfmt::cp(url[..]))
+		c = d.nodes[c].next
+	true
+packed() byte[>..]:
+	o byte[>..] ~= []
+	o.push('[')
+	for i LL.len:
+		if vfmt::trim(LL[i][..]).len == 0 && vfmt::trim(LU[i][..]).len == 0: continue
+		if o.len > 1: o.push(',')
+		o.append(str("{\"label\":", core::jq(vfmt::trim(LL[i][..]))[..], ",\"url\":", core::jq(vfmt::trim(LU[i][..]))[..], "}")[..])
+	o.push(']')
+	o
+sound(name const byte[:], url const byte[:]) bool:
+	if name.len == 0 && url.len == 0: return true
+	count ~= 0
+	for c name:
+		if c < 32 || c == 127: return false
+		if (c & 0xc0) != 0x80: count += 1
+	if count == 0 || count > 32 || url.len < 9 || url.len > 300: return false
+	scheme := vfmt::lower(url[0..8])
+	if scheme[..] != "https://": return false
+	for c url: if c <= 32 || c == 127: return false
+	rest := url[8..url.len]
+	cut ~= rest.len
+	for i rest.len: if cut == rest.len && (rest[i] == '/' || rest[i] == '?' || rest[i] == '#'): cut = i
+	cut > 0 && find(rest[0..cut], "@") < 0
+linkclick(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "btn-sm")
+	if b == 0: return false
+	add := dom::attrv(b, "id") == "edit-profile-link-add"
+	up := dom::iscls(b, "profile-link-btn-up"); down := dom::iscls(b, "profile-link-btn-down"); cut := dom::iscls(b, "profile-link-btn-remove")
+	if !add && !up && !down && !cut: return false
+	if dom::hasattr(b, "disabled"): return true
+	sync()
+	if add: LL.push(vfmt::cp("")); LU.push(vfmt::cp(""))
+	else:
+		r int[>..] ~= []
+		rows(r)
+		at ~= -1
+		for i r.len: if r[i] == dom::up_cls(b, "profile-link-row"): at = i
+		if at < 0 || at >= LL.len: return true
+		if cut: remove_at(LL, at); remove_at(LU, at)
+		else:
+			to := if up { at - 1 } else { at + 1 }
+			if to < 0 || to >= LL.len: return true
+			name := vfmt::cp(LL[at][..]); url := vfmt::cp(LU[at][..])
+			LL[at] = vfmt::cp(LL[to][..]); LU[at] = vfmt::cp(LU[to][..])
+			LL[to] = vfmt::cp(name[..]); LU[to] = vfmt::cp(url[..])
+	linkrows()
+	if add:
+		r int[>..] ~= []
+		rows(r)
+		if r.len > 0: hin::focus(view::seek(r[r.len - 1], "class", "profile-link-label-input"), false)
+	true
+click(s core::Srv&, n int) bool:
+	if linkclick(s, n): return true
+	off := dom::up_cls(n, "btn-sm")
+	if off != 0 && (dom::attrv(off, "id") == "banner-color-auto-btn" || dom::attrv(off, "id") == "profile-theme-off-btn"):
+		if dom::hasattr(off, "disabled"): return true
+		if dom::attrv(off, "id") == "banner-color-auto-btn": TONE.clear()
+		else: TOP.clear(); LOW.clear()
+		looks(s)
+		unsure()
+		return true
+	for ln split(slots(), '\n'):
+		if dom::up_cls(n, "btn-sm") == 0 || dom::attrv(dom::up_cls(n, "btn-sm"), "id") != str(look::fld(ln, 1), "-remove-btn"): continue
+		mgr::forget(s, look::fld(ln, 0))
+		v, ok := parse_int(look::fld(ln, 3), 10)
+		GONE = GONE | v
+		preview(s)
+		unsure()
+		return true
+	false
+post(s core::Srv&, route const byte[:], body const byte[:]):
+	head := str("Authorization: Bearer ", s.token[..], "\r\n", if body.len > 0 { "Content-Type: application/json\r\n" } else { "" })
+	RQ.push(net::http_start("POST", str(s.base[..], route)[..], head[..], body))
+commit(s core::Srv&) bool:
+	sync()
+	for i LL.len:
+		if !sound(vfmt::trim(LL[i][..]), vfmt::trim(LU[i][..])):
+			panels::toast(page::tr("toasts.profile_link_invalid")[..], "error")
+			return false
+	now := packed()
+	if links(s):
+		was := packed()
+		if now[..] != was[..]:
+			if s.ss.len > 0: net::sio_emit(s.ss[0], "set-profile-links", str("{\"links\":", now[..], "}")[..])
+			core::patch(s, "profileLinks", now[..])
+	for ln split(slots(), '\n'):
+		name := look::fld(ln, 1)
+		p := mgr::picked(s, look::fld(ln, 0))
+		if p.len > 0:
+			core::upload_as(s, p[..], str("/api/upload-", name)[..])
+			mgr::forget(s, look::fld(ln, 0))
+		else if gone(look::fld(ln, 3)):
+			post(s, str("/api/remove-", name)[..], "")
+			core::patchs(s, name, "")
+			if name != "banner" && s.ss.len > 0: net::sio_emit(s.ss[0], str("set-", name)[..], "{\"url\":\"\"}")
+	GONE = 0
+	tone := modal::info(s, "bannerColor")
+	if TONE[..] != tone[..]:
+		body := str("{\"color\":", if TONE.len > 0 { core::jq(TONE[..]) } else { str("null") }, "}")
+		if s.ss.len > 0: net::sio_emit(s.ss[0], "set-banner-color", body[..])
+		core::patchs(s, "bannerColor", TONE[..])
+	was := saved(s, "top"); under := saved(s, "bottom")
+	if TOP[..] != was[..] || LOW[..] != under[..]:
+		pair := if TOP.len > 0 { str("{\"top\":", core::jq(TOP[..]), ",\"bottom\":", core::jq(LOW[..]), "}") } else { str("{\"top\":null,\"bottom\":null}") }
+		if s.ss.len > 0: net::sio_emit(s.ss[0], "set-profile-theme", pair[..])
+		held := if TOP.len > 0 { str(pair[..]) } else { str("null") }
+		core::patch(s, "profileTheme", held[..])
+	s.rev += 1
+	box := page::el("animate-profile-select")
+	if box != 0:
+		v := hin::value(box)
+		if v[..] != ANIM[..]:
+			body := str("{\"mode\":", core::jq(v[..])[..], "}")
+			post(s, "/api/set-animate-profile", body[..])
+			core::patchs(s, "animateProfile", v[..])
+			if s.ss.len > 0: net::sio_emit(s.ss[0], "set-animate-profile", body[..])
+			ANIM.clear()
+			ANIM.append(v[..])
+	unsaved("media_runtime.avatar.saved", "var(--success, #6f6)")
+	true
+step(s core::Srv&):
+	m := page::el("rename-modal")
+	shown := m != 0 && find(dom::attrv(m, "style"), "none") < 0
+	if shown && !OPEN:
+		OPEN = true
+		GONE = 0
+		SEEN = s.fpick.len
+		unsaved("", "")
+		v := hin::value(page::el("animate-profile-select"))
+		ANIM.clear()
+		ANIM.append(v[..])
+		preview(s)
+		TONE.clear(); TOP.clear(); LOW.clear()
+		tone := modal::info(s, "bannerColor")
+		if tone[..] != "null": TONE.append(tone[..])
+		was := saved(s, "top"); under := saved(s, "bottom")
+		TOP.append(was[..]); LOW.append(under[..])
+		looks(s)
+		group := page::el("edit-profile-links-group")
+		has := links(s)
+		if group != 0: page::setstyle(group, "display", if has { "" } else { "none" })
+		linkrows()
+	if shown:
+		a := page::el("banner-color-input"); b := page::el("profile-theme-top"); c := page::el("profile-theme-bottom")
+		if a != 0 && hin::value(a)[..] != SHOWN[..]:
+			picked := hin::value(a)
+			TONE.clear(); TONE.append(picked[..])
+			looks(s); unsure()
+		else if b != 0 && c != 0 && (hin::value(b)[..] != SHOWT[..] || hin::value(c)[..] != SHOWB[..]):
+			up := hin::value(b); down := hin::value(c)
+			TOP.clear(); TOP.append(up[..])
+			LOW.clear(); LOW.append(down[..])
+			looks(s); unsure()
+	if !shown && OPEN:
+		OPEN = false
+		GONE = 0
+		for ln split(slots(), '\n'): mgr::forget(s, look::fld(ln, 0))
+	if shown && s.fpick.len != SEEN:
+		SEEN = s.fpick.len
+		preview(s)
+		unsaved("media_runtime.avatar.unsaved", "var(--warning, orange)")
+	i ~= 0
+	while i < RQ.len:
+		if net::http_pump(RQ[i]) == net::HTTP_PENDING: i += 1
+		else: remove_at(RQ, i)
+```

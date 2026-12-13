@@ -1,0 +1,20 @@
+into t_e2e.he
+lang he
+use std, os, crypto.rand
+
+```he
+use e2e
+ok(t bool, what const byte[:]): print(if t { "PASS " } else { "FAIL " }, what); flush_stdout()
+main():
+	a e2e::Keys ~= e2e::Keys{}; b e2e::Keys ~= e2e::Keys{}; t := "hello over an encrypted DM"; none byte[>..] ~= []
+	e2e::set_priv(a, crypto::random_bytes(32)[..]); e2e::set_priv(b, crypto::random_bytes(32)[..])
+	c2, s2 := e2e::seal(a, t, b.pub[..], none[..]); p2, o2 := e2e::open(b, c2[..], a.pub[..]); m2, q2 := e2e::open(a, c2[..], b.pub[..])
+	ok(s2 && o2 && p2[..] == t && q2 && m2[..] == t && find(c2[..], "\"v\":2") > 0, "classical DM round trip, both sides")
+	e2e::set_seed(a, crypto::random_bytes(64)[..]); e2e::set_seed(b, crypto::random_bytes(64)[..])
+	c4, s4 := e2e::seal(a, t, b.pub[..], b.ek[..]); p4, o4 := e2e::open(b, c4[..], a.pub[..]); m4, q4 := e2e::open(a, c4[..], b.pub[..])
+	ok(s4 && o4 && p4[..] == t && find(c4[..], "\"v\":4") > 0, str("hybrid DM opens for the receiver, key sizes ", b.ek.len, " and ", b.dk.len)[..])
+	ok(q4 && m4[..] == t, "hybrid DM opens for the sender through the self copy")
+	x, bad := e2e::open(b, c4[..], b.pub[..])
+	ok(!bad, "a wrong sender key does not open the message")
+	ok(e2e::b64(e2e::unb("aGF2ZW4tbmF0aXZl")[..])[..] == "aGF2ZW4tbmF0aXZl" && e2e::hex("AZ")[..] == "415a", "base64 and hex helpers")
+```

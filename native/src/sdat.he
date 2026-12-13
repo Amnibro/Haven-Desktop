@@ -1,0 +1,1000 @@
+namespace sdat
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use prefs
+use panels
+use vmsg
+use look
+use acct
+use alg
+use calls
+use modals
+use cty
+use json
+SG ~= -1
+NA ~= -1
+NV byte[>..] ~= []
+NF ~= false
+CG ~= -1
+CT ~= 0
+LG ~= -1
+FQ ~= -1
+AB ~= -1
+AD ~= -1
+AU ~= -1
+RR net::Http[>..] ~= []
+SR net::Http[>..] ~= []
+PR net::Http[>..] ~= []
+TR net::Http[>..] ~= []
+PB byte[>..] ~= []
+VJ byte[>..] ~= []
+AL ~= -1
+AV ~= -1
+TB byte[>..] ~= []
+VT ~= 0.0
+OPEN byte[>..] ~= []
+ORD byte[>..] ~= []
+dflt() const byte[:]: "react,reply,quote,thread,copy-link,pin,archive,nsfw,edit,delete"
+label(k const byte[:]) byte[>..]:
+	key := if k == "react" { "msg_toolbar.react" } else if k == "reply" { "msg_toolbar.reply" } else if k == "quote" { "msg_toolbar.quote" } else if k == "thread" { "msg_toolbar.thread" } else if k == "copy-link" { "msg_toolbar.copy_link" } else if k == "pin" { "media_runtime.toolbar.pin" } else if k == "archive" { "media_runtime.toolbar.protect" } else if k == "nsfw" { "msg_toolbar.mark_nsfw" } else if k == "edit" { "msg_toolbar.edit" } else { "msg_toolbar.delete" }
+	page::tr(key)
+order(s core::Srv&) byte[>..]:
+	raw := prefs::get(s, "toolbar.order", "")
+	o byte[>..] ~= []
+	for k split(raw[..], ','):
+		seen := str(",", o[..], ",")
+		piece := if o.len > 0 { str(",", k) } else { str(k) }
+		if k.len > 0 && find(dflt(), k) >= 0 && find(seen[..], str(",", k, ",")[..]) < 0: o.append(piece[..])
+	for k split(dflt(), ','):
+		seen := str(",", o[..], ",")
+		piece := if o.len > 0 { str(",", k) } else { str(k) }
+		if find(seen[..], str(",", k, ",")[..]) < 0: o.append(piece[..])
+	o
+rows(s core::Srv&):
+	l := page::el("toolbar-order-list")
+	if l == 0: return
+	o byte[>..] ~= []
+	ks := order(s)
+	n ~= 0
+	tot ~= 0
+	for k split(ks[..], ','): tot += 1
+	for k split(ks[..], ','):
+		lb := label(k)
+		up := page::tr("media_runtime.move_up")
+		dn := page::tr("media_runtime.move_down")
+		o.append(str("<div class=\"toolbar-order-item\"><span class=\"toolbar-order-item-label\">", vfmt::e(lb[..])[..], "</span><div class=\"toolbar-order-item-controls\"><button type=\"button\" class=\"toolbar-order-move\" data-dir=\"up\" data-key=\"", k, "\"", if n == 0 { " disabled" } else { "" }, " title=\"", vfmt::e(up[..])[..], "\">▲</button><button type=\"button\" class=\"toolbar-order-move\" data-dir=\"down\" data-key=\"", k, "\"", if n == tot - 1 { " disabled" } else { "" }, " title=\"", vfmt::e(dn[..])[..], "\">▼</button></div></div>")[..])
+		n += 1
+	page::fill(l, o[..])
+move(s core::Srv&, key const byte[:], dir const byte[:]):
+	ks := order(s)
+	arr byte[>..][>..] ~= []
+	for k split(ks[..], ','):
+		b byte[>..] ~= []
+		b.append(k)
+		arr.push(b)
+	for i arr.len:
+		if arr[i][..] != key: continue
+		j := if dir == "up" { i - 1 } else { i + 1 }
+		if j < 0 || j >= arr.len: break
+		t byte[>..] ~= []
+		t.append(arr[i][..])
+		arr[i].clear(); arr[i].append(arr[j][..])
+		arr[j].clear(); arr[j].append(t[..])
+		break
+	o byte[>..] ~= []
+	for i arr.len:
+		if i > 0: o.push(',')
+		o.append(arr[i][..])
+	prefs::set(s, "toolbar.order", o[..])
+	rows(s)
+whatsnew(s core::Srv&):
+	el := page::el("whats-new-version")
+	if el == 0: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.info[..], d)
+	ver := core::gs(d, root, "version")
+	if ver.len == 0: return
+	pref := prefs::get(s, "ctl.whats-new-select", "minor")
+	cnt := if pref[..] == "all" { 3 } else if pref[..] == "minor" { 2 } else if pref[..] == "major" { 1 } else { 0 }
+	o byte[>..] ~= []
+	o.push('v')
+	i ~= 0
+	part ~= 0
+	while part < 3 && i < ver.len:
+		j ~= i
+		while j < ver.len && ver[j] >= '0' && ver[j] <= '9': j += 1
+		o.append(str("<span class=\"", if part < cnt { "whats-new-part-on" } else { "" }, "\">", ver[i..j], "</span>")[..])
+		if part < 2 && j < ver.len && ver[j] == '.': o.push('.'); j += 1
+		i = j
+		part += 1
+	if i < ver.len: o.append(str("<span class=\"whats-new-suffix\">", vfmt::e(ver[i..])[..], "</span>")[..])
+	page::fill(el, o[..])
+sessions(s core::Srv&):
+	l := page::el("sessions-list")
+	if l == 0: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.sess[..], d)
+	c ~= if root >= 0 { core::kids(d, root) } else { -1 }
+	o byte[>..] ~= []
+	if c < 0:
+		nn := page::tr("settings.sessions_section.none")
+		o.append(str("<p class=\"muted-text\">", vfmt::e(nn[..])[..], "</p>")[..])
+	while c >= 0:
+		cur := core::gb(d, c, "current")
+		ip := core::gs(d, c, "ip")
+		since := core::gr(d, c, "since")
+		mins := (((time() as real) - since / 1000.0) / 60.0) as int
+		rel := if since <= 0.0 { str("") } else if mins < 1 { page::tr("settings.sessions_section.just_now") } else if mins < 60 { page::t1("settings.sessions_section.mins", "n", str(mins)[..]) } else if mins < 1440 { page::t1("settings.sessions_section.hours", "n", str(mins / 60)[..]) } else { page::t1("settings.sessions_section.days", "n", str(mins / 1440)[..]) }
+		tg := page::tr("settings.sessions_section.this_device")
+		ctag := if cur { str("<span class=\"session-current-tag\">", vfmt::e(tg[..])[..], "</span>") } else { str("") }
+		o.append(str("<div class=\"session-item", if cur { " is-current" } else { "" }, "\"><span class=\"session-device\">", vfmt::e(core::gs(d, c, "device")[..])[..], "</span>", ctag[..], "<span class=\"session-meta\">", vfmt::e(ip[..])[..], if ip.len > 0 && since > 0.0 { "<br>" } else { "" }, vfmt::e(rel[..])[..], "</span></div>")[..])
+		c = d.nodes[c].next
+	page::fill(l, o[..])
+namecolor(s core::Srv&, b const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(b, d)
+	r0 := json::element(d, root, 0)
+	row := page::el("name-color-row")
+	sel := page::el("name-color-select")
+	if sel == 0: return
+	ch ~= core::kids(d, json::member(d, r0, "choices"))
+	o byte[>..] ~= []
+	n ~= 0
+	auto := page::tr("settings.role_display.name_color_auto")
+	o.append(str("<option value=\"\">", vfmt::e(auto[..])[..], "</option>")[..])
+	while ch >= 0:
+		o.append(str("<option value=\"", core::gi(d, ch, "id"), "\">", vfmt::e(core::gs(d, ch, "name")[..])[..], "</option>")[..])
+		n += 1
+		ch = d.nodes[ch].next
+	page::setstyle(row, "display", if n > 1 { "" } else { "none" })
+	page::fill(sel, o[..])
+	cv := core::gi(d, r0, "chosen")
+	cvs := if cv > 0 { str(cv) } else { str("") }
+	NV.clear(); NV.append(cvs[..])
+	NF = true
+	hin::setvalue(sel, NV[..])
+	dom::DIRTY = 1
+provs() const byte[:]: "lastfm|🎵|Last.fm|1|https://www.last.fm/api/account/create|2|LASTFM_API_KEY:api_key|0\nsteam|🎮|Steam|0|https://steamcommunity.com/dev/apikey|3|STEAM_API_KEY:api_key|0\nspotify|🎧|Spotify|0|https://developer.spotify.com/dashboard|6|SPOTIFY_CLIENT_ID:client_id,SPOTIFY_CLIENT_SECRET:client_secret|1"
+tk(k const byte[:]) byte[>..]: page::tr(str("users.connections.", k)[..])
+ph(s core::Srv&) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.me[..], d)
+	un := if root >= 0 { core::gs(d, root, "username") } else { str("") }
+	o byte[>..] ~= []
+	for i un.len:
+		c := un[i]
+		if o.len < 15 && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'): o.push(c)
+	if o.len == 0: o.append(tk("username_placeholder")[..])
+	o
+prov(s core::Srv&, row const byte[:], adm bool, linked bool, dn const byte[:], cfg bool) byte[>..]:
+	id := look::fld(row, 0)
+	un := look::fld(row, 3) == "1"
+	sub byte[>..] ~= []
+	btn byte[>..] ~= []
+	mng byte[>..] ~= []
+	if adm:
+		mng.append(str("<button class=\"btn-sm connection-rekey\" data-provider=\"", id, "\">", tk("change_key")[..], "</button>")[..])
+		if cfg: mng.append(str("<button class=\"btn-sm connection-forget\" data-provider=\"", id, "\">", tk("remove_key")[..], "</button>")[..])
+	if !cfg:
+		nsub := if adm { tk("not_setup") } else { tk("not_enabled") }
+		sub.append(nsub[..])
+		if adm: btn.append(str("<button class=\"btn-sm connection-setup\" data-provider=\"", id, "\">", tk("setup")[..], "</button>")[..])
+	else if linked:
+		en := vfmt::e(dn)
+		lsub := if dn.len > 0 { page::t1("users.connections.linked_as", "name", en[..]) } else { tk("linked") }
+		sub.append(lsub[..])
+		btn.append(str("<button class=\"btn-sm connection-unlink\" data-provider=\"", id, "\">", tk("unlink")[..], "</button>")[..])
+		btn.append(mng[..])
+	else:
+		bl := tk(str(id, "_blurb")[..])
+		sub.append(bl[..])
+		kind := if un { "btn-sm btn-accent connection-username-toggle" } else { "btn-sm btn-accent connection-link" }
+		lab := if un { tk("connect") } else { tk("link") }
+		btn.append(str("<button class=\"", kind, "\" data-provider=\"", id, "\">", lab[..], "</button>")[..])
+		btn.append(mng[..])
+	cn := page::tr("modals.common.cancel")
+	frm byte[>..] ~= []
+	if adm:
+		stp byte[>..] ~= []
+		ns, nok := parse_int(look::fld(row, 5))
+		for i ns:
+			sk := str(id, "_step_", i + 1)
+			sv := if id == "spotify" && i == 3 { page::t1("users.connections.spotify_step_4", "uri", str(s.base[..], "/connect/spotify/callback")[..]) } else { tk(sk[..]) }
+			stp.append(str("<li>", sv[..], "</li>")[..])
+		flds byte[>..] ~= []
+		fl := look::fld(row, 6)
+		for f split(fl, ','):
+			e := find(f, ":")
+			lab := tk(f[e + 1..])
+			flds.append(str("<label class=\"connection-field\"><span>", lab[..], "</span><input type=\"password\" autocomplete=\"off\" spellcheck=\"false\" data-env-key=\"", f[0..e], "\" placeholder=\"", tk("key_placeholder")[..], "\"></label>")[..])
+		hint := if cfg { tk("save_hint_replace") } else { tk("save_hint") }
+		hl := tk(str(id, "_help")[..])
+		sv2 := page::tr("modals.common.save")
+		frm.append(str("<div class=\"connection-setup-form\" data-provider=\"", id, "\" hidden><a class=\"connection-help\" href=\"", look::fld(row, 4), "\" target=\"_blank\" rel=\"noopener noreferrer\">", hl[..], " ↗</a><ol class=\"connection-steps\">", stp[..], "</ol>", flds[..], "<div class=\"connection-setup-actions\"><button class=\"btn-sm btn-accent connection-save\" data-provider=\"", id, "\">", sv2[..], "</button><button class=\"btn-sm connection-cancel\" data-provider=\"", id, "\">", cn[..], "</button></div><small class=\"settings-hint\">", hint[..], "</small></div>")[..])
+	usr byte[>..] ~= []
+	if cfg && !linked && un:
+		pn := ph(s)
+		nt := tk("lastfm_note")
+		unl := tk("lastfm_username")
+		cnt := tk("connect")
+		usr.append(str("<div class=\"connection-username-form\" data-provider=\"", id, "\" hidden><label class=\"connection-field\"><span>", unl[..], "</span><input type=\"text\" autocomplete=\"off\" spellcheck=\"false\" data-username-for=\"", id, "\" placeholder=\"", vfmt::e(pn[..])[..], "\"></label><div class=\"connection-setup-actions\"><button class=\"btn-sm btn-accent connection-username-save\" data-provider=\"", id, "\">", cnt[..], "</button><button class=\"btn-sm connection-username-cancel\" data-provider=\"", id, "\">", cn[..], "</button></div><small class=\"settings-hint\">", nt[..], "</small></div>")[..])
+	str("<div class=\"connection-block\"><div class=\"connection-row", if cfg { "" } else { " is-unavailable" }, "\"><span class=\"connection-icon\">", look::fld(row, 1), "</span><span class=\"connection-info\"><span class=\"connection-name\">", look::fld(row, 2), "</span><span class=\"connection-sub\">", sub[..], "</span></span>", btn[..], "</div>", frm[..], usr[..], "</div>")
+connections(s core::Srv&):
+	h := page::el("connections-list")
+	if h == 0: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.conns[..], d)
+	lst ~= if root >= 0 { core::kids(d, json::member(d, root, "connections")) } else { -1 }
+	av := if root >= 0 { json::member(d, root, "available") } else { -1 }
+	lk byte[>..] ~= []
+	while lst >= 0:
+		lk.append(str("|", core::gs(d, lst, "provider")[..], "=", core::gs(d, lst, "displayName")[..], "|")[..])
+		lst = d.nodes[lst].next
+	w := vmsg::me(s)
+	o byte[>..] ~= []
+	adv byte[>..] ~= []
+	for row split(provs(), '\n'):
+		id := look::fld(row, 0)
+		mark := str("|", id, "=")
+		at := find(lk[..], mark[..])
+		linked := at >= 0
+		dn byte[>..] ~= []
+		if linked:
+			rest := lk[at + mark.len..]
+			e := find(rest, "|")
+			if e >= 0: dn.append(rest[0..e])
+		avl := av >= 0 && core::gb(d, av, id)
+		html := prov(s, row, w.admin, linked, dn[..], avl)
+		if look::fld(row, 7) == "1" && !linked && !avl: adv.append(html[..])
+		else: o.append(html[..])
+	if adv.len > 0: o.append(str("<details class=\"connection-advanced\"><summary>", tk("other_options")[..], "</summary>", adv[..], "</details>")[..])
+	page::fill(h, o[..])
+	dom::DIRTY = 1
+listening(s core::Srv&):
+	on := s.lis.len > 0
+	ck := page::el("listening-enabled")
+	if ck != 0: look::put(ck, if on { "1" } else { "0" })
+	rw := page::el("listening-url-row")
+	if rw != 0: look::setattr(rw, "hidden", if on { "" } else { "1" })
+	u := page::el("listening-url")
+	url := if on { str(s.base[..], "/api/webhooks/listening/", s.lis[..]) } else { str("") }
+	if u != 0: hin::setvalue(u, url[..])
+	for i look::CI.len: if look::CI[i] == ck: look::CV[i].clear(); look::CV[i].append(if on { "1" } else { "0" })
+blocked(b const byte[:]):
+	l := page::el("blocked-users-list")
+	if l == 0: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(b, d)
+	c ~= if root >= 0 { core::kids(d, json::member(d, root, "users")) } else { -1 }
+	o byte[>..] ~= []
+	if c < 0:
+		nb := page::tr("settings.data_privacy.blocked_none")
+		o.append(str("<p class=\"muted-text\">", vfmt::e(nb[..])[..], "</p>")[..])
+	ub := page::tr("blocks.unblock")
+	while c >= 0:
+		un := core::gs(d, c, "username")
+		dn := core::gs(d, c, "displayName")
+		nm := if dn.len > 0 { dn } else { un }
+		o.append(str("<div class=\"blocked-user-item\" data-uid=\"", core::gi(d, c, "id"), "\"><span class=\"blocked-user-name\">", vfmt::e(nm[..])[..], "</span><span class=\"blocked-user-handle\">@", vfmt::e(un[..])[..], "</span><button type=\"button\" class=\"btn-xs blocked-user-unblock\">", vfmt::e(ub[..])[..], "</button></div>")[..])
+		c = d.nodes[c].next
+	page::fill(l, o[..])
+dctl(b const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root := alg::top(b, d)
+	if root < 0: return
+	guest := core::gb(d, root, "isGuest")
+	allowed := core::gb(d, root, "allowSelfPurge") && !guest
+	pb := page::el("self-purge-block")
+	if pb != 0: page::setstyle(pb, "display", if allowed { "" } else { "none" })
+	eb := page::el("data-export-block")
+	if eb != 0: page::setstyle(eb, "display", if guest { "none" } else { "" })
+	sel := page::el("auto-delete-select")
+	ds := str(core::gi(d, root, "autoDeleteDays"))
+	if sel != 0 && json::member(d, root, "autoDeleteDays") >= 0:
+		hin::setvalue(sel, ds[..])
+		dom::setattr(sel, "data-current", ds[..])
+rec(b const byte[:]):
+	st := page::el("recovery-code-status")
+	if st == 0: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(b, d)
+	if root < 0: return
+	cnt := core::gi(d, root, "count")
+	cs := str(cnt)
+	m := if cnt > 1 { page::t1("settings.recovery_section.status_other", "count", cs[..]) } else if cnt == 1 { page::t1("settings.recovery_section.status_one", "count", cs[..]) } else { page::tr("settings.recovery_section.no_codes") }
+	page::text(st, m[..])
+rest(s core::Srv&, path const byte[:]):
+	RR.clear()
+	RR.push(net::http_start("GET", str(s.base[..], path)[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+formof(h int, cls const byte[:], id const byte[:]) int:
+	if h == 0: return 0
+	m ~= dom::step(h, h)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::iscls(m, cls) && dom::attrv(m, "data-provider") == id: return m
+		m = dom::step(m, h)
+	0
+inputs(f int, out int[>..]&):
+	m ~= dom::step(f, f)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::tagname(m) == "input": out.push(m)
+		m = dom::step(m, f)
+togl(h int, cls const byte[:], id const byte[:]):
+	f := formof(h, cls, id)
+	if f == 0: return
+	ins int[>..] ~= []
+	inputs(f, ins)
+	if dom::hasattr(f, "hidden"):
+		dom::unset(f, "hidden")
+		if ins.len > 0: hin::focus(ins[0], false)
+	else: dom::setattr(f, "hidden", "")
+	dom::DIRTY = 1
+clr(h int, cls const byte[:], id const byte[:]):
+	f := formof(h, cls, id)
+	if f == 0: return
+	ins int[>..] ~= []
+	inputs(f, ins)
+	for i ins.len: hin::setvalue(ins[i], "")
+	dom::setattr(f, "hidden", "")
+	dom::DIRTY = 1
+save(s core::Srv&, h int, id const byte[:]):
+	f := formof(h, "connection-setup-form", id)
+	if f == 0: return
+	ins int[>..] ~= []
+	inputs(f, ins)
+	for i ins.len:
+		tv := hin::value(ins[i])
+		tt := vfmt::trim(tv[..])
+		if tt.len == 0: core::note(s, tk("fill_fields")[..], true); return
+	for i ins.len:
+		tv := hin::value(ins[i])
+		tt := vfmt::trim(tv[..])
+		net::sio_emit(s.ss[0], "set-integration-key", str("{\"key\":", core::jq(dom::attrv(ins[i], "data-env-key"))[..], ",\"value\":", core::jq(tt[..])[..], "}")[..])
+		hin::setvalue(ins[i], "")
+	dom::setattr(f, "hidden", "")
+	dom::DIRTY = 1
+usave(s core::Srv&, h int, id const byte[:]):
+	f := formof(h, "connection-username-form", id)
+	if f == 0: return
+	ins int[>..] ~= []
+	inputs(f, ins)
+	if ins.len == 0: return
+	tv := hin::value(ins[0])
+	tt := vfmt::trim(tv[..])
+	if tt.len == 0: core::note(s, tk("enter_lastfm")[..], true); return
+	net::sio_emit(s.ss[0], "link-lastfm", str("{\"username\":", core::jq(tt[..])[..], "}")[..])
+	hin::setvalue(ins[0], "")
+	dom::setattr(f, "hidden", "")
+	dom::DIRTY = 1
+provrow(i int) byte[>..]:
+	o byte[>..] ~= []
+	k ~= 0
+	for row split(provs(), '\n'):
+		if k == i: o.append(row)
+		k += 1
+	o
+pindex(id const byte[:]) int:
+	k ~= 0
+	for row split(provs(), '\n'):
+		if look::fld(row, 0) == id: return k
+		k += 1
+	-1
+forgetreq() int:
+	r := FQ
+	FQ = -1
+	r
+fconfirm(i int) byte[>..]:
+	r := provrow(i)
+	nm := look::fld(r[..], 2)
+	page::t1("users.connections.remove_key_confirm", "provider", nm)
+forget(s core::Srv&, i int):
+	r := provrow(i)
+	fl := look::fld(r[..], 6)
+	ks byte[>..] ~= []
+	for f split(fl, ','):
+		e := find(f, ":")
+		q := core::jq(f[0..e])
+		if ks.len > 0: ks.push(',')
+		ks.append(q[..])
+	net::sio_emit(s.ss[0], "clear-integration-key", str("{\"keys\":[", ks[..], "]}")[..])
+conact(s core::Srv&, c const byte[:], b int):
+	id := dom::attrv(b, "data-provider")
+	h := page::el("connections-list")
+	if c == "connection-setup" || c == "connection-rekey": togl(h, "connection-setup-form", id)
+	else if c == "connection-username-toggle": togl(h, "connection-username-form", id)
+	else if c == "connection-cancel": clr(h, "connection-setup-form", id)
+	else if c == "connection-username-cancel": clr(h, "connection-username-form", id)
+	else if c == "connection-save": save(s, h, id)
+	else if c == "connection-username-save": usave(s, h, id)
+	else if c == "connection-link": net::sio_emit(s.ss[0], "get-connect-token", str("{\"provider\":", core::jq(id)[..], "}")[..])
+	else if c == "connection-unlink": net::sio_emit(s.ss[0], "unlink-connection", str("{\"provider\":", core::jq(id)[..], "}")[..])
+	else if c == "connection-forget": FQ = pindex(id)
+conclick(s core::Srv&, n int) bool:
+	lb := dom::up_cls(n, "layout-opt")
+	if lb != 0:
+		prefs::set(s, "layout", dom::attrv(lb, "data-layout"))
+		laymark(s)
+		return true
+	vb := dom::up_cls(n, "lv-vote")
+	if vb != 0:
+		AV = net::sio_call(s.ss[0], "vote-layout", str("{\"id\":", core::jq(dom::attrv(vb, "data-id"))[..], ",\"on\":", if dom::attrv(vb, "data-on") == "1" { "true" } else { "false" }, "}")[..])
+		return true
+	tb := dom::up_cls(n, "lv-try")
+	if tb != 0:
+		prefs::set(s, "layout", dom::attrv(tb, "data-layout"))
+		laymark(s)
+		return true
+	ub := dom::up_cls(n, "blocked-user-unblock")
+	if ub != 0:
+		row := dom::up_cls(ub, "blocked-user-item")
+		AU = net::sio_call(s.ss[0], "unblock-user", str("{\"userId\":", dom::attrv(row, "data-uid"), "}")[..])
+		return true
+	for c split("connection-setup connection-rekey connection-username-toggle connection-username-cancel connection-username-save connection-save connection-cancel connection-forget connection-link connection-unlink", ' '):
+		b := dom::up_cls(n, c)
+		if b != 0: conact(s, c, b); return true
+	false
+want(s core::Srv&) bool:
+	if CT == s.ctokgen: return false
+	CT = s.ctokgen
+	OPEN.clear()
+	OPEN.append(s.ctok[..])
+	true
+sounds(b const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(b, d)
+	c ~= if root >= 0 { core::kids(d, json::member(d, root, "sounds")) } else { -1 }
+	bi byte[>..] ~= []
+	cu byte[>..] ~= []
+	while c >= 0:
+		nm := core::gs(d, c, "name")
+		en := vfmt::e(nm[..])
+		op := str("<option value=\"custom:", en[..], "\" data-custom=\"1\">", en[..], "</option>")
+		if core::gb(d, c, "builtin"): bi.append(op[..])
+		else: cu.append(op[..])
+		c = d.nodes[c].next
+	gb1 := page::tr("modals.sound_manager.group_builtin")
+	gc1 := page::tr("modals.sound_manager.group_custom")
+	for id split("notif-msg-sound notif-sent-sound notif-mention-sound notif-join-sound notif-leave-sound", ' '):
+		sel := page::el(id)
+		if sel == 0: continue
+		cur := hin::value(sel)
+		h byte[>..] ~= []
+		nn byte[>..] ~= []
+		oc ~= dom::NODES[sel].first as int
+		while oc != 0:
+			if dom::NODES[oc].tag != 0 && dom::tagname(oc) == "option":
+				v := hin::optval(oc)
+				t byte[>..] ~= []
+				dom::content(oc, t)
+				tt := vfmt::trim(t[..])
+				ev := vfmt::e(v[..])
+				et := vfmt::e(tt[..])
+				op := str("<option value=\"", ev[..], "\">", et[..], "</option>")
+				if v[..] == "none": nn.append(op[..])
+				else: h.append(op[..])
+			oc = dom::NODES[oc].next as int
+		if bi.len > 0: h.append(str("<optgroup label=\"🎙️ ", gb1[..], "\" data-custom-group=\"1\">", bi[..], "</optgroup>")[..])
+		if cu.len > 0: h.append(str("<optgroup label=\"🎵 ", gc1[..], "\" data-custom-group=\"1\">", cu[..], "</optgroup>")[..])
+		h.append(nn[..])
+		page::fill(sel, h[..])
+		hin::setvalue(sel, cur[..])
+	dom::DIRTY = 1
+dbtxt(pct int, lin bool) byte[>..]:
+	o byte[>..] ~= []
+	if pct <= 0: o.append(page::tr("settings.sounds_section.volume_off")[..]); return o
+	d := (if lin { 20.0 } else { 40.0 }) * log10((pct as real) / 100.0)
+	t := ((if d < 0.0 { 0.0 - d } else { d }) * 10.0 + 0.5) as int
+	if d > 0.05: o.push('+')
+	if d < 0.0 && t > 0: o.push('-')
+	o.append(str(t / 10, ".", t % 10, " dB")[..])
+	o
+vols():
+	b := page::el("section-sounds")
+	if b == 0: return
+	db := page::el("volume-show-db")
+	show := db != 0 && dom::hasattr(db, "checked")
+	m ~= dom::step(b, b)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::tagname(m) == "input" && dom::attrv(m, "type") == "range":
+			nx ~= dom::NODES[m].next as int
+			while nx != 0 && dom::NODES[nx].tag == 0: nx = dom::NODES[nx].next as int
+			out ~= if nx != 0 && dom::iscls(nx, "vol-readout") { nx } else { 0 }
+			if out == 0:
+				out = dom::element("output")
+				dom::setattr(out, "class", "vol-readout")
+				dom::before(dom::NODES[m].up as int, out, dom::NODES[m].next as int)
+			vv := hin::value(m)
+			pv, pok := parse_int(vv[..])
+			nw := if show { dbtxt(pv, dom::attrv(m, "data-curve") == "linear") } else { str(pv, "%") }
+			cur byte[>..] ~= []
+			dom::content(out, cur)
+			if cur[..] != nw[..]: page::text(out, nw[..])
+		m = dom::step(m, b)
+pcard(nm const byte[:], ds const byte[:], mt const byte[:], key const byte[:], dis bool) byte[>..]:
+	en := vfmt::e(nm)
+	ed := vfmt::e(ds)
+	em := vfmt::e(mt)
+	str("<div class=\"plugin-card\"><div class=\"plugin-card-info\"><div class=\"plugin-card-name\">", en[..], "</div><div class=\"plugin-card-desc\">", ed[..], "</div><div class=\"plugin-card-meta\">", em[..], "</div></div><label class=\"plugin-toggle\"><input type=\"checkbox\" data-plug=\"", key, "\"", if dis { " disabled" } else { "" }, "><span class=\"plugin-toggle-slider\"></span></label></div>")
+fb(key const byte[:], def const byte[:]) byte[>..]:
+	v := page::tr(key)
+	if v[..] == key { str(def) } else { v }
+laymark(s core::Srv&):
+	pk := page::el("layout-picker")
+	if pk == 0: return
+	cur := prefs::get(s, "layout", "")
+	m ~= dom::step(pk, pk)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::iscls(m, "layout-opt"):
+			on := dom::attrv(m, "data-layout") == cur[..]
+			page::cls(m, "active", on)
+			dom::setattr(m, "aria-checked", if on { "true" } else { "false" })
+		m = dom::step(m, pk)
+	dom::DIRTY = 1
+votes(s core::Srv&):
+	anc := page::el("layout-style-subsection")
+	if anc == 0 || VJ.len == 0: return
+	d json::Doc ~= json::Doc{}
+	root0, err := json::parse(VJ[..], d)
+	if root0 < 0: return
+	root := if json::kind(d, root0) == json::K_ARR { d.nodes[root0].first } else { root0 }
+	tal := json::member(d, root, "tally")
+	mine byte[>..] ~= []
+	mine.push(',')
+	mc ~= core::kids(d, json::member(d, root, "mine"))
+	nmine ~= 0
+	while mc >= 0:
+		sv, sok := json::as_string(d, mc)
+		mine.append(sv)
+		mine.push(',')
+		nmine += 1
+		mc = d.nodes[mc].next
+	top ~= 0
+	cc ~= core::kids(d, json::member(d, root, "catalog"))
+	total ~= 0
+	while cc >= 0:
+		id := core::gs(d, cc, "id")
+		tn := if tal >= 0 { core::gi(d, tal, id[..]) } else { 0 }
+		if tn > top: top = tn
+		total += 1
+		cc = d.nodes[cc].next
+	lead byte[>..] ~= []
+	cards byte[>..] ~= []
+	cc = core::kids(d, json::member(d, root, "catalog"))
+	vv := fb("settings.layout.votes.vote", "Vote for this layout")
+	uv := fb("settings.layout.votes.unvote", "Take your vote back")
+	vs := fb("settings.layout.votes.votes", "votes")
+	ld := fb("settings.layout.votes.leading", "Leading")
+	ty := fb("settings.layout.votes.try", "Try it")
+	pv := fb("settings.layout.votes.preview", "preview")
+	while cc >= 0:
+		id := core::gs(d, cc, "id")
+		nm := core::gs(d, cc, "name")
+		en := vfmt::e(nm[..])
+		tn := if tal >= 0 { core::gi(d, tal, id[..]) } else { 0 }
+		on := find(mine[..], str(",", id[..], ",")[..]) >= 0
+		if top > 0 && tn == top && lead.len == 0: lead.append(nm[..])
+		lay := core::gs(d, cc, "layout")
+		tr2 := if lay.len > 0 { str("<button class=\"lv-try\" type=\"button\" data-layout=\"", lay[..], "\">", vfmt::e(ty[..])[..], "</button>") } else { str("") }
+		lt := if tn > 0 && tn == top { str("<span class=\"lv-top\">", vfmt::e(ld[..])[..], "</span>") } else { str("") }
+		img := core::gs(d, cc, "image")
+		ds := core::gs(d, cc, "description")
+		cards.append(str("<div class=\"lv-card", if on { " voted" } else { "" }, "\"><img class=\"lv-img\" src=\"", img[..], "\" alt=\"", en[..], " ", vfmt::e(pv[..])[..], "\" loading=\"lazy\" decoding=\"async\" tabindex=\"0\"><div class=\"lv-body\"><div class=\"lv-name\">", en[..], lt[..], "</div><div class=\"lv-desc\">", vfmt::e(ds[..])[..], "</div><div class=\"lv-row\"><button class=\"lv-vote\" type=\"button\" title=\"", vfmt::e(if on { uv[..] } else { vv[..] })[..], "\" aria-pressed=\"", if on { "true" } else { "false" }, "\" aria-label=\"", en[..], ": ", tn, " ", vfmt::e(vs[..])[..], "\" data-id=\"", id[..], "\" data-on=\"", if on { "0" } else { "1" }, "\">▲ ", tn, "</button>", tr2[..], "</div></div></div>")[..])
+		cc = d.nodes[cc].next
+	tt := fb("settings.layout.votes.title", "Vote on Focus layouts")
+	dg := fb("settings.layout.votes.designs", "designs")
+	ls := fb("settings.layout.votes.leads", "leads")
+	yr := fb("settings.layout.votes.yours", "you voted")
+	ht := fb("settings.layout.votes.hint", "Vote for every layout you like. The ones with Try it are ready in the picker above; the rest are designs that could be built next. Everyone on this server sees the totals.")
+	sub byte[>..] ~= []
+	sub.append(str(total, " ", dg[..])[..])
+	if lead.len > 0: sub.append(str(" · ", lead[..], " ", ls[..])[..])
+	if nmine > 0: sub.append(str(" · ", yr[..], " ", nmine)[..])
+	box ~= page::el("layout-votes-subsection")
+	if box == 0:
+		box = dom::element("details")
+		dom::setattr(box, "id", "layout-votes-subsection")
+		dom::setattr(box, "class", "settings-subsection lv-wrap")
+		dom::before(dom::NODES[anc].up as int, box, dom::NODES[anc].next as int)
+	page::fill(box, str("<summary class=\"lv-summary\"><span class=\"lv-sum-title\">🗳️ ", vfmt::e(tt[..])[..], "</span><span class=\"lv-sum-sub\">", vfmt::e(sub[..])[..], "</span></summary><small class=\"settings-hint\">", vfmt::e(ht[..])[..], "</small><div class=\"lv-grid\">", cards[..], "</div>")[..])
+	dom::DIRTY = 1
+plugins(s core::Srv&):
+	pl := page::el("plugin-list")
+	tl := page::el("theme-list")
+	if pl == 0 || tl == 0 || PB.len == 0 || TB.len == 0: return
+	w := vmsg::me(s)
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(PB[..], d)
+	c ~= if root >= 0 { core::kids(d, root) } else { -1 }
+	o byte[>..] ~= []
+	lo byte[>..] ~= []
+	lo.append("<button type=\"button\" class=\"layout-opt\" data-layout=\"\" role=\"radio\" aria-checked=\"false\">Original</button>")
+	while c >= 0:
+		fl := core::gs(d, c, "file")
+		if fl.len > 16 && fl[fl.len - 16..] == "Layout.plugin.js":
+			ln := core::gs(d, c, "name")
+			sn := if ln.len > 7 && ln[ln.len - 7..] == " Layout" { ln[0..ln.len - 7] } else { ln[..] }
+			lo.append(str("<button type=\"button\" class=\"layout-opt\" data-layout=\"", fl[0..fl.len - 10], "\" role=\"radio\" aria-checked=\"false\">", vfmt::e(sn)[..], "</button>")[..])
+		if fl[..] != "BraidLayout.plugin.js" && fl[..] != "CompactLayout.plugin.js":
+			au := core::gs(d, c, "author")
+			vr := core::gs(d, c, "version")
+			mt := if vr.len > 0 { str(au[..], " • v", vr[..]) } else { str(au[..]) }
+			pn := core::gs(d, c, "name")
+			pd := core::gs(d, c, "description")
+			pk := str("p.", fl[..])
+			o.append(pcard(pn[..], pd[..], mt[..], pk[..], false)[..])
+		c = d.nodes[c].next
+	if o.len == 0:
+		np := page::tr("settings.plugins_section.no_plugins")
+		o.append(str("<p class=\"plugin-empty\">", vfmt::e(np[..])[..], "</p>")[..])
+	page::fill(pl, o[..])
+	lp := page::el("layout-picker")
+	if lp != 0: page::fill(lp, lo[..]); laymark(s)
+	d2 json::Doc ~= json::Doc{}
+	root2, err2 := json::parse(TB[..], d2)
+	c2 ~= if root2 >= 0 { core::kids(d2, root2) } else { -1 }
+	o2 byte[>..] ~= []
+	while c2 >= 0:
+		pub := core::gb(d2, c2, "published")
+		if pub || w.admin:
+			fl := core::gs(d2, c2, "file")
+			au := core::gs(d2, c2, "author")
+			vr := core::gs(d2, c2, "version")
+			cp := core::gs(d2, c2, "compatibility")
+			lb := if cp[..] == "compatible" { str("Theme API ", core::gi(d2, c2, "themeApi")) } else if cp.len == 0 || cp[..] == "legacy" { page::tr("settings.plugins_section.legacy_theme") } else if cp[..] == "invalid" { page::tr("settings.plugins_section.invalid_theme_api") } else { page::tr("settings.plugins_section.unsupported_theme_api") }
+			npb := page::tr("settings.plugins_section.not_published")
+			pt := if pub { str("") } else { str(" • ", npb[..]) }
+			vp := if vr.len > 0 { " • v" } else { "" }
+			mt := str(au[..], vp, vr[..], " • ", lb[..], pt[..])
+			tn := core::gs(d2, c2, "name")
+			td := core::gs(d2, c2, "description")
+			tk2 := str("t.", fl[..])
+			o2.append(pcard(tn[..], td[..], mt[..], tk2[..], !core::gb(d2, c2, "compatible"))[..])
+		c2 = d2.nodes[c2].next
+	if o2.len == 0:
+		nt := page::tr("settings.plugins_section.no_published_themes")
+		o2.append(str("<p class=\"plugin-empty\">", vfmt::e(nt[..])[..], "</p>")[..])
+	page::fill(tl, o2[..])
+	look::BOUND = -1
+refresh(s core::Srv&):
+	net::sio_emit(s.ss[0], "get-sessions", "")
+	net::sio_emit(s.ss[0], "get-connections", "")
+	net::sio_emit(s.ss[0], "get-listening", "")
+	AB = net::sio_call(s.ss[0], "get-blocked-users", "{}")
+	AD = net::sio_call(s.ss[0], "get-data-controls", "{}")
+	rest(s, "/api/auth/recovery-codes/status")
+	PR.clear()
+	PR.push(net::http_start("GET", str(s.base[..], "/api/plugins")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	TR.clear()
+	TR.push(net::http_start("GET", str(s.base[..], "/api/themes")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	SR.clear()
+	SR.push(net::http_start("GET", str(s.base[..], "/api/sounds")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	AL = net::sio_call(s.ss[0], "get-layout-votes", "{}")
+	calls::mount(s)
+	acct::refresh(s)
+	look::BOUND = -1
+	look::PL.clear()
+	connections(s)
+	listening(s)
+	NA = net::sio_call(s.ss[0], "get-name-color", "{}")
+	whatsnew(s)
+	rows(s)
+	sessions(s)
+	sl := prefs::get(s, "ctl.toolbar-visible-slots", "3")
+	page::text(page::el("toolbar-visible-slots-value"), sl[..])
+summ(n int) int:
+	m ~= n
+	while m != 0 && !(dom::NODES[m].tag != 0 && dom::tagname(m) == "summary"): m = dom::NODES[m].up as int
+	m
+click(s core::Srv&, n int) bool:
+	if cclick(s, n): return true
+	rs := dom::up_cls(n, "btn-sm")
+	if rs != 0 && dom::attrv(rs, "id") == "composer-buttons-reset": prefs::set(s, "composer.order", ""); prefs::set(s, "composer.folded", ""); crows(s); return true
+	if rs != 0 && dom::attrv(rs, "id") == "toolbar-order-reset-btn": prefs::set(s, "toolbar.order", ""); rows(s); dom::DIRTY = 1; return true
+	if rs != 0 && dom::attrv(rs, "id") == "whats-new-show-btn": WNQ = true; rest(s, "/api/changelog?since="); return true
+	if whatsclick(n): return true
+	sm := summ(n)
+	if sm != 0:
+		dt := dom::NODES[sm].up as int
+		if dom::hasattr(dt, "open"): dom::unset(dt, "open")
+		else: dom::setattr(dt, "open", "")
+		dom::DIRTY = 1
+		return true
+	m := dom::up_cls(n, "toolbar-order-move")
+	if m == 0: return conclick(s, n)
+	if dom::hasattr(m, "disabled"): return true
+	l := page::el("composer-buttons-list")
+	if l != 0 && modal::inside(l, m):
+		dir, ok := parse_int(dom::attrv(m, "data-dir"), 10)
+		key := vfmt::cp(dom::attrv(m, "data-key"))
+		cmove(s, key[..], dir as int)
+		return true
+	move(s, dom::attrv(m, "data-key"), dom::attrv(m, "data-dir"))
+	true
+step(s core::Srv&):
+	cstep(s)
+	b byte[>..] ~= []
+	if NA >= 0 && net::sio_ack(s.ss[0], NA, b):
+		NA = -1
+		namecolor(s, b[..])
+	if SG != s.sessgen: SG = s.sessgen; sessions(s)
+	if CG != s.connsgen: CG = s.connsgen; connections(s)
+	if LG != s.lisgen: LG = s.lisgen; listening(s)
+	if RR.len > 0 && net::http_pump(RR[0]) != net::HTTP_PENDING:
+		rb byte[>..] ~= []
+		rb.append(RR[0].body[..])
+		RR.clear()
+		if WNQ: WNQ = false; whatsshow(rb[..])
+		else: rec(rb[..])
+	if SR.len > 0 && net::http_pump(SR[0]) != net::HTTP_PENDING:
+		sb byte[>..] ~= []
+		sb.append(SR[0].body[..])
+		SR.clear()
+		sounds(sb[..])
+	if clock() - VT > 0.25 && modal::top() != 0 && modal::top() == page::el("settings-modal"): VT = clock(); vols()
+	if PR.len > 0 && net::http_pump(PR[0]) != net::HTTP_PENDING:
+		PB.clear()
+		PB.append(PR[0].body[..])
+		PR.clear()
+		plugins(s)
+	if TR.len > 0 && net::http_pump(TR[0]) != net::HTTP_PENDING:
+		TB.clear()
+		TB.append(TR[0].body[..])
+		TR.clear()
+		plugins(s)
+	lb byte[>..] ~= []
+	if AL >= 0 && net::sio_ack(s.ss[0], AL, lb):
+		AL = -1
+		VJ.clear()
+		VJ.append(lb[..])
+		votes(s)
+	vb byte[>..] ~= []
+	if AV >= 0 && net::sio_ack(s.ss[0], AV, vb):
+		AV = -1
+		AL = net::sio_call(s.ss[0], "get-layout-votes", "{}")
+	bb byte[>..] ~= []
+	if AB >= 0 && net::sio_ack(s.ss[0], AB, bb):
+		AB = -1
+		blocked(bb[..])
+	db byte[>..] ~= []
+	if AD >= 0 && net::sio_ack(s.ss[0], AD, db):
+		AD = -1
+		dctl(db[..])
+	ub byte[>..] ~= []
+	if AU >= 0 && net::sio_ack(s.ss[0], AU, ub):
+		AU = -1
+		AB = net::sio_call(s.ss[0], "get-blocked-users", "{}")
+	sel := page::el("name-color-select")
+	if sel != 0 && NF:
+		v := hin::value(sel)
+		if v[..] != NV[..]:
+			NV.clear(); NV.append(v[..])
+			rid := if v.len > 0 { str(v[..]) } else { str("null") }
+			NA = net::sio_call(s.ss[0], "set-name-color", str("{\"roleId\":", rid[..], "}")[..])
+cbkeys() const byte[:]: "upload|media.upload_file_title\nemoji|app.input_bar.emoji_btn\ngif|app.input_bar.gif_btn\npoll|app.input_bar.poll_btn\ntime|app.input_bar.time_btn\nformat|app.input_bar.format_btn\nvoice|app.input_bar.voice_btn\nself-destruct|app.input_bar.self_destruct_btn\nsilent|app.input_bar.silent_btn\nhighlight|app.input_bar.highlight_btn\nburn|app.input_bar.burn_btn"
+cbknown(k const byte[:]) bool:
+	for ln split(cbkeys(), '\n'): if look::fld(ln, 0) == k: return true
+	false
+listed(csv const byte[:], k const byte[:]) bool:
+	for w split(csv, ','): if w == k: return true
+	false
+cborder(s core::Srv&) byte[>..]:
+	saved := prefs::get(s, "composer.order", "")
+	o byte[>..] ~= []
+	for w split(saved[..], ','):
+		if cbknown(w) && !listed(o[..], w):
+			if o.len > 0: o.push(',')
+			o.append(w)
+	for ln split(cbkeys(), '\n'):
+		k := look::fld(ln, 0)
+		if !listed(o[..], k):
+			if o.len > 0: o.push(',')
+			o.append(k)
+	o
+cblabel(k const byte[:]) byte[>..]:
+	for ln split(cbkeys(), '\n'):
+		if look::fld(ln, 0) != k: continue
+		t := page::tr(look::fld(ln, 1))
+		cut ~= t.len
+		for i t.len: if cut == t.len && (t[i] == ':' || t[i] == '('): cut = i
+		return vfmt::cp(vfmt::trim(t[0..cut]))
+	str("")
+crows(s core::Srv&):
+	l := page::el("composer-buttons-list")
+	if l == 0: return
+	order := cborder(s)
+	folded := prefs::get(s, "composer.folded", "")
+	count ~= 0
+	for w split(order[..], ','): count += 1
+	o byte[>..] ~= []
+	at ~= 0
+	bar := vfmt::e(page::tr("settings.layout.composer.in_bar")[..])
+	upt := vfmt::e(page::tr("media_runtime.move_up")[..]); dnt := vfmt::e(page::tr("media_runtime.move_down")[..])
+	for k split(order[..], ','):
+		o.append(str("<div class=\"toolbar-order-item\"><span class=\"toolbar-order-item-label\">", vfmt::e(cblabel(k)[..])[..], "</span><div class=\"toolbar-order-item-controls\"><input type=\"checkbox\" data-fold=\"", k, "\" title=\"", bar[..], "\"", if listed(folded[..], k) { "" } else { " checked" }, "><button type=\"button\" class=\"toolbar-order-move\" data-dir=\"-1\" data-key=\"", k, "\"", if at == 0 { " disabled" } else { "" }, " title=\"", upt[..], "\">▲</button><button type=\"button\" class=\"toolbar-order-move\" data-dir=\"1\" data-key=\"", k, "\"", if at == count - 1 { " disabled" } else { "" }, " title=\"", dnt[..], "\">▼</button></div></div>")[..])
+		at += 1
+	page::fill(l, o[..])
+actions() int:
+	out int[>..] ~= []
+	modal::all(page::el("message-input-area"), "input-actions-box", out)
+	if out.len > 0 { out[0] } else { 0 }
+CORIG int[>..] ~= []
+WNQ ~= false
+CSIG byte[>..] ~= []
+CROOT ~= 0
+capply(s core::Srv&):
+	box := actions()
+	menu := page::el("composer-overflow")
+	if box == 0 || menu == 0: return
+	if CORIG.len == 0:
+		c ~= dom::NODES[box].first as int
+		while c != 0:
+			if dom::NODES[c].tag != 0: CORIG.push(c)
+			c = dom::NODES[c].next as int
+	for i CORIG.len:
+		dom::detach(CORIG[i])
+		dom::before(box, CORIG[i], 0)
+	order := cborder(s)
+	folded := prefs::get(s, "composer.folded", "")
+	std byte[>..] ~= []
+	for ln split(cbkeys(), '\n'):
+		if std.len > 0: std.push(',')
+		std.append(look::fld(ln, 0))
+	custom := folded.len > 0 || order[..] != std[..]
+	html := page::el("message-input-area")
+	top ~= html
+	while dom::NODES[top].up != 0 && dom::tagname(top) != "html": top = dom::NODES[top].up as int
+	compact := dom::hasattr(top, "data-compact-composer")
+	shown ~= false
+	if custom:
+		for k split(order[..], ','):
+			b := page::el(str(k, "-btn")[..])
+			if b == 0: continue
+			dom::detach(b)
+			if !compact && listed(folded[..], k):
+				dom::before(menu, b, 0)
+				if find(dom::attrv(b, "style"), "display: none") < 0 && find(dom::attrv(b, "style"), "display:none") < 0: shown = true
+			else: dom::before(box, b, 0)
+	if custom: dom::setattr(top, "data-composer-custom", "")
+	else: dom::unset(top, "data-composer-custom")
+	if shown: dom::setattr(top, "data-composer-folded", "")
+	else: dom::unset(top, "data-composer-folded")
+	dom::DIRTY = 1
+cstep(s core::Srv&):
+	l := page::el("composer-buttons-list")
+	if CROOT != page::ROOT:
+		CROOT = page::ROOT
+		CORIG.clear(); CSIG.clear()
+	if l == 0: return
+	if dom::NODES[l].first == 0: crows(s)
+	m ~= dom::step(l, l)
+	changed ~= false
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::hasattr(m, "data-fold"):
+			k := vfmt::cp(dom::attrv(m, "data-fold"))
+			folded := prefs::get(s, "composer.folded", "")
+			want := !dom::hasattr(m, "checked")
+			if want != listed(folded[..], k[..]):
+				o byte[>..] ~= []
+				for w split(folded[..], ','):
+					if w.len == 0 || w == k[..]: continue
+					if o.len > 0: o.push(',')
+					o.append(w)
+				if want:
+					if o.len > 0: o.push(',')
+					o.append(k[..])
+				prefs::set(s, "composer.folded", o[..])
+				changed = true
+		m = dom::step(m, l)
+	top ~= page::el("message-input-area")
+	while top != 0 && dom::NODES[top].up != 0 && dom::tagname(top) != "html": top = dom::NODES[top].up as int
+	sig := str(cborder(s)[..], "|", prefs::get(s, "composer.folded", "")[..], "|", if top != 0 && dom::hasattr(top, "data-compact-composer") { "c" } else { "" })
+	if changed: crows(s)
+	if sig[..] != CSIG[..]:
+		CSIG.clear(); CSIG.append(sig[..])
+		capply(s)
+cmove(s core::Srv&, key const byte[:], dir int):
+	order := cborder(s)
+	keys byte[>..][>..] ~= []
+	for w split(order[..], ','): keys.push(vfmt::cp(w))
+	at ~= -1
+	for i keys.len: if keys[i][..] == key: at = i
+	to := at + dir
+	if at < 0 || to < 0 || to >= keys.len: return
+	a := vfmt::cp(keys[at][..])
+	keys[at] = vfmt::cp(keys[to][..])
+	keys[to] = vfmt::cp(a[..])
+	o byte[>..] ~= []
+	for i keys.len:
+		if i > 0: o.push(',')
+		o.append(keys[i][..])
+	prefs::set(s, "composer.order", o[..])
+	crows(s)
+cclose():
+	box := actions(); menu := page::el("composer-overflow"); plus := page::el("composer-plus-btn")
+	if box != 0: dom::cls(box, "open", false)
+	if menu != 0: dom::cls(menu, "open", false)
+	if plus != 0: dom::setattr(plus, "aria-expanded", "false")
+cclick(s core::Srv&, n int) bool:
+	plus := page::el("composer-plus-btn")
+	box := actions(); menu := page::el("composer-overflow")
+	if box == 0 || menu == 0: return false
+	if plus != 0 && modal::inside(plus, n):
+		top ~= plus
+		while dom::NODES[top].up != 0 && dom::tagname(top) != "html": top = dom::NODES[top].up as int
+		host := if dom::hasattr(top, "data-compact-composer") { box } else { menu }
+		open := !dom::iscls(host, "open")
+		cclose()
+		dom::cls(host, "open", open)
+		dom::setattr(plus, "aria-expanded", if open { "true" } else { "false" })
+		dom::DIRTY = 1
+		return true
+	if dom::iscls(box, "open") || dom::iscls(menu, "open"):
+		inside := modal::inside(box, n) || modal::inside(menu, n)
+		top ~= box
+		while dom::NODES[top].up != 0 && dom::tagname(top) != "html": top = dom::NODES[top].up as int
+		if !inside || ((modal::inside(menu, n) || dom::hasattr(top, "data-compact-composer")) && dom::up_cls(n, "input-actions-box") != box): cclose(); dom::DIRTY = 1
+	false
+mdline(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	t := vfmt::e(s)
+	i ~= 0
+	bold ~= false
+	code ~= false
+	while i < t.len:
+		if i + 1 < t.len && t[i] == '*' && t[i + 1] == '*':
+			o.append(if bold { "</strong>" } else { "<strong>" })
+			bold = !bold
+			i += 2
+			continue
+		if t[i] == '`':
+			o.append(if code { "</code>" } else { "<code>" })
+			code = !code
+			i += 1
+			continue
+		o.push(t[i])
+		i += 1
+	o
+mdhtml(md const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	list ~= false
+	for raw split(md, '\n'):
+		line := vfmt::trim(raw)
+		bullet := line.len > 2 && (line[0] == '-' || line[0] == '*') && line[1] == ' '
+		if bullet:
+			if !list: o.append("<ul>"); list = true
+			o.append(str("<li>", mdline(vfmt::trim(line[2..line.len]))[..], "</li>")[..])
+			continue
+		if list: o.append("</ul>"); list = false
+		hashes ~= 0
+		while hashes < line.len && line[hashes] == '#': hashes += 1
+		if hashes >= 3 && hashes <= 6 && hashes < line.len && line[hashes] == ' ': o.append(str("<h5>", mdline(vfmt::trim(line[hashes..line.len]))[..], "</h5>")[..])
+		else if line.len > 0: o.append(str("<p>", mdline(line)[..], "</p>")[..])
+	if list: o.append("</ul>")
+	o
+whatsshow(b const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(b, d)
+	list := json::member(d, root, "sections")
+	if list < 0 || json::kind(d, list) != json::K_ARR || core::kids(d, list) < 0: panels::toast(page::tr("whats_new.unavailable")[..], "error"); return
+	body byte[>..] ~= []
+	c ~= core::kids(d, list)
+	while c >= 0:
+		ver := str(core::gs(d, c, "version")); date := str(core::gs(d, c, "date"))
+		low := vfmt::lower(date[..])
+		when := date.len > 0 && find(low[..], "unreleased") < 0
+		body.append(str("<div class=\"whats-new-release\"><h4>v", vfmt::e(ver[..])[..], if when { str(" <span class=\"whats-new-date\">", vfmt::e(date[..])[..], "</span>") } else { str("") }, "</h4>", mdhtml(str(core::gs(d, c, "body"))[..])[..], "</div>")[..])
+		c = d.nodes[c].next
+	cur := str(core::gs(d, root, "current"))
+	title := vfmt::e(page::t1("whats_new.title", "version", str("v", cur)[..])[..])
+	cty::pop("whats-new-modal", str("<div class=\"modal whats-new-modal\" role=\"dialog\" aria-modal=\"true\"><h3>🆕 ", title[..], "</h3><div class=\"whats-new-body\">", body[..], "</div><small class=\"settings-hint whats-new-hint\">", vfmt::e(page::tr("whats_new.settings_hint")[..])[..], "</small><div class=\"modal-actions\"><button type=\"button\" class=\"btn-sm btn-accent\" data-act=\"close\">", vfmt::e(page::tr("modals.common.close")[..])[..], "</button></div></div>")[..])
+	btns int[>..] ~= []
+	modal::all(page::el("whats-new-modal"), "btn-accent", btns)
+	if btns.len > 0: hin::focus(btns[0], true)
+whatsclick(n int) bool:
+	m := page::el("whats-new-modal")
+	if m == 0 || !modal::inside(m, n): return false
+	b := dom::up_cls(n, "btn-sm")
+	if n == m || (b != 0 && dom::attrv(b, "data-act") == "close"): modal::close("whats-new-modal")
+	true

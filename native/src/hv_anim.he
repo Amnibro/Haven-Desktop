@@ -1,0 +1,160 @@
+namespace anim
+use hv_dom
+use hv_style
+use hv_value
+use hv_layout
+use dictionary
+use math
+use os
+START dictionary<i32, real> ~= dictionary<i32, real>{}
+struct Held { st int = 0, s style::Style }
+HELD Held[>..<] ~= []
+MARKS ~= 0
+LMARK ~= 0
+SMARK ~= 0
+XMARK ~= 0
+RUNNING ~= false
+lerp(a real, b real, t real) real: a + (b - a) * t
+ink(a u32, b u32, t real) u32:
+	if a == b: return a
+	o int[4] ~= [0, 0, 0, 0]
+	for i 4: o[i] = floor(lerp(value::chan(a, i) as real, value::chan(b, i) as real, t) + 0.5) as int
+	value::rgba(o[0], o[1], o[2], o[3])
+span(a value::Len, b value::Len, t real, size real) value::Len:
+	if a.k == b.k && a.pct != b.pct && a.px == b.px: return value::pc(lerp(a.pct as real, b.pct as real, t))
+	value::px(lerp(value::solve(a, size), value::solve(b, size), t))
+bez(x1 real, y1 real, x2 real, y2 real, x real) real:
+	lo ~= 0.0; hi ~= 1.0
+	for i 22:
+		m := (lo + hi) * 0.5
+		u := 1.0 - m
+		if 3.0 * u * u * m * x1 + 3.0 * u * m * m * x2 + m * m * m < x: lo = m
+		else: hi = m
+	m := (lo + hi) * 0.5
+	u := 1.0 - m
+	3.0 * u * u * m * y1 + 3.0 * u * m * m * y2 + m * m * m
+shape(a style::Anim, t real) real:
+	if a.steps > 0: return floor(t * a.steps as real) as real / a.steps as real
+	if a.x1 == a.y1 && a.x2 == a.y2: return t
+	bez(a.x1 as real, a.y1 as real, a.x2 as real, a.y2 as real, t)
+phase(a style::Anim, since real) real:
+	t := since - a.delay as real
+	if t < 0.0:
+		RUNNING = true
+		if a.fill == 2 || a.fill == 3: return if a.dir == 1 || a.dir == 3 { 1.0 } else { 0.0 }
+		return -1.0
+	turns ~= t / max(a.dur as real, 0.001)
+	if a.count >= 0.0 && turns >= a.count as real:
+		if a.fill != 1 && a.fill != 3: return -1.0
+		turns = a.count as real
+	else: RUNNING = true
+	round ~= floor(turns) as int
+	p ~= turns - round as real
+	if p == 0.0 && round > 0 && a.count >= 0.0 && turns >= a.count as real:
+		p = 1.0
+		round -= 1
+	back := a.dir == 1 || a.dir == 2 && round % 2 == 1 || a.dir == 3 && round % 2 == 0
+	if back: p = 1.0 - p
+	p
+blend(base style::Style, a style::Style, b style::Style, t real, w real, h real) style::Style:
+	o ~= base
+	o.opacity = lerp(a.opacity as real, b.opacity as real, t) as f32
+	o.color = ink(a.color, b.color, t)
+	o.bg = ink(a.bg, b.bg, t)
+	o.bct = ink(a.bct, b.bct, t); o.bcr = ink(a.bcr, b.bcr, t); o.bcb = ink(a.bcb, b.bcb, t); o.bcl = ink(a.bcl, b.bcl, t)
+	if a.bright != base.bright || b.bright != base.bright:
+		x ~= a.bright as real; y ~= b.bright as real
+		if x <= 0.0: x = 1.0
+		if y <= 0.0: y = 1.0
+		o.bright = lerp(x, y, t) as f32
+	if a.gray != b.gray: o.gray = lerp(a.gray as real, b.gray as real, t) as f32
+	if a.xform != base.xform || b.xform != base.xform:
+		none := style::Xform{tx: value::px(0.0), ty: value::px(0.0), sx: 1.0, sy: 1.0, rot: 0.0, ox: value::pc(50.0), oy: value::pc(50.0)}
+		m ~= none; n ~= none
+		if a.xform > 0: m = style::XFORMS[a.xform - 1]
+		if b.xform > 0: n = style::XFORMS[b.xform - 1]
+		style::XFORMS.push(style::Xform{tx: span(m.tx, n.tx, t, w), ty: span(m.ty, n.ty, t, h), sx: lerp(m.sx as real, n.sx as real, t) as f32, sy: lerp(m.sy as real, n.sy as real, t) as f32, rot: lerp(m.rot as real, n.rot as real, t) as f32, ox: m.ox, oy: m.oy})
+		o.xform = style::XFORMS.len as i32
+	if a.shadows != base.shadows || b.shadows != base.shadows:
+		count := max(a.nshadows as int, b.nshadows as int)
+		at := style::SHADOWS.len
+		for i count:
+			m ~= style::Shadow{x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: 0 as u32, inset: false}
+			n ~= m
+			if i < a.nshadows as int: m = style::SHADOWS[a.shadows as int + i]
+			if i < b.nshadows as int: n = style::SHADOWS[b.shadows as int + i]
+			if i >= a.nshadows as int: m = style::Shadow{x: n.x, y: n.y, blur: n.blur, spread: n.spread, color: value::withalpha(n.color, 0.0), inset: n.inset}
+			if i >= b.nshadows as int: n = style::Shadow{x: m.x, y: m.y, blur: m.blur, spread: m.spread, color: value::withalpha(m.color, 0.0), inset: m.inset}
+			style::SHADOWS.push(style::Shadow{x: lerp(m.x as real, n.x as real, t) as f32, y: lerp(m.y as real, n.y as real, t) as f32, blur: lerp(m.blur as real, n.blur as real, t) as f32, spread: lerp(m.spread as real, n.spread as real, t) as f32, color: ink(m.color, n.color, t), inset: m.inset})
+		o.shadows = at as i32
+		o.nshadows = count as i32
+	o
+sample(base style::Style, p real, w real, h real) style::Style:
+	a := style::ANIMS[base.anim - 1]
+	at := p * 100.0
+	lo ~= -1; hi ~= -1
+	lop ~= 0.0; hip ~= 100.0
+	for i a.n:
+		f := style::FRAMES[a.at + i]
+		if f.pct as real <= at && (lo < 0 || f.pct as real >= lop):
+			lo = a.at + i
+			lop = f.pct as real
+		if f.pct as real >= at && (hi < 0 || f.pct as real <= hip):
+			hi = a.at + i
+			hip = f.pct as real
+	if lo < 0: lop = 0.0
+	if hi < 0: hip = 100.0
+	t ~= 0.0
+	if hip > lop: t = shape(a, (at - lop) / (hip - lop))
+	x ~= base; y ~= base
+	if lo >= 0: x = style::KSTYLES[style::FRAMES[lo].st]
+	if hi >= 0: y = style::KSTYLES[style::FRAMES[hi].st]
+	o ~= blend(base, x, y, t, w, h)
+	moving ~= false
+	for i a.n:
+		if style::FRAMES[a.at + i].pos: moving = true
+	if !moving || base.nlayers <= 0: return o
+	first := style::LAYERS.len
+	for i base.nlayers:
+		L ~= style::LAYERS[base.layers + i]
+		px ~= L.posx; py ~= L.posy
+		qx ~= L.posx; qy ~= L.posy
+		if lo >= 0 && style::FRAMES[lo].pos: px = style::FRAMES[lo].px; py = style::FRAMES[lo].py
+		if hi >= 0 && style::FRAMES[hi].pos: qx = style::FRAMES[hi].px; qy = style::FRAMES[hi].py
+		L.posx = span(px, qx, t, w)
+		L.posy = span(py, qy, t, h)
+		style::LAYERS.push(L)
+	o.layers = first as i32
+	o
+apply(now real):
+	RUNNING = false
+	HELD.clear()
+	LMARK = style::LAYERS.len; SMARK = style::SHADOWS.len; XMARK = style::XFORMS.len
+	if style::ANIMS.len == 0: return
+	seen dictionary<i32, real> ~= dictionary<i32, real>{}
+	done byte[>..] ~= []
+	done.resize(layout::BS.len, 0 as byte)
+	for i layout::BOXES.len:
+		st := layout::BOXES[i].st as int
+		if st < 0 || st >= done.len || done[st] != 0: continue
+		s := layout::BS[st]
+		if s.anim <= 0: continue
+		done[st] = 1
+		part ~= 0
+		if (layout::BOXES[i].flags & layout::BEFORE) != 0: part = 1
+		if (layout::BOXES[i].flags & layout::AFTER) != 0: part = 2
+		key := (layout::BOXES[i].node as int * 4 + part) as i32
+		began ~= START.get(key, -1.0)
+		if began < 0.0: began = now
+		seen.insert(key, began)
+		p := phase(style::ANIMS[s.anim - 1], now - began)
+		if p < 0.0: continue
+		HELD.push(Held{st: st, s: s})
+		layout::BS[st] = sample(s, p, layout::BOXES[i].w as real, layout::BOXES[i].h as real)
+	START = seen
+restore():
+	for h HELD: layout::BS[h.st] = h.s
+	HELD.clear()
+	style::LAYERS.resize(LMARK, style::LAYERS[0])
+	style::SHADOWS.resize(SMARK, style::Shadow{x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: 0 as u32, inset: false})
+	style::XFORMS.resize(XMARK, style::Xform{tx: value::px(0.0), ty: value::px(0.0), sx: 1.0, sy: 1.0, rot: 0.0, ox: value::px(0.0), oy: value::px(0.0)})

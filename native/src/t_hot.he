@@ -1,0 +1,13 @@
+use app
+use input_hook
+main():
+	a := app::accel("Right Ctrl"); b := app::accel("F8"); c := app::accel("Caps Lock"); d := app::accel("Left Shift")
+	print(if a[..] == "Ctrl" && b[..] == "f8" && c[..] == "capslock" && d[..] == "Shift" { "PASS" } else { "FAIL" }, " key names turn into bindings: ", a[..], " ", b[..], " ", c[..], " ", d[..])
+	k1 := input_hook::bind("ptt", a[..], true); input_hook::feed_key(97, true); h1 := input_hook::held(0); input_hook::feed_key(97, false); h2 := input_hook::held(0)
+	print(if k1 && h1 && !h2 { "PASS" } else { "FAIL" }, " holding Right Ctrl holds the talk key and letting go releases it")
+	input_hook::clear(); k2 := input_hook::bind("ptt", b[..], true); input_hook::feed_key(30, true); h3 := input_hook::held(0); input_hook::feed_key(66, true); h4 := input_hook::held(0); input_hook::feed_key(66, false); input_hook::feed_key(30, false)
+	print(if k2 && !h3 && h4 && !input_hook::held(0) { "PASS" } else { "FAIL" }, " a plain key binds and other keys are ignored")
+	input_hook::clear(); k3 := input_hook::bind("ptt", "Keypad 1", true)
+	print(if !k3 { "PASS" } else { "FAIL" }, " an unknown key name is refused and the in-window key still applies")
+	ok := input_hook::start_mode(false); n := input_hook::fd_count(); input_hook::stop()
+	print(if ok { "PASS" } else { "NOTE" }, " this machine lets Haven see keys in other apps: ", ok, " keyboards ", n)

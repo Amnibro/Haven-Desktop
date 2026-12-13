@@ -1,0 +1,74 @@
+into emo.he
+lang he
+namespace emo
+use std, os, gfx, ui, gfx.codec_png
+
+```he
+CELL := 32
+SIDE := 512
+COLS := SIDE / CELL
+struct Atlas { tex gfx::Texture = gfx::Texture{0}, cps int[>..] = [], next int = 0, font byte[>..] = [], miss int[>..] = [], dir byte[>..] = [], path byte[>..] = [] }
+w2(b const byte[:], i int) int: (b[i] as int) * 256 + (b[i + 1] as int)
+w4(b const byte[:], i int) int: w2(b, i) * 65536 + w2(b, i + 2)
+table(b const byte[:], tag const byte[:]) int:
+	for k w2(b, 4):
+		if b[12 + k * 16..16 + k * 16] == tag: return w4(b, 20 + k * 16)
+	-1
+glyph(b const byte[:], cp int) int:
+	cm := table(b, "cmap")
+	if cm < 0: return 0
+	for k w2(b, cm + 2):
+		st := cm + w4(b, cm + 8 + k * 8)
+		if w2(b, st) != 12: continue
+		for g w4(b, st + 12):
+			o := st + 16 + g * 12
+			if cp >= w4(b, o) && cp <= w4(b, o + 4): return w4(b, o + 8) + cp - w4(b, o)
+	0
+png(b const byte[:], gid int, out byte[>..]&) bool:
+	lc := table(b, "CBLC"); dt := table(b, "CBDT")
+	if lc < 0 || dt < 0 || gid == 0: return false
+	for s w4(b, lc + 4):
+		bs := lc + 8 + s * 48; arr := lc + w4(b, bs)
+		for k w4(b, bs + 8):
+			first := w2(b, arr + k * 8)
+			if gid < first || gid > w2(b, arr + k * 8 + 2): continue
+			sub := arr + w4(b, arr + k * 8 + 4); fmt := w2(b, sub); img := w2(b, sub + 2); g := gid - first
+			o := if fmt == 1 { w4(b, sub + 8 + g * 4) } else if fmt == 3 { w2(b, sub + 8 + g * 2) } else { -1 }; skip := if img == 17 { 9 } else if img == 18 { 12 } else if img == 19 { 4 } else { -1 }
+			if o < 0 || skip < 0: return false
+			p := dt + w4(b, sub + 4) + o + skip; out.clear(); out.append(b[p..p + w4(b, p - 4)]); return true
+	false
+shrink(src const byte[:], sw int, sh int, dw int, dh int, out byte[>..]&):
+	out.clear(); out.resize(dw * dh * 4, 0)
+	for y dh:
+		y0 := y * sh / dh; y1 := max(y0 + 1, (y + 1) * sh / dh)
+		for x dw:
+			x0 := x * sw / dw; x1 := max(x0 + 1, (x + 1) * sw / dw); r ~= 0; g ~= 0; bl ~= 0; al ~= 0; o := (y * dw + x) * 4
+			for v y1 - y0:
+				for u x1 - x0:
+					p := ((y0 + v) * sw + x0 + u) * 4; q := src[p + 3] as int; r += (src[p] as int) * q; g += (src[p + 1] as int) * q; bl += (src[p + 2] as int) * q; al += q
+			if al > 0: out[o] = (r / al) as! byte; out[o + 1] = (g / al) as! byte; out[o + 2] = (bl / al) as! byte; out[o + 3] = (al / ((y1 - y0) * (x1 - x0))) as! byte
+slot_of(a Atlas&, cp int) int:
+	for i a.cps.len:
+		if a.cps[i] == cp: return i
+	-1
+make(a Atlas&, cp int, px byte[>..]&) bool:
+	raw byte[>..] ~= []; dec byte[>..] ~= []
+	if a.font.len == 0 && !read_file(a.path[..], a.font): return false
+	if !png(a.font[..], glyph(a.font[..], cp), raw): return false
+	w, h, ok := codec_png::decode(raw[..], dec)
+	if !ok || w < 1 || h < 1: return false
+	shrink(dec[..], w, h, CELL, CELL, px); make_dir(a.dir[..]); write_file_atomic(str(a.dir, "/", cp, ".rgba")[..], px[..]); true
+get(a Atlas&, cp int) int:
+	k := slot_of(a, cp); px byte[>..] ~= []
+	if k >= 0 || cp < 128: return k
+	for i a.miss.len:
+		if a.miss[i] == cp: return -1
+	if (!read_file(str(a.dir, "/", cp, ".rgba")[..], px) || px.len != CELL * CELL * 4) && !make(a, cp, px): a.miss.push(cp); return -1
+	if a.tex.id == 0: a.tex = gfx::texture2d(SIDE, SIDE)
+	slot := a.next % (COLS * COLS); a.next += 1
+	if slot < a.cps.len: a.cps[slot] = cp
+	if slot >= a.cps.len: a.cps.push(cp)
+	gfx::update_texture(a.tex, gfx::Region{x: (slot % COLS * CELL) as i32, y: (slot / COLS * CELL) as i32, w: CELL as i32, h: CELL as i32}, px[..]); slot
+image(a Atlas&, slot int) ui::Image: ui::subimage_id(a.tex.id, SIDE as! u16, SIDE as! u16, ui::rect(slot % COLS * CELL, slot / COLS * CELL, CELL, CELL))
+rest(a Atlas&): e byte[>..] ~= []; a.font = e
+```

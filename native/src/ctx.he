@@ -1,0 +1,126 @@
+namespace ctx
+use core
+use mlg
+use alg
+use usr
+use rac
+use page
+use hv_dom
+use hv_input
+use vfmt
+use look
+use modals
+use vmsg
+AA byte[>..] ~= []
+AU ~= 0
+AN byte[>..] ~= []
+AK ~= 0
+AR byte[>..] ~= []
+AS ~= false
+PS ~= false
+PP ~= false
+lbl(a const byte[:]) byte[>..]: page::tr(if a == "ban" { "modals.admin_action.label_ban" } else if a == "mute" { "modals.admin_action.label_mute" } else if a == "delete-user" { "modals.admin_action.label_delete_user" } else { "modals.admin_action.label_kick" })
+shows(id const byte[:], on bool): page::setstyle(page::el(id), "display", if on { "block" } else { "none" })
+ticked(id const byte[:]) bool: dom::hasattr(page::el(id), "checked")
+aact(s core::Srv&, action const byte[:], uid int, name const byte[:]):
+	AA.clear()
+	AA.append(action)
+	AU = uid
+	AN.clear()
+	AN.append(name)
+	w := vmsg::me(s)
+	lb := lbl(action)
+	page::text(page::el("admin-action-title"), str(lb[..], ": ", name)[..])
+	page::text(page::el("admin-action-desc"), page::tr(if action == "ban" { "modals.admin_action.desc_ban" } else if action == "mute" { "modals.admin_action.desc_mute" } else if action == "delete-user" { "modals.admin_action.desc_delete_user" } else { "modals.admin_action.desc_kick" })[..])
+	shows("admin-duration-group", action == "mute")
+	shows("admin-scrub-group", action == "kick" || action == "ban" || action == "delete-user")
+	look::put(page::el("admin-scrub-checkbox"), "0")
+	shows("admin-scrub-scope-row", false)
+	shows("admin-purge-group", action == "ban")
+	look::put(page::el("admin-purge-checkbox"), "0")
+	shows("admin-purge-message-row", false)
+	hin::setvalue(page::el("admin-purge-message"), "")
+	page::text(page::el("confirm-admin-action-btn"), lb[..])
+	shows("admin-ban-ip-group", action == "ban" && (w.admin || vmsg::has(w, "ban_ip")))
+	look::put(page::el("admin-ban-ip-checkbox"), "0")
+	hin::setvalue(page::el("admin-action-reason"), "")
+	PS = false
+	PP = false
+	modal::open("admin-action-modal")
+	page::setstyle(page::el("admin-action-modal"), "z-index", "100002")
+confirm(s core::Srv&):
+	if AA.len == 0: return
+	rv := hin::value(page::el("admin-action-reason"))
+	reason := vfmt::trim(rv[..])
+	dv := hin::value(page::el("admin-action-duration"))
+	dn, dok := parse_int(dv[..])
+	scrub := ticked("admin-scrub-checkbox")
+	sc := hin::value(page::el("admin-scrub-scope"))
+	if AA[..] == "kick": net::sio_emit(s.ss[0], "kick-user", str("{\"userId\":", AU, ",\"reason\":", core::jq(reason[..])[..], ",\"scrubMessages\":", scrub, ",\"scrubScope\":", core::jq(sc[..])[..], "}")[..])
+	else if AA[..] == "ban":
+		pv := hin::value(page::el("admin-purge-message"))
+		pm := vfmt::trim(pv[..])
+		net::sio_emit(s.ss[0], "ban-user", str("{\"userId\":", AU, ",\"reason\":", core::jq(reason[..])[..], ",\"scrubMessages\":", scrub, ",\"purgeMessages\":", ticked("admin-purge-checkbox"), ",\"purgeMessage\":", core::jq(pm[..])[..], ",\"banIp\":", ticked("admin-ban-ip-checkbox"), "}")[..])
+	else if AA[..] == "mute": net::sio_emit(s.ss[0], "mute-user", str("{\"userId\":", AU, ",\"reason\":", core::jq(reason[..])[..], ",\"duration\":", if dok && dn != 0 { dn } else { 10 }, "}")[..])
+	else if AA[..] == "delete-user":
+		AR.clear()
+		AR.append(reason[..])
+		AS = scrub
+		AK = 1
+		return
+	modal::close("admin-action-modal")
+	AA.clear()
+click(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "btn-sm")
+	bid := if b != 0 { dom::attrv(b, "id") } else { dom::attrv(n, "id") }
+	if bid[..] == "confirm-admin-action-btn":
+		confirm(s)
+		return true
+	if bid[..] == "cancel-admin-action-btn":
+		modal::close("admin-action-modal")
+		return true
+	false
+finish(s core::Srv&):
+	net::sio_emit(s.ss[0], "delete-user", str("{\"userId\":", AU, ",\"reason\":", core::jq(AR[..])[..], ",\"scrubMessages\":", AS, "}")[..])
+	modal::close("admin-action-modal")
+	AA.clear()
+watch(s core::Srv&):
+	ov := page::el("admin-action-modal")
+	if ov == 0 || modal::top() != ov: return
+	sb ~= ticked("admin-scrub-checkbox")
+	pb ~= ticked("admin-purge-checkbox")
+	if sb && pb:
+		if sb != PS: look::put(page::el("admin-purge-checkbox"), "0")
+		else: look::put(page::el("admin-scrub-checkbox"), "0")
+		sb = ticked("admin-scrub-checkbox")
+		pb = ticked("admin-purge-checkbox")
+	if sb != PS || pb != PP:
+		PS = sb
+		PP = pb
+		w := vmsg::me(s)
+		shows("admin-scrub-scope-row", sb && AA[..] == "kick" && w.admin)
+		shows("admin-purge-message-row", pb)
+		dom::DIRTY = 1
+act(s core::Srv&, a const byte[:], uid int):
+	nm := core::uname(s, uid)
+	if a == "kick" || a == "mute" || a == "ban" || a == "delete-user": aact(s, a, uid, nm[..])
+	else if a == "unmute": net::sio_emit(s.ss[0], "unmute-user", str("{\"userId\":", uid, "}")[..])
+	else if a == "nick": usr::opennick(s, uid, nm[..], "")
+	else if a == "mutefor": usr::tmute(s, uid, nm[..])
+	else if a == "blockfor": usr::tblock(s, uid, nm[..])
+	else if a == "warn": usr::openwarn(s, uid, nm[..])
+	else if a == "note": usr::openhist(s, uid, nm[..], false)
+	else if a == "sess": usr::opensess(s, uid, nm[..])
+	else if a == "addch": usr::openpick(s, uid, nm[..], 0, false)
+	else if a == "roles": rac::open(s, uid)
+	else if a == "badges": usr::openbadges(s, uid, nm[..])
+	else if a == "resetpw": usr::askreset(s, uid, nm[..])
+	else if a == "logaudit": alg::open(s, 0, uid, nm[..])
+	else if a == "logmsg": mlg::open(s, "all", uid, nm[..], "")
+	else if a.len > 7 && a[0..7] == "invite:": net::sio_emit(s.ss[0], "invite-to-channel", str("{\"targetUserId\":", uid, ",\"channelId\":", a[7..], "}")[..])
+step(s core::Srv&):
+	if modal::XA.len > 0:
+		a := str(modal::XA[..])
+		modal::XA.clear()
+		act(s, a[..], modal::XU)
+	watch(s)

@@ -1,0 +1,1395 @@
+into core.he
+lang he
+namespace core
+use std, os, json, net.tcp, net.tls, net.http, net.ws, net.sio
+
+```he
+use lang
+use prefs
+use vfmt
+use e2e
+use grp
+use dsa
+use rtc
+use proc
+S_OFF := 0
+S_LOGIN := 1
+S_LINK := 2
+S_LIVE := 3
+S_AUTH := 4
+PAGE := 80
+struct Chan { js byte[>..] = [], nosb bool = false, id int = 0, name byte[>..] = [], code byte[>..] = [], topic byte[>..] = [], cat byte[>..] = [], dm bool = false, parent int = 0, pos int = 0, unread int = 0, forum bool = false, peer int = 0, vc int = 0, vn byte[>..] = [], group bool = false, kind byte[>..] = [], priv bool = false, voice bool = true, ro bool = false, notify byte[>..] = [], mode int = 0, draft byte[>..] = [], sub int = 0, ment int = 0, enc bool = false }
+struct React { emoji byte[>..] = [], n int = 0, mine bool = false, who byte[>..] = [] }
+struct Msg { burned bool = false, js byte[>..] = [], thr byte[>..] = [], ptv int = 0, id int = 0, uid int = 0, user byte[>..] = [], text byte[>..] = [], at int = 0, edited bool = false, h f32 = 0.0, hw f32 = 0.0, th f32 = 0.0, reply int = 0, rname byte[>..] = [], rtext byte[>..] = [], re React[>..] = [], fk int = 0, pinned bool = false, tc int = 0, chan byte[>..] = [], cname byte[>..] = [], raw byte[>..] = [], avatar byte[>..] = [], poll byte[>..] = [], hook bool = false, arch bool = false, lp int = -1, pv byte[>..] = [], topic bool = false, parts byte[>..] = [] }
+struct Typer { name byte[>..] = [], until real = 0.0 }
+struct User { js byte[>..] = [], id int = 0, name byte[>..] = [], on bool = false, status byte[>..] = [], avatar byte[>..] = [], text byte[>..] = [], color int = 0, bot bool = false, role byte[>..] = [], act byte[>..] = [] }
+struct Voice { lost bool = false, id int = 0, name byte[>..] = [], mute bool = false, deaf bool = false, talk bool = false, listen bool = false }
+struct SgK { id int = 0, pub byte[>..] = [], pq byte[>..] = [] }
+struct VPend { from int = 0, kid int = 0, w byte[>..] = [], sig byte[>..] = [], pqsig byte[>..] = [] }
+struct Vst { id int = 0, cam byte[>..] = [], scr byte[>..] = [], camon bool = false, scron bool = false, view byte[>..] = [], hide bool = false, hidec bool = false, watch bool = false, sentk int = 0, got bool = false, kat real = 0.0, kn int = 0, kv real = 0.0 }
+struct Mq { id byte[>..] = [], url byte[>..] = [], title byte[>..] = [], by byte[>..] = [] }
+struct Mus { on bool = false, url byte[>..] = [], title byte[>..] = [], by byte[>..] = [], tid byte[>..] = [], uid int = 0, play bool = false, pos real = 0.0, dur real = 0.0, at real = 0.0, q Mq[>..] = [], res Mq[>..] = [], sst int = 0 }
+struct Srv { upt int = 0, hsc byte[>..] = [], mwarn byte[>..][>..] = [], evn byte[>..][>..] = [], evd byte[>..][>..] = [], envs byte[>..] = [], setgen int = 0, conns byte[>..] = [], connsgen int = 0, ctok byte[>..] = [], ctokgen int = 0, lis byte[>..] = [], lisgen int = 0, sess byte[>..] = [], sessgen int = 0, thl byte[>..] = [], thlgen int = 0, media byte[>..] = [], mediagen int = 0, lists byte[>..][>..] = [], hush bool = false, fuse bool = false, fuses int = 0, fuseask bool = false, resend bool = false, alias byte[>..] = [], pref byte[>..] = [], info byte[>..] = [], settings byte[>..] = [], rma int = -1, rmb int = -1, rmq byte[>..] = [], rp bool = true, rps int = -1, pgt real = 0.0, pgs real = 0.0, pgm int = -1, rca int = -1, rcc byte[>..] = [], rcr int = 0, rcd int = 0, rcw int = 0, rcoff bool = false, icet real = 0.0, mus Mus = Mus{}, vcap int[>..] = [], vraw byte[>..] = [], vset byte[>..] = [], vpend VPend[>..] = [], sgk SgK[>..] = [], vask int[>..] = [], vst Vst[>..] = [], base byte[>..] = [], token byte[>..] = [], me byte[>..] = [], uid int = 0, ss net::Sio[>..] = [], hs net::Http[>..] = [], st int = 0, err byte[>..] = [], chans Chan[>..] = [], cur byte[>..] = [], msgs Msg[>..] = [], users User[>..] = [], bottom bool = true, retry real = 0.0, more bool = true, older bool = false, pre int = 0, jump int = 0, hunt bool = false, lit int = 0, litat real = 0.0, mid bool = false, newer bool = false, rev int = 0, fresh bool = false, typers Typer[>..] = [], tsent real = 0.0, up net::Http[>..] = [], upq byte[>..][>..] = [], upn byte[>..] = [], upe byte[>..] = [], note byte[>..] = [], noted real = 0.0, side Msg[>..] = [], smode int = 0, sparent int = 0, stitle byte[>..] = [], alerts byte[>..][>..] = [], seen_at int = 0, keys e2e::Keys = e2e::Keys{}, peers e2e::Peer[>..] = [], secret byte[>..] = [], kdir byte[>..] = [], kstate int = 0, call rtc::Call[>..] = [], cup int = 0, want byte[>..] = [], got byte[>..] = [], gotn int = 0, pa int = -1, form byte[>..] = [], ba int = -1, pr byte[>..] = [], upr byte[>..] = [], upc byte[>..] = [], ficon byte[>..][>..] = [], fbanner byte[>..][>..] = [], fpick byte[>..][>..] = [], sbreq byte[>..][>..] = [], pip byte[>..] = [], pipm Msg[>..] = [], pipgen int = 0, pipin bool = false, pw int = 0, pwa byte[>..] = [], pwb byte[>..] = [], pwh byte[>..] = [], pwk byte[>..] = [], pwks byte[>..] = [], pwq byte[>..] = [], pwqs byte[>..] = [], pwx net::Http[>..] = [], pwt real = 0.0, tv int = 0, chal byte[>..] = [], hold byte[>..] = [], mode int = 0, knew int = 0, gr grp::Grp[>..] = [], sg grp::Sign = grp::Sign{}, sgst int = 0, dk dsa::Key = dsa::Key{}, pqst int = 0, rcode byte[>..] = [], rwho byte[>..] = [], vu Voice[>..] = [], vols int[>..] = [], talked bool = false, vact real = 0.0, iced bool = false, cues byte[>..][>..] = [], mem byte[>..] = [], roles byte[>..] = [], rla int = -1, emj byte[>..] = [], emh net::Http[>..] = [], sidegen int = 0, stotal int = 0, spage int = 1, nbad bool = false }
+obj(d json::Doc&, n int) bool: n >= 0 && json::kind(d, n) == json::K_OBJ
+kids(d json::Doc&, n int) int: if n >= 0 && (json::kind(d, n) == json::K_ARR || json::kind(d, n) == json::K_OBJ) { d.nodes[n].first } else { -1 }
+gs(d json::Doc&, n int, k const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	if !obj(d, n): return o
+	s, ok := json::as_string(d, json::member(d, n, k)); if ok { o.append(s) } o
+gi(d json::Doc&, n int, k const byte[:]) int:
+	if !obj(d, n): return 0
+	v, ok := json::as_i64(d, json::member(d, n, k)); if ok { v } else { 0 }
+gb(d json::Doc&, n int, k const byte[:]) bool:
+	if !obj(d, n): return false
+	v, ok := json::as_bool(d, json::member(d, n, k)); ok && v
+reacts(d json::Doc&, arr int, uid int) React[>..]:
+	o React[>..] ~= []; c ~= kids(d, arr)
+	while c >= 0:
+		e := gs(d, c, "emoji"); k ~= -1
+		for i o.len { if o[i].emoji[..] == e[..] { k = i } }
+		if k < 0: o.push(React{emoji: e}); k = o.len - 1
+		o[k].n += 1; o[k].mine = o[k].mine || gi(d, c, "user_id") == uid
+		if o[k].who.len > 0: o[k].who.push('\n')
+		o[k].who.append(gs(d, c, "username")[..]); c = d.nodes[c].next
+	o
+num(s const byte[:], i int, n int) int: v ~= 0; for k n { v = v * 10 + (s[i + k] - 48) as int } v
+iso(s const byte[:]) int:
+	if s.len < 19: return 0
+	y ~= num(s, 0, 4); m := num(s, 5, 2)
+	if m <= 2: y -= 1
+	era := y / 400; yoe := y - era * 400; mp := if m > 2 { m - 3 } else { m + 9 }; doe := yoe * 365 + yoe / 4 - yoe / 100 + (153 * mp + 2) / 5 + num(s, 8, 2) - 1
+	(era * 146097 + doe - 719468) * 86400 + num(s, 11, 2) * 3600 + num(s, 14, 2) * 60 + num(s, 17, 2)
+hexc(t const byte[:]) int:
+	v ~= 0
+	if t.len != 7 || t[0] != '#': return 0
+	for i 6 { c := t[i + 1] | 32; v = v * 16 + (if c >= 'a' { (c - 'a') as int + 10 } else { (c - '0') as int }) }
+	v
+first(a byte[>..], b byte[>..], c byte[>..]) byte[>..]: if a.len > 0 { a } else if b.len > 0 { b } else { c }
+node(d json::Doc&, n int) byte[>..]: o byte[>..] ~= []; if n >= 0 && json::kind(d, n) != json::K_NULL { json::format_node(o, d, n) } o
+parts_of(d json::Doc&, n int) byte[>..]: e := json::member(d, n, "embeds"); c := json::member(d, n, "components"); if json::count(d, e) + json::count(d, c) > 0 { str("{\"embeds\":", if json::count(d, e) > 0 { node(d, e) } else { str("[]") }, ",\"components\":", if json::count(d, c) > 0 { node(d, c) } else { str("[]") }, "}") } else { str("") }
+widgets(d json::Doc&, e int, t byte[>..]&):
+	ws := json::member(d, e, "widgets"); w ~= if ws < 0 { -1 } else { d.nodes[ws].first }
+	while w >= 0:
+		key := str("{{", gs(d, w, "custom_id"), "}}"); ty := gs(d, w, "type"); en := gs(d, w, "ends_at"); k := find(t[..], key[..])
+		val := if ty[..] == "toggle" { if gb(d, w, "checked") { str("on") } else { str("off") } } else if ty[..] == "progress" { str(gi(d, w, "value"), "/", if gi(d, w, "max") > 0 { gi(d, w, "max") } else { 100 }) } else if ty[..] == "countdown" { str(en[0..min(en.len, 10)], " ", en[min(en.len, 11)..min(en.len, 16)]) } else { str(gi(d, w, "value")) }
+		if k >= 0: nt := str(t[0..k], val, t[k + key.len..t.len]); t.clear(); t.append(nt[..])
+		w = d.nodes[w].next
+embed_text(d json::Doc&, e int) byte[>..]:
+	o byte[>..] ~= []; au := gs(d, json::member(d, e, "author"), "name"); ti := gs(d, e, "title"); u := gs(d, e, "url"); de := gs(d, e, "description"); fs := json::member(d, e, "fields"); f ~= if fs < 0 { -1 } else { d.nodes[fs].first }; ft := gs(d, json::member(d, e, "footer"), "text"); im := gs(d, json::member(d, e, "image"), "url"); th := gs(d, json::member(d, e, "thumbnail"), "url")
+	if au.len > 0: o.append(au[..]); o.push('\n')
+	if ti.len > 0: o.append("**"); o.append(ti[..]); o.append("**\n")
+	if u.len > 0: o.append(u[..]); o.push('\n')
+	if de.len > 0: o.append(de[..]); o.push('\n')
+	while f >= 0: o.append("**"); o.append(gs(d, f, "name")[..]); o.append("**  "); o.append(gs(d, f, "value")[..]); o.push('\n'); f = d.nodes[f].next
+	if im.len > 0: o.append(im[..]); o.push('\n')
+	if th.len > 0 && im.len == 0: o.append(th[..]); o.push('\n')
+	if ft.len > 0: o.append("*"); o.append(ft[..]); o.append("*\n")
+	if o.len > 0: o.resize(o.len - 1)
+	widgets(d, e, o); o
+bot_click(s Srv&, mid int, cid const byte[:], vals const byte[:]):
+	b byte[>..] ~= []; b.append("{\"messageId\":"); b.append(str(mid)[..]); b.append(",\"customId\":"); json::format_string(b, cid)
+	if vals.len > 0: b.append(",\"values\":"); b.append(vals)
+	b.push('}')
+	if s.st == S_LIVE: s.ba = net::sio_call(s.ss[0], "bot-interaction", b[..])
+msg_of(d json::Doc&, n int, uid int) Msg: rc := json::member(d, n, "replyContext"); Msg{js: node(d, n), thr: node(d, json::member(d, n, "thread")), id: gi(d, n, "id"), uid: gi(d, n, "user_id"), user: first(gs(d, n, "persona_username"), gs(d, n, "webhook_username"), gs(d, n, "username")), text: if gs(d, n, "title").len > 0 { str("**", gs(d, n, "title"), "**\n", gs(d, n, "content")) } else { gs(d, n, "content") }, at: iso(gs(d, n, "created_at")[..]), edited: json::kind(d, json::member(d, n, "edited_at")) == json::K_STR, reply: gi(d, n, "reply_to"), rname: gs(d, rc, "username"), rtext: gs(d, rc, "content"), re: reacts(d, json::member(d, n, "reactions"), uid), pinned: gb(d, n, "pinned"), tc: gi(d, json::member(d, n, "thread"), "count"), chan: gs(d, n, "channel_code"), cname: gs(d, n, "channel_name"), avatar: first(gs(d, n, "persona_avatar"), gs(d, n, "webhook_avatar"), gs(d, n, "avatar")), poll: node(d, first_of(d, n, "poll", "poll_data", "pollData")), hook: gi(d, n, "is_webhook") != 0, arch: gb(d, n, "is_archived"), topic: gs(d, n, "title").len > 0, parts: parts_of(d, n)}
+chan_of(d json::Doc&, n int) Chan: t := json::member(d, n, "dm_target"); Chan{js: node(d, n), nosb: json::member(d, n, "soundboard_enabled") >= 0 && gi(d, n, "soundboard_enabled") == 0, id: gi(d, n, "id"), name: if obj(d, t) { gs(d, t, "username") } else { gs(d, n, "name") }, code: gs(d, n, "code"), topic: gs(d, n, "topic"), cat: gs(d, n, "category"), dm: gi(d, n, "is_dm") != 0, parent: gi(d, n, "parent_channel_id"), pos: gi(d, n, "position"), unread: gi(d, n, "unreadCount"), forum: gi(d, n, "is_forum") != 0, peer: gi(d, t, "id"), group: gi(d, n, "is_group") != 0, kind: gs(d, n, "channel_type"), priv: gi(d, n, "is_private") != 0, voice: gi(d, n, "voice_enabled") != 0, ro: gi(d, n, "read_only") != 0, notify: gs(d, n, "notification_type"), mode: if gi(d, n, "is_forum") != 0 { 1 } else if gi(d, n, "is_calendar") != 0 { 2 } else if gi(d, n, "is_bracket") != 0 { 3 } else if gi(d, n, "is_docs") != 0 { 4 } else if gi(d, n, "is_overview") != 0 { 5 } else { 0 }, sub: gi(d, n, "subserver_id"), enc: gi(d, n, "encrypted") != 0}
+arg(code const byte[:], more const byte[:]) byte[>..]: o byte[>..] ~= []; o.append("{\"code\":"); json::format_string(o, code); o.append(more); o.push('}'); o
+user_of(d json::Doc&, c int) User: r := json::member(d, c, "role"); ac := json::member(d, c, "activity"); User{js: node(d, c), id: gi(d, c, "id"), name: gs(d, c, "username"), on: gb(d, c, "online"), status: gs(d, c, "status"), avatar: gs(d, c, "avatar"), text: gs(d, c, "statusText"), color: hexc(gs(d, r, "color")[..]), bot: gb(d, c, "bot"), role: gs(d, r, "name"), act: first(gs(d, ac, "name"), gs(d, ac, "title"), gs(d, ac, "game"))}
+first_of(d json::Doc&, n int, a const byte[:], b const byte[:], c const byte[:]) int: if json::member(d, n, a) >= 0 { json::member(d, n, a) } else if json::member(d, n, b) >= 0 { json::member(d, n, b) } else { json::member(d, n, c) }
+first_int(d json::Doc&, n int, a const byte[:], b const byte[:]) int: if gi(d, n, a) != 0 { gi(d, n, a) } else { gi(d, n, b) }
+poll_n(m Msg&) int: d json::Doc ~= json::Doc{}; root, e := json::parse(m.poll[..], d); if root >= 0 { json::count(d, json::member(d, root, "options")) } else { 0 }
+has_id(s Srv&, id int) bool:
+	for i s.chans.len:
+		if s.chans[i].id == id: return true
+	false
+vote(s Srv&, id int, opt int, on bool):
+	if s.st == S_LIVE: net::sio_emit(s.ss[0], if on { "vote-poll" } else { "unvote-poll" }, str("{\"messageId\":", id, ",\"optionIndex\":", opt, "}")[..])
+uname(s Srv&, id int) byte[>..]:
+	k := find_user(s, id)
+	if k >= 0: return str(s.users[k].name[..])
+	for i s.msgs.len:
+		if s.msgs[i].uid == id && s.msgs[i].user.len > 0: return str(s.msgs[i].user[..])
+	str("User")
+find_user(s Srv&, id int) int:
+	for i s.users.len:
+		if s.users[i].id == id: return i
+	-1
+find_chan(s Srv&, code const byte[:]) int:
+	for i s.chans.len:
+		if s.chans[i].code[..] == code: return i
+	-1
+enter(s Srv&, code const byte[:]):
+	s.fuse = false; s.hush = false; s.fuses = 0
+	a := arg(code, ""); k := find_chan(s, code)
+	if k >= 0: s.chans[k].unread = 0; s.chans[k].ment = 0
+	s.cur.clear(); s.cur.append(a[9..a.len - 2]); s.side.clear(); s.smode = 0; s.sparent = 0; s.msgs.clear(); s.users.clear(); s.mem.clear(); s.typers.clear(); s.bottom = true; s.more = true; s.older = false; s.pre = 0; s.jump = 0; s.hunt = false; s.mid = false; s.newer = false; s.rev += 1
+	net::sio_emit(s.ss[0], "enter-channel", a[..]); net::sio_emit(s.ss[0], "get-messages", a[..]); net::sio_emit(s.ss[0], "request-online-users", a[..]); net::sio_emit(s.ss[0], "get-channel-members", a[..])
+	if k >= 0 && s.chans[k].forum: net::sio_emit(s.ss[0], "mark-forum-read", a[..])
+	if k >= 0 && s.chans[k].dm && s.chans[k].peer > 0 && find_peer(s, s.chans[k].peer) < 0: net::sio_emit(s.ss[0], "get-public-key", str("{\"userId\":", s.chans[k].peer, "}")[..])
+	cc byte[>..] ~= []; cc.append(s.cur[..])
+	if is_grp(s, k): gask(s, cc[..])
+present(s Srv&):
+	s.msgs.clear(); s.more = true; s.older = false; s.newer = false; s.jump = 0; s.rev += 1
+	net::sio_emit(s.ss[0], "get-messages", arg(s.cur[..], "")[..])
+older(s Srv&):
+	if s.older || !s.more || s.msgs.len == 0 || s.st != S_LIVE: return
+	s.older = true; net::sio_emit(s.ss[0], "get-messages", arg(s.cur[..], str(",\"before\":", s.msgs[0].id)[..])[..])
+newer(s Srv&):
+	if s.newer || s.older || !s.mid || s.msgs.len == 0 || s.st != S_LIVE: return
+	s.newer = true; net::sio_emit(s.ss[0], "get-messages", arg(s.cur[..], str(",\"after\":", s.msgs[s.msgs.len - 1].id)[..])[..])
+jump(s Srv&, id int):
+	if id <= 0 || s.st != S_LIVE || s.cur.len == 0: return
+	s.jump = id; s.hunt = false; s.rev += 1
+	if find_msg(s, id) < 0: s.older = false; s.newer = false; net::sio_emit(s.ss[0], "get-messages", arg(s.cur[..], str(",\"around\":", id)[..])[..])
+link_part(r const byte[:], key const byte[:]) byte[>..]:
+	o byte[>..] ~= []; k := find(r, key); i ~= k + key.len
+	if k < 0: return o
+	while i < r.len && r[i] != '&' && r[i] != '#' && o.len < 64: o.push(r[i]); i += 1
+	o
+link_of(s Srv&, u const byte[:], code byte[>..]&) int:
+	code.clear()
+	if s.st != S_LIVE || s.base.len == 0 || !begins(u, s.base[..]): return -1
+	r := u[s.base.len..u.len]; q := find(r, "?"); h := find(r, "#"); cut := if q >= 0 { q } else if h >= 0 { h } else { r.len }; leaf := r[0..cut]; sl := if h >= 0 { find(r[h..r.len], "/") } else { -1 }
+	if !(leaf.len == 0 || leaf == "/" || leaf == "/app" || leaf == "/app.html" || leaf == "/index.html"): return -1
+	cd := if q >= 0 { link_part(r, "channel=") } else if h >= 0 { str(r[h + 1..if sl > 0 { h + sl } else { r.len }]) } else { str("") }; idt := if q >= 0 { link_part(r, "message=") } else if sl > 0 { str(r[h + sl + 1..r.len]) } else { str("") }; id, ok := parse_int(idt[..])
+	if cd.len == 0 || find_chan(s, cd[..]) < 0: return -1
+	code.append(cd[..]); if ok && id > 0 && idt.len < 11 { id } else { 0 }
+follow(s Srv&, u const byte[:]) bool:
+	code byte[>..] ~= []; id := link_of(s, u, code); same := code[..] == s.cur[..]
+	if id < 0: return false
+	if !same: enter(s, code[..])
+	if id > 0 && same: jump(s, id)
+	if id > 0 && !same: s.jump = id; s.hunt = true
+	true
+find_peer(s Srv&, id int) int:
+	for i s.peers.len:
+		if s.peers[i].id == id: return i
+	-1
+peer_of(s Srv&, code const byte[:]) int: k := find_chan(s, code); if k >= 0 && s.chans[k].dm && s.chans[k].peer > 0 { find_peer(s, s.chans[k].peer) } else { -1 }
+dm_peer(s Srv&) int: peer_of(s, s.cur[..])
+home(s Srv&, id int) byte[>..]:
+	o byte[>..] ~= []
+	hit ~= false
+	for i s.pipm.len:
+		if s.pipm[i].id == id: hit = true
+	o.append(if hit { s.pip[..] } else { s.cur[..] })
+	o
+lock(s Srv&) int: p := dm_peer(s); k := find_chan(s, s.cur[..]); has := p >= 0 && s.peers[max(p, 0)].pub.len > 0; if k < 0 || !s.chans[max(k, 0)].dm { 0 } else if has && s.keys.on { 1 } else if has { 3 } else { 2 }
+kpath(s Srv&) byte[>..]: o byte[>..] ~= []; o.append(s.kdir[..]); o.append("/e2e-"); for i s.base.len { if (s.base[i] >= 'a' && s.base[i] <= 'z') || (s.base[i] >= '0' && s.base[i] <= '9') || s.base[i] == '.' { o.push(s.base[i]) } } o.append(".json"); o
+is_grp(s Srv&, k int) bool: k >= 0 && ((s.chans[k].dm && s.chans[k].group) || (s.chans[k].enc && !s.chans[k].dm))
+gfind(s Srv&, code const byte[:]) int:
+	k ~= -1
+	for i s.gr.len { if s.gr[i].code[..] == code { k = i } }
+	k
+gask(s Srv&, code const byte[:]):
+	g ~= gfind(s, code); since ~= 0
+	if g < 0: s.gr.push(grp::Grp{}); g = s.gr.len - 1; s.gr[g].code.append(code)
+	for i s.gr[g].eps.len { since = max(since, s.gr[g].eps[i]) }
+	s.gr[g].asked = clock(); net::sio_emit(s.ss[0], "get-group-roster", arg(code, "")[..]); net::sio_emit(s.ss[0], "get-group-keys", arg(code, str(",\"sinceEpoch\":", since)[..])[..])
+gunlock(s Srv&):
+	g := gfind(s, s.cur[..]); d json::Doc ~= json::Doc{}
+	for i s.msgs.len { if s.msgs[i].raw.len == 0 && grp::is_env(s.msgs[i].text[..]) { s.msgs[i].raw = s.msgs[i].text; s.msgs[i].text = str("Encrypted message"); s.msgs[i].hw = 0.0 } }
+	if g < 0 || s.gr[g].roster.len == 0: s.rev += 1; return
+	root, e := json::parse(s.gr[g].roster[..], d); mem := json::member(d, root, "members"); chan := s.gr[g].id
+	for i s.msgs.len:
+		if s.msgs[i].raw.len == 0: continue
+		h := grp::hash64(s.msgs[i].raw[..]); k := grp::key_at(s.gr[g], grp::epoch_of(s.msgs[i].raw[..])); m := grp::member(d, mem, s.msgs[i].uid)
+		if s.msgs[i].id >= s.gr[g].lastid: s.gr[g].lastid = s.msgs[i].id; s.gr[g].last = h
+		if k < 0 || m < 0: continue
+		t, ok := grp::open_msg(s.gr[g].keys[k][..], s.msgs[i].raw[..], chan, s.msgs[i].uid, grp::point(d, json::member(d, m, "signingKey"))[..], e2e::unb(gs(d, m, "pqSigningKey")[..])[..])
+		if ok: s.msgs[i].text = t; s.msgs[i].raw.clear(); s.msgs[i].hw = 0.0
+	s.rev += 1
+rotate(s Srv&, g int):
+	d json::Doc ~= json::Doc{}; sd json::Doc ~= json::Doc{}; root, e := json::parse(s.gr[g].roster[..], d); c ~= kids(d, json::member(d, root, "members")); keys byte[>..] ~= []; snap byte[>..] ~= []; raw := grp::new_key(); ok ~= s.sg.on && s.keys.on && grp::member(d, json::member(d, root, "members"), s.uid) >= 0; n ~= 0; ep := gi(d, root, "epoch") + 1; chan := gi(d, root, "id")
+	while c >= 0 && ok:
+		id := gi(d, c, "id"); pk := json::member(d, c, "publicKey"); sk := json::member(d, c, "signingKey"); pub := grp::point(d, pk); w, wok := grp::wrap_key(s.keys, raw[..], pub[..]); wq byte[>..] ~= []; json::format_string(wq, w[..]); pq := gs(d, c, "pqPublicKey"); ps := gs(d, c, "pqSigningKey")
+		ok = wok && pub.len == 65 && gs(d, sk, "x").len > 0
+		keys.append(str(if n > 0 { "," } else { "" }, "{\"recipientId\":", id, ",\"wrappedKey\":", wq, "}")[..])
+		snap.append(str(if n > 0 { "," } else { "" }, "{\"id\":", id, ",\"ecdhJwk\":{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"", gs(d, pk, "x"), "\",\"y\":\"", gs(d, pk, "y"), "\"},\"signJwk\":{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"", gs(d, sk, "x"), "\",\"y\":\"", gs(d, sk, "y"), "\"}", if pq.len > 0 { str(",\"pqPublicKey\":\"", pq, "\"") } else { str("") }, if ps.len > 0 { str(",\"pqSigningKey\":\"", ps, "\"") } else { str("") }, "}")[..])
+		n += 1; c = d.nodes[c].next
+	s.gr[g].tried += 1
+	if !ok || n == 0: return
+	st := str("[", snap, "]"); sroot, e2 := json::parse(st[..], sd); sig := grp::epoch_sign(s.sg, chan, ep, s.uid, raw[..], sd, sroot); code byte[>..] ~= []; code.append(s.gr[g].code[..]); pqx := if s.dk.on { grp::epoch_pq(s.dk, chan, ep, s.uid, raw[..], sd, sroot) } else { str("") }
+	net::sio_emit(s.ss[0], "publish-group-epoch", arg(code[..], str(",\"epoch\":", ep, ",\"keys\":[", keys, "],\"sig\":\"", sig, "\"", pqx, ",\"roster\":", st)[..])[..])
+gstep(s Srv&, g int):
+	if s.gr[g].roster.len == 0 || s.gr[g].kraw.len == 0: return
+	d json::Doc ~= json::Doc{}; kd json::Doc ~= json::Doc{}; root, e := json::parse(s.gr[g].roster[..], d); kroot, e2 := json::parse(s.gr[g].kraw[..], kd); mem := json::member(d, root, "members"); c ~= kids(kd, json::member(kd, kroot, "keys")); chan := gi(d, root, "id")
+	s.gr[g].id = chan; s.gr[g].epoch = gi(kd, kroot, "currentEpoch"); s.gr[g].need = gb(kd, kroot, "needsRotation")
+	while c >= 0:
+		rd json::Doc ~= json::Doc{}; ep := gi(kd, c, "epoch"); by := gi(kd, c, "wrappedBy"); pb := gi(kd, c, "publishedBy"); wm := grp::member(d, mem, by); pm := grp::member(d, mem, pb); rs := gs(kd, c, "roster"); rtxt := if rs.len > 0 { rs } else { node(kd, json::member(kd, c, "roster")) }
+		rroot, e3 := json::parse(rtxt[..], rd)
+		if grp::key_at(s.gr[g], ep) < 0 && wm >= 0 && pm >= 0 && grp::member(rd, rroot, s.uid) >= 0 && grp::member(rd, rroot, pb) >= 0:
+			raw, ok := grp::open_key(s.keys, gs(kd, c, "wrappedKey")[..], grp::point(d, json::member(d, wm, "publicKey"))[..], false)
+			good := ok && grp::epoch_ok(grp::point(d, json::member(d, pm, "signingKey"))[..], chan, ep, pb, raw[..], rd, rroot, gs(kd, c, "sig")[..], e2e::unb(gs(d, pm, "pqSigningKey")[..])[..], gs(kd, c, "pqSig")[..], gs(kd, c, "pqRosterDigest")[..])
+			if good: s.gr[g].eps.push(ep); s.gr[g].keys.push(raw)
+		c = kd.nodes[c].next
+	if s.gr[g].epoch > 0 && grp::key_at(s.gr[g], s.gr[g].epoch) < 0 && !s.gr[g].need && !s.gr[g].rask && s.keys.on:
+		gc := copy(s.gr[g].code); s.gr[g].rask = true; net::sio_emit(s.ss[0], "request-group-rewrap", arg(gc[..], "")[..])
+	s.gr[g].kraw.clear()
+	if (s.gr[g].need || s.gr[g].epoch == 0) && s.sg.on && s.gr[g].tried < 3: rotate(s, g)
+	if s.gr[g].code[..] == s.cur[..]: gunlock(s)
+sign_make(s Srv&):
+	if s.sgst != 0 || !s.keys.on || s.sg.on || !grp::sign_new(s.sg): return
+	bq byte[>..] ~= []; json::format_string(bq, grp::sign_backup(s.sg, s.keys)[..]); s.sgst = 1
+	net::sio_emit(s.ss[0], "publish-signing-key", str("{\"jwk\":", grp::sign_jwk(s.sg, false), ",\"backup\":", bq, ",\"ecdh\":", e2e::jwk(s.keys, false), "}")[..])
+sign_init(s Srv&, d json::Doc&, n int):
+	sk := json::member(d, n, "signingKey"); bk := gs(d, n, "signingBackup"); pqs := gs(d, n, "pqSigningKey")
+	if s.keys.on && !s.dk.on && s.keys.dseed.len == 32 && pqs.len > 0: dsa::keygen(s.dk, s.keys.dseed[..]); s.dk.on = e2e::b64(s.dk.pub[..])[..] == pqs[..]
+	if !s.keys.on || s.sg.on: return
+	if bk.len > 0 && grp::sign_load(s.sg, s.keys, bk[..]) && obj(d, sk) && e2e::unb(gs(d, sk, "x")[..])[..] != s.sg.pub[1..33]: s.sg.on = false
+	if bk.len == 0 && !obj(d, sk): sign_make(s)
+unlock(s Srv&):
+	k := find_chan(s, s.cur[..]); p := dm_peer(s)
+	if is_grp(s, k): gunlock(s); return
+	if k < 0 || !s.chans[k].dm: return
+	for i s.msgs.len:
+		if s.msgs[i].raw.len == 0 && e2e::is_enc(s.msgs[i].text[..]): s.msgs[i].raw = s.msgs[i].text; s.msgs[i].text = str("Encrypted message"); s.msgs[i].hw = 0.0
+		if s.msgs[i].raw.len == 0 || p < 0: continue
+		t, ok := e2e::open(s.keys, s.msgs[i].raw[..], s.peers[p].pub[..])
+		if ok: s.msgs[i].text = t; s.msgs[i].raw.clear(); s.msgs[i].hw = 0.0
+	for i s.msgs.len:
+		if p < 0 || !e2e::is_enc(s.msgs[i].rtext[..]): continue
+		t, ok := e2e::open(s.keys, s.msgs[i].rtext[..], s.peers[p].pub[..])
+		s.msgs[i].rtext = if ok { t } else { str("Encrypted message") }
+	s.rev += 1
+kcache(s Srv&):
+	if s.kdir.len == 0 || !s.keys.on: return
+	kp := kpath(s); make_dir(s.kdir[..])
+	if os_kind() != 2: proc::capture_simple(["chmod", "700", s.kdir[..]], 2000)
+	write_file_atomic(kp[..], str("{\"d\":\"", e2e::b64(s.keys.priv[..]), "\",\"seed\":\"", e2e::b64(s.keys.seed[..]), "\",\"dseed\":\"", e2e::b64(s.keys.dseed[..]), "\"}")[..])
+	if os_kind() != 2: proc::capture_simple(["chmod", "600", kp[..]], 2000)
+pw_store(s Srv&):
+	if s.pwk.len > 0: net::sio_emit(s.ss[0], "store-encrypted-key", str("{\"encryptedKey\":\"", s.pwk, "\",\"salt\":\"", s.pwks, "\"}")[..])
+	if s.pwq.len > 0: net::sio_emit(s.ss[0], "store-pq-backup", str("{\"pqEncryptedKey\":\"", s.pwq, "\",\"pqKeySalt\":\"", s.pwqs, "\"}")[..])
+pq_make(s Srv&, sec const byte[:]):
+	ks := e2e::rnd(64); ds := e2e::rnd(32)
+	if s.pqst != 0 || !s.keys.on || s.keys.pq || sec.len == 0 || !e2e::set_seed(s.keys, ks[..]): return
+	s.keys.dseed = ds; dsa::keygen(s.dk, s.keys.dseed[..]); q, qs, ok := e2e::wrap(sec, str("{\"v\":1,\"kemSeed\":\"", e2e::b64(ks[..]), "\",\"dsaSeed\":\"", e2e::b64(s.keys.dseed[..]), "\"}")[..], "haven-pq-key-backup-v1")
+	if !ok: s.keys.pq = false; s.dk.on = false; s.keys.dseed.clear(); return
+	s.pqst = 1; net::sio_emit(s.ss[0], "publish-pq-keys", str("{\"pqPublicKey\":\"", e2e::b64(s.keys.ek[..]), "\",\"pqSigningKey\":\"", e2e::b64(s.dk.pub[..]), "\",\"pqEncryptedKey\":\"", q, "\",\"pqKeySalt\":\"", qs, "\"}")[..])
+newkeys(s Srv&):
+	sec byte[>..] ~= []; sec.append(s.secret[..])
+	if !e2e::fresh(s.keys): return
+	j := e2e::jwk(s.keys, true); k, ks, ok := e2e::wrap(sec[..], j[..], "")
+	if !ok: e2e::drop(s.keys); return
+	s.pwk = k; s.pwks = ks; s.knew = 1; s.pwa = sec; net::sio_emit(s.ss[0], "publish-public-key", str("{\"jwk\":", e2e::jwk(s.keys, false), "}")[..])
+stored(s Srv&, pq bool):
+	if pq: s.pwq.clear()
+	if !pq: s.pwk.clear()
+	if s.pwk.len == 0 && s.pwq.len == 0 && s.pw == 3: s.pw = 4; s.note.clear(); s.note.append("Password changed"); s.noted = clock() + 5.0; s.rev += 1
+	if s.knew == 2 && !pq: s.knew = 3
+rewrap(s Srv&, d json::Doc&, n int):
+	enc := gs(d, n, "encryptedKey"); salt := gs(d, n, "salt"); pe := gs(d, n, "pqEncryptedKey"); ps := gs(d, n, "pqKeySalt"); a byte[>..] ~= []; b byte[>..] ~= []; h byte[>..] ~= []; a.append(s.pwa[..]); b.append(s.pwb[..]); h.append(s.pwh[..])
+	j, ok := e2e::unwrap(a[..], enc[..], salt[..], ""); p, ok2 := e2e::unwrap(a[..], pe[..], ps[..], "haven-pq-key-backup-v1"); bad ~= ok && pe.len > 0 && !ok2
+	if ok: k, ks, ok1 := e2e::wrap(b[..], j[..], ""); s.pwk = k; s.pwks = ks; bad = bad || !ok1
+	if ok && ok2: q, qs, ok3 := e2e::wrap(b[..], p[..], "haven-pq-key-backup-v1"); s.pwq = q; s.pwqs = qs; bad = bad || !ok3
+	s.pwa.clear(); s.pwh.clear()
+	if bad: s.pw = 0; s.pwk.clear(); s.pwq.clear(); s.pwb.clear(); s.note.clear(); s.note.append("Your message keys could not be saved under the new password, so nothing was changed"); s.noted = clock() + 7.0; s.rev += 1; return
+	s.pwx.clear(); s.pwx.push(net::http_start("POST", str(s.base, "/api/auth/change-password")[..], str("Content-Type: application/json\r\nAuthorization: Bearer ", s.token, "\r\n")[..], h[..])); s.pw = 2; s.pwt = clock()
+	for i h.len { h[i] = 0 }
+keys_in(s Srv&, d json::Doc&, n int):
+	enc := gs(d, n, "encryptedKey"); salt := gs(d, n, "salt"); pe := gs(d, n, "pqEncryptedKey"); ps := gs(d, n, "pqKeySalt"); pk := json::member(d, n, "publicKey"); b byte[>..] ~= []
+	if s.keys.on: sign_init(s, d, n); return
+	if enc.len == 0:
+		s.kstate = 2
+		if !gb(d, n, "hasPublicKey") && gs(d, n, "state")[..] == "empty" && s.secret.len > 0 && s.knew == 0: newkeys(s)
+		s.secret.clear(); return
+	sec byte[>..] ~= []; sec.append(s.secret[..])
+	if sec.len > 0 && e2e::load(s.keys, sec[..], enc[..], salt[..], pe[..], ps[..]):
+		kcache(s)
+		if pe.len == 0 && gs(d, n, "pqPublicKey").len == 0: pq_make(s, sec[..])
+	if !s.keys.on && s.kdir.len > 0 && read_file(kpath(s)[..], b) && e2e::set_priv(s.keys, e2e::unb(e2e::field(b[..], "d")[..])[..]): e2e::set_seed(s.keys, e2e::unb(e2e::field(b[..], "seed")[..])[..]); s.keys.dseed = e2e::unb(e2e::field(b[..], "dseed")[..])
+	x := e2e::unb(gs(d, pk, "x")[..])
+	if s.keys.on && obj(d, pk) && (s.keys.pub.len != 65 || x[..] != s.keys.pub[1..33]): e2e::drop(s.keys)
+	s.kstate = if s.keys.on { 1 } else { 3 }; s.secret.clear(); sign_init(s, d, n); unlock(s)
+	if s.pip.len > 0: unseal_pip(s)
+admev() const byte[:]: ",doc-changed,doc-removed,bracket-removed,calendar-removed,subservers-changed,ban-list,ip-ban-list,deleted-users-list,whitelist-list,automod-domain-list,automod-log,media-cache-stats,voice-relay-status,voice-relay-install-progress,channel-types,invite-codes-list,idle-online-list,webhooks-list,channel-merged,webhook-created,webhook-deleted,webhook-toggled,forum-layout-updated,forum-read,forum-tags-updated,forum-votes-mode,topic-updated,topic-votes,topic-vote-mine,topic-muted,thread-read,channel-code-settings-updated,channel-role-gate-updated,channel-messages-cleared,channel-read,member-defaults-applied,message-tags-updated,messages-moved,messages-purged,messages-threaded,messages-unthreaded,message-burned,message-burning,message-highlight,message-nsfw,mod-warning,bots-changed,bot-updated,ferry:config,ferry:targets,ferry:token-ok,ferry:search-users,blocked-users-updated,data-controls-updated,extensions-updated,profile-links-updated,profile-theme-updated,role-menu-pickers,role-menu-updated,self-role-updated,server-setting-changed,sessions-list,user-deleted,user-joined,user-messages-purged,user-profile,user-roles,voice-bitrate-updated,e2e-key-sync,dm-call-state,listening-state,connections,connect-token,disk-status,ban-appeal-received,member-timed-out,scheduled-message-sent,search-config,search-throttled,welcome-avatar,welcome-message,official-mode-changed,automod-refused,new-account-wait,high-scores,new-high-score,layout-votes,library-updated,link-policy,preference-deleted,preference-saved,play-sound,bot-audio-play,bot-audio-stop,temp-channel-join-voice,upload-processing,unmuted,banned,force-logout,relay:ended,"
+jq(t const byte[:]) byte[>..]: o byte[>..] ~= []; json::format_string(o, t); o
+ctx_of(s Srv&, kind int, id int) byte[>..]:
+	u := find_user(s, id); m := find_msg(s, id); k ~= -1
+	for i s.chans.len { if s.chans[i].id == id { k = i } }
+	if kind == 1 && u >= 0: return str("{\"id\":", id, ",\"username\":", jq(s.users[u].name[..]), "}")
+	if kind == 2 && k >= 0: return str("{\"id\":", id, ",\"code\":", jq(s.chans[k].code[..]), ",\"name\":", jq(s.chans[k].name[..]), ",\"topic\":", jq(s.chans[k].topic[..]), ",\"category\":", jq(s.chans[k].cat[..]), "}")
+	if kind == 3 && m >= 0: return str("{\"id\":", id, ",\"username\":", jq(s.msgs[m].user[..]), ",\"content\":", jq(s.msgs[m].text[0..min(s.msgs[m].text.len, 120)]), "}")
+	str("{\"id\":", id, "}")
+find_msg(s Srv&, id int) int:
+	for i s.msgs.len:
+		if s.msgs[i].id == id: return i
+	-1
+patch(s Srv&, k const byte[:], raw const byte[:]):
+	i := find(s.info[..], "{")
+	if i < 0: return
+	o byte[>..] ~= []
+	o.push('{'); json::format_string(o, k); o.push(':'); o.append(raw)
+	rest := copy(s.info[i + 1..s.info.len])
+	j ~= 0
+	while j < rest.len && (rest[j] == ' ' || rest[j] == '\n' || rest[j] == '\t' || rest[j] == '\r'): j += 1
+	if j < rest.len && rest[j] != '}': o.push(',')
+	o.append(rest[..])
+	s.info = o; s.rev += 1
+patchs(s Srv&, k const byte[:], v const byte[:]):
+	q := jq(v)
+	patch(s, k, q[..])
+leave(s Srv&):
+	if s.st == S_LINK || s.st == S_LIVE: net::sio_close(s.ss[0])
+	if s.kdir.len > 0: delete_file(kpath(s)[..])
+	e2e::drop(s.keys); s.sg.on = false; s.dk.on = false; s.sgst = 0; s.gr.clear(); s.token.clear(); s.st = 0
+note(s Srv&, t const byte[:], bad bool = false): s.nbad = bad; s.note.clear(); s.note.append(t); s.noted = clock() + 5.0; s.rev += 1
+topic(s Srv&, title const byte[:], body const byte[:]) bool:
+	b byte[>..] ~= []; b.append(",\"content\":"); json::format_string(b, body); b.append(",\"title\":"); json::format_string(b, title); net::sio_emit(s.ss[0], "send-message", arg(s.cur[..], b[..])[..]); true
+gsay(s Srv&, text const byte[:], reply int) bool:
+	g := gfind(s, s.cur[..]); k := if g >= 0 { grp::key_at(s.gr[g], s.gr[g].epoch) } else { -1 }; b byte[>..] ~= []
+	if k < 0 || !s.sg.on: note(s, lang::t("This group's keys are not ready on this device yet")); return false
+	env, ok := grp::seal_msg(s.gr[g].keys[k][..], s.gr[g].epoch, s.gr[g].id, s.uid, s.gr[g].last[..], s.sg, s.dk, text)
+	if !ok: return false
+	b.append(",\"content\":"); json::format_string(b, env[..]); h := grp::hash64(env[..]); s.gr[g].last = h
+	if reply > 0: b.append(str(",\"replyTo\":", reply)[..])
+	net::sio_emit(s.ss[0], "send-message", arg(s.cur[..], b[..])[..]); true
+lpath(s Srv&, i int) byte[>..]: str(s.kdir[..], "/", if i == 0 { "mute" } else { "hide" }, "-", s.uid)
+lload(s Srv&):
+	if s.lists.len > 0: return
+	for i 2:
+		b byte[>..] ~= []
+		read_file(lpath(s, i)[..], b)
+		s.lists.push(b)
+SUBIDS int[>..] ~= []
+FRESH ~= 0
+SUBCUR ~= 0
+subgroup(s Srv&, k int) int:
+	for x SUBIDS:
+		if x == s.chans[k].sub: return x
+	0
+subshows(s Srv&, k int) bool: SUBIDS.len == 0 || subgroup(s, k) == SUBCUR
+coded(s Srv&, i int, code const byte[:]) bool:
+	lload(s)
+	for ln split(s.lists[i][..], '\n'): if ln == code: return true
+	false
+codeflip(s Srv&, i int, code const byte[:]) bool:
+	was := coded(s, i, code)
+	o byte[>..] ~= []
+	for ln split(s.lists[i][..], '\n'): if ln.len > 0 && ln != code: o.append(ln); o.push('\n')
+	if !was: o.append(code); o.push('\n')
+	s.lists[i].clear(); s.lists[i].append(o[..])
+	write_file_atomic(lpath(s, i)[..], o[..])
+	s.rev += 1
+	!was
+hush_at(text const byte[:]) int:
+	i ~= 0
+	while i < text.len && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' || text[i] == '\r'): i += 1
+	if i + 7 > text.len: return 0
+	for k 7:
+		c ~= text[i + k]
+		if c >= 'A' && c <= 'Z': c = c + 32
+		if c != "@silent"[k]: return 0
+	j ~= i + 7
+	if j < text.len && text[j] != ' ' && text[j] != '\t' && text[j] != '\n' && text[j] != '\r': return 0
+	while j < text.len && (text[j] == ' ' || text[j] == '\t' || text[j] == '\n' || text[j] == '\r'): j += 1
+	if j >= text.len: return 0
+	j
+say(s Srv&, text const byte[:], reply int) bool:
+	if s.fuse && s.fuses == 0: s.fuseask = true; return false
+	off := hush_at(text)
+	silent := off > 0 || s.hush
+	secs := s.fuses
+	s.hush = false; s.fuse = false; s.fuses = 0
+	say_to(s, text[off..text.len], reply, silent, secs)
+emote(s Srv&, text const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	if starts_with(text, "/") || prefs::get(s, "ctl.emote-words-toggle", "0")[..] != "1":
+		o.append(text)
+		return o
+	i ~= 0
+	while i < text.len:
+		c := text[i] as int
+		if c == 96:
+			tri := starts_with(text[i..text.len], "```")
+			shut := if tri { find(text[i + 3..text.len], "```") } else { find(text[i + 1..text.len], "`") }
+			span := if tri { 6 } else { 2 }
+			stop := if shut < 0 { i + 1 } else { i + span + shut }
+			o.append(text[i..stop])
+			i = stop
+		else if c <= 32:
+			o.push(text[i])
+			i += 1
+		else:
+			j ~= i
+			while j < text.len && (text[j] as int) > 32 && (text[j] as int) != 96: j += 1
+			w := text[i..j]
+			hit ~= false
+			for k vfmt::EMOTES.len: if vfmt::EMOTES[k].name[..] == w: hit = true
+			free := (i == 0 || (text[i - 1] as int) <= 32) && (j == text.len || (text[j] as int) <= 32)
+			if hit && free: o.append(str(":", w, ":")[..])
+			else: o.append(w)
+			i = j
+	o
+say_to(s Srv&, raw const byte[:], reply int, silent bool, secs int) bool:
+	if s.st != S_LIVE || s.cur.len == 0 || raw.len == 0: return false
+	typed := emote(s, raw)
+	text := typed[..]
+	kf := find_chan(s, s.cur[..]); nl := find(text, "\n"); s.cues.push(str("sent"))
+	if is_grp(s, kf): return gsay(s, text, reply)
+	if kf >= 0 && s.chans[kf].mode == 1 && reply == 0: return topic(s, if nl > 0 { text[0..nl] } else { text[0..min(text.len, 80)] }, if nl > 0 { text[nl + 1..text.len] } else { text })
+	b byte[>..] ~= []; b.append(",\"content\":"); p := dm_peer(s); none byte[>..] ~= []; want_e2e := p >= 0 && s.peers[p].pub.len > 0
+	if want_e2e && !s.keys.on: note(s, lang::t("Sign in with your password on this device to send encrypted messages"), true); return false
+	body, ok := if want_e2e { e2e::seal(s.keys, text, s.peers[p].pub[..], s.peers[p].ek[..]) } else { e2e::seal(s.keys, text, none[..], none[..]) }
+	if want_e2e && !ok: note(s, lang::t("Could not encrypt this message; nothing was sent"), true); return false
+	json::format_string(b, if want_e2e { body[..] } else { text })
+	if reply > 0: b.append(str(",\"replyTo\":", reply)[..])
+	if silent: b.append(",\"silent\":true")
+	if secs > 0: b.append(str(",\"destructSeconds\":", secs)[..])
+	net::sio_emit(s.ss[0], "send-message", arg(s.cur[..], b[..])[..])
+fire(s Srv&, ev const byte[:], body const byte[:]):
+	if s.st == S_LIVE: net::sio_emit(s.ss[0], ev, body)
+act(s Srv&, ev const byte[:], id int, key const byte[:], val const byte[:]) bool:
+	if s.st != S_LIVE || s.cur.len == 0 || id <= 0: return false
+	at := home(s, id)
+	b byte[>..] ~= []; b.append(str("{\"messageId\":", id, ",\"channelCode\":")[..]); json::format_string(b, at[..])
+	if key.len > 0: b.append(",\""); b.append(key); b.append("\":"); if val.len > 0 && val[0] == '@': b.append(val[1..val.len]) else: json::format_string(b, val)
+	b.push('}'); net::sio_emit(s.ss[0], ev, b[..])
+react(s Srv&, id int, emoji const byte[:], on bool) bool: act(s, if on { "add-reaction" } else { "remove-reaction" }, id, "emoji", emoji)
+edit(s Srv&, id int, text const byte[:]) bool:
+	at := home(s, id)
+	p := peer_of(s, at[..]); none byte[>..] ~= []; want_e2e := p >= 0 && s.peers[p].pub.len > 0
+	if text.len == 0 || (want_e2e && !s.keys.on): return false
+	body, ok := if want_e2e { e2e::seal(s.keys, text, s.peers[p].pub[..], s.peers[p].ek[..]) } else { e2e::seal(s.keys, text, none[..], none[..]) }
+	if want_e2e && !ok: note(s, lang::t("Could not encrypt this edit; nothing was sent"), true); return false
+	act(s, "edit-message", id, "content", if want_e2e { body[..] } else { text })
+erase(s Srv&, id int) bool: act(s, "delete-message", id, "", "")
+panel(s Srv&, mode int, title const byte[:], parent int): s.side.clear(); s.smode = mode; s.sparent = parent; s.stitle.clear(); s.stitle.append(title); s.rev += 1
+search(s Srv&, q const byte[:], page_no int = 1):
+	if s.st != S_LIVE || q.len == 0: return
+	b byte[>..] ~= []; b.append("{\"token\":7,\"code\":"); json::format_string(b, s.cur[..]); b.append(str(",\"sort\":\"newest\",\"page\":", page_no, ",\"query\":")[..]); json::format_string(b, q); b.push('}'); panel(s, 1, str("Results for ", q)[..], 0); net::sio_emit(s.ss[0], "search-messages", b[..])
+pins(s Srv&):
+	if s.st == S_LIVE && s.cur.len > 0: panel(s, 2, "Pinned messages", 0); net::sio_emit(s.ss[0], "get-pinned-messages", arg(s.cur[..], "")[..])
+thread(s Srv&, id int):
+	k := find_msg(s, id)
+	if s.st != S_LIVE || k < 0: return
+	panel(s, 3, str("Thread on ", s.msgs[k].user, "'s message")[..], id); net::sio_emit(s.ss[0], "get-thread-messages", str("{\"parentId\":", id, "}")[..]); net::sio_emit(s.ss[0], "mark-thread-read", str("{\"parentId\":", id, "}")[..])
+thread_say(s Srv&, text const byte[:]) bool:
+	if s.st != S_LIVE || s.sparent <= 0 || text.len == 0: return false
+	typed := emote(s, text)
+	b byte[>..] ~= []; b.append(str("{\"parentId\":", s.sparent, ",\"content\":")[..]); json::format_string(b, typed[..]); b.push('}'); net::sio_emit(s.ss[0], "send-thread-message", b[..])
+pin(s Srv&, id int, on bool) bool: act(s, if on { "pin-message" } else { "unpin-message" }, id, "", "")
+dm(s Srv&, uid int):
+	if s.st == S_LIVE && uid > 0 && uid != s.uid: net::sio_emit(s.ss[0], "start-dm", str("{\"targetUserId\":", uid, "}")[..])
+unread(s Srv&) int: n ~= 0; for i s.chans.len { n += s.chans[i].unread } n
+mentions(s Srv&, t const byte[:]) bool: s.me.len > 0 && find(t, str("@", s.me)[..]) >= 0
+ping(s Srv&, t const byte[:]) bool: mentions(s, t) || find(t, "@everyone") >= 0 || find(t, "@here") >= 0
+wordch(c byte) bool: c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_'
+rping(s Srv&, t const byte[:]) bool:
+	pr := prefs::get(s, "ctl.notif-role-mentions-enabled", "1")
+	if pr[..] == "0": return false
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.info[..], d)
+	if root < 0: return false
+	mine ~= vfmt::cp(",")
+	r ~= kids(d, json::member(d, root, "roles"))
+	while r >= 0:
+		mine.append(str(gi(d, r, "id"), ",")[..])
+		r = d.nodes[r].next
+	rd json::Doc ~= json::Doc{}
+	rr, re := json::parse(s.roles[..], rd)
+	if rr < 0: return false
+	low := vfmt::lower(t)
+	r = kids(rd, rr)
+	while r >= 0:
+		name := gs(rd, r, "name")
+		off := json::member(rd, r, "mentionable")
+		if name.len > 0 && (off < 0 || gi(rd, r, "mentionable") != 0 || gb(rd, r, "mentionable")) && find(mine[..], str(",", gi(rd, r, "id"), ",")[..]) >= 0:
+			ln := vfmt::lower(name[..])
+			needle := str("@", ln[..])
+			start ~= 0
+			while start + needle.len <= low.len:
+				at := find(low[start..low.len], needle[..])
+				if at < 0: break
+				i := start + at
+				end := i + needle.len
+				if (i == 0 || !(wordch(low[i - 1]) || low[i - 1] == '@')) && (end >= low.len || !wordch(low[end])): return true
+				start = i + 1
+		r = rd.nodes[r].next
+	false
+chprop(s Srv&, k int, nm const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	if r < 0 { str("") } else { gs(d, r, nm) }
+alert(s Srv&, k int, m Msg&):
+	if m.uid != s.uid && k >= 0:
+		kd := if ping(s, m.text[..]) || rping(s, m.text[..]) { "mention" } else if m.reply > 0 && m.rname[..] == s.me[..] { "reply" } else if s.chans[k].dm { "dm" } else if chprop(s, k, "notification_type")[..] == "announcement" { "announce" } else { "message" }
+		s.cues.push(str(kd, "|", s.chans[k].code, "|", m.uid))
+	if m.uid == s.uid || k < 0 || !(s.chans[k].dm || mentions(s, m.text[..]) || rping(s, m.text[..])): return
+	s.alerts.push(str(m.user, if s.chans[k].dm { str("") } else { str(" in #", s.chans[k].name) })); s.alerts.push(if e2e::is_enc(m.text[..]) { str("New encrypted message") } else { str(m.text[0..min(m.text.len, 200)]) }); s.alerts.push(str(if s.chans[k].code[..] == s.cur[..] { "1" } else { "0" }))
+side_fill(s Srv&, d json::Doc&, arr int): s.side.clear(); c ~= kids(d, arr); while c >= 0 { s.side.push(msg_of(d, c, s.uid)); c = d.nodes[c].next } s.sidegen += 1; s.rev += 1
+typing(s Srv&):
+	if s.st != S_LIVE || s.cur.len == 0 || clock() - s.tsent < 2.0: return
+	s.tsent = clock(); net::sio_emit(s.ss[0], "typing", arg(s.cur[..], "")[..])
+ends(p const byte[:], x const byte[:]) bool:
+	if p.len < x.len: return false
+	for i x.len:
+		if (p[p.len - x.len + i] | 32) != x[i]: return false
+	true
+is_pic(p const byte[:]) bool: ends(p, ".png") || ends(p, ".jpg") || ends(p, ".jpeg") || ends(p, ".webp") || ends(p, ".gif")
+size_text(n int) byte[>..]: if n < 1024 { str(n, " B") } else if n < 1048576 { str(n / 1024, ".", n % 1024 * 10 / 1024, " KB") } else { str(n / 1048576, ".", n % 1048576 * 10 / 1048576, " MB") }
+begins(s const byte[:], p const byte[:]) bool: s.len >= p.len && s[0..p.len] == p
+is_sealed(m const byte[:]) bool: o := if begins(m, "spoiler-img:") { 12 } else { 0 }; begins(m[o..m.len], "e2e-img:") || begins(m, "e2e-file:{")
+up_path(m const byte[:]) byte[>..]:
+	o := if begins(m, "spoiler-img:") { 12 } else { 0 }; r := m[o..m.len]; k := find(r, ":/uploads/"); u := if begins(r, "e2e-file:") { e2e::field(r[9..r.len], "url") } else if begins(r, "e2e-img:") && k > 0 { str(r[k + 1..r.len]) } else { str(r) }; h := find(u[..], "#")
+	if h >= 0 { str(u[0..h]) } else { u }
+up_fk(m const byte[:]) byte[>..]: k := find(m, "#fk="); if begins(m, "e2e-file:") { e2e::field(m[9..m.len], "fk") } else if k > 0 { str(m[k + 4..m.len]) } else { str("") }
+up_name(m const byte[:]) byte[>..]:
+	p := up_path(m); i ~= p.len; k := find(m, "e2e-img:image/"); o byte[>..] ~= []
+	while i > 0 && p[i - 1] != '/': i -= 1
+	n := if begins(m, "e2e-file:") { e2e::field(m[9..m.len], "name") } else { str(p[i..p.len]) }
+	if k >= 0 && ends(n[..], ".enc"): n.resize(n.len - 4); n.push('.'); j ~= k + 14; while j < m.len && m[j] != ':' && m[j] != '+' { n.push(m[j]); j += 1 }
+	for z n.len { c := n[z]; good := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || (c == '.' && o.len > 0 && o[o.len - 1] != '.'); o.push(if good { c } else { '_' }) }
+	if o.len == 0 { str("file") } else { o }
+be4(b const byte[:], i int) int: ((b[i] as int) << 24) | ((b[i + 1] as int) << 16) | ((b[i + 2] as int) << 8) | (b[i + 3] as int)
+blob_open(s Srv&, fk const byte[:], data const byte[:]) byte[>..], bool:
+	e byte[>..] ~= []; kf := find_chan(s, s.cur[..]); p := dm_peer(s); g := gfind(s, s.cur[..]); raw := e2e::unb(fk)
+	if data.len < 29: return e, false
+	if raw.len == 32: r, ok := crypto::aead_open(crypto::AES_GCM, raw[..], data[0..12], "", data[12..data.len]); return r, ok
+	if is_grp(s, kf):
+		k := if g >= 0 && data.len > 33 && (data[0] as int) == 71 { grp::key_at(s.gr[g], be4(data, 1)) } else { -1 }
+		if k < 0: return e, false
+		r, ok := crypto::aead_open(crypto::AES_GCM, s.gr[g].keys[k][..], data[5..17], "", data[17..data.len]); return r, ok
+	if p < 0 || !s.keys.on || s.peers[p].pub.len == 0: return e, false
+	key, ok := e2e::key2(s.keys, s.peers[p].pub[..])
+	if !ok: return e, false
+	r, ok2 := crypto::aead_open(crypto::AES_GCM, key[..], data[0..12], "", data[12..data.len]); return r, ok2
+blob_get(s Srv&, m const byte[:], data const byte[:], out byte[>..]&) bool:
+	out.clear()
+	if !is_sealed(m): out.append(data); return true
+	fk := up_fk(m); p, ok := blob_open(s, fk[..], data); out.append(p[..]); ok
+up_pct(s Srv&) int: if s.up.len == 0 { 0 } else { max(0, min(100, 100 - s.up[0].c.wbuf.len * 100 / max(s.up[0].req.len, 1))) }
+blob_seal(s Srv&, f const byte[:], out byte[>..]&, fk byte[>..]&) bool:
+	kf := find_chan(s, s.cur[..]); p := dm_peer(s); g := gfind(s, s.cur[..]); iv := crypto::random_bytes(12); out.clear(); fk.clear()
+	if is_grp(s, kf):
+		k := if g >= 0 { grp::key_at(s.gr[g], s.gr[g].epoch) } else { -1 }
+		if k < 0: return false
+		ep := s.gr[g].epoch; ct, ok := crypto::aead_seal(crypto::AES_GCM, s.gr[g].keys[k][..], iv[..], "", f)
+		out.push(71 as! byte); out.push(((ep >> 24) & 255) as! byte); out.push(((ep >> 16) & 255) as! byte); out.push(((ep >> 8) & 255) as! byte); out.push((ep & 255) as! byte); out.append(iv[..]); out.append(ct[..]); return ok
+	if p < 0 || !s.keys.on || s.peers[p].pub.len == 0: return false
+	pq := s.keys.pq && s.peers[p].ek.len > 0; pk, ok := e2e::key2(s.keys, s.peers[p].pub[..]); key := if pq { crypto::random_bytes(32) } else { pk }
+	if !pq && !ok: return false
+	ct, ok2 := crypto::aead_seal(crypto::AES_GCM, key[..], iv[..], "", f); out.append(iv[..]); out.append(ct[..])
+	if pq: fk.append(e2e::b64u(key[..])[..])
+	ok2
+sealed_line(s Srv&, u const byte[:]) byte[>..]:
+	a := find(s.upe[..], "\n"); r := s.upe[a + 1..s.upe.len]; b := find(r, "\n"); fk := r[b + 1..r.len]; o byte[>..] ~= []
+	if is_pic(s.upn[..]): return str("e2e-img:", s.upe[0..a], ":", u, if fk.len > 0 { "#fk=" } else { "" }, fk)
+	o.append("e2e-file:{\"mime\":\""); o.append(s.upe[0..a]); o.append("\",\"size\":"); o.append(r[0..b]); o.append(",\"url\":\""); o.append(u); o.append("\",\"name\":"); json::format_string(o, s.upn[..])
+	if fk.len > 0: o.append(",\"fk\":\""); o.append(fk); o.append("\"")
+	o.push('}'); o
+upload(s Srv&, path const byte[:]): p byte[>..] ~= []; p.append(path); s.upq.push(p); s.rev += 1
+upload_as(s Srv&, path const byte[:], route const byte[:]): p byte[>..] ~= []; p.append(route); p.push('\n'); p.append(path); s.upq.push(p); s.rev += 1
+profile(s Srv&, uid int):
+	if s.st == S_LIVE && uid > 0: s.pr.clear(); s.pa = net::sio_call(s.ss[0], "get-user-profile", str("{\"userId\":", uid, "}")[..]); s.rev += 1
+up_done(s Srv&):
+	d json::Doc ~= json::Doc{}; root, e := json::parse(s.up[0].body[..], d); u := gs(d, root, "url"); nm := gs(d, root, "originalName"); er := gs(d, root, "error"); ok := u.len > 0 || (s.upr.len > 0 && er.len == 0 && root >= 0)
+	line := if s.upe.len > 0 && u.len > 0 { sealed_line(s, u[..]) } else if is_pic(u[..]) { u } else { str("[file:", if nm.len > 0 { nm } else { s.upn }, "](", u, "|", size_text(gi(d, root, "fileSize")), ")") }
+	if ok && s.upr.len == 0:
+		if s.upt > 0: net::sio_emit(s.ss[0], "send-thread-message", str("{\"parentId\":", s.upt, ",\"content\":", jq(line[..])[..], "}")[..])
+		else: say(s, line[..], 0)
+	s.upt = 0
+	if ok && u.len > 0 && (s.upr[..] == "/api/upload-avatar" || s.upr[..] == "/api/upload-border" || s.upr[..] == "/api/upload-banner"):
+		patchs(s, s.upr[12..s.upr.len], u[..])
+		if s.upr[..] != "/api/upload-banner": net::sio_emit(s.ss[0], str("set-", s.upr[12..s.upr.len])[..], str("{\"url\":", jq(u[..]), "}")[..])
+	if ok && (s.upr[..] == "/api/upload-server-icon" || s.upr[..] == "/api/upload-server-banner") && u.len > 0: net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"", if s.upr[..] == "/api/upload-server-icon" { "server_icon" } else { "server_banner" }, "\",\"value\":", jq(u[..]), "}")[..])
+	if ok && s.upr.len > 0: note(s, lang::t("Saved"))
+	if !ok: note(s, if er.len > 0 { er[..] } else { lang::t("The upload did not go through") })
+	s.up.clear(); s.rev += 1
+up_step(s Srv&):
+	if s.up.len == 0 && s.upq.len > 0:
+		s.upc.clear()
+		head byte[>..] ~= []; head.append(s.upq[0][..])
+		if head.len > 0 && head[0] == '#':
+			nl := find(head[..], "\n"); s.upc.append(head[1..nl])
+			rest byte[>..] ~= []; rest.append(head[nl..head.len]); s.upq[0] = rest
+		else if head.len > 0 && head[0] == '@':
+			nl := find(head[..], "\n")
+			v, vok := parse_int(head[1..nl])
+			s.upt = v as int
+			rest byte[>..] ~= []; rest.append(head[nl..head.len]); s.upq[0] = rest
+	keep byte[>..] ~= []; keep.append(s.cur[..])
+	if s.upc.len > 0: s.cur.clear(); s.cur.append(s.upc[..])
+	up_run(s)
+	if s.upc.len > 0: s.cur.clear(); s.cur.append(keep[..])
+up_run(s Srv&):
+	if s.up.len > 0:
+		if net::http_pump(s.up[0]) != net::HTTP_PENDING: up_done(s)
+		return
+	if s.upq.len == 0 || s.st != S_LIVE: return
+	p0 byte[>..] ~= []; p0.append(s.upq[0][..]); remove_at(s.upq, 0); nl := find(p0[..], "\n"); p byte[>..] ~= []; p.append(p0[max(nl + 1, 0)..p0.len]); s.upr.clear(); s.upr.append(p0[0..max(nl, 0)]); b byte[>..] ~= []; f byte[>..] ~= []; i ~= p.len
+	x byte[>..] ~= []
+	cut := find(s.upr[..], "\t")
+	if cut >= 0:
+		rest byte[>..] ~= []
+		rest.append(s.upr[cut + 1..s.upr.len])
+		only byte[>..] ~= []
+		only.append(s.upr[0..cut])
+		s.upr.clear()
+		s.upr.append(only[..])
+		for kv split(rest[..], '\t'):
+			eq := find(kv, "=")
+			if eq > 0: x.append(str("\r\n--hvn7b\r\nContent-Disposition: form-data; name=\"", kv[0..eq], "\"\r\n\r\n", kv[eq + 1..kv.len])[..])
+	if !read_file(p[..], f): note(s, lang::t("Could not read that file")); return
+	while i > 0 && p[i - 1] != '/': i -= 1
+	s.upn.clear(); s.upn.append(p[i..p.len]); pic := is_pic(p[..]); kind := if ends(p[..], ".png") { "image/png" } else if ends(p[..], ".gif") { "image/gif" } else if ends(p[..], ".webp") { "image/webp" } else if pic { "image/jpeg" } else if ends(p[..], ".mp3") { "audio/mpeg" } else if ends(p[..], ".ogg") { "audio/ogg" } else if ends(p[..], ".wav") { "audio/wav" } else if ends(p[..], ".m4a") { "audio/mp4" } else if ends(p[..], ".mp4") { "video/mp4" } else if ends(p[..], ".webm") && s.upr[..] == "/api/upload-sound" { "audio/webm" } else if ends(p[..], ".webm") { "video/webm" } else { "application/octet-stream" }
+	for j s.upn.len { if s.upn[j] == '"' || s.upn[j] < 32 { s.upn[j] = '_' } }
+	kf := find_chan(s, s.cur[..]); pe := dm_peer(s); enc := s.upr.len == 0 && (is_grp(s, kf) || (pe >= 0 && s.peers[pe].pub.len > 0)); sl byte[>..] ~= []; fk byte[>..] ~= []; s.upe.clear()
+	if enc && !blob_seal(s, f[..], sl, fk): note(s, lang::t("Encryption is not ready here yet, so nothing was sent")); return
+	if enc: ue := str(kind, "\n", f.len, "\n", fk); s.upe = ue
+	b.append("--hvn7b\r\nContent-Disposition: form-data; name=\"scope\"\r\n\r\n"); b.append(if enc || (kf >= 0 && s.chans[kf].dm && s.upr.len == 0) { "dm" } else { "channel" }); b.append(x[..]); b.append("\r\n--hvn7b\r\nContent-Disposition: form-data; name=\""); b.append(if s.upr.len > 12 { s.upr[12..s.upr.len] } else if pic && !enc { "image" } else { "file" }); b.append("\"; filename=\""); b.append(if !enc { s.upn[..] } else if pic { "e2e-image.enc" } else { "e2e-file.enc" }); b.append("\"\r\nContent-Type: "); b.append(if enc { "application/octet-stream" } else { kind }); b.append("\r\n\r\n"); b.append(if enc { sl[..] } else { f[..] }); b.append("\r\n--hvn7b--\r\n")
+	url := str(s.base, if s.upr.len > 0 { s.upr[..] } else if pic && !enc { "/api/upload" } else { "/api/upload-file" }); hd := str("Authorization: Bearer ", s.token, "\r\nContent-Type: multipart/form-data; boundary=hvn7b\r\n")
+	s.up.push(net::http_start("POST", url[..], hd[..], b[..])); s.rev += 1
+seen(s Srv&):
+	if s.st == S_LIVE && s.cur.len > 0 && s.msgs.len > 0: net::sio_emit(s.ss[0], "mark-read", arg(s.cur[..], str(",\"messageId\":", s.msgs[s.msgs.len - 1].id)[..])[..])
+swap_pip(s Srv&):
+	a byte[>..] ~= []; a.append(s.cur[..]); s.cur.clear(); s.cur.append(s.pip[..]); s.pip.clear(); s.pip.append(a[..])
+	t Msg[>..] ~= []
+	for i s.msgs.len: t.push(s.msgs[i])
+	s.msgs.clear()
+	for i s.pipm.len: s.msgs.push(s.pipm[i])
+	s.pipm.clear()
+	for i t.len: s.pipm.push(t[i])
+unseal_pip(s Srv&):
+	swap_pip(s); unlock(s); swap_pip(s); s.pipgen += 1
+pip_ask(s Srv&):
+	k := find_chan(s, s.pip[..])
+	if s.st != S_LIVE || k < 0: return
+	net::sio_emit(s.ss[0], "get-messages", arg(s.pip[..], "")[..])
+	if s.chans[k].dm && s.chans[k].peer > 0 && find_peer(s, s.chans[k].peer) < 0: net::sio_emit(s.ss[0], "get-public-key", str("{\"userId\":", s.chans[k].peer, "}")[..])
+amend(s Srv&, d json::Doc&, n int, nm const byte[:]):
+	if gs(d, n, "channelCode")[..] != s.cur[..]: return
+	k := find_msg(s, gi(d, n, "messageId"))
+	if k < 0: return
+	s.rev += 1
+	if nm == "message-deleted": remove_at(s.msgs, k); return
+	s.msgs[k].text = gs(d, n, "content"); s.msgs[k].edited = true; s.msgs[k].hw = 0.0; unlock(s); return
+history(s Srv&, d json::Doc&, n int):
+	if s.pip.len > 0 && gs(d, n, "channelCode")[..] == s.pip[..]:
+		s.pipm.clear(); at := json::member(d, n, "messages"); x ~= if at < 0 { -1 } else { d.nodes[at].first }
+		while x >= 0: s.pipm.push(msg_of(d, x, s.uid)); x = d.nodes[x].next
+		s.pipin = true; s.rev += 1; unseal_pip(s); return
+	if gs(d, n, "channelCode")[..] != s.cur[..]: return
+	got Msg[>..] ~= []; arr := json::member(d, n, "messages"); c ~= if arr < 0 { -1 } else { d.nodes[arr].first }
+	while c >= 0: got.push(msg_of(d, c, s.uid)); c = d.nodes[c].next
+	ar := json::member(d, n, "around") >= 0
+	if s.newer:
+		for i got.len: s.msgs.push(got[i])
+		s.newer = false; s.mid = got.len >= PAGE; s.rev += 1; unlock(s); return
+	if !s.older: s.msgs.clear(); s.bottom = !ar; s.more = ar || got.len >= PAGE; s.mid = ar
+	if s.older: s.more = got.len >= PAGE; s.pre = got.len
+	if s.older: for i s.msgs.len { got.push(s.msgs[i]) }
+	if s.older: s.msgs.clear()
+	for i got.len: s.msgs.push(got[i])
+	s.older = false; s.rev += 1; unlock(s); seen(s)
+	if s.jump > 0 && find_msg(s, s.jump) < 0 && s.hunt: s.hunt = false; net::sio_emit(s.ss[0], "get-messages", arg(s.cur[..], str(",\"around\":", s.jump)[..])[..]); return
+	if s.jump > 0 && find_msg(s, s.jump) < 0: s.jump = 0; note(s, lang::t("That message is no longer here"))
+on_event(s Srv&, nm const byte[:], a const byte[:]):
+	if nm == "new-message" || nm == "calendar-changed" || nm == "calendar-removed" || nm == "bracket-changed" || nm == "bracket-removed": FRESH += 1
+	if find(admev(), str(",", nm, ",")[..]) >= 0: s.evn.push(str(nm)); s.evd.push(str(a)); return
+	d json::Doc ~= json::Doc{}; root, e := json::parse(a, d)
+	if root < 0: return
+	if s.want.len > 0 && nm == s.want[..]: s.got.clear(); s.got.append(a); s.gotn += 1; s.rev += 1
+	n := json::element(d, root, 0)
+	if nm == "toast": note(s, gs(d, n, lang::t("message"))[..]); return
+	if nm == "message-bot-parts":
+		k := find_msg(s, gi(d, n, "messageId")); pp := parts_of(d, n)
+		if k >= 0 && gs(d, n, "channelCode")[..] == s.cur[..]: s.msgs[k].parts = pp; s.msgs[k].hw = 0.0; s.rev += 1
+		return
+	if nm == "bot-modal": s.form = node(d, n); s.rev += 1; return
+	if (nm == "renegotiate-webcam" || nm == "renegotiate-screen") && in_call(s):
+		vk := rtc::find_peer(s.call[0], gi(d, n, "targetUserId"))
+		if vk >= 0: s.call[0].peers[vk].vok = false; s.call[0].peers[vk].sv = 0.0
+		return
+	if nm == "video-keyframe-request" && in_call(s): s.call[0].vkey = true; return
+	if nm == "signing-key-result":
+		sj := json::member(d, n, "jwk"); sid := gi(d, n, "userId"); sx := sgk_find(s, sid); sr := SgK{id: sid, pub: if obj(d, sj) { e2e::point(gs(d, sj, "x")[..], gs(d, sj, "y")[..]) } else { gs(d, n, "none") }, pq: gs(d, n, "pqSigningKey")}
+		if sx >= 0 { s.sgk[sx] = sr } else { s.sgk.push(sr) }
+		return
+	if nm == "voice-e2ee-key" && in_call(s) && gs(d, n, "channelCode")[..] == s.call[0].code[..]: s.vpend.push(VPend{from: gi(d, n, "fromUserId"), kid: gi(d, n, "keyId"), w: gs(d, n, "wrapped"), sig: gs(d, n, "sig"), pqsig: gs(d, n, "pqSig")}); return
+	if (nm == "webcam-started" || nm == "webcam-stopped" || nm == "screen-share-started" || nm == "screen-share-stopped") && in_call(s):
+		vk2 := vst_at(s, gi(d, n, "userId")); von := nm == "webcam-started" || nm == "screen-share-started"
+		if nm == "webcam-started" || nm == "webcam-stopped" { s.vst[vk2].camon = von; s.vst[vk2].hidec = false } else { s.vst[vk2].scron = von; s.vst[vk2].hide = false }
+		if nm == "webcam-started": s.vst[vk2].cam = gs(d, n, "streamId")
+		if nm == "screen-share-started": s.vst[vk2].scr = gs(d, n, "streamId")
+		s.rev += 1; return
+	if (nm == "active-webcam-users" || nm == "active-screen-sharers") && in_call(s):
+		acam := nm == "active-webcam-users"; w3 ~= kids(d, json::member(d, n, if acam { "users" } else { "sharers" }))
+		while w3 >= 0:
+			k3 := vst_at(s, gi(d, w3, "id"))
+			if acam { s.vst[k3].camon = true; s.vst[k3].cam = gs(d, w3, "streamId") } else { s.vst[k3].scron = true; s.vst[k3].scr = gs(d, w3, "streamId") }
+			w3 = d.nodes[w3].next
+		s.rev += 1; return
+	if nm == "group-rewrap-requested" && s.keys.on:
+		gq := gs(d, n, "code"); gx := gfind(s, gq[..])
+		if gx >= 0 && gi(d, n, "userId") != s.uid: grewrap(s, gx, gi(d, n, "userId"), gi(d, n, "epoch"))
+	if nm == "group-key-rewrapped":
+		gq2 := gs(d, n, "code"); gx2 := gfind(s, gq2[..])
+		if gx2 >= 0: s.gr[gx2].rask = false; s.gr[gx2].asked = clock(); net::sio_emit(s.ss[0], "get-group-roster", arg(gq2[..], "")[..]); net::sio_emit(s.ss[0], "get-group-keys", arg(gq2[..], ",\"sinceEpoch\":0")[..])
+	if nm == "forum-unread":
+		fk := find_chan(s, gs(d, n, "channelCode")[..])
+		if fk >= 0 && s.chans[fk].code[..] != s.cur[..]: s.chans[fk].unread = gi(d, n, "count"); s.rev += 1
+		return
+	if nm == "pong-check" && s.pgt > 0.0: s.pgm = ((clock() - s.pgt) * 1000.0) as int; s.pgt = 0.0; return
+	if nm == "recovery-notice-state" && gb(d, n, "show"): note(s, lang::t("You have no recovery codes yet. Make some in Settings under Account.")); return
+	if nm == "dm-receipt" && s.rcc.len > 0 && gs(d, n, "code")[..] == s.rcc[..]: s.rcr = max(s.rcr, gi(d, n, "read")); s.rcd = max(s.rcd, gi(d, n, "delivered")); s.rev += 1
+	if (nm == "music-shared" || nm == "music-stopped" || nm == "music-control" || nm == "music-seek" || nm == "music-queue-update") && in_call(s) && gs(d, n, "channelCode")[..] == s.call[0].code[..]:
+		if nm == "music-shared": s.mus.on = true; s.mus.url = gs(d, n, "url"); s.mus.title = gs(d, n, "title"); s.mus.by = gs(d, n, "username"); s.mus.tid = gs(d, n, "trackId"); s.mus.uid = gi(d, n, "userId"); s.mus.play = true; s.mus.pos = 0.0; s.mus.dur = 0.0; s.mus.at = clock()
+		if nm == "music-stopped": s.mus.on = false; s.mus.play = false; s.mus.url.clear(); s.mus.tid.clear(); s.mus.title.clear()
+		if nm != "music-stopped" && nm != "music-queue-update": mus_sync(s, d, n)
+		if nm == "music-queue-update":
+			s.mus.q.clear(); mw ~= kids(d, json::member(d, n, "queue"))
+			while mw >= 0: s.mus.q.push(Mq{id: gs(d, mw, "id"), url: gs(d, mw, "url"), title: gs(d, mw, "title"), by: gs(d, mw, "username")}); mw = d.nodes[mw].next
+		s.rev += 1
+	if nm == "music-search-results":
+		s.mus.res.clear(); mr ~= kids(d, json::member(d, n, "results"))
+		while mr >= 0: s.mus.res.push(Mq{id: gs(d, mr, "videoId"), title: gs(d, mr, "title"), by: gs(d, mr, "channel")}); mr = d.nodes[mr].next
+		s.mus.sst = 2; s.rev += 1
+	if nm == "stream-viewers-update" && in_call(s) && gs(d, n, "channelCode")[..] == s.call[0].code[..]:
+		for i s.vst.len { s.vst[i].view.clear() }
+		w4 ~= kids(d, json::member(d, n, "streams"))
+		while w4 >= 0:
+			k4 := vst_at(s, gi(d, w4, "sharerId")); u4 ~= kids(d, json::member(d, w4, "viewers"))
+			while u4 >= 0: s.vst[k4].view.append(if s.vst[k4].view.len > 0 { ", " } else { "" }); s.vst[k4].view.append(gs(d, u4, "username")[..]); u4 = d.nodes[u4].next
+			w4 = d.nodes[w4].next
+		s.rev += 1; return
+	if nm == "preferences": s.pref = node(d, n); s.rev += 1; return
+	if nm == "mod-warning": s.mwarn.push(node(d, n)); s.rev += 1; return
+	if nm == "server-settings": s.settings = node(d, n); s.envs = node(d, d.nodes[n].next as int); s.setgen += 1; s.rev += 1; return
+	if nm == "server-setting-changed": net::sio_emit(s.ss[0], "get-server-settings", ""); return
+	if nm == "status-updated": patchs(s, "status", gs(d, n, "status")[..]); patchs(s, "statusText", gs(d, n, "statusText")[..]); s.rev += 1; return
+	if nm == "bio-updated": patchs(s, "bio", gs(d, n, "bio")[..]); note(s, lang::t("Bio updated")); return
+	if nm == "banner-color-updated":
+		c := gs(d, n, "color")
+		if c.len > 0: patchs(s, "bannerColor", c[..])
+		else: patch(s, "bannerColor", "null")
+		return
+	if nm == "birthday-updated":
+		b := gs(d, n, "birthday")
+		if b.len > 0: patchs(s, "birthday", b[..])
+		else: patch(s, "birthday", "null")
+		patch(s, "birthdayHidden", if gb(d, n, "birthdayHidden") { "true" } else { "false" })
+		patch(s, "birthdayHideYear", if json::member(d, n, "birthdayHideYear") >= 0 && !gb(d, n, "birthdayHideYear") { "false" } else { "true" })
+		note(s, lang::t("Birthday updated")); return
+	if nm == "renamed":
+		tk := gs(d, n, "token")
+		if tk.len > 0: s.token = tk; s.tv += 1
+		u := json::member(d, n, "user")
+		if u >= 0:
+			patchs(s, "displayName", gs(d, u, "displayName")[..])
+			patchs(s, "username", gs(d, u, "username")[..])
+			s.me = gs(d, u, "username")
+		return
+	if nm == "session-info": s.info = node(d, n); s.me = gs(d, n, "username"); s.uid = gi(d, n, "id"); s.rev += 1; return
+	if nm == "channel-created" || nm == "channel-deleted" || nm == "channel-renamed": net::sio_emit(s.ss[0], "get-channels", ""); return
+	if nm == "message-history": history(s, d, n); return
+	if nm == "channels-list": net::sio_emit(s.ss[0], "get-voice-counts", "")
+	if nm == "channels-list":
+		keep Chan[>..] ~= []
+		for i s.chans.len { if s.chans[i].draft.len > 0 || s.chans[i].vc > 0 || s.chans[i].ment > 0 { keep.push(s.chans[i]) } }
+		s.chans.clear(); c ~= if n < 0 { -1 } else { d.nodes[n].first }
+		while c >= 0: s.chans.push(chan_of(d, c)); c = d.nodes[c].next
+		for i keep.len:
+			z := find_chan(s, keep[i].code[..])
+			if z >= 0: s.chans[z].draft = keep[i].draft; s.chans[z].ment = keep[i].ment; s.chans[z].vc = keep[i].vc; s.chans[z].vn = keep[i].vn
+		k := find_chan(s, s.cur[..]); s.rev += 1
+		if k < 0 && s.chans.len > 0: enter(s, s.chans[0].code[..])
+		for fi s.chans.len { if s.chans[fi].forum { net::sio_emit(s.ss[0], "get-forum-unread", arg(s.chans[fi].code[..], "")[..]) } }
+		if s.fresh && in_call(s): call_rejoin(s)
+		if k >= 0 && s.fresh: enter(s, s.chans[k].code[..])
+		s.fresh = false; return
+	if nm == "new-message":
+		code := gs(d, n, "channelCode"); m := json::member(d, n, "message"); k := find_chan(s, code[..]); s.rev += 1
+		if m >= 0: am ~= msg_of(d, m, s.uid); alert(s, k, am)
+		if s.pip.len > 0 && code[..] == s.pip[..] && m >= 0:
+			fresh ~= msg_of(d, m, s.uid); net::sio_emit(s.ss[0], "mark-read", arg(code[..], str(",\"messageId\":", fresh.id)[..])[..]); s.pipm.push(fresh); unseal_pip(s); return
+		if code[..] == s.cur[..] && m >= 0 && !s.mid:
+			nw := msg_of(d, m, s.uid); s.msgs.push(nw); unlock(s)
+			for i s.typers.len { if s.typers[i].name[..] == nw.user[..] { s.typers[i].until = 0.0 } }
+			return
+		mt := if m >= 0 { gs(d, m, "content") } else { str("") }
+		if k >= 0 && (find(mt[..], str("@", s.me)[..]) >= 0 || find(mt[..], "@everyone") >= 0 || find(mt[..], "@here") >= 0): s.chans[k].ment += 1
+		if k >= 0: s.chans[k].unread += 1
+		return
+	if nm == "message-deleted" || nm == "message-edited":
+		cc := gs(d, n, "channelCode")
+		flip := s.pip.len > 0 && cc[..] == s.pip[..]
+		if flip: swap_pip(s)
+		amend(s, d, n, nm)
+		if flip: swap_pip(s); s.pipgen += 1
+		return
+	if nm == "channel-messages-cleared":
+		if gs(d, n, "code")[..] == s.cur[..]: enter(s, s.cur[..]); note(s, lang::t("toasts.channel_auto_cleared"))
+		return
+	if nm == "message-burned":
+		k := find_msg(s, gi(d, n, "messageId"))
+		if k >= 0: s.msgs[k].burned = true; s.msgs[k].hw = 0.0; s.rev += 1
+		return
+	if nm == "messages-moved":
+		if gs(d, n, "channelCode")[..] != s.cur[..]: return
+		c ~= kids(d, json::member(d, n, "messageIds"))
+		while c >= 0:
+			v, ok := json::as_i64(d, c)
+			k := if ok { find_msg(s, v) } else { -1 }
+			if k >= 0: remove_at(s.msgs, k)
+			c = d.nodes[c].next
+		s.rev += 1; return
+	if nm == "messages-purged" || nm == "user-messages-purged":
+		if gs(d, n, "channelCode")[..] != s.cur[..]: return
+		uid := gi(d, n, "userId")
+		cut := if nm == "messages-purged" && json::member(d, n, "before") >= 0 { iso(gs(d, n, "before")[..]) } else { 0 }
+		ph := gs(d, n, "placeholder")
+		phv := if ph.len > 0 { str(ph[..]) } else { str(lang::t("modals.admin_action.purge_message_placeholder")) }
+		i ~= 0
+		while i < s.msgs.len:
+			if s.msgs[i].uid == uid && (cut <= 0 || s.msgs[i].at < cut):
+				if nm == "messages-purged": remove_at(s.msgs, i); continue
+				s.msgs[i].text.clear(); s.msgs[i].text.append(phv[..]); s.msgs[i].hw = 0.0
+			i += 1
+		s.rev += 1; return
+	if nm == "connections":
+		s.conns.clear(); s.conns.append(node(d, n)); s.connsgen += 1; return
+	if nm == "connect-token":
+		pv := gs(d, n, "provider")
+		tk := gs(d, n, "token")
+		if pv.len > 0 && tk.len > 0: s.ctok.clear(); s.ctok.append(str("/connect/", pv[..], "?token=", tk[..])[..]); s.ctokgen += 1
+		return
+	if nm == "listening-state":
+		s.lis.clear(); s.lis.append(gs(d, n, "token")[..]); s.lisgen += 1; return
+	if nm == "sessions-list":
+		s.sess.clear(); s.sess.append(node(d, json::member(d, n, "sessions"))); s.sessgen += 1; return
+	if nm == "channel-members":
+		if gs(d, n, "channelCode")[..] == s.cur[..]: s.mem = node(d, json::member(d, n, "members")); s.rev += 1
+		return
+	if nm == "roles-updated": s.rla = net::sio_call(s.ss[0], "get-roles", "{}")
+	if nm == "high-scores":
+		if gs(d, n, "game")[..] == "flappy": s.hsc = node(d, json::member(d, n, "leaderboard")); s.rev += 1
+		return
+	if nm == "online-users":
+		if gs(d, n, "channelCode")[..] != s.cur[..]: return
+		s.users.clear(); c ~= kids(d, json::member(d, n, "users"))
+		while c >= 0: s.users.push(user_of(d, c)); c = d.nodes[c].next
+		s.rev += 1; return
+	if nm == "online-users-delta":
+		if gs(d, n, "channelCode")[..] != s.cur[..]: return
+		c ~= kids(d, json::member(d, n, "upsert")); r ~= kids(d, json::member(d, n, "remove"))
+		while c >= 0:
+			u := user_of(d, c); k := find_user(s, u.id)
+			if k >= 0: s.users[k] = u
+			if k < 0: s.users.push(u)
+			c = d.nodes[c].next
+		while r >= 0:
+			id, ok := json::as_i64(d, r); k := find_user(s, id)
+			if ok && k >= 0: remove_at(s.users, k)
+			r = d.nodes[r].next
+		s.rev += 1; return
+	if nm == "dm-call-ring": s.rcode = gs(d, n, "code"); s.rwho = first(gs(d, n, "callerName"), gs(d, n, "username"), str("Someone")); s.alerts.push(str(s.rwho, " is calling")); s.alerts.push(str("Open Haven to answer")); s.alerts.push(str("0")); s.rev += 1; return
+	if nm == "dm-call-ring-stop" || nm == "dm-call-ended": s.rcode.clear(); s.rev += 1; return
+	if nm == "dm-call-declined": note(s, str(gs(d, n, lang::t("username")), lang::t(" declined the call"))[..]); return
+	if nm == "dm-call-unanswered": note(s, lang::t("Nobody answered the call")); return
+	if nm == "group-roster" || nm == "group-keys":
+		g := gfind(s, gs(d, n, "code")[..])
+		if g >= 0 && nm == "group-roster": s.gr[g].roster = node(d, n)
+		if g >= 0 && nm == "group-keys": s.gr[g].kraw = node(d, n)
+		if g >= 0: gstep(s, g)
+		return
+	if nm == "group-epoch-published" || nm == "group-epoch-conflict" || nm == "group-dm-member-joined" || nm == "group-dm-member-left" || nm == "group-dm-member-removed" || nm == "group-key-rewrapped" || nm == "group-rewrap-fulfilled" || nm == "group-dm-updated":
+		cg := gs(d, n, "code")
+		if cg.len > 0 && gfind(s, cg[..]) >= 0: gask(s, cg[..])
+	if nm == "signing-key-published" && s.sgst == 1: s.sgst = 2; return
+	if nm == "signing-key-conflict" && s.sgst == 1: s.sg.on = false; s.sgst = 3; return
+	if nm == "encrypted-key-result" && s.pw == 1: rewrap(s, d, n); return
+	if nm == "encrypted-key-result": keys_in(s, d, n); return
+	if nm == "encrypted-key-stored" || nm == "pq-backup-stored": stored(s, nm == "pq-backup-stored"); return
+	if nm == "public-key-published" && s.knew == 1: s.knew = 2; s.kstate = 1; kcache(s); pw_store(s); sign_make(s); hs byte[>..] ~= []; hs.append(s.pwa[..]); s.pwa.clear(); pq_make(s, hs[..]); unlock(s); return
+	if nm == "pq-keys-published" && s.pqst == 1: s.pqst = 2; kcache(s); return
+	if nm == "pq-keys-conflict" && s.pqst == 1: s.pqst = 3; s.keys.pq = false; s.dk.on = false; s.keys.dseed.clear(); return
+	if nm == "public-key-conflict" && s.knew == 1: e2e::drop(s.keys); s.knew = 0; s.kstate = 3; s.pwk.clear(); return
+	if nm == "public-key-result":
+		j := json::member(d, n, "jwk"); id := gi(d, n, "userId"); k := find_peer(s, id); pr := e2e::Peer{id: id, pub: if obj(d, j) { e2e::point(gs(d, j, "x")[..], gs(d, j, "y")[..]) } else { gs(d, n, "none") }, ek: e2e::unb(gs(d, n, "pqPublicKey")[..])}
+		if id == s.uid: return
+		if k >= 0: s.peers[k] = pr
+		if k < 0: s.peers.push(pr)
+		unlock(s)
+		if s.pip.len > 0: unseal_pip(s)
+		return
+	if nm == "search-results":
+		if s.smode == 1:
+			s.stotal = gi(d, n, "total"); s.spage = max(gi(d, n, "page"), 1)
+			side_fill(s, d, json::member(d, n, "results"))
+		return
+	if nm == "pinned-messages":
+		if s.smode == 2 && gs(d, n, "channelCode")[..] == s.cur[..]: side_fill(s, d, json::member(d, n, "pins"))
+		return
+	if nm == "channel-media":
+		if gs(d, n, "channelCode")[..] == s.cur[..]: s.media.clear(); s.media.append(node(d, n)); s.mediagen += 1; s.rev += 1
+		return
+	if nm == "channel-threads":
+		s.thl.clear(); s.thl.append(node(d, json::member(d, n, "threads"))); s.thlgen += 1; s.rev += 1; return
+	if nm == "thread-messages":
+		if s.smode == 3 && gi(d, n, "parentId") == s.sparent: side_fill(s, d, json::member(d, n, "messages"))
+		return
+	if nm == "new-thread-message":
+		if s.smode == 3 && gi(d, n, "parentId") == s.sparent: s.side.push(msg_of(d, json::member(d, n, "message"), s.uid)); s.sidegen += 1; s.rev += 1
+		return
+	if nm == "thread-updated" || nm == "message-pinned" || nm == "message-unpinned":
+		k := if gs(d, n, "channelCode")[..] == s.cur[..] { find_msg(s, gi(d, n, if nm == "thread-updated" { "parentId" } else { "messageId" })) } else { -1 }
+		if k >= 0 && nm == "thread-updated": s.msgs[k].tc = gi(d, json::member(d, n, "thread"), "count"); s.msgs[k].thr = node(d, json::member(d, n, "thread")); s.msgs[k].hw = 0.0
+		if k >= 0 && nm != "thread-updated": s.msgs[k].pinned = nm == "message-pinned"
+		if s.smode == 2 && nm != "thread-updated": net::sio_emit(s.ss[0], "get-pinned-messages", arg(s.cur[..], "")[..])
+		s.rev += 1; return
+	if nm == "dm-opened":
+		c := chan_of(d, n); code := gs(d, n, "code")
+		if find_chan(s, code[..]) < 0: s.chans.push(c)
+		enter(s, code[..]); return
+	if nm == "poll-updated":
+		k := if gs(d, n, "channelCode")[..] == s.cur[..] || gs(d, n, "channelCode").len == 0 { find_msg(s, gi(d, n, "messageId")) } else { -1 }
+		if k >= 0: s.msgs[k].pv = node(d, json::member(d, n, "votes")); s.msgs[k].ptv = gi(d, n, "totalVotes"); s.rev += 1
+		return
+	if nm == "message-archived" || nm == "message-unarchived":
+		k := find_msg(s, gi(d, n, "messageId"))
+		if k >= 0: s.msgs[k].arch = nm == "message-archived"; s.rev += 1
+		return
+	if nm == "status-updated" || nm == "avatar-updated" || nm == "user-renamed":
+		k := find_user(s, first_int(d, n, "userId", "id"))
+		if k >= 0 && nm == "status-updated": s.users[k].status = gs(d, n, "status"); s.users[k].text = gs(d, n, "statusText")
+		if k >= 0 && nm == "avatar-updated": s.users[k].avatar = first(gs(d, n, "avatar"), gs(d, n, "url"), gs(d, n, "avatarUrl"))
+		if k >= 0 && nm == "user-renamed": s.users[k].name = first(gs(d, n, "newName"), gs(d, n, "username"), gs(d, n, "displayName"))
+		s.rev += 1; return
+	if nm == "channel-topic-changed" || nm == "channel-permission-updated" || nm == "channel-code-rotated" || nm == "channel-joined" || nm == "channel-merged" || nm == "temp-channel-created" || nm == "subservers-changed" || nm == "group-dm-updated" || nm == "group-dm-opened" || nm == "group-dm-left" || nm == "dm-name-updated" || nm == "kicked": net::sio_emit(s.ss[0], "get-channels", ""); return
+	if nm == "reactions-updated":
+		k := if gs(d, n, "channelCode")[..] == s.cur[..] { find_msg(s, gi(d, n, "messageId")) } else { -1 }
+		if k >= 0: s.msgs[k].re = reacts(d, json::member(d, n, "reactions"), s.uid); s.msgs[k].hw = 0.0; s.rev += 1
+		if s.pip.len > 0 && gs(d, n, "channelCode")[..] == s.pip[..]:
+			for i s.pipm.len:
+				if s.pipm[i].id == gi(d, n, "messageId"): s.pipm[i].re = reacts(d, json::member(d, n, "reactions"), s.uid); s.pipm[i].hw = 0.0; s.pipgen += 1; s.rev += 1
+		return
+	if nm == "voice-link-state" && in_call(s) && gs(d, n, "channelCode")[..] == s.call[0].code[..]:
+		lk := vfind(s, gi(d, json::member(d, n, "from"), "id"))
+		if lk >= 0: s.vu[lk].lost = gb(d, n, "down"); s.rev += 1
+		return
+	if nm == "voice-speaking":
+		k := vfind(s, gi(d, n, "userId"))
+		if k >= 0: s.vu[k].talk = gb(d, n, "speaking"); s.rev += 1
+		return
+	if (nm == "voice-kicked" || nm == "voice-afk-leave" || nm == "voice-afk-move" || nm == "voice-channel-gone") && in_call(s):
+		cc := if nm == "voice-channel-gone" { gs(d, n, "code") } else { gs(d, n, "channelCode") }; here := cc[..] == s.call[0].code[..]; rs := gs(d, n, "reason"); q := s.call[0].quiet
+		if nm == "voice-afk-move": call_leave(s); call_into(s, cc[..], 0.0, q); note(s, lang::t("Moved to the away channel after sitting idle")); return
+		if !here: return
+		msg := if nm == "voice-kicked" { str("Removed from the call", if rs.len > 0 { ": " } else { "" }, rs) } else if nm == "voice-afk-leave" { str("Left the call after sitting idle") } else { str("This voice channel is gone") }
+		call_leave(s); note(s, msg[..]); return
+	if nm == "voice-users-update" && in_call(s) && gs(d, n, "channelCode")[..] == s.call[0].code[..]:
+		w ~= kids(d, json::member(d, n, "users")); was := s.vu.len; now := json::count(d, json::member(d, n, "users")); s.vu.clear()
+		if was > 0 && now != was: s.cues.push(str(if now > was { "join" } else { "leave" }))
+		while w >= 0: s.vu.push(Voice{id: gi(d, w, "id"), name: gs(d, w, "username"), mute: gb(d, w, "isMuted"), deaf: gb(d, w, "isDeafened"), listen: gb(d, w, "isListening")}); w = d.nodes[w].next
+		z5 ~= 0
+		for i s.vst.len { if vu_at(s, s.vst[i].id) < 0 { s.vst[i].camon = false; s.vst[i].scron = false; s.vst[i].hide = false; s.vst[i].hidec = false; s.vst[i].watch = false; s.vst[i].sentk = 0; s.vst[i].got = false } }
+		for i s.vu.len { z5 = vst_at(s, s.vu[i].id) }
+	if nm == "voice-count-update" || nm == "voice-users-update":
+		cc := if nm == "voice-count-update" { gs(d, n, "code") } else { gs(d, n, "channelCode") }; k := find_chan(s, cc[..]); u ~= kids(d, json::member(d, n, "users")); names byte[>..] ~= []; cnt ~= 0
+		while u >= 0: names.append(if cnt > 0 { ", " } else { "" }); names.append(gs(d, u, "username")[..]); cnt += 1; u = d.nodes[u].next
+		if k >= 0: s.chans[k].vc = cnt; s.chans[k].vn = names; s.rev += 1
+		return
+	if nm == "voice-existing-users" && s.call.len > 0 && s.call[0].on && gs(d, n, "channelCode")[..] == s.call[0].code[..]:
+		u ~= kids(d, json::member(d, n, "users"))
+		while u >= 0: cap_set(s, gi(d, u, "id"), gb(d, u, "voiceE2ee") && !gb(d, u, "isBot")); rtc::offer_to(s.call[0], gi(d, u, "id")); u = d.nodes[u].next
+		return
+	if nm == "voice-user-joined" && s.call.len > 0 && s.call[0].on && gs(d, n, "channelCode")[..] == s.call[0].code[..]: uj := json::member(d, n, "user"); cap_set(s, gi(d, uj, "id"), gb(d, uj, "voiceE2ee") && !gb(d, uj, "isBot")); return
+	if (nm == "voice-offer" || nm == "voice-answer" || nm == "voice-ice-candidate" || nm == "voice-user-left") && s.call.len > 0 && s.call[0].on && gs(d, n, "channelCode")[..] == s.call[0].code[..]:
+		from := gi(d, json::member(d, n, if nm == "voice-user-left" { "user" } else { "from" }), "id"); sdp := gs(d, json::member(d, n, if nm == "voice-offer" { "offer" } else { "answer" }), "sdp"); oid := gs(d, n, "offerId"); cl := gs(d, json::member(d, n, "candidate"), "candidate")
+		if nm == "voice-offer": rtc::on_offer(s.call[0], from, sdp[..], oid[..])
+		if nm == "voice-answer": rtc::on_answer(s.call[0], from, sdp[..])
+		if nm == "voice-ice-candidate": rtc::on_cand(s.call[0], from, cl[..])
+		if nm == "voice-user-left": rtc::gone(s.call[0], from); cap_set(s, from, false)
+		return
+	if nm == "user-typing":
+		who := gs(d, n, "username"); k ~= -1
+		if gs(d, n, "channelCode")[..] != s.cur[..] || gi(d, n, "userId") == s.uid || who.len == 0: return
+		for i s.typers.len { if s.typers[i].name[..] == who[..] { k = i } }
+		if k < 0: s.typers.push(Typer{name: who}); k = s.typers.len - 1
+		s.typers[k].until = clock() + 4.0; s.rev += 1; return
+	if nm == "error-msg":
+		t, ok := json::as_string(d, n)
+		if ok: note(s, t, true)
+link(s Srv&):
+	a byte[>..] ~= []; a.append("{\"token\":"); json::format_string(a, s.token[..]); a.append(",\"presenceDeltas\":1,\"tabId\":\"native\"}")
+	s.ss.clear(); s.ss.push(net::sio_open_mode(s.base[..], a[..], "User-Agent: Mozilla/5.0 (X11; Linux x86_64) Haven/Native\r\n", false)); s.st = S_LINK; s.fresh = true
+auth(s Srv&, base const byte[:], mode int, user const byte[:], pass const byte[:], extra const byte[:]):
+	b byte[>..] ~= []; cut := find(extra, "\n"); x1 := if cut >= 0 { extra[0..cut] } else { extra }; x2 := if cut >= 0 { extra[cut + 1..extra.len] } else { extra[0..0] }; hd byte[>..] ~= []; hd.append("Content-Type: application/json\r\n")
+	b.append("{\"username\":"); json::format_string(b, user); b.append(if mode == 3 { ",\"newPassword\":" } else { ",\"password\":" }); json::format_string(b, pass); b.append(",\"eulaVersion\":\"2.0\",\"ageVerified\":true")
+	if mode == 1 && x1.len > 0: b.append(",\"inviteCode\":"); json::format_string(b, x1)
+	if mode == 1 && x2.len > 0: b.append(",\"registrationToken\":"); json::format_string(b, x2)
+	if mode == 3: b.append(",\"code\":"); json::format_string(b, x1)
+	if mode == 4: b.clear(); b.append("{\"challengeToken\":"); json::format_string(b, s.chal[..]); b.append(",\"code\":"); json::format_string(b, x1)
+	if mode == 5: b.clear(); b.append(if user.len > 0 { "{\"oldPassword\":" } else { "{\"newPassword\":" }); json::format_string(b, if user.len > 0 { user } else { pass }); hd.append("Authorization: Bearer "); hd.append(s.hold[..]); hd.append("\r\n")
+	b.push('}')
+	if mode < 4: s.base.clear(); s.base.append(base)
+	while s.base.len > 0 && s.base[s.base.len - 1] == '/': s.base.resize(s.base.len - 1, 0)
+	if mode != 4 && mode != 2: s.secret = e2e::secret(if mode == 5 && user.len > 0 { user } else { pass })
+	path := if mode == 1 { "/api/auth/register" } else if mode == 2 { "/api/auth/guest-login" } else if mode == 3 { "/api/auth/recover-account" } else if mode == 4 { "/api/auth/totp/validate" } else if mode == 5 { "/api/auth/change-password-required" } else { "/api/auth/login" }
+	s.mode = mode; s.err.clear(); s.hs.clear(); s.hs.push(net::http_start("POST", str(s.base, path)[..], hd[..], b[..])); s.st = S_LOGIN; s.retry = clock()
+	for i b.len { b[i] = 0 }
+sign_in(s Srv&, base const byte[:], user const byte[:], pass const byte[:]): auth(s, base, 0, user, pass, "")
+login_step(s Srv&):
+	r := net::http_pump(s.hs[0])
+	if r == net::HTTP_PENDING && clock() - s.retry < 15.0: return
+	if r != net::HTTP_DONE: s.err.clear(); s.err.append(if r == net::HTTP_PENDING { "The server did not answer" } else { "Could not reach that server" }); s.st = S_AUTH; return
+	d json::Doc ~= json::Doc{}; root, e := json::parse(s.hs[0].body[..], d); tok := gs(d, root, "token"); ch := gs(d, root, "challengeToken"); must := gb(d, root, "mustChangePassword")
+	if ch.len > 0: s.chal = ch; s.err.append("Enter the code from your authenticator app"); s.st = S_AUTH; return
+	if s.mode == 3 && gb(d, root, "success"): s.err.append("Password reset. Sign in with your new password."); s.st = S_AUTH; s.mode = 0; s.secret.clear(); return
+	if tok.len > 0 && must && s.mode != 5: s.hold = tok; s.err.append("An admin reset your password. Choose what to do."); s.st = S_AUTH; return
+	if tok.len == 0: s.err = gs(d, root, "error"); s.st = S_AUTH
+	if tok.len == 0 && s.err.len == 0: s.err.append("Sign-in was refused")
+	if tok.len > 0: s.token = tok; s.chal.clear(); s.hold.clear(); s.tv += 1; link(s)
+repass(s Srv&, cur const byte[:], nw const byte[:]) bool:
+	if s.st != S_LIVE || s.pw == 1 || s.pw == 2: note(s, lang::t("Wait until you are connected")); return false
+	if nw.len < 8 || nw.len > 128: note(s, lang::t("The new password needs 8 to 128 characters")); return false
+	b byte[>..] ~= []; b.append("{\"currentPassword\":"); json::format_string(b, cur); b.append(",\"newPassword\":"); json::format_string(b, nw); b.push('}')
+	s.pwa = e2e::secret(cur); s.pwb = e2e::secret(nw); s.pwh = b; s.pwk.clear(); s.pwks.clear(); s.pwq.clear(); s.pwqs.clear(); s.pw = 1; s.pwt = clock(); net::sio_emit(s.ss[0], "get-encrypted-key", "{}"); note(s, lang::t("Changing your password")); true
+pw_step(s Srv&):
+	r := net::http_pump(s.pwx[0])
+	if r == net::HTTP_PENDING && clock() - s.pwt < 15.0: return
+	d json::Doc ~= json::Doc{}; root, e := json::parse(s.pwx[0].body[..], d); tok := gs(d, root, "token"); er := gs(d, root, "error")
+	if tok.len == 0: s.pw = 0; s.pwb.clear(); s.pwk.clear(); s.pwq.clear(); note(s, if er.len > 0 { er[..] } else { lang::t("Could not change the password") }); return
+	s.token = tok; s.tv += 1; s.pwb.clear(); s.pw = if s.pwk.len > 0 { 3 } else { 4 }; note(s, if s.pw == 4 { lang::t("Password changed") } else { lang::t("Password changed. Saving your message keys under it.") }); link(s)
+call_flush(s Srv&):
+	k ~= 0
+	while s.call.len > 0 && k + 1 < s.call[0].sig.len && (s.st == S_LIVE): net::sio_emit(s.ss[0], s.call[0].sig[k][..], s.call[0].sig[k + 1][..]); k += 2
+	if s.call.len > 0: s.call[0].sig.clear()
+vstate(s Srv&, ev const byte[:], k const byte[:], on bool): net::sio_emit(s.ss[0], ev, str("{\"code\":\"", s.call[0].code, "\",\"", k, "\":", if on { "true" } else { "false" }, "}")[..])
+ice_cfg(s Srv&):
+	d json::Doc ~= json::Doc{}; host byte[>..] ~= str("stun.cloudflare.com"); port ~= 3478; s.iced = true; s.icet = clock(); tuh byte[>..] ~= []; tup ~= 3478; tuu byte[>..] ~= []; tuw byte[>..] ~= []
+	h := net::http_json("GET", str(s.base, "/api/ice-servers")[..], s.token[..], "", 1500); root, e := json::parse(h.body[..], d); n ~= if root >= 0 { kids(d, json::member(d, root, "iceServers")) } else { -1 }
+	if h.status == 200 && root >= 0 && json::member(d, root, "iceServers") >= 0: host.clear()
+	while n >= 0:
+		u := json::member(d, n, "urls"); t := if json::kind(d, u) == json::K_ARR && kids(d, u) >= 0 { str(json::text_of(d, kids(d, u))) } else { gs(d, n, "urls") }; q := find(t[..], "?"); r := if q > 5 { t[5..q] } else if t.len > 5 { t[5..t.len] } else { t[0..0] }; cl := find(r, ":")
+		if host.len == 0 && starts_with(t[..], "stun:") && r.len > 0:
+			host.append(if cl > 0 { r[0..cl] } else { r }); pn, pok := parse_int(if cl > 0 { r[cl + 1..r.len] } else { "3478" }); port = if pok && pn > 0 { pn } else { 3478 }
+		if tuh.len == 0 && starts_with(t[..], "turn:") && r.len > 0 && find(t[..], "transport=tcp") < 0:
+			tuh.append(if cl > 0 { r[0..cl] } else { r }); tn, tok := parse_int(if cl > 0 { r[cl + 1..r.len] } else { "3478" }); tup = if tok && tn > 0 { tn } else { 3478 }; tuu = gs(d, n, "username"); tuw = gs(d, n, "credential")
+		n = d.nodes[n].next
+	if host.len == 0 && tuh.len > 0: host = copy(tuh); port = tup
+	s.call[0].sth = copy(host); s.call[0].stp = port; s.call[0].tuh = copy(tuh); s.call[0].tup = tup; s.call[0].tuu = copy(tuu); s.call[0].tuw = copy(tuw)
+call_into(s Srv&, code const byte[:], tone real, quiet bool):
+	if s.st != S_LIVE || code.len == 0: return
+	if s.call.len == 0: s.call.push(rtc::Call{})
+	if !quiet && (!s.iced || clock() - s.icet > 600.0): ice_cfg(s)
+	if s.call[0].on: rtc::leave(s.call[0])
+	s.call[0].tone = tone; s.call[0].quiet = quiet; s.call[0].deaf = false; s.call[0].dm = false; s.call[0].mute = s.call[0].listen; s.call[0].e2 = s.keys.on && s.sg.on; s.call[0].uid = s.uid; rtc::join(s.call[0], code, clock()); call_flush(s); s.vu.clear(); s.vst.clear(); s.vraw.clear(); s.vset.clear(); s.vpend.clear(); s.vask.clear(); s.vcap.clear(); s.talked = false; s.rev += 1; s.cues.push(str("voice_join"))
+	if s.call[0].mute: vstate(s, "voice-mute-state", "muted", true)
+call_join(s Srv&, tone real, quiet bool):
+	code := copy(s.cur); call_into(s, code[..], tone, quiet)
+decline(s Srv&):
+	if s.st == S_LIVE && s.rcode.len > 0: net::sio_emit(s.ss[0], "dm-call-decline", arg(s.rcode[..], "")[..])
+	s.rcode.clear(); s.rev += 1
+call_leave(s Srv&):
+	if in_call(s): s.cues.push(str("voice_leave"))
+	if s.call.len > 0: rtc::leave(s.call[0]); call_flush(s); mus_off(s); s.rev += 1
+call_mute(s Srv&):
+	if !in_call(s) || s.call[0].listen: return
+	both := s.call[0].mute && s.call[0].dm
+	s.call[0].mute = !s.call[0].mute; s.call[0].dm = false; s.rev += 1; vstate(s, "voice-mute-state", "muted", s.call[0].mute); s.cues.push(str(if s.call[0].mute { "mute_on" } else { "mute_off" }))
+	if both: s.call[0].deaf = false; vstate(s, "voice-deafen-state", "deafened", false)
+call_video(s Srv&, kind int):
+	if !in_call(s): return
+	was := s.call[0].vid; cb := str("{\"code\":\"", s.call[0].code, "\"}"); s.rev += 1
+	if was == 1: rtc::say(s.call[0], "webcam-stopped", cb[..])
+	if was == 2: rtc::say(s.call[0], "screen-share-stopped", cb[..])
+	if kind == 0 || kind == was: rtc::video_off(s.call[0]); return
+	kd byte[>..] ~= []; kd.append(s.kdir[..])
+	if !rtc::video_on(s.call[0], kind, kd[..]): note(s, if kind == 1 { lang::t("No camera could be opened") } else { lang::t("The screen could not be captured") }); return
+	sb := str("{\"code\":\"", s.call[0].code, "\",\"hasAudio\":false,\"streamId\":\"", s.call[0].vsid, "\"}"); rtc::say(s.call[0], if kind == 2 { "screen-share-started" } else { "webcam-started" }, sb[..]); s.cues.push(str("stream_start"))
+call_deafen(s Srv&):
+	if !in_call(s): return
+	d := !s.call[0].deaf; s.call[0].deaf = d; s.rev += 1
+	if d && !s.call[0].mute: s.call[0].mute = true; s.call[0].dm = true; vstate(s, "voice-mute-state", "muted", true)
+	if !d && s.call[0].dm: s.call[0].mute = false; s.call[0].dm = false; vstate(s, "voice-mute-state", "muted", false)
+	vstate(s, "voice-deafen-state", "deafened", d); s.cues.push(str(if d { "deafen_on" } else { "deafen_off" }))
+call_kick(s Srv&, uid int):
+	if in_call(s): net::sio_emit(s.ss[0], "voice-kick", str("{\"code\":\"", s.call[0].code, "\",\"userId\":", uid, "}")[..])
+vol_of(s Srv&, uid int) int:
+	v ~= 100
+	for i s.vols.len / 2 { if s.vols[i * 2] == uid { v = s.vols[i * 2 + 1] } }
+	v
+call_vol(s Srv&, uid int, pct int):
+	k ~= -1
+	for i s.vols.len / 2 { if s.vols[i * 2] == uid { k = i } }
+	if k < 0: s.vols.push(uid); s.vols.push(pct)
+	if k >= 0: s.vols[k * 2 + 1] = pct
+	s.rev += 1
+call_cfg(s Srv&, ptt bool, mode int, sens int, out int, ec bool, listen bool, din const byte[:], dout const byte[:]):
+	if s.call.len == 0: s.call.push(rtc::Call{})
+	fxc := s.call[0].on && (s.call[0].mode != mode || s.call[0].ec != ec); dev := s.call[0].on && (s.call[0].din[..] != din || s.call[0].dout[..] != dout)
+	s.call[0].ptt = ptt; s.call[0].mode = mode; s.call[0].sens = sens; s.call[0].out = out; s.call[0].ec = ec; s.call[0].listen = listen; s.call[0].din.clear(); s.call[0].din.append(din); s.call[0].dout.clear(); s.call[0].dout.append(dout)
+	if dev: rtc::reopen(s.call[0])
+	if fxc && !dev: rtc::fx_on(s.call[0])
+vfind(s Srv&, uid int) int:
+	k ~= -1
+	for i s.vu.len { if s.vu[i].id == uid { k = i } }
+	k
+talking(s Srv&, i int) bool:
+	k := if in_call(s) { rtc::find_peer(s.call[0], s.vu[i].id) } else { -1 }
+	s.vu[i].talk || s.vu[i].id == s.uid && in_call(s) && s.call[0].talk || k >= 0 && clock() - s.call[0].peers[k].spk < 0.3
+call_text(s Srv&) byte[>..]:
+	up ~= 0; bad byte[>..] ~= []
+	for i s.call[0].peers.len { up += if s.call[0].peers[i].tx.len > 0 { 1 } else { 0 }; if s.call[0].peers[i].bad && bad.len == 0 { bad = copy(s.call[0].peers[i].why) } }
+	if bad.len > 0: return str("Call problem: ", bad)
+	str("In the call", if s.call[0].peers.len == 0 { str(". Nobody else is here yet.") } else { str(": ", up, " of ", s.call[0].peers.len, " connected.") }, if s.call[0].mute { " Your mic is muted." } else { "" }, if s.call[0].sen { " Encrypted end to end." } else { "" })
+cap_has(s Srv&, id int) bool:
+	h ~= false
+	for i s.vcap.len { h = h || s.vcap[i] == id }
+	h
+cap_set(s Srv&, id int, on bool):
+	for i s.vcap.len { if s.vcap[i] == id { s.vcap[i] = 0 } }
+	if on && id > 0: s.vcap.push(id)
+sgk_find(s Srv&, id int) int:
+	k ~= -1
+	for i s.sgk.len { if s.sgk[i].id == id { k = i } }
+	k
+e2ee_ask(s Srv&, id int, pub bool, sign bool):
+	hp ~= false; hs ~= false
+	for i s.vask.len { hp = hp || s.vask[i] == id; hs = hs || s.vask[i] == 0 - id }
+	if pub && !hp: s.vask.push(id); net::sio_emit(s.ss[0], "get-public-key", str("{\"userId\":", id, "}")[..])
+	if sign && !hs: s.vask.push(0 - id); net::sio_emit(s.ss[0], "get-signing-key", str("{\"userId\":", id, "}")[..])
+e2ee_in(chan int, from int, to int, kid int, w const byte[:]) byte[>..]: p byte[>..][>..] ~= []; p.push(str("havenvoice:v1")); p.push(str(chan)); p.push(str(from)); p.push(str(to)); p.push(str(kid)); p.push(str(w)); grp::lp(p)
+e2ee_send(s Srv&, to int, pk int, chan int):
+	pub := copy(s.peers[pk].pub); w, ok := grp::wrap_key(s.keys, s.vraw[..], pub[..]); b byte[>..] ~= []
+	if !ok: return
+	m := e2ee_in(chan, s.uid, to, s.call[0].skid, w[..]); sig, ok2 := crypto::ecdsa_sign(crypto::P256, crypto::SHA256, s.sg.priv[..], m[..])
+	if !ok2: return
+	b.append(str("{\"channelCode\":\"", s.call[0].code, "\",\"targetUserId\":", to, ",\"keyId\":", s.call[0].skid, ",\"wrapped\":")[..]); json::format_string(b, w[..]); b.append(str(",\"sig\":\"", e2e::b64(sig[..]), "\"")[..])
+	if s.dk.on: b.append(str(",\"pqSig\":\"", e2e::b64(dsa::sign(s.dk, m[..])[..]), "\"")[..])
+	b.push('}'); net::sio_emit(s.ss[0], "voice-e2ee-key", b[..])
+e2ee_take(s Srv&, chan int):
+	left ~= 0
+	for i s.vpend.len:
+		from := s.vpend[i].from; pk := find_peer(s, from); sk := sgk_find(s, from)
+		if from == 0: continue
+		if pk < 0 || sk < 0: e2ee_ask(s, from, pk < 0, sk < 0); left += 1; continue
+		w := copy(s.vpend[i].w); sig := e2e::unb(s.vpend[i].sig[..]); pqsig := e2e::unb(s.vpend[i].pqsig[..]); kid := s.vpend[i].kid; m := e2ee_in(chan, from, s.uid, kid, w[..]); spub := copy(s.sgk[sk].pub); pqpub := e2e::unb(s.sgk[sk].pq[..]); ppub := copy(s.peers[pk].pub); s.vpend[i].from = 0
+		if spub.len != 65 || ppub.len != 65 || !crypto::ecdsa_verify(crypto::P256, crypto::SHA256, spub[..], m[..], sig[..]): continue
+		if pqpub.len == 2592 && !dsa::verify(pqpub[..], m[..], pqsig[..]): continue
+		raw, ok := grp::open_key(s.keys, w[..], ppub[..], true); v := vst_find(s, from)
+		if !ok || raw.len != 32: continue
+		rtc::recv_key(s.call[0], from, kid, raw[..])
+		if v >= 0: s.vst[v].got = true
+	if left == 0: s.vpend.clear()
+e2ee_step(s Srv&):
+	if !s.call[0].e2 || !s.keys.on || !s.sg.on: return
+	set byte[>..] ~= []; all ~= s.vu.len > 1; ck := find_chan(s, s.call[0].code[..]); chan := if ck >= 0 { s.chans[ck].id } else { 0 }
+	for i s.vu.len { if s.vu[i].id != s.uid { set.append(str(s.vu[i].id, if cap_has(s, s.vu[i].id) { "+" } else { "-" })[..]) } }
+	if set[..] != s.vset[..] || s.vraw.len != 32:
+		me := s.uid; nk := rtc::send_key(s.call[0], me); s.vset = copy(set); s.vraw = nk
+		for i s.vst.len { s.vst[i].sentk = 0 }
+	e2ee_take(s, chan)
+	for i s.vu.len:
+		id := s.vu[i].id; v := vst_find(s, id); pk := find_peer(s, id); sk := sgk_find(s, id)
+		if id == s.uid: continue
+		if !cap_has(s, id) || v < 0: all = false; continue
+		if pk < 0 || sk < 0: all = false; e2ee_ask(s, id, pk < 0, sk < 0); continue
+		if s.vst[v].sentk != s.call[0].skid && s.peers[pk].pub.len == 65: e2ee_send(s, id, pk, chan); s.vst[v].sentk = s.call[0].skid
+		all = all && s.vst[v].got && s.vst[v].sentk == s.call[0].skid
+	if all != s.call[0].sen:
+		if s.call[0].sen && !all && s.vu.len > 1: note(s, lang::t("Voice end-to-end encryption paused while peer keys sync"), true)
+		s.call[0].sen = all; s.rev += 1
+vu_at(s Srv&, id int) int:
+	k ~= -1
+	for i s.vu.len { if s.vu[i].id == id { k = i } }
+	k
+vst_find(s Srv&, id int) int:
+	k ~= -1
+	for i s.vst.len { if s.vst[i].id == id { k = i } }
+	k
+vst_at(s Srv&, id int) int:
+	k ~= vst_find(s, id)
+	if k < 0: s.vst.push(Vst{id: id}); k = s.vst.len - 1
+	k
+tile_kind(s Srv&, i int, j int) int:
+	k := vst_find(s, s.call[0].peers[i].id)
+	if k < 0: return 1
+	sid := rtc::sid_of(s.call[0].peers[i], s.call[0].peers[i].vs[j].ssrc)
+	if s.vst[k].scron && sid.len > 0 && sid[..] == s.vst[k].scr[..]: return 2
+	if s.vst[k].camon && sid.len > 0 && sid[..] == s.vst[k].cam[..]: return 1
+	if s.vst[k].scron && !s.vst[k].camon { 2 } else { 1 }
+tile_hid(s Srv&, i int, j int) bool:
+	k := vst_find(s, s.call[0].peers[i].id)
+	k >= 0 && (if tile_kind(s, i, j) == 2 { s.vst[k].hide } else { s.vst[k].hidec })
+tile_set(s Srv&, id int, kind int, hid bool):
+	k := vst_find(s, id)
+	if k < 0: return
+	if kind == 2 { s.vst[k].hide = hid } else { s.vst[k].hidec = hid }
+	s.rev += 1
+tile_name(s Srv&, id int, kind int) byte[>..]:
+	k := vu_at(s, id)
+	str(if k >= 0 { s.vu[k].name[..] } else { "?" }, " (", if kind == 2 { lang::t("Screen") } else { lang::t("Camera") }, ")")
+tiles(s Srv&, o int[>..]&):
+	if !in_call(s): return
+	for i s.call[0].peers.len:
+		for j s.call[0].peers[i].vs.len:
+			if j < 8 && s.call[0].peers[i].vs[j].n > 0 && clock() - s.call[0].peers[i].vs[j].at < 3.0 && s.call[0].peers[i].vs[j].rgba.len == s.call[0].peers[i].vs[j].w * s.call[0].peers[i].vs[j].h * 4 && !tile_hid(s, i, j): o.push(i * 8 + j)
+my_view(s Srv&) byte[>..]:
+	k := vst_find(s, s.uid)
+	if k >= 0 { copy(s.vst[k].view) } else { str("") }
+watch_sync(s Srv&):
+	for i s.vst.len:
+		want := s.vst[i].scron && !s.vst[i].hide && s.vst[i].id != s.uid
+		if want != s.vst[i].watch: s.vst[i].watch = want; net::sio_emit(s.ss[0], if want { "stream-watch" } else { "stream-unwatch" }, str("{\"code\":\"", s.call[0].code, "\",\"sharerId\":", s.vst[i].id, "}")[..])
+		pk ~= -1; now := clock(); on := s.vst[i].id != s.uid && ((s.vst[i].scron && !s.vst[i].hide) || (s.vst[i].camon && !s.vst[i].hidec))
+		for j s.call[0].peers.len { if s.call[0].peers[j].id == s.vst[i].id { pk = j } }
+		if pk >= 0 && s.call[0].peers[pk].vat != s.vst[i].kv: s.vst[i].kv = s.call[0].peers[pk].vat; s.vst[i].kn = 0; s.vst[i].kat = now
+		if !on || pk < 0: s.vst[i].kat = now; s.vst[i].kn = 0
+		if on && pk >= 0 && s.call[0].peers[pk].rx.len > 0 && now - s.vst[i].kat > 4.0 && s.vst[i].kn < 3:
+			s.vst[i].kat = now; s.vst[i].kn += 1; net::sio_emit(s.ss[0], "request-video-keyframe", str("{\"code\":\"", s.call[0].code, "\",\"sharerId\":", s.vst[i].id, ",\"source\":\"", if s.vst[i].scron && !s.vst[i].hide { "screen" } else { "webcam" }, "\"}")[..])
+video_peer(s Srv&) int:
+	o int[>..] ~= []; tiles(s, o)
+	if o.len > 0 { o[0] / 8 } else { -1 }
+in_call(s Srv&) bool: s.call.len > 0 && s.call[0].on
+resume(s Srv&):
+	if s.pw == 3 || s.knew == 2: pw_store(s)
+	if s.knew == 1: net::sio_emit(s.ss[0], "publish-public-key", str("{\"jwk\":", e2e::jwk(s.keys, false), "}")[..])
+pump(s Srv&) int:
+	if s.st == S_LOGIN: login_step(s); return s.st
+	if s.pw == 2: pw_step(s)
+	if s.pw == 1 && clock() - s.pwt > 15.0: s.pw = 0; s.pwa.clear(); s.pwb.clear(); s.pwh.clear(); note(s, lang::t("The server did not answer, so nothing was changed"))
+	if s.st == S_OFF && s.token.len > 0 && clock() >= s.retry: link(s)
+	if s.st != S_LINK && s.st != S_LIVE: return s.st
+	r := net::sio_pump(s.ss[0])
+	if r == net::SIO_ERR || r == net::SIO_CLOSED:
+		bad := find(s.ss[0].err[..], "token") >= 0 || find(s.ss[0].err[..], "uthent") >= 0 || find(s.ss[0].err[..], "nvalid") >= 0
+		s.err.clear(); s.err.append(s.ss[0].err[..]); s.st = if bad { S_AUTH } else { S_OFF }; s.retry = clock() + 3.0; s.rev += 1
+		if bad: s.token.clear()
+		return s.st
+	if r == net::SIO_OPEN && s.st == S_LINK: s.st = S_LIVE; s.err.clear(); s.rev += 1; net::sio_emit(s.ss[0], "get-channels", ""); net::sio_emit(s.ss[0], "get-high-scores", "{\"game\":\"flappy\"}"); net::sio_emit(s.ss[0], "get-server-settings", ""); net::sio_emit(s.ss[0], "get-preferences", ""); net::sio_emit(s.ss[0], "get-encrypted-key", "{}"); net::sio_emit(s.ss[0], "get-voice-counts", ""); net::sio_emit(s.ss[0], "get-recovery-notice-state", ""); s.rps = -1; s.pgs = 0.0; s.rla = net::sio_call(s.ss[0], "get-roles", "{}"); s.emh.clear(); s.emh.push(net::http_start("GET", str(s.base, "/api/emojis")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); resume(s)
+	nm byte[>..] ~= []; a byte[>..] ~= []; k ~= 0
+	while net::sio_event(s.ss[0], nm, a) > -2: on_event(s, nm[..], a[..])
+	pb byte[>..] ~= []; pd json::Doc ~= json::Doc{}
+	bb byte[>..] ~= []; bd json::Doc ~= json::Doc{}; ber byte[>..] ~= []
+	if s.ba >= 0 && net::sio_ack(s.ss[0], s.ba, bb): broot, bpe := json::parse(bb[..], bd); ber = gs(bd, json::element(bd, broot, 0), "error"); s.ba = -1; s.rev += 1
+	if ber.len > 0: note(s, ber[..])
+	if s.pa >= 0 && net::sio_ack(s.ss[0], s.pa, pb): proot, pe := json::parse(pb[..], pd); s.pr = node(pd, json::element(pd, proot, 0)); s.pa = -1; s.rev += 1
+	lb byte[>..] ~= []; ld json::Doc ~= json::Doc{}
+	if s.rla >= 0 && net::sio_ack(s.ss[0], s.rla, lb): lroot, lpe := json::parse(lb[..], ld); s.roles = node(ld, json::member(ld, json::element(ld, lroot, 0), "roles")); s.rla = -1; s.rev += 1
+	if s.emh.len > 0 && net::http_pump(s.emh[0]) != net::HTTP_PENDING: s.emj.clear(); s.emj.append(s.emh[0].body[..]); s.emh.clear(); s.rev += 1
+	rb byte[>..] ~= []; rd json::Doc ~= json::Doc{}
+	if s.rca >= 0 && net::sio_ack(s.ss[0], s.rca, rb): rroot, rpe := json::parse(rb[..], rd); r0 := json::element(rd, rroot, 0); s.rcoff = gb(rd, r0, "off") || gs(rd, r0, "error").len > 0; s.rcr = gi(rd, r0, "read"); s.rcd = gi(rd, r0, "delivered"); s.rca = -1; s.rev += 1
+	mb byte[>..] ~= []; md json::Doc ~= json::Doc{}
+	if s.rma >= 0 && net::sio_ack(s.ss[0], s.rma, mb): mroot, mpe := json::parse(mb[..], md); s.rma = -1; role_menu_send(s, md, json::member(md, json::element(md, mroot, 0), "roles"))
+	if s.rmb >= 0 && net::sio_ack(s.ss[0], s.rmb, mb):
+		mroot2, mpe2 := json::parse(mb[..], md); me := gs(md, json::element(md, mroot2, 0), "error"); s.rmb = -1
+		if me.len > 0: note(s, me[..])
+	receipt_ask(s)
+	if s.st == S_LIVE && s.rps != (if s.rp { 1 } else { 0 }): s.rps = if s.rp { 1 } else { 0 }; net::sio_emit(s.ss[0], "reply-ping", if s.rp { "{\"on\":true}" } else { "{\"on\":false}" })
+	if s.st == S_LIVE && clock() - s.pgs > 15.0: s.pgs = clock(); s.pgt = s.pgs; net::sio_emit(s.ss[0], "ping-check", "")
+	if s.call.len > 0 && s.call[0].on:
+		rtc::step(s.call[0], clock()); link_sync(s); call_flush(s); up ~= s.call[0].peers.len * 100; tk := s.call[0].talk
+		for i s.call[0].peers.len { pid := s.call[0].peers[i].id; pv := vol_of(s, pid); s.call[0].peers[i].vol = (pv as f32) / 100.0; up += if clock() - s.call[0].peers[i].spk < 0.3 { (i + 1) * 100000 } else { 0 } }
+		watch_sync(s); e2ee_step(s)
+		if tk != s.talked: s.talked = tk; net::sio_emit(s.ss[0], "voice-speaking", if tk { "{\"speaking\":true}" } else { "{\"speaking\":false}" }); s.rev += 1
+		if tk && clock() - s.vact > 20.0: s.vact = clock(); net::sio_emit(s.ss[0], "voice-activity", "")
+		for i s.call[0].peers.len { up += (if s.call[0].peers[i].tx.len > 0 { 1 } else { 0 }) + s.call[0].peers[i].vn * 1000 }
+		up += if video_peer(s) >= 0 { 7 } else { 0 }
+		if up != s.cup: s.cup = up; s.rev += 1
+	while k < s.typers.len:
+		if s.typers[k].until >= clock(): k += 1; continue
+		remove_at(s.typers, k); s.rev += 1
+	if s.note.len > 0 && clock() > s.noted: s.note.clear(); s.rev += 1
+	up_step(s); s.st
+fd(s Srv&) int: if s.st == S_LINK || s.st == S_LIVE { net::sio_fd(s.ss[0]) } else { -1 }
+gr(d json::Doc&, n int, k const byte[:]) real:
+	if !obj(d, n): return 0.0
+	v, ok := json::as_f64(d, json::member(d, n, k)); if ok { v } else { 0.0 }
+fx(v real) byte[>..]: w := max(0.0, v); a := w as int; b := ((w - (a as real)) * 1000.0) as int; str(a, ".", if b < 100 { "0" } else { "" }, if b < 10 { "0" } else { "" }, b)
+mus_sync(s Srv&, d json::Doc&, n int):
+	y := json::member(d, n, "syncState")
+	if !obj(d, y): return
+	dr := gr(d, y, "durationSeconds"); s.mus.play = gb(d, y, "isPlaying"); s.mus.pos = gr(d, y, "positionSeconds"); s.mus.at = clock()
+	if dr > 0.0: s.mus.dur = dr
+mus_pos(s Srv&) real: p := s.mus.pos + (if s.mus.play { clock() - s.mus.at } else { 0.0 }); if s.mus.dur > 0.0 { min(p, s.mus.dur) } else { p }
+mus_emit(s Srv&, ev const byte[:], extra const byte[:]):
+	if !in_call(s) || s.ss.len == 0: return
+	b := str("{\"code\":\"", s.call[0].code, "\"", extra, "}"); net::sio_emit(s.ss[0], ev, b[..])
+mus_tail(s Srv&) byte[>..]: str(",\"positionSeconds\":", fx(mus_pos(s)), if s.mus.dur > 0.0 { ",\"durationSeconds\":" } else { "" }, if s.mus.dur > 0.0 { fx(s.mus.dur) } else { str("") })
+mus_share(s Srv&, url const byte[:], title const byte[:]):
+	pl := find(url, "list=")
+	if find(url, "youtube.com/playlist") >= 0 && pl > 0:
+		e ~= pl + 5
+		while e < url.len && url[e] != '&' && url[e] != '#': e += 1
+		y := str(",\"playlistId\":", jq(url[pl + 5..e])); mus_emit(s, "music-share-playlist", y[..]); return
+	x ~= str(",\"url\":", jq(url))
+	if title.len > 0: x.append(str(",\"title\":", jq(title))[..])
+	mus_emit(s, "music-share", x[..])
+mus_ctl(s Srv&, play bool):
+	p := mus_pos(s); s.mus.pos = p; s.mus.at = clock(); s.mus.play = play; x := str(",\"action\":\"", if play { "play" } else { "pause" }, "\"", mus_tail(s)); mus_emit(s, "music-control", x[..]); s.rev += 1
+mus_seek(s Srv&, p real):
+	s.mus.pos = max(0.0, p); s.mus.at = clock(); x := mus_tail(s); mus_emit(s, "music-seek", x[..]); s.rev += 1
+mus_done(s Srv&, skip bool, end real):
+	t := if skip { mus_tail(s) } else { str(",\"positionSeconds\":", fx(end), ",\"durationSeconds\":", fx(end)) }
+	x := str(",\"trackId\":", jq(s.mus.tid[..]), t, if skip { ",\"isSkip\":true" } else { "" }); mus_emit(s, "music-finished", x[..])
+mus_stop(s Srv&): mus_emit(s, "music-stop", "")
+mus_rm(s Srv&, id const byte[:]): x := str(",\"entryId\":", jq(id)); mus_emit(s, "music-queue-remove", x[..])
+mus_shuffle(s Srv&): mus_emit(s, "music-queue-shuffle", "")
+mus_search(s Srv&, q const byte[:]):
+	if s.ss.len == 0 || q.len == 0: return
+	x := str("{\"query\":", jq(q), ",\"offset\":0}"); s.mus.sst = 1; s.mus.res.clear(); net::sio_emit(s.ss[0], "music-search", x[..]); s.rev += 1
+rename(s Srv&, name const byte[:]):
+	if s.ss.len == 0 || name.len == 0: return
+	x := str("{\"username\":", jq(name), "}"); net::sio_emit(s.ss[0], "rename-user", x[..])
+mus_off(s Srv&): s.mus.on = false; s.mus.play = false; s.mus.url.clear(); s.mus.tid.clear(); s.mus.title.clear(); s.mus.by.clear(); s.mus.q.clear(); s.mus.res.clear(); s.mus.sst = 0; s.mus.pos = 0.0; s.mus.dur = 0.0
+mus_up(s Srv&, i int):
+	if i <= 0 || i >= s.mus.q.len: return
+	x ~= str(",\"entryIds\":[")
+	for k s.mus.q.len { j := if k == i - 1 { i } else if k == i { i - 1 } else { k }; x.append(str(if k > 0 { "," } else { "" }, jq(s.mus.q[j].id[..]))[..]) }
+	x.append("]"); mus_emit(s, "music-queue-reorder", x[..])
+call_rejoin(s Srv&):
+	ids int[>..] ~= []
+	for i s.call[0].peers.len { ids.push(s.call[0].peers[i].id) }
+	for i ids.len { rtc::gone(s.call[0], ids[i]) }
+	for i s.vst.len { s.vst[i].sentk = 0; s.vst[i].got = false }
+	net::sio_emit(s.ss[0], "voice-rejoin", str("{\"code\":\"", s.call[0].code, "\"", if s.call[0].e2 { ",\"voiceE2ee\":true" } else { "" }, "}")[..])
+last_own(s Srv&) int: if s.msgs.len > 0 && s.msgs[s.msgs.len - 1].uid == s.uid { s.msgs[s.msgs.len - 1].id } else { 0 }
+receipt_ask(s Srv&):
+	lo := last_own(s)
+	if s.st != S_LIVE || s.rca >= 0 || lo <= 0 || dm_peer(s) < 0 || (s.rcc[..] == s.cur[..] && s.rcw == lo): return
+	s.rcc = copy(s.cur); s.rcw = lo; s.rcr = 0; s.rcd = 0; s.rcoff = false; s.rca = net::sio_call(s.ss[0], "get-dm-receipt", str("{\"code\":", jq(s.cur[..]), "}")[..])
+receipt(s Srv&) int: lo := last_own(s); if lo <= 0 || dm_peer(s) < 0 || s.rcoff || s.rcc[..] != s.cur[..] { 0 } else if s.rcr >= lo { 3 } else if s.rcd >= lo { 2 } else { 1 }
+focus(s Srv&, on bool):
+	if s.st != S_LIVE || s.ss.len == 0: return
+	net::sio_emit(s.ss[0], "visibility-change", if on { "{\"visible\":true}" } else { "{\"visible\":false}" })
+grewrap(s Srv&, g int, uid int, ep int):
+	d json::Doc ~= json::Doc{}; k := grp::key_at(s.gr[g], ep); root, e := json::parse(s.gr[g].roster[..], d); m := grp::member(d, json::member(d, root, "members"), uid); code := copy(s.gr[g].code)
+	if k >= 0 && m < 0: net::sio_emit(s.ss[0], "get-group-roster", arg(code[..], "")[..])
+	if k < 0 || m < 0: return
+	pk := json::member(d, m, "publicKey"); pub := grp::point(d, pk); raw := copy(s.gr[g].keys[k]); jw := node(d, pk)
+	if pub.len != 65: return
+	w, ok := grp::wrap_key(s.keys, raw[..], pub[..])
+	if ok: net::sio_emit(s.ss[0], "rewrap-group-key", arg(code[..], str(",\"recipientId\":", uid, ",\"epoch\":", ep, ",\"wrappedKey\":", jq(w[..]), ",\"recipientPublicKey\":", jq(jw[..]))[..])[..])
+link_sync(s Srv&):
+	now := clock()
+	for i s.call[0].peers.len:
+		dn := s.call[0].peers[i].heard > 0.0 && now - s.call[0].peers[i].heard > 5.0
+		if dn != s.call[0].peers[i].ldn:
+			s.call[0].peers[i].ldn = dn; k := vfind(s, s.call[0].peers[i].id); net::sio_emit(s.ss[0], "voice-link-state", str("{\"code\":\"", s.call[0].code, "\",\"targetUserId\":", s.call[0].peers[i].id, ",\"down\":", if dn { "true" } else { "false" }, "}")[..])
+			if k >= 0: s.vu[k].lost = dn; s.rev += 1
+trimmed(t const byte[:]) byte[>..]:
+	a ~= 0; b ~= t.len; o byte[>..] ~= []
+	while a < b && (t[a] == ' ' || t[a] == '\t'): a += 1
+	while b > a && (t[b - 1] == ' ' || t[b - 1] == '\t'): b -= 1
+	o.append(t[a..b]); o
+role_menu(s Srv&, spec const byte[:]):
+	if s.st != S_LIVE || s.cur.len == 0 || find(spec, "|") < 0: note(s, lang::t("Write it like this: /rolemenu Title | emoji Role name | emoji Role name")); return
+	s.rmq.clear(); s.rmq.append(spec); s.rma = net::sio_call(s.ss[0], "get-roles", "{}")
+role_menu_send(s Srv&, d json::Doc&, roles int):
+	parts byte[>..][>..] ~= []; a ~= 0; x ~= str(""); n ~= 0; miss byte[>..] ~= []
+	for i s.rmq.len + 1 { if i == s.rmq.len || s.rmq[i] == '|' { parts.push(trimmed(s.rmq[a..i])); a = i + 1 } }
+	for i parts.len:
+		sp := find(parts[i][..], " ")
+		if i == 0 || sp <= 0: continue
+		em := trimmed(parts[i][0..sp]); nm := trimmed(parts[i][sp + 1..parts[i].len]); c ~= kids(d, roles); id ~= 0
+		while c >= 0 { id = if lower(gs(d, c, "name")[..])[..] == lower(nm[..])[..] { gi(d, c, "id") } else { id }; c = d.nodes[c].next }
+		if id > 0: x.append(str(if n > 0 { "," } else { "" }, "{\"roleId\":", id, ",\"emoji\":", jq(em[..]), "}")[..]); n += 1
+		if id == 0: miss = copy(nm)
+	if miss.len > 0: note(s, str(lang::t("No role is named "), miss)[..]); return
+	if n == 0: note(s, lang::t("Write it like this: /rolemenu Title | emoji Role name | emoji Role name")); return
+	s.rmb = net::sio_call(s.ss[0], "create-role-menu", arg(s.cur[..], str(",\"title\":", jq(parts[0][..]), ",\"roles\":[", x, "]")[..])[..])
+```

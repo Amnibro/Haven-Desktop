@@ -1,0 +1,233 @@
+namespace cty
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use look
+use modals
+use adl
+use json
+CT byte[>..] ~= []
+CGEN ~= 0
+CSEEN ~= -1
+CRT ~= -1
+CQ ~= -1
+SQ ~= -1
+DQ ~= -1
+EID ~= 0
+ESIG byte[>..] ~= []
+tg() const byte[:]: "text|💬|Text chat|Send messages|chat\nmedia|🖼️|Pictures and files|Upload images, videos and files|chat\nreactions|😀|Reactions|React to messages with emoji|chat\nread_only|🔒|Read only|Only admins and people allowed can post|chat\nvoice|🎙️|Voice chat|Talk in the channel|voice\nstreams|🖥️|Screen share and camera|Share a screen or turn on a camera|voice\nmusic|🎵|Music|Listen Together|voice\nsoundboard|🔊|Soundboard|Play sounds in voice|voice"
+qi() const byte[:]: "🔊|💬|📢|🎧|🎮|🎵|🎨|🛠️|⭐|🔒"
+lab(k const byte[:], fb const byte[:]) byte[>..]:
+	full := str("channel_types.", k)
+	x := page::tr(full[..])
+	if x[..] == full[..] || x.len == 0: return str(fb)
+	x
+labp(k const byte[:], fb const byte[:], name const byte[:], val const byte[:]) byte[>..]:
+	full := str("channel_types.", k)
+	x := page::t1(full[..], name, val)
+	if x[..] == full[..] || x.len == 0: return page::sub(fb, name, val)
+	x
+pop(id const byte[:], html const byte[:]):
+	n ~= page::el(id)
+	if n == 0:
+		par := dom::NODES[page::el("settings-modal")].up as int
+		n = dom::element("div")
+		dom::setattr(n, "class", "modal-overlay")
+		dom::setattr(n, "id", id)
+		dom::setattr(n, "data-dyn", "1")
+		dom::attach(par, n)
+	page::fill(n, html)
+	page::setstyle(n, "z-index", "100002")
+	modal::open(id)
+summ(d json::Doc&, f int) byte[>..]:
+	o byte[>..] ~= []
+	for ln split(tg(), '\n'):
+		k := look::fld(ln, 0)
+		if core::gi(d, f, k) == 0: continue
+		if k == "reactions" && core::gi(d, f, "text") == 0: continue
+		lb := lab(str("fn.", k)[..], look::fld(ln, 2))
+		o.append(str(if o.len > 0 { " · " } else { "" }, look::fld(ln, 1), " ", lb[..])[..])
+	if o.len == 0: return lab("summary_none", "Nothing switched on")
+	o
+list(d json::Doc&, r int) int:
+	c ~= if r >= 0 { core::kids(d, json::member(d, r, "types")) } else { -1 }
+	if r >= 0 && c < 0 && json::kind(d, r) == json::K_ARR: c = core::kids(d, r)
+	c
+render(d json::Doc&, r int):
+	l := page::el("channel-type-list")
+	if l == 0: return
+	o byte[>..] ~= []
+	c ~= list(d, r)
+	while c >= 0:
+		cn := core::gi(d, c, "channelCount")
+		used := if cn == 0 { lab("used_by_none", "Not used yet") } else if cn == 1 { lab("used_by_one", "Used by 1 channel") } else { labp("used_by", "Used by {count} channels", "count", str(cn)[..]) }
+		nm := core::gs(d, c, "name")
+		ic := core::gs(d, c, "icon")
+		sm := summ(d, json::member(d, c, "functions"))
+		o.append(str("<div class=\"ct-card\" data-id=\"", core::gi(d, c, "id"), "\" data-name=\"", vfmt::e(nm[..])[..], "\"><div class=\"ct-card-icon\">", vfmt::e(ic[..])[..], "</div><div class=\"ct-card-body\"><div class=\"ct-card-name\">", vfmt::e(nm[..])[..], " <span class=\"ct-card-used\">", vfmt::e(used[..])[..], "</span></div><div class=\"ct-card-summary\">", vfmt::e(sm[..])[..], "</div></div><div class=\"ct-card-actions\"><button type=\"button\" class=\"btn-sm\" data-ct=\"edit\">", vfmt::e(lab("edit", "Edit")[..])[..], "</button><button type=\"button\" class=\"btn-sm ct-delete\" data-ct=\"delete\">", vfmt::e(lab("delete", "Delete")[..])[..], "</button></div></div>")[..])
+		c = d.nodes[c].next
+	body := if o.len > 0 { str(o[..]) } else { str("<p class=\"muted-text\">", vfmt::e(lab("empty", "No channel types yet.")[..])[..], "</p>") }
+	page::fill(l, body[..])
+	dom::DIRTY = 1
+parse(s byte[>..]&, d json::Doc&) int:
+	r, e := json::parse(s[..], d)
+	if r >= 0 && json::kind(d, r) == json::K_ARR: d.nodes[r].first
+	else: r
+draw():
+	d json::Doc ~= json::Doc{}
+	r := parse(CT, d)
+	render(d, r)
+event(nm const byte[:], d json::Doc&, a int):
+	if nm == "channel-types":
+		CT.clear()
+		CT.append(core::node(d, a)[..])
+		CGEN += 1
+badge(id int) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r := parse(CT, d)
+	t ~= list(d, r)
+	while t >= 0 && core::gi(d, t, "id") != id: t = d.nodes[t].next
+	if t < 0: return str("")
+	str("<span class=\"ch-type-badge\" title=\"", vfmt::e(core::gs(d, t, "name")[..])[..], "\">", vfmt::e(core::gs(d, t, "icon")[..])[..], "</span>")
+open(s core::Srv&): CQ = net::sio_call(s.ss[0], "get-channel-types", "{}")
+inp(row int) int:
+	n ~= dom::step(row, row)
+	while n != 0:
+		if dom::tagname(n) == "input": return n
+		n = dom::step(n, row)
+	0
+editor(s core::Srv&, id int):
+	EID = id
+	d json::Doc ~= json::Doc{}
+	r := parse(CT, d)
+	t ~= -1
+	c ~= list(d, r)
+	while c >= 0:
+		if core::gi(d, c, "id") == id && id != 0: t = c
+		c = d.nodes[c].next
+	fx := if t >= 0 { json::member(d, t, "functions") } else { -1 }
+	g byte[>..] ~= []
+	for gk ["chat", "voice"]:
+		rows byte[>..] ~= []
+		for ln split(tg(), '\n'):
+			if look::fld(ln, 4) != gk: continue
+			k := look::fld(ln, 0)
+			on := if t >= 0 { core::gi(d, fx, k) != 0 } else { k != "read_only" }
+			rows.append(str("<label class=\"ct-fn\" data-fn=\"", k, "\"><span class=\"ct-fn-icon\">", look::fld(ln, 1), "</span><span class=\"ct-fn-text\"><span class=\"ct-fn-label\">", vfmt::e(lab(str("fn.", k)[..], look::fld(ln, 2))[..])[..], "</span><span class=\"ct-fn-hint\" data-hint=\"", vfmt::e(lab(str("fn.", k, "_hint")[..], look::fld(ln, 3))[..])[..], "\"></span></span><input type=\"checkbox\"", if on { " checked" } else { "" }, "></label>")[..])
+		g.append(str("<div class=\"ct-group\"><div class=\"ct-group-label\">", vfmt::e(lab(str("group_", gk)[..], if gk == "chat" { "Chat" } else { "Voice" })[..])[..], "</div>", rows[..], "</div>")[..])
+	qs byte[>..] ~= []
+	for q split(qi(), '|'): qs.append(str("<button type=\"button\" class=\"ct-quick-icon\" data-icon=\"", q, "\">", q, "</button>")[..])
+	cn := if t >= 0 { core::gi(d, t, "channelCount") } else { 0 }
+	sno := if cn == 1 { lab("save_note_one", "Saving also updates the 1 channel of this type.") } else { labp("save_note", "Saving also updates the {count} channels of this type.", "count", str(cn)[..]) }
+	sn := if cn > 0 { str("<p class=\"ct-save-note\">", vfmt::e(sno[..])[..], "</p>") } else { str("") }
+	ttl := if t >= 0 { lab("editor_edit_title", "Edit channel type") } else { lab("editor_new_title", "New channel type") }
+	html := str("<div class=\"modal ct-editor\"><h3 style=\"margin-top:0\">", vfmt::e(ttl[..])[..], "</h3><div class=\"ct-preview\" aria-hidden=\"true\"><span class=\"ct-preview-label\">", vfmt::e(lab("preview_label", "In the sidebar")[..])[..], "</span><div class=\"ct-preview-row\"><span class=\"ct-preview-hash\">#</span><span class=\"ct-preview-name\"></span><span class=\"ct-preview-icon\"></span></div></div><label class=\"ct-field-label\" for=\"ct-name\">", vfmt::e(lab("name_label", "Name")[..])[..], "</label><input type=\"text\" id=\"ct-name\" class=\"settings-text-input ct-input\" maxlength=\"32\" placeholder=\"", vfmt::e(lab("name_placeholder", "e.g. Hangout")[..])[..], "\"><label class=\"ct-field-label\" for=\"ct-icon\">", vfmt::e(lab("icon_label", "Sidebar icon")[..])[..], "</label><div class=\"ct-icon-row\"><input type=\"text\" id=\"ct-icon\" class=\"settings-text-input ct-icon-input\" maxlength=\"24\" aria-describedby=\"ct-icon-hint\"><div class=\"ct-quick-icons\">", qs[..], "</div></div><small class=\"ct-hint\" id=\"ct-icon-hint\">", vfmt::e(lab("icon_hint", "Pick one, or type any emoji or a short word.")[..])[..], "</small><div class=\"ct-field-label\">", vfmt::e(lab("functions_label", "What can people do in these channels?")[..])[..], "</div>", g[..], sn[..], "<p class=\"ct-error\" style=\"display:none\"></p><div class=\"modal-actions\" style=\"margin-top:12px\"><button type=\"button\" class=\"btn-sm\" data-ct=\"cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button type=\"button\" class=\"btn-sm btn-accent\" data-ct=\"save\">", vfmt::e(lab("save", "Save")[..])[..], "</button></div></div>")
+	pop("ct-editor-modal", html[..])
+	if t >= 0:
+		hin::setvalue(page::el("ct-name"), core::gs(d, t, "name")[..])
+		hin::setvalue(page::el("ct-icon"), core::gs(d, t, "icon")[..])
+	hin::focus(page::el(if t >= 0 { "ct-icon" } else { "ct-name" }), false)
+	ESIG.clear()
+	dom::DIRTY = 1
+esync():
+	ov := page::el("ct-editor-modal")
+	if ov == 0 || modal::top() != ov: return
+	nm := hin::value(page::el("ct-name"))
+	ic := hin::value(page::el("ct-icon"))
+	rows := adl::cbs(ov, "ct-fn")
+	voice ~= 1
+	for i rows.len: if dom::attrv(rows[i], "data-fn") == "voice": voice = if dom::hasattr(inp(rows[i]), "checked") { 1 } else { 0 }
+	sig byte[>..] ~= str(nm[..], "|", ic[..], "|", voice)
+	for i rows.len:
+		k := dom::attrv(rows[i], "data-fn")
+		bx := inp(rows[i])
+		blocked := (k == "streams" || k == "music" || k == "soundboard") && voice == 0
+		if blocked:
+			look::put(bx, "0")
+			dom::setattr(bx, "disabled", "")
+		else: dom::unset(bx, "disabled")
+		dom::setattr(rows[i], "class", if blocked { "ct-fn ct-fn-blocked" } else { "ct-fn" })
+		hh := dom::firstcls(rows[i], "ct-fn-hint")
+		hd := dom::attrv(hh, "data-hint")
+		nv := if blocked { lab("needs_voice", "Needs voice chat") } else { str(hd[..]) }
+		page::text(hh, nv[..])
+		sig.append(if dom::hasattr(bx, "checked") { "1" } else { "0" })
+	if sig[..] == ESIG[..]: return
+	ESIG.clear()
+	ESIG.append(sig[..])
+	tn := vfmt::trim(nm[..])
+	ti := vfmt::trim(ic[..])
+	pnm := if tn.len > 0 { str(tn[..]) } else { lab("preview_channel", "channel-name") }
+	page::text(dom::firstcls(ov, "ct-preview-name"), pnm[..])
+	page::text(dom::firstcls(ov, "ct-preview-icon"), if ti.len > 0 { ti[..] } else { "?" })
+	qb := adl::cbs(ov, "ct-quick-icon")
+	for i qb.len: dom::setattr(qb[i], "class", if dom::attrv(qb[i], "data-icon") == ti[..] { "ct-quick-icon active" } else { "ct-quick-icon" })
+	dom::DIRTY = 1
+esave(s core::Srv&):
+	ov := page::el("ct-editor-modal")
+	rows := adl::cbs(ov, "ct-fn")
+	fj byte[>..] ~= []
+	for i rows.len: fj.append(str(if fj.len > 0 { "," } else { "" }, "\"", dom::attrv(rows[i], "data-fn"), "\":", if dom::hasattr(inp(rows[i]), "checked") { 1 } else { 0 })[..])
+	nm := hin::value(page::el("ct-name"))
+	ic := hin::value(page::el("ct-icon"))
+	pl := str("{\"name\":", core::jq(nm[..])[..], ",\"icon\":", core::jq(ic[..])[..], ",\"functions\":{", fj[..], "}", if EID != 0 { str(",\"id\":", EID) } else { str("") }, "}")
+	SQ = net::sio_call(s.ss[0], "save-channel-type", pl[..])
+click(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "btn-sm")
+	if adl::hit(n, b, "channel-type-new-btn"):
+		editor(s, 0)
+		return true
+	card := dom::up_cls(n, "ct-card")
+	if card != 0 && b != 0:
+		if dom::attrv(b, "data-ct") == "edit":
+			av := dom::attrv(card, "data-id")
+			iv, iok := parse_int(av[..])
+			editor(s, iv)
+			return true
+	qk := dom::up_cls(n, "ct-quick-icon")
+	if qk != 0:
+		hin::setvalue(page::el("ct-icon"), dom::attrv(qk, "data-icon")[..])
+		return true
+	if b != 0 && dom::attrv(b, "data-ct") == "cancel" && dom::up_cls(b, "ct-editor") != 0:
+		modal::close("ct-editor-modal")
+		return true
+	if b != 0 && dom::attrv(b, "data-ct") == "save" && dom::up_cls(b, "ct-editor") != 0:
+		esave(s)
+		return true
+	false
+step(s core::Srv&):
+	if CRT != page::ROOT:
+		CRT = page::ROOT
+		CSEEN = -1
+	if CSEEN != CGEN && page::el("channel-type-list") != 0:
+		CSEEN = CGEN
+		draw()
+	ab byte[>..] ~= []
+	if CQ >= 0 && net::sio_ack(s.ss[0], CQ, ab):
+		CQ = -1
+		CT.clear()
+		CT.append(ab[..])
+		CGEN += 1
+	sb byte[>..] ~= []
+	if SQ >= 0 && net::sio_ack(s.ss[0], SQ, sb):
+		SQ = -1
+		qd json::Doc ~= json::Doc{}
+		q0 := parse(sb, qd)
+		er := core::gs(qd, q0, "error")
+		if er.len > 0:
+			ee := dom::firstcls(page::el("ct-editor-modal"), "ct-error")
+			page::text(ee, er[..])
+			page::setstyle(ee, "display", "")
+		else:
+			modal::close("ct-editor-modal")
+			core::note(s, lab("saved", "Channel type saved")[..])
+	db byte[>..] ~= []
+	if DQ >= 0 && net::sio_ack(s.ss[0], DQ, db):
+		DQ = -1
+		dd json::Doc ~= json::Doc{}
+		d0 := parse(db, dd)
+		de := core::gs(dd, d0, "error")
+		if de.len > 0: core::note(s, de[..], true)
+	esync()

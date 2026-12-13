@@ -1,0 +1,281 @@
+namespace look
+use core
+use page
+use hv_dom
+use hv_input
+use modals
+use prefs
+use calls
+use tstamp
+use vfmt
+use json
+SEEN ~= -1
+BOUND ~= -1
+PL byte[>..] ~= []
+LG ~= -1
+PI ~= 0
+PT ~= 0.0
+PV byte[>..] ~= []
+CHG byte[>..] ~= []
+CHN ~= 0
+CI int[>..] ~= []
+CV byte[>..][>..] ~= []
+pk() const byte[:]: "density-picker|data-density|data-density|cozy\nchannel-scroll-picker|data-channel-scroll|data-channel-scroll|separate\nline-spacing-picker|data-line-spacing|data-line-spacing|normal\nletter-spacing-picker|data-letter-spacing|data-letter-spacing|normal\nemoji-size-picker|data-emojisize|data-emojisize|normal\nrole-display-picker|data-roledisplay|data-roledisplay|colored-name\ntoolbar-icon-picker|data-toolbaricons|data-toolbaricons|mono\ntoggle-style-picker|data-togglestyle|data-toggle-style|switch"
+df() const byte[:]: "pause-offscreen-media|1\ncs.voiceVolume|100\ncs.cameraQuality|480\ncs.noiseMode|gate\ncs.noiseSensitivity|10\ncs.screenResolution|1080\ncs.screenBitrate|8000 Kbps\ncs.screenFrameRate|30\nofficial-style-select|text\nofficial-mode-toggle|1\nwhats-new-select|minor\nshow-status-bar|1\nmouse-nav-toggle|1"
+sp() const byte[:]: "notif-server-mute-mode|server_mute|m\nshare-activity|share_activity|B\nshare-game-activity|share_game_activity|B\nshare-music-activity|share_music_activity|B\nhide-own-score|hide_score_badge|b\nhide-nsfw-channels|hide_nsfw|b\ndms-first-toggle|dms_first|o\nread-receipts-toggle|read_receipts|o\nchannel-receipts-toggle|channel_read_receipts|o\nlistening-enabled|-|l"
+fx() const byte[:]: "notif-popup-cooldown|dispeq|notif-popup-custom-row|custom\na11y-lite-mode|cls|html|lite-mode\na11y-high-contrast|attr|data-contrast|high\na11y-underline-links|attr|data-underline-links|on\na11y-large-targets|attr|data-large-targets|on\nreadable-font-select|attrv|data-readable-font|\nemoji-style-select|attrv|data-emoji-style|\nhide-embeds-toggle|cls|body|hide-embeds\nui-zoom-slider|scale|--ui-scale|ui-zoom-value\ncs.noiseMode|dispeq|noise-gate-row|gate\nshare-activity|disp|activity-suboptions|\ntext-size-slider|tscale|data-text-size|text-size-value\nhide-send-btn|attr|data-hide-send-btn|1\ncompact-composer|attr|data-compact-composer|1\nhide-voice-panel|dispoff|right-sidebar-voice|\nshow-status-bar|attroff|data-hide-statusbar|1"
+st() const byte[:]: "zoom-out-btn|ui-zoom-slider|-1\nzoom-in-btn|ui-zoom-slider|1\ntext-size-out-btn|text-size-slider|-1\ntext-size-in-btn|text-size-slider|1\ntext-size-reset-btn|text-size-slider|0"
+fld(l const byte[:], k int) const byte[:]:
+	a ~= 0
+	i ~= 0
+	while i < k && a < l.len:
+		if l[a] == '|': i += 1
+		a += 1
+	b ~= a
+	while b < l.len && l[b] != '|': b += 1
+	l[a..b]
+kid(n int) byte[>..]:
+	o byte[>..] ~= []
+	if dom::hasattr(n, "id") && dom::attrv(n, "id") == "voice-master-volume": o.append("cs.voiceVolume")
+	else if dom::hasattr(n, "id") && dom::attrv(n, "id").len > 0: o.append(dom::attrv(n, "id"))
+	else if dom::hasattr(n, "data-setting"): o.append(str("cs.", dom::attrv(n, "data-setting"))[..])
+	else if dom::hasattr(n, "data-plug"): o.append(str("pl.", dom::attrv(n, "data-plug"))[..])
+	o
+tag(name const byte[:]) int:
+	r := page::ROOT
+	m ~= dom::step(r, r)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::tagname(m) == name: return m
+		m = dom::step(m, r)
+	0
+setattr(n int, k const byte[:], v const byte[:]):
+	if n == 0: return
+	if v.len > 0: dom::setattr(n, k, v)
+	else: dom::unset(n, k)
+	dom::DIRTY = 1
+mark(picker int, battr const byte[:], val const byte[:]):
+	bs int[>..] ~= []
+	modal::all(picker, "density-btn", bs)
+	for i bs.len:
+		on := dom::attrv(bs[i], battr) == val
+		page::cls(bs[i], "active", on)
+		dom::setattr(bs[i], "aria-pressed", if on { "true" } else { "false" })
+pick(s core::Srv&, row const byte[:], val const byte[:], save bool):
+	id := fld(row, 0)
+	setattr(tag("html"), fld(row, 2), val)
+	mark(page::el(id), fld(row, 1), val)
+	if save: prefs::set(s, str("pk.", id)[..], val)
+restore(s core::Srv&):
+	for row split(pk(), '\n'):
+		v := prefs::get(s, str("pk.", fld(row, 0))[..], fld(row, 3))
+		pick(s, row, v[..], false)
+spbound(id const byte[:]) bool:
+	for row split(sp(), '\n'): if fld(row, 0) == id: return true
+	false
+spval(s core::Srv&, key const byte[:], dflt bool) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.pref[..], d)
+	o byte[>..] ~= []
+	if root < 0: return o
+	v := core::gs(d, root, key)
+	if v.len > 0: o.append(if v[..] == "true" || v[..] == "on" { "1" } else { "0" })
+	else if dflt: o.append("1")
+	o
+prefpatch(s core::Srv&, key const byte[:], v const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.pref[..], d)
+	if root < 0: return
+	nx ~= str("{", core::jq(key)[..], ":", core::jq(v)[..])
+	c ~= core::kids(d, root)
+	while c >= 0:
+		nm := str(json::name_of(d, c))
+		if nm[..] != key: nx.append(str(",", core::jq(nm[..])[..], ":", core::node(d, c)[..])[..])
+		c = d.nodes[c].next
+	nx.push('}')
+	s.pref.clear(); s.pref.append(nx[..])
+prefstr(s core::Srv&, key const byte[:]) byte[>..]:
+	if s.pref.len == 0: return str("")
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.pref[..], d)
+	str(if root >= 0 { core::gs(d, root, key) } else { "" })
+zoned(s core::Srv&):
+	tz := prefstr(s, "timezone")
+	tf := prefstr(s, "time_format")
+	el := page::el("timezone-current-summary")
+	if el != 0:
+		if tz.len == 0: page::text(el, page::tr("settings.timezone_section.not_set")[..])
+		else:
+			o ~= vfmt::cp(tz[..])
+			for i o.len: if o[i] == '_': o[i] = ' '
+			if tf.len > 0: o.append(str(" · ", page::tr(if tf[..] == "24" { "settings.timezone_section.fmt_24" } else { "settings.timezone_section.fmt_12" }))[..])
+			page::text(el, o[..])
+	picked := tz.len > 0 || tf.len > 0
+	fresh := picked != tstamp::PICKED
+	tstamp::PICKED = picked
+	if tstamp::setzone(tz[..], tf[..] == "24") || fresh: s.rev += 1
+muted(s core::Srv&) byte[>..]:
+	v := prefstr(s, "server_mute")
+	str(if v[..] == "all" || v[..] == "mentions" { v[..] } else { "off" })
+sync(s core::Srv&):
+	zoned(s)
+	for row split(sp(), '\n'):
+		n := page::el(fld(row, 0))
+		if n == 0: continue
+		v byte[>..] ~= []
+		if fld(row, 2) == "l": v.append(if s.lisgen > 0 { if s.lis.len > 0 { "1" } else { "0" } } else { "" })
+		else if fld(row, 2) == "m": v.append(muted(s)[..])
+		else: v.append(spval(s, fld(row, 1), fld(row, 2) == "B")[..])
+		if v.len == 0: continue
+		put(n, v[..])
+		apply(s, fld(row, 0), n, v[..])
+		for i CI.len: if CI[i] == n: CV[i].clear(); CV[i].append(v[..])
+spsend(s core::Srv&, id const byte[:], v const byte[:]):
+	for row split(sp(), '\n'):
+		if fld(row, 0) != id: continue
+		kind := fld(row, 2)
+		if kind == "m":
+			if v == "off": net::sio_emit(s.ss[0], "delete-preference", "{\"key\":\"server_mute\"}")
+			else: net::sio_emit(s.ss[0], "set-preference", str("{\"key\":\"server_mute\",\"value\":", core::jq(v)[..], "}")[..])
+			prefpatch(s, "server_mute", v)
+			continue
+		on := v == "1"
+		pv := if kind == "o" { if on { "on" } else { "off" } } else { if on { "true" } else { "false" } }
+		if kind == "l": net::sio_emit(s.ss[0], "set-listening", str("{\"enabled\":", if on { "true" } else { "false" }, "}")[..])
+		else: net::sio_emit(s.ss[0], "set-preference", str("{\"key\":\"", fld(row, 1), "\",\"value\":\"", pv, "\"}")[..])
+		if kind != "l": prefpatch(s, fld(row, 1), pv)
+apply(s core::Srv&, id const byte[:], n int, v const byte[:]):
+	for row split(fx(), '\n'):
+		if fld(row, 0) != id: continue
+		k := fld(row, 1)
+		a := fld(row, 2)
+		b := fld(row, 3)
+		on := v == "1"
+		if k == "cls": page::cls(if a == "body" { tag("body") } else { tag("html") }, b, on)
+		else if k == "attr": setattr(tag("html"), a, if on { b } else { "" })
+		else if k == "attrv": setattr(tag("html"), a, v)
+		else if k == "dispeq": page::setstyle(page::el(a), "display", if v == b { "" } else { "none" })
+		else if k == "disp": page::setstyle(page::el(b), "display", if on { "" } else { "none" })
+		else if k == "dispoff": if page::el(a) != 0: page::setstyle(page::el(a), "display", if on { "none" } else { "" })
+		else if k == "attroff": setattr(tag("html"), a, if on { "" } else { b })
+		else if k == "scale":
+			page::setstyle(tag("html"), a, str(v, "%")[..])
+			page::text(page::el(b), str(v, "%")[..])
+		else if k == "tscale":
+			setattr(tag("html"), a, v)
+			pv, pok := parse_int(v)
+			page::setstyle(tag("html"), "--msg-text-scale", str(pv / 100, ".", tstamp_two(pv % 100)[..])[..])
+			page::text(page::el(b), str(v, "%")[..])
+		dom::DIRTY = 1
+tstamp_two(n int) byte[>..]: if n < 10 { str("0", n) } else { str(n) }
+cur(n int) byte[>..]:
+	o byte[>..] ~= []
+	t := dom::attrv(n, "type")
+	if t == "checkbox": o.append(if dom::hasattr(n, "checked") { "1" } else { "0" })
+	else: o.append(hin::value(n)[..])
+	o
+put(n int, v const byte[:]):
+	if dom::attrv(n, "type") == "checkbox":
+		if v == "1": dom::setattr(n, "checked", "")
+		else: dom::unset(n, "checked")
+		dom::DIRTY = 1
+	else: hin::setvalue(n, v)
+bind(s core::Srv&):
+	if BOUND == page::ROOT: return
+	BOUND = page::ROOT
+	CI.clear(); CV.clear()
+	b := page::el("settings-body-user")
+	if b == 0: return
+	m ~= dom::step(b, b)
+	while m != 0:
+		g := if dom::NODES[m].tag != 0 { dom::tagname(m) } else { "" }
+		t := if g == "input" { dom::attrv(m, "type") } else { "" }
+		id := if g.len > 0 { kid(m) } else { str("") }
+		ok := id.len > 0 && (g == "select" || t == "checkbox" || t == "range" || t == "number" || (g == "input" && dom::hasattr(m, "data-setting")))
+		if ok:
+			k := str("ctl.", id[..])
+			if prefs::has(s, k[..]) && !spbound(id[..]):
+				pv := prefs::get(s, k[..], "")
+				put(m, pv[..])
+				apply(s, id[..], m, pv[..])
+			else:
+				for dr split(df(), '\n'):
+					if fld(dr, 0) == id[..]:
+						put(m, fld(dr, 1))
+						apply(s, id[..], m, fld(dr, 1))
+			CI.push(m)
+			cv := cur(m)
+			CV.push(cv)
+		m = dom::step(m, b)
+flush(s core::Srv&):
+	if PI == 0: return
+	kk := kid(PI)
+	prefs::set(s, str("ctl.", kk[..])[..], PV[..])
+	for i CI.len:
+		other := kid(CI[i])
+		if CI[i] == PI || other[..] != kk[..]: continue
+		put(CI[i], PV[..])
+		CV[i].clear(); CV[i].append(PV[..])
+	mins := page::el("notif-popup-custom-minutes")
+	if kk[..] == "notif-popup-cooldown" && PV[..] == "custom" && mins != 0:
+		if hin::value(mins).len == 0: hin::setvalue(mins, "10")
+		hin::focus(mins, false)
+	if kk.len > 3 && kk[0..3] == "cs.": calls::cfg(s)
+	PI = 0
+poll(s core::Srv&):
+	if PI != 0 && clock() - PT > 0.4: flush(s)
+	if modal::top() == 0 || modal::top() != page::el("settings-modal"): return
+	for i CI.len:
+		v := cur(CI[i])
+		if v[..] != CV[i][..]:
+			if PI != 0 && PI != CI[i]: flush(s)
+			CV[i].clear(); CV[i].append(v[..])
+			PI = CI[i]; PV.clear(); PV.append(v[..]); PT = clock()
+			ki := kid(CI[i])
+			spsend(s, ki[..], v[..])
+			apply(s, ki[..], CI[i], v[..])
+			CHG.clear(); CHG.append(ki[..])
+			CHN += 1
+			if find("|hide-own-score|hide-other-scores|hide-media-toggle|previews-folded-toggle|hide-embeds-toggle|a11y-lite-mode|banner-height-slider|banner-offset-slider|banner-header-mode|", str("|", ki[..], "|")[..]) >= 0: s.rev += 1
+stepbtn(n int) bool:
+	p ~= n
+	k ~= 0
+	while p != 0 && k < 4:
+		id := dom::attrv(p, "id")
+		for r split(st(), '\n'):
+			if fld(r, 0) != id: continue
+			sl := page::el(fld(r, 1))
+			if sl == 0: return false
+			dr, dk := parse_int(fld(r, 2))
+			sp, sk := parse_int(dom::attrv(sl, "step"))
+			mn, nk := parse_int(dom::attrv(sl, "min"))
+			mx, xk := parse_int(dom::attrv(sl, "max"))
+			cu, ck := parse_int(hin::value(sl)[..])
+			nv := if dr == 0 { 100 } else { min(mx, max(mn, cu + dr * (if sk && sp > 0 { sp } else { 5 }))) }
+			hin::setvalue(sl, str(nv)[..])
+			return true
+		p = dom::NODES[p].up as int
+		k += 1
+	false
+click(s core::Srv&, n int) bool:
+	if stepbtn(n): return true
+	btn := dom::up_cls(n, "density-btn")
+	if btn == 0: return false
+	p ~= dom::NODES[btn].up as int
+	k ~= 0
+	while p != 0 && k < 3:
+		id := dom::attrv(p, "id")
+		for row split(pk(), '\n'):
+			if fld(row, 0) == id:
+				v := dom::attrv(btn, fld(row, 1))
+				if v.len > 0: pick(s, row, v, true)
+				return true
+		p = dom::NODES[p].up as int
+		k += 1
+	false
+step(s core::Srv&):
+	if SEEN != page::ROOT && page::ROOT != 0:
+		SEEN = page::ROOT
+		restore(s)
+	if BOUND != page::ROOT && page::ROOT != 0: bind(s)
+	if BOUND == page::ROOT && (PL[..] != s.pref[..] || LG != s.lisgen): PL.clear(); PL.append(s.pref[..]); LG = s.lisgen; sync(s)
+	poll(s)

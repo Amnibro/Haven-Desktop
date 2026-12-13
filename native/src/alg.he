@@ -1,0 +1,577 @@
+namespace alg
+use core
+use page
+use hv_dom
+use hv_input
+use look
+use vfmt
+use vmsg
+use tstamp
+use modals
+use lang
+use json
+AQ ~= -1
+XQ ~= -1
+LQ ~= -1
+AP ~= false
+AH byte[>..] ~= []
+AO ~= 0
+AM ~= false
+AF ~= 0
+AV byte[>..] ~= []
+XB byte[>..] ~= []
+XO ~= 0
+XN ~= 0
+XP ~= 0
+SI ~= -1
+SR ~= -1
+SA ~= 0
+CH ~= -1
+ST ~= 0.0
+PK int[>..] ~= []
+PN byte[>..][>..] ~= []
+LV byte[>..][>..] ~= []
+IV byte[>..][>..] ~= []
+RI int[>..] ~= []
+RN byte[>..][>..] ~= []
+ic() const byte[:]: "user_kick|👢\nuser_ban|🚫\nuser_sessions_revoke|🖥️\nuser_unban|✅\nuser_mute|🔇\nuser_unmute|🔊\nuser_warn|⚠️\nuser_note|📝\nuser_delete|🗑️\nuser_self_delete|🗑️\nuser_scrub|🧹\nuser_register|👋\nvoice_kick|🎙️\nadmin_transfer|👑\nadmin_recover|👑\nroles_reset|🎭\nmessage_delete|🗑️\nmessages_bulk_delete|🗑️\nmessage_pin|📌\nmessage_unpin|📌\nmessage_protect|🛡️\nmessage_unprotect|🛡️\nchannel_create|➕\nchannel_delete|🗑️\nchannel_rename|✏️\nuser_rename|✏️\ndm_delete|🗑️\nserver_update|⬆️\nbackup_restore|💾"
+ip() const byte[:]: "role_|🎭\nuser_|👤\nchannel_|#️⃣\nmessage|💬\ntopic_|💬\nwebhook_|🤖\nferry_|🌉\nbadge_|🏅\ntag_|🏷️\nemoji_|😀\nsticker_|🖼️\nsound_|🔉\nbackup_|💾\nip_|🚫\nautomod_|🤖\ninvite_|🔗\nserver_|⚙️\nwhitelist_|📋\nregistration_|📋\ncalendar_|📅\nban_appeal_|📝"
+lk() const byte[:]: "audit-log-filter-actor|audit-log-filter-id-only\nmessage-logs-member|message-logs-id-only"
+ensure():
+	while PK.len < 2:
+		PK.push(-1)
+		PN.push(str(""))
+		LV.push(str(""))
+		IV.push(str("0"))
+icon(a const byte[:]) byte[>..]:
+	for r split(ic(), '\n'): if fld(r, 0) == a: return str(fld(r, 1))
+	for r split(ip(), '\n'): if starts_with(a, fld(r, 0)): return str(fld(r, 1))
+	str("•")
+fld(l const byte[:], k int) const byte[:]: look::fld(l, k)
+lab(a const byte[:]) byte[>..]:
+	k := str("modals.audit_log.actions.", a)
+	l := page::tr(k[..])
+	if l[..] != k[..]: return l
+	o byte[>..] ~= []
+	for i a.len: o.push(if a[i] == '_' { ' ' } else { a[i] })
+	o
+isnum(k int) bool: k == json::K_INT || k == json::K_NUM
+ky(k const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i k.len:
+		c := k[i]
+		if c == '_': o.push(' ')
+		else:
+			if i > 0 && c >= 'A' && c <= 'Z' && k[i - 1] >= 'a' && k[i - 1] <= 'z': o.push(' ')
+			o.push(c)
+	vfmt::lower(o[..])
+vt(d json::Doc&, n int) byte[>..]:
+	o byte[>..] ~= []
+	k := json::kind(d, n)
+	if k == json::K_BOOL:
+		b, ok := json::as_bool(d, n)
+		o.append(page::tr(if b { "modals.audit_log.on" } else { "modals.audit_log.off" })[..])
+	else if k == json::K_STR:
+		s, ok := json::as_string(d, n)
+		o.append(s)
+	else if isnum(k): json::format_node(o, d, n)
+	else if k == json::K_ARR:
+		c ~= core::kids(d, n)
+		while c >= 0:
+			if o.len > 0: o.append(", ")
+			o.append(vt(d, c)[..])
+			c = d.nodes[c].next
+	else if k == json::K_OBJ:
+		fm := json::member(d, n, "from")
+		to := json::member(d, n, "to")
+		if fm >= 0 && to >= 0: o.append(str(vt(d, fm)[..], " → ", vt(d, to)[..])[..])
+		else:
+			c ~= core::kids(d, n)
+			while c >= 0:
+				if o.len > 0: o.append(", ")
+				o.append(str(ky(json::name_of(d, c))[..], ": ", vt(d, c)[..])[..])
+				c = d.nodes[c].next
+	else: o.append("null")
+	o
+perm(p const byte[:]) byte[>..]:
+	k := str("permissions.", p)
+	l := page::tr(k[..])
+	if l[..] != k[..]: return l
+	str(p)
+isperm(k const byte[:]) bool: k == "added" || k == "removed" || k == "permissions" || k == "granted" || k == "denied"
+shown(d json::Doc&, c int, k const byte[:], act const byte[:]) bool:
+	kd := json::kind(d, c)
+	if kd == json::K_NULL: return false
+	s0, ok0 := json::as_string(d, c)
+	if kd == json::K_STR && s0.len == 0: return false
+	if kd == json::K_ARR && json::count(d, c) == 0: return false
+	if k == "key" && act == "server_setting_update": return false
+	if kd == json::K_BOOL:
+		b, ok := json::as_bool(d, c)
+		if !b && !(k == "value" || k == "autoAssign" || k == "active" || k == "linked" || k == "enabled" || k == "canModerate" || k == "canUseVoice") && act != "channel_setting_update": return false
+	true
+txt(d json::Doc&, c int, k const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	kd := json::kind(d, c)
+	if kd == json::K_ARR && isperm(k):
+		m ~= core::kids(d, c)
+		while m >= 0:
+			if o.len > 0: o.append(", ")
+			s, ok := json::as_string(d, m)
+			if ok: o.append(perm(s)[..])
+			else: o.append(vt(d, m)[..])
+			m = d.nodes[m].next
+		return o
+	if kd == json::K_ARR && k == "accounts":
+		m ~= core::kids(d, c)
+		while m >= 0:
+			if o.len > 0: o.append(", ")
+			if json::kind(d, m) == json::K_OBJ: o.append(str(core::gs(d, m, "username")[..], " (id ", core::gi(d, m, "id"), ")")[..])
+			else: o.append(vt(d, m)[..])
+			m = d.nodes[m].next
+		return o
+	vt(d, c)
+dets(d json::Doc&, r int) byte[>..]:
+	o byte[>..] ~= []
+	ds := core::gs(d, r, "details")
+	if ds.len == 0: return o
+	act := core::gs(d, r, "action")
+	dd json::Doc ~= json::Doc{}
+	root, err := json::parse(ds[..], dd)
+	if root < 0:
+		cut := if ds.len > 600 { str(ds[0..600]) } else { str(ds[..]) }
+		o.append(str("<div class=\"audit-details\">", vfmt::e(cut[..])[..], "</div>")[..])
+		return o
+	if json::kind(dd, root) != json::K_OBJ: return o
+	c ~= core::kids(dd, root)
+	while c >= 0:
+		k := str(json::name_of(dd, c))
+		if shown(dd, c, k[..], act[..]):
+			tx := txt(dd, c, k[..])
+			sh := if tx.len > 600 { str(tx[0..597], "...") } else { str(tx[..]) }
+			o.append(str("<span class=\"audit-detail-pair\"><b>", vfmt::e(ky(k[..])[..])[..], ":</b> ", vfmt::e(sh[..])[..], "</span>")[..])
+		c = dd.nodes[c].next
+	if o.len == 0: return o
+	str("<div class=\"audit-details\">", o[..], "</div>")
+who(disp const byte[:], user const byte[:], id int, hid bool, gone bool, cls const byte[:]) byte[>..]:
+	nm := if disp.len > 0 { str(disp) } else { str(user) }
+	if nm.len == 0: return str("")
+	hv byte[>..] ~= []
+	if user.len > 0: hv.append(str("@", user)[..])
+	if hid:
+		if hv.len > 0: hv.append(" · ")
+		hv.append(str("ID ", id)[..])
+	gn := if gone { str(" <span class=\"audit-deleted\">(", vfmt::e(page::tr("modals.audit_log.deleted_account")[..])[..], ")</span>") } else { str("") }
+	str("<span class=\"", cls, "\" title=\"", vfmt::e(hv[..])[..], "\">", vfmt::e(nm[..])[..], gn[..], "</span>")
+row(d json::Doc&, r int) byte[>..]:
+	act := core::gs(d, r, "action")
+	rid := core::gi(d, r, "id")
+	aid := core::gi(d, r, "actor_id")
+	tt := core::gs(d, r, "target_type")
+	hast := isnum(json::kind(d, json::member(d, r, "target_id")))
+	tid := core::gi(d, r, "target_id")
+	isu := tt[..] == "user"
+	mine := isu && hast && tid == aid
+	ad := core::gs(d, r, "actor_display")
+	au := core::gs(d, r, "actor_username")
+	hasa := isnum(json::kind(d, json::member(d, r, "actor_id")))
+	actor := if ad.len > 0 || au.len > 0 { who(ad[..], au[..], aid, hasa, core::gb(d, r, "actor_deleted"), "audit-actor") } else { str("<span class=\"audit-actor\">", vfmt::e(page::tr("modals.audit_log.system")[..])[..], "</span>") }
+	tn := core::gs(d, r, "target_name")
+	tu := if isu { str(tn[..]) } else { str("") }
+	td := core::gs(d, r, "target_display")
+	target := if mine { str("") } else { who(td[..], tu[..], tid, isu && hast, core::gb(d, r, "target_deleted"), "audit-target") }
+	ca := core::gs(d, r, "created_at")
+	cs := tstamp::parse_iso(ca[..])
+	tm := if cs >= 0 { tstamp::html(cs, 'R') } else { vfmt::e(ca[..]) }
+	str("<div class=\"audit-log-row", if rid == AF { " focused" } else { "" }, "\"><span class=\"audit-icon\">", icon(act[..])[..], "</span><div class=\"audit-body\"><div class=\"audit-line\">", actor[..], " <span class=\"audit-action\">", vfmt::e(lab(act[..])[..])[..], "</span> ", target[..], "</div>", dets(d, r)[..], "<div class=\"audit-meta\"><span>#", rid, "</span>", tm[..], "</div></div></div>")
+top(s const byte[:], d json::Doc&) int:
+	r, e := json::parse(s, d)
+	if r >= 0 && json::kind(d, r) == json::K_ARR: return d.nodes[r].first
+	r
+empty(m const byte[:]) byte[>..]: str("<div class=\"audit-log-empty\">", vfmt::e(m)[..], "</div>")
+drawlist():
+	l := page::el("audit-log-list")
+	if l == 0: return
+	if AH.len == 0: page::fill(l, empty(page::tr("modals.audit_log.empty")[..])[..])
+	else: page::fill(l, AH[..])
+	page::setstyle(page::el("audit-log-load-more"), "display", if AM && AH.len > 0 { "" } else { "none" })
+	dom::DIRTY = 1
+filt(i int) byte[>..]:
+	a := if i == 0 { hin::value(page::el("audit-log-filter-action")) } else { str("") }
+	ensure()
+	av := if a.len > 0 { core::jq(a[..]) } else { str("null") }
+	uv := if PK[0] >= 0 { str(PK[0]) } else { str("null") }
+	str(",\"action\":", av[..], ",\"userId\":", uv[..])
+load(s core::Srv&, more bool, start int):
+	ensure()
+	AP = more
+	if !more:
+		AF = start
+		AH.clear()
+		AO = 0
+		AM = false
+		page::fill(page::el("audit-log-list"), empty(page::tr("modals.audit_log.loading")[..])[..])
+		page::setstyle(page::el("audit-log-load-more"), "display", "none")
+	bef := if more { AO } else { if start > 0 { start + 1 } else { 0 } }
+	AV.clear()
+	AV.append(hin::value(page::el("audit-log-filter-action"))[..])
+	AQ = net::sio_call(s.ss[0], "get-audit-log", str("{\"limit\":50", filt(0)[..], ",\"beforeId\":", bef, "}")[..])
+	dom::DIRTY = 1
+sorted(names byte[>..][>..]&) int[>..]:
+	o int[>..] ~= []
+	for i names.len: o.push(i)
+	for i o.len:
+		for j i + 1..o.len:
+			a := lab(names[o[j]][..])
+			b := lab(names[o[i]][..])
+			if vfmt::lower(a[..])[..] < vfmt::lower(b[..])[..]:
+				t := o[i]
+				o[i] = o[j]
+				o[j] = t
+	o
+acts(d json::Doc&, a int):
+	sel := page::el("audit-log-filter-action")
+	if sel == 0: return
+	chosen := hin::value(sel)
+	names byte[>..][>..] ~= []
+	c ~= core::kids(d, a)
+	while c >= 0:
+		s, ok := json::as_string(d, c)
+		if ok: names.push(str(s))
+		c = d.nodes[c].next
+	keep0 ~= 0
+	m ~= dom::NODES[sel].first as int
+	while m != 0:
+		nx := dom::NODES[m].next as int
+		if dom::NODES[m].tag != 0 && dom::tagname(m) == "option" && keep0 == 0: keep0 = m
+		else if dom::NODES[m].tag != 0: dom::detach(m)
+		m = nx
+	ord := sorted(names)
+	keep ~= false
+	for i ord.len:
+		op := dom::element("option")
+		dom::setattr(op, "value", names[ord[i]][..])
+		page::text(op, lab(names[ord[i]][..])[..])
+		dom::attach(sel, op)
+		if names[ord[i]][..] == chosen[..]: keep = true
+	hin::setvalue(sel, if keep { chosen[..] } else { "" })
+	AV.clear()
+	AV.append(hin::value(sel)[..])
+	dom::DIRTY = 1
+got(s core::Srv&, b const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root := top(b, d)
+	er := if root >= 0 { core::gs(d, root, "error") } else { str("") }
+	if root < 0 || er.len > 0:
+		msg := if er.len > 0 { str(er[..]) } else { str(page::tr("modals.audit_log.load_failed")[..]) }
+		page::fill(page::el("audit-log-list"), empty(msg[..])[..])
+		page::setstyle(page::el("audit-log-load-more"), "display", "none")
+		dom::DIRTY = 1
+		return
+	am := json::member(d, root, "actions")
+	if am >= 0: acts(d, am)
+	c ~= core::kids(d, json::member(d, root, "rows"))
+	last ~= 0
+	n ~= 0
+	while c >= 0:
+		AH.append(row(d, c)[..])
+		last = core::gi(d, c, "id")
+		n += 1
+		c = d.nodes[c].next
+	if n > 0: AO = last
+	AM = core::gb(d, root, "hasMore")
+	drawlist()
+open(s core::Srv&, at int, uid int, uname const byte[:]):
+	ensure()
+	modal::open("audit-log-modal")
+	if uid != 0 || at != 0:
+		hin::setvalue(page::el("audit-log-filter-action"), "")
+		PK[0] = uid
+		PN[0].clear()
+		PN[0].append(uname)
+		hin::setvalue(page::el("audit-log-filter-actor"), uname)
+		LV[0].clear()
+		LV[0].append(uname)
+		look::put(page::el("audit-log-filter-id-only"), "0")
+		IV[0].clear()
+		IV[0].append("0")
+	load(s, false, at)
+nl(o byte[>..]&, dp int):
+	o.push('\n')
+	for k dp * 2: o.push(' ')
+pretty(src const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	dp ~= 0
+	ins ~= false
+	esc ~= false
+	i ~= 0
+	while i < src.len:
+		c := src[i]
+		if ins:
+			o.push(c)
+			if esc: esc = false
+			else if c == '\\': esc = true
+			else if c == '"': ins = false
+		else if c == '"': ins = true; o.push(c)
+		else if c == '{' || c == '[':
+			nx := if i + 1 < src.len { src[i + 1] } else { ' ' }
+			if nx == '}' || nx == ']': o.push(c); o.push(nx); i += 1
+			else: o.push(c); dp += 1; nl(o, dp)
+		else if c == '}' || c == ']': dp -= 1; nl(o, dp); o.push(c)
+		else if c == ',': o.push(c); nl(o, dp)
+		else if c == ':': o.push(c); o.push(' ')
+		else: o.push(c)
+		i += 1
+	o
+xrow(d json::Doc&, r int) byte[>..]:
+	o byte[>..] ~= []
+	o.append("{")
+	m ~= core::kids(d, r)
+	fst ~= true
+	while m >= 0:
+		nm := str(json::name_of(d, m))
+		if !fst: o.append(",")
+		fst = false
+		o.append(core::jq(nm[..])[..])
+		o.append(":")
+		ds := core::gs(d, r, "details")
+		dd json::Doc ~= json::Doc{}
+		root ~= -1
+		if nm[..] == "details" && ds.len > 0:
+			r2, e2 := json::parse(ds[..], dd)
+			root = r2
+		if nm[..] == "details" && ds.len == 0: o.append("null")
+		else if nm[..] == "details" && root >= 0: json::format_node(o, dd, root)
+		else: json::format_node(o, d, m)
+		m = d.nodes[m].next
+	act := core::gs(d, r, "action")
+	o.append(str(",\"action_label\":", core::jq(lab(act[..])[..])[..], "}")[..])
+	o
+xreq(s core::Srv&):
+	XQ = net::sio_call(s.ss[0], "get-audit-log", str("{\"limit\":200", filt(0)[..], ",\"beforeId\":", XO, "}")[..])
+xend(s core::Srv&, good bool):
+	XQ = -1
+	b := page::el("audit-log-export-btn")
+	page::text(b, str("📥 ", page::tr("modals.audit_log.export")[..])[..])
+	dom::DIRTY = 1
+	if !good:
+		core::note(s, page::tr("modals.audit_log.load_failed")[..], true)
+		return
+	XB.append("]")
+	pj := pretty(XB[..])
+	hm byte[>..] ~= []
+	env("HOME", hm)
+	dir := str(hm[..], "/Downloads")
+	make_dir(dir[..])
+	dt := tstamp::iso(time() as int)
+	fnm := str("haven-audit-log-", dt[0..10], ".json")
+	write_file_atomic(str(dir[..], "/", fnm[..])[..], pj[..])
+	core::note(s, str(lang::t("Saved to Downloads:"), " ", fnm[..])[..])
+xgot(s core::Srv&, b const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root := top(b, d)
+	er := if root >= 0 { core::gs(d, root, "error") } else { str("") }
+	if root < 0 || er.len > 0: xend(s, false); return
+	c ~= core::kids(d, json::member(d, root, "rows"))
+	n ~= 0
+	while c >= 0:
+		if XN > 0: XB.append(",")
+		XB.append(xrow(d, c)[..])
+		XN += 1
+		XO = core::gi(d, c, "id")
+		n += 1
+		c = d.nodes[c].next
+	XP += 1
+	if core::gb(d, root, "hasMore") && n > 0 && XP < 500: xreq(s)
+	else: xend(s, true)
+dump(s core::Srv&):
+	if XQ >= 0: return
+	XB.clear()
+	XB.append("[")
+	XN = 0
+	XO = 0
+	XP = 0
+	page::text(page::el("audit-log-export-btn"), page::tr("modals.audit_log.exporting")[..])
+	xreq(s)
+	dom::DIRTY = 1
+lkn(i int, k int) int:
+	r ~= 0
+	n ~= 0
+	for row split(lk(), '\n'):
+		if r == i: n = page::el(fld(row, k))
+		r += 1
+	n
+inp(i int) int: lkn(i, 0)
+idb(i int) int: lkn(i, 1)
+lst(i int) int:
+	n := inp(i)
+	if n == 0: return 0
+	par := dom::NODES[n].up as int
+	l ~= dom::firstcls(par, "member-lookup-list")
+	if l != 0: return l
+	l = dom::element("div")
+	dom::setattr(l, "class", "member-lookup-list")
+	dom::setattr(l, "style", "display: none;")
+	dom::attach(par, l)
+	l
+hide(i int):
+	if lst(i) != 0: page::setstyle(lst(i), "display", "none")
+	RI.clear()
+	RN.clear()
+	dom::DIRTY = 1
+chose(s core::Srv&, i int, id int, name const byte[:]):
+	ensure()
+	PK[i] = id
+	PN[i].clear()
+	PN[i].append(name)
+	LV[i].clear()
+	LV[i].append(name)
+	hin::setvalue(inp(i), name)
+	hide(i)
+	CH = i
+	if i == 0: load(s, false, 0)
+avh(av const byte[:], sq const byte[:], nm const byte[:]) byte[>..]:
+	shape := if sq.len > 0 { str(" avatar-", vfmt::e(sq)[..]) } else { str("") }
+	if av.len > 0: return str("<span class=\"member-lookup-avatar", shape[..], "\"><img src=\"", vfmt::e(av)[..], "\" alt=\"\"></span>")
+	nn := if nm.len > 0 { str(nm) } else { str("?") }
+	str("<span class=\"member-lookup-avatar", shape[..], "\" style=\"background:", vmsg::tint(nn[..]), "\">", vmsg::initial(nn[..])[..], "</span>")
+item(d json::Doc&, m int, i int) byte[>..]:
+	av := core::gs(d, m, "avatar")
+	sq := core::gs(d, m, "avatarShape")
+	un := core::gs(d, m, "username")
+	dn := core::gs(d, m, "displayName")
+	nm := if dn.len > 0 { str(dn[..]) } else { str(un[..]) }
+	id := core::gi(d, m, "id")
+	avh0 := avh(av[..], sq[..], nm[..])
+	sub := if core::gb(d, m, "deleted") { str(" · ", page::tr("modals.audit_log.deleted_account")[..]) } else { if un.len > 0 && un[..] != dn[..] { str(" · @", un[..]) } else { str("") } }
+	str("<div class=\"member-lookup-item", if i == SA { " active" } else { "" }, "\" data-i=\"", i, "\">", avh0[..], "<span class=\"member-lookup-text\"><span class=\"member-lookup-name\">", vfmt::e(nm[..])[..], "</span><span class=\"member-lookup-sub\">ID ", id, vfmt::e(sub[..])[..], "</span></span></div>")
+showres(i int, b const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root := top(b, d)
+	RI.clear()
+	RN.clear()
+	SA = 0
+	c ~= core::kids(d, if root >= 0 { json::member(d, root, "results") } else { -1 })
+	o byte[>..] ~= []
+	k ~= 0
+	while c >= 0:
+		un := core::gs(d, c, "username")
+		dn := core::gs(d, c, "displayName")
+		id := core::gi(d, c, "id")
+		RI.push(id)
+		RN.push(if dn.len > 0 { str(dn[..]) } else { if un.len > 0 { str(un[..]) } else { str("ID ", id) } })
+		o.append(item(d, c, k)[..])
+		k += 1
+		c = d.nodes[c].next
+	if o.len == 0: o.append(str("<div class=\"member-lookup-empty\">", vfmt::e(page::tr("modals.audit_log.lookup_none")[..])[..], "</div>")[..])
+	page::fill(lst(i), o[..])
+	page::setstyle(lst(i), "display", "")
+	dom::DIRTY = 1
+search(s core::Srv&):
+	i := SI
+	SI = -1
+	if i < 0: return
+	q := hin::value(inp(i))
+	if q.len == 0: hide(i); return
+	SR = i
+	ib := look::cur(idb(i))
+	LQ = net::sio_call(s.ss[0], "search-members", str("{\"query\":", core::jq(q[..])[..], ",\"idOnly\":", if ib[..] == "1" { "true" } else { "false" }, "}")[..])
+digits(v const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i v.len: if v[i] >= '0' && v[i] <= '9': o.push(v[i])
+	o
+lkp(s core::Srv&):
+	ensure()
+	i ~= 0
+	for row split(lk(), '\n'):
+		n := page::el(fld(row, 0))
+		ib := page::el(fld(row, 1))
+		if n != 0 && ib != 0 && modal::top() != 0 && dom::up_cls(n, "modal-overlay") == modal::top():
+			v ~= hin::value(n)
+			ck := look::cur(ib)
+			if ck[..] != IV[i][..]:
+				IV[i].clear()
+				IV[i].append(ck[..])
+				dom::setattr(n, "placeholder", page::tr(if ck[..] == "1" { "modals.audit_log.id_placeholder" } else { "modals.audit_log.member_placeholder" })[..])
+				hin::setvalue(n, "")
+				v = str("")
+				LV[i].clear()
+				hide(i)
+				if PK[i] >= 0:
+					PK[i] = -1
+					CH = i
+					if i == 0: load(s, false, 0)
+			if v[..] != LV[i][..]:
+				if ck[..] == "1":
+					dg := digits(v[..])
+					if dg[..] != v[..]:
+						hin::setvalue(n, dg[..])
+						v = dg
+				LV[i].clear()
+				LV[i].append(v[..])
+				if PK[i] >= 0:
+					PK[i] = -1
+					CH = i
+					if i == 0: load(s, false, 0)
+				SI = i
+				ST = clock() + 0.25
+		i += 1
+	if SI >= 0 && clock() > ST: search(s)
+bid(n int) byte[>..]:
+	p ~= n
+	k ~= 0
+	while p != 0 && k < 4:
+		i := dom::attrv(p, "id")
+		if i.len > 0: return str(i)
+		p = dom::NODES[p].up as int
+		k += 1
+	str("")
+pick(s core::Srv&, n int) bool:
+	li := dom::up_cls(n, "member-lookup-item")
+	if li == 0: return false
+	iv, ok := parse_int(dom::attrv(li, "data-i"))
+	for i 2:
+		if lst(i) != 0 && dom::up_cls(li, "member-lookup-list") == lst(i) && ok && iv >= 0 && iv < RI.len:
+			chose(s, i, RI[iv], RN[iv][..])
+			return true
+	false
+click(s core::Srv&, n int) bool:
+	if pick(s, n): return true
+	id := bid(n)
+	if id[..] == "open-audit-log-btn": open(s, 0, 0, ""); return true
+	if id[..] == "audit-log-refresh-btn": load(s, false, 0); return true
+	if id[..] == "audit-log-load-more": load(s, true, 0); return true
+	if id[..] == "audit-log-export-btn": dump(s); return true
+	if id[..] == "close-audit-log-btn": modal::close("audit-log-modal"); return true
+	false
+submit(s core::Srv&, n int) bool:
+	ensure()
+	for i 2:
+		if inp(i) == n && n != 0:
+			ib := look::cur(idb(i))
+			v := hin::value(n)
+			if RI.len > 0 && SA < RI.len && SR == i: chose(s, i, RI[SA], RN[SA][..])
+			else if ib[..] == "1" && v.len > 0:
+				iv, ok := parse_int(v[..])
+				if ok: chose(s, i, iv, str("ID ", v[..])[..])
+			return true
+	false
+step(s core::Srv&):
+	ensure()
+	ab byte[>..] ~= []
+	if AQ >= 0 && net::sio_ack(s.ss[0], AQ, ab):
+		AQ = -1
+		got(s, ab[..])
+	xb byte[>..] ~= []
+	if XQ >= 0 && net::sio_ack(s.ss[0], XQ, xb):
+		XQ = -1
+		xgot(s, xb[..])
+	lb byte[>..] ~= []
+	if LQ >= 0 && net::sio_ack(s.ss[0], LQ, lb):
+		LQ = -1
+		if SR >= 0: showres(SR, lb[..])
+	lkp(s)
+	sel := page::el("audit-log-filter-action")
+	if sel != 0 && modal::top() == page::el("audit-log-modal") && AQ < 0:
+		cv := hin::value(sel)
+		if cv[..] != AV[..]: load(s, false, 0)

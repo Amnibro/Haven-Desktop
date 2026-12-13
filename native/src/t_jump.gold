@@ -1,0 +1,27 @@
+into t_jump.he
+lang he
+use std, os
+
+```he
+use core
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+spin(s core::Srv&, sec real):
+	t0 := clock()
+	while clock() - t0 < sec: core::pump(s); sleep_ms(5)
+main():
+	s core::Srv ~= core::Srv{}; s.kdir = envs("HN_DIR"); core::sign_in(s, envs("HN_URL")[..], envs("HN_USER")[..], envs("HN_PASS")[..]); spin(s, 5.0); gen := copy(s.cur); dm ~= -1; n ~= 0
+	for i s.chans.len { if s.chans[i].dm && !s.chans[i].group { dm = i } }
+	last := s.msgs[s.msgs.len - 1].id; first := s.msgs[0].id; core::older(s); spin(s, 2.0); old := s.msgs[0].id; core::enter(s, gen[..]); spin(s, 2.0)
+	print(if old < first && core::find_msg(s, old) < 0 { "PASS" } else { "FAIL" }, " an older message sits outside the first page: ", old, " ", first, " ", last)
+	core::jump(s, old); spin(s, 2.0)
+	print(if core::find_msg(s, old) >= 0 && s.mid && !s.bottom && s.jump == old { "PASS" } else { "FAIL" }, " a jump loads the page around the message: msgs=", s.msgs.len, " mid=", s.mid)
+	while s.mid && n < 40: core::newer(s); spin(s, 0.7); n += 1
+	print(if !s.mid && s.msgs[s.msgs.len - 1].id == last && core::find_msg(s, old) >= 0 { "PASS" } else { "FAIL" }, " newer pages fill in down to the latest message: msgs=", s.msgs.len, " rounds=", n)
+	near := s.msgs[s.msgs.len - 2].id; core::jump(s, near); spin(s, 0.5)
+	print(if s.jump == near && !s.mid { "PASS" } else { "FAIL" }, " a jump to a loaded message needs no fetch")
+	dc := copy(s.chans[max(dm, 0)].code); ok := core::follow(s, str(s.base, "/app.html?channel=", dc, "&message=3")[..]); spin(s, 2.5)
+	print(if ok && s.cur[..] == dc[..] && s.msgs.len > 0 { "PASS" } else { "FAIL" }, " a message link opens its conversation: jump=", s.jump, " msgs=", s.msgs.len)
+	ok2 := core::follow(s, str(s.base, "/#", gen, "/", old)[..]); spin(s, 3.0)
+	print(if ok2 && s.cur[..] == gen[..] && core::find_msg(s, old) >= 0 && s.jump == old { "PASS" } else { "FAIL" }, " a phone style link opens the channel at the message: msgs=", s.msgs.len)
+	print(if !core::follow(s, str("https://evil.example/app.html?channel=", gen, "&message=", old)[..]) && !core::follow(s, str(s.base, "/uploads/x.png?channel=", gen)[..]) && !core::follow(s, str(s.base, "/app.html?channel=nope")[..]) { "PASS" } else { "FAIL" }, " other sites and other pages are not treated as message links")
+```

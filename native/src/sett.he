@@ -1,0 +1,421 @@
+namespace sett
+use core
+use page
+use hv_dom
+use hv_input
+use hv_layout
+use modals
+use vmsg
+use vfmt
+use lang
+use sdat
+PG byte[>..] ~= []
+BUILT ~= -1
+PU byte[>..] ~= []
+PA byte[>..] ~= []
+NAVS int[>..] ~= []
+BP int[>..] ~= []
+BB int[>..] ~= []
+TB int[>..] ~= []
+TH int[>..] ~= []
+LU ~= 0
+LA ~= 0
+SPK ~= 0
+SPY ~= -1.0
+SQ byte[>..] ~= []
+src() const byte[:]: "user|look|🎨|settings.pages.look|Appearance|section-lite-mode,section-layout,section-toolbar-icons,section-role-display,section-reaction-size,section-banner-display,section-toggle-style\nuser|chat|💬|settings.pages.chat|Chat & media|section-chat-behavior,section-image-display,section-embed-size,section-soundboard-mode\nuser|voice|🎧|settings.pages.voice|Voice & video|section-call-settings\nuser|alerts|🔔|settings.pages.alerts|Notifications|section-sounds,section-push,section-whats-new\nuser|profile|🎮|settings.pages.profile|Profile & activity|section-activity,section-score-badges\nuser|security|🔒|settings.pages.security|Account & security|section-password,section-e2e-passphrase,section-2fa,section-recovery,section-sessions,section-data-privacy,section-delete-account\nuser|language|🗣️|settings.pages.language|Language|section-language\nuser|access|♿|settings.pages.access|Accessibility|section-zoom\nuser|desktop|🖥️|settings.pages.desktop|Shortcuts & desktop app|section-desktop-shortcuts,section-desktop-app\nuser|advanced|🧩|settings.pages.advanced|Plugins & advanced|section-plugins,section-debug\nadmin|server|🏠|settings.pages.server|Server|section-branding,section-channel-types,section-custom-tos,section-presence,section-update,section-extension-updates\nadmin|people|👥|settings.pages.people|People & roles|section-members,section-roles,section-badges,section-guests,section-whitelist,section-invite\nadmin|safety|🛡️|settings.pages.safety|Safety|section-moderation,section-automod,section-security,section-modmode\nadmin|audit|📜|settings.pages.audit|Audit Log|section-audit-log,section-logging,section-message-logs,section-audit-events\nadmin|content|😎|settings.pages.content|Content|section-emojis,section-stickers,section-gifs,section-sounds-admin,section-tags-admin,section-uploads,section-cleanup\nadmin|network|📡|settings.pages.network|Network & scale|section-connectivity,section-large-server,section-tunnel\nadmin|tools|🤖|settings.pages.tools|Bots & data|section-bots,section-bot-accounts,section-bot-message-text,section-ferry,section-import,section-backup,section-template"
+acl() const byte[:]: "section-update:;section-extension-updates:;section-branding:manage_server;section-channel-types:manage_server;section-presence:;section-members:manage_server;section-moderation:view_audit_log,ban_user,kick_user,view_all_members;section-security:;section-automod:manage_server;section-whitelist:manage_server;section-invite:manage_server;section-guests:;section-cleanup:manage_server;section-backup:manage_server;section-template:;section-uploads:manage_server;section-tags-admin:manage_tags;section-connectivity:;section-large-server:;section-tunnel:manage_server;section-bots:manage_server,manage_webhooks;section-bot-accounts:manage_bots;section-bot-message-text:;section-ferry:;section-custom-tos:;section-import:manage_server;section-modmode:manage_server;section-emojis:manage_emojis;section-stickers:manage_stickers;section-gifs:manage_server;section-sounds-admin:manage_soundboard;section-roles:manage_roles;section-badges:manage_badges;section-audit-log:view_audit_log;section-message-logs:view_audit_log;section-logging:;section-audit-events:"
+tr(k const byte[:], f const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	v := lang::t(k)
+	o.append(if v.len > 0 && v != k { v } else { f })
+	o
+fld(l const byte[:], k int) const byte[:]:
+	a ~= 0
+	i ~= 0
+	while i < k && a < l.len:
+		if l[a] == '|': i += 1
+		a += 1
+	b ~= a
+	while b < l.len && l[b] != '|': b += 1
+	l[a..b]
+hidden(n int) bool:
+	st := dom::attrv(n, "style")
+	find(st, "display: none") >= 0 || find(st, "display:none") >= 0
+nav(sec const byte[:]) int:
+	for i NAVS.len: if dom::attrv(NAVS[i], "data-target") == sec: return NAVS[i]
+	0
+avail(sec const byte[:]) bool:
+	nv := nav(sec)
+	page::el(sec) != 0 && (nv == 0 || !hidden(nv))
+body(side const byte[:]) int: page::el(if side == "admin" { "settings-body-admin" } else { "settings-body-user" })
+secs(side const byte[:], out int[>..]&):
+	b := body(side)
+	m ~= dom::step(b, b)
+	while m != 0:
+		ok := dom::NODES[m].tag != 0 && dom::attrv(m, "id").len > 0 && (if side == "admin" { dom::iscls(m, "admin-settings") && dom::attrv(dom::NODES[m].up as int, "id") == "admin-mod-panel" } else { dom::iscls(m, "settings-section") })
+		if ok: out.push(m)
+		m = dom::step(m, b)
+head(sec int) int:
+	m ~= dom::step(sec, sec)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && (dom::iscls(m, "settings-section-title") || dom::tagname(m) == "h5" || dom::tagname(m) == "h4"): return m
+		m = dom::step(m, sec)
+	0
+label(sec int) byte[>..]:
+	h := head(sec)
+	o byte[>..] ~= []
+	if h == 0: return o
+	t byte[>..] ~= []
+	dom::content(h, t)
+	a ~= 0
+	while a < t.len:
+		c := t[a] as int
+		w := if c >= 240 { 4 } else if c == 226 || c == 239 { 3 } else if c < 128 && !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) { 1 } else { 0 }
+		if w == 0: break
+		a += w
+	i ~= a
+	while i < t.len:
+		if i + 2 < t.len && t[i] == 226 && t[i + 1] == 147 && t[i + 2] == 152: i += 3; continue
+		o.push(t[i])
+		i += 1
+	r := vfmt::trim(o[..])
+	f byte[>..] ~= []
+	f.append(r)
+	f
+extra(side const byte[:]):
+	if body(side) == 0: return
+	known byte[>..] ~= []; known.push(',')
+	for ln split(PG[..], '\n'):
+		if fld(ln, 0) == side: known.append(fld(ln, 5)); known.push(',')
+	all int[>..] ~= []
+	secs(side, all)
+	ids byte[>..] ~= []
+	for i all.len:
+		id := dom::attrv(all[i], "id")
+		k := str(",", id, ",")
+		if id == "admin-mod-panel" || find(known[..], k[..]) >= 0: continue
+		if ids.len > 0: ids.push(',')
+		ids.append(id)
+	if ids.len > 0: PG.append(str("\n", side, "|more|➕|settings.pages.more|More|", ids[..])[..])
+usable(side const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for ln split(PG[..], '\n'):
+		if fld(ln, 0) != side: continue
+		any ~= false
+		for sid split(fld(ln, 5), ','): if sid.len > 0 && avail(sid): any = true
+		if any: o.append(fld(ln, 1)); o.push('\n')
+	o
+subhtml(side const byte[:], ln const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	all int[>..] ~= []
+	secs(side, all)
+	want := str(",", fld(ln, 5), ",")
+	items byte[>..] ~= []
+	n ~= 0
+	for i all.len:
+		id := dom::attrv(all[i], "id")
+		k := str(",", id, ",")
+		if find(want[..], k[..]) < 0 || !avail(id) || hidden(all[i]): continue
+		lb := label(all[i])
+		if lb.len == 0: continue
+		n += 1
+		items.append(str("<button type=\"button\" class=\"sp-sub-item", if n == 1 { " active" } else { "" }, "\" data-sp-sec=\"", id, "\" aria-current=\"", if n == 1 { "true" } else { "false" }, "\">", vfmt::e(lb[..])[..], "</button>")[..])
+	if n >= 2: o.append(str("<div class=\"sp-sub\" role=\"group\" aria-label=\"", vfmt::e(fld(ln, 4))[..], "\">", items[..], "</div>")[..])
+	o
+render(side const byte[:]):
+	lst := if side == "admin" { LA } else { LU }
+	if lst == 0: return
+	us := usable(side)
+	pick := if side == "admin" { str(PA[..]) } else { str(PU[..]) }
+	has ~= false
+	first byte[>..] ~= []
+	for id split(us[..], '\n'):
+		if id == pick[..]: has = true
+		if first.len == 0 && id.len > 0: first.append(id)
+	cur := if has { str(pick[..]) } else { str(first[..]) }
+	if side == "admin": PA.clear(); PA.append(cur[..])
+	else: PU.clear(); PU.append(cur[..])
+	pg byte[>..] ~= []
+	for ln split(PG[..], '\n'):
+		if fld(ln, 0) != side || fld(ln, 1).len == 0: continue
+		if find(us[..], str(fld(ln, 1), "\n")[..]) < 0: continue
+		id := fld(ln, 1)
+		on := id == cur[..]
+		lb := tr(fld(ln, 3), fld(ln, 4))
+		pg.append(str("<div class=\"sp-cat", if on { " active" } else { "" }, "\" data-sp=\"", id, "\" role=\"button\" tabindex=\"0\" aria-current=\"", if on { "page" } else { "false" }, "\"><span class=\"sp-icon\">", fld(ln, 2), "</span><span>", vfmt::e(lb[..])[..], "</span></div>")[..])
+		if on:
+			ps := subhtml(side, ln)
+			pg.append(ps[..])
+	page::fill(lst, pg[..])
+	dom::DIRTY = 1
+offsec(side const byte[:]):
+	us := usable(side)
+	cur := if side == "admin" { str(PA[..]) } else { str(PU[..]) }
+	want byte[>..] ~= []
+	for ln split(PG[..], '\n'): if fld(ln, 0) == side && fld(ln, 1) == cur[..]: want.append(str(",", fld(ln, 5), ",")[..])
+	all int[>..] ~= []
+	secs(side, all)
+	for i all.len:
+		id := dom::attrv(all[i], "id")
+		if id == "admin-mod-panel": continue
+		page::cls(all[i], "sp-off", find(want[..], str(",", id, ",")[..]) < 0)
+showpage(side const byte[:], id const byte[:]):
+	if id.len > 0:
+		if side == "admin": PA.clear(); PA.append(id)
+		else: PU.clear(); PU.append(id)
+	render(side)
+	offsec(side)
+	render(side)
+	b := body(side)
+	if b != 0: layout::scroll(b, 0.0, 0.0)
+	dom::DIRTY = 1
+btnof(p int) int:
+	for i BP.len: if BP[i] == p: return BB[i]
+	0
+own(p int, b int):
+	BP.push(p); BB.push(b)
+mkbtn() int:
+	h := dom::element("div")
+	lb := tr("settings.pages.more_info", "More info")
+	page::fill(h, str("<button type=\"button\" class=\"sp-tip-btn\" aria-expanded=\"false\" aria-label=\"", vfmt::e(lb[..])[..], "\">ⓘ</button>")[..])
+	b := dom::NODES[h].first as int
+	dom::detach(b)
+	b
+prevel(n int) int:
+	m ~= dom::NODES[n].prev as int
+	while m != 0 && dom::NODES[m].tag == 0: m = dom::NODES[m].prev as int
+	m
+isrow(p int) bool: dom::iscls(p, "toggle-row") || dom::iscls(p, "select-row") || dom::iscls(p, "checkbox-row") || dom::iscls(p, "volume-row")
+ishead(p int) bool: dom::tagname(p) == "h5" || dom::tagname(p) == "h6" || dom::iscls(p, "settings-group-label") || dom::iscls(p, "settings-section-title") || dom::iscls(p, "settings-section-subtitle")
+firstspan(p int) int:
+	c ~= dom::NODES[p].first as int
+	while c != 0:
+		if dom::NODES[c].tag != 0 && dom::tagname(c) == "span": return c
+		c = dom::NODES[c].next as int
+	0
+skip(h int) bool:
+	st := dom::attrv(h, "style")
+	if dom::hasattr(h, "data-sp-tip") || dom::attrv(h, "id").len > 0 || dom::iscls(h, "error") || dom::iscls(h, "success") || dom::iscls(h, "env-setting-hint") || find(st, "color") >= 0: return true
+	t byte[>..] ~= []
+	dom::content(h, t)
+	if vfmt::trim(t[..]).len < 30: return true
+	m ~= dom::step(h, h)
+	while m != 0:
+		if dom::NODES[m].tag != 0:
+			g := dom::tagname(m)
+			if g == "strong" || g == "b" || g == "button" || g == "input" || g == "select" || g == "textarea" || g == "label" || dom::attrv(m, "id").len > 0: return true
+		m = dom::step(m, h)
+	false
+tips(root int):
+	hs int[>..] ~= []
+	m ~= dom::step(root, root)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && (dom::iscls(m, "settings-hint") || dom::iscls(m, "settings-desc") || (dom::tagname(m) == "p" && dom::iscls(m, "muted-text"))): hs.push(m)
+		m = dom::step(m, root)
+	for i hs.len:
+		h := hs[i]
+		if skip(h): continue
+		p ~= prevel(h)
+		btn ~= 0
+		k ~= 0
+		while p != 0 && k < 4 && btn == 0:
+			b0 := btnof(p)
+			row := isrow(p)
+			hd := ishead(p)
+			sp := if row { firstspan(p) } else { 0 }
+			if b0 != 0: btn = b0
+			else if sp != 0:
+				btn = mkbtn()
+				dom::before(p, btn, dom::NODES[sp].next as int)
+				own(p, btn)
+			else if hd && !dom::hasattr(p, "data-i18n"):
+				btn = mkbtn()
+				dom::attach(p, btn)
+				own(p, btn)
+			if row || hd: break
+			p = prevel(p)
+			k += 1
+		if btn == 0: continue
+		dom::setattr(h, "data-sp-tip", "1")
+		page::cls(h, "sp-tip", true)
+		own(h, btn)
+		TB.push(btn); TH.push(h)
+tipflip(b int):
+	on := dom::attrv(b, "aria-expanded") != "true"
+	dom::setattr(b, "aria-expanded", if on { "true" } else { "false" })
+	for i TB.len: if TB[i] == b: page::cls(TH[i], "sp-tip-open", on)
+	dom::DIRTY = 1
+showdesk():
+	for id split("desktop-shortcuts-nav,desktop-app-nav,section-desktop-shortcuts,section-desktop-app,pref-force-sdr-row,pref-disable-gpu-vsync-row,pref-unlimit-frame-rate-row,pref-linux-vaapi-row,pref-linux-x11-row,pref-linux-software-draw-row", ','): page::setstyle(page::el(id), "display", "")
+perms(sid const byte[:]) const byte[:]:
+	for e split(acl(), ';'): if e.len > sid.len && e[0..sid.len] == sid && e[sid.len] == ':': return e[sid.len + 1..]
+	""
+canuse(s core::Srv&, sid const byte[:]) bool:
+	w := vmsg::me(s)
+	if w.admin: return true
+	for p split(perms(sid), ','): if p.len > 0 && vmsg::has(w, p): return true
+	false
+sync(s core::Srv&):
+	w := vmsg::me(s)
+	any ~= w.admin
+	all int[>..] ~= []
+	secs("admin", all)
+	for i all.len:
+		id := dom::attrv(all[i], "id")
+		ok := canuse(s, id)
+		if ok: any = true
+		page::setstyle(all[i], "display", if ok { "" } else { "none" })
+		nv := nav(id)
+		if nv != 0: page::setstyle(nv, "display", if ok { "" } else { "none" })
+	page::setstyle(page::el("admin-mod-panel"), "display", if any { "block" } else { "none" })
+	page::setstyle(dom::firstcls(page::el("settings-nav"), "settings-nav-admin-group"), "display", if any { "" } else { "none" })
+	ts int[>..] ~= []
+	modal::all(page::el("settings-tab-bar"), "settings-tab-admin", ts)
+	for i ts.len: page::setstyle(ts[i], "display", if any { "" } else { "none" })
+tab(s core::Srv&, side const byte[:]):
+	ad := side == "admin"
+	bar := page::el("settings-tab-bar")
+	tabs int[>..] ~= []
+	modal::all(bar, "settings-tab", tabs)
+	for i tabs.len: page::cls(tabs[i], "active", dom::attrv(tabs[i], "data-tab") == side)
+	page::setstyle(page::el("settings-body-user"), "display", if ad { "none" } else { "" })
+	page::setstyle(page::el("settings-body-admin"), "display", if ad { "" } else { "none" })
+	nu := dom::firstcls(page::el("settings-nav"), "settings-nav-user")
+	na := dom::firstcls(page::el("settings-nav"), "settings-nav-admin-group")
+	page::setstyle(nu, "display", if ad { "none" } else { "" })
+	page::setstyle(na, "display", if ad { "" } else { "none" })
+	page::setstyle(dom::firstcls(page::el("settings-modal"), "admin-save-bar"), "display", if ad { "" } else { "none" })
+	showpage(side, "")
+build(s core::Srv&):
+	page::setstyle(page::el("section-push"), "display", "none")
+	pn := nav("section-push")
+	if pn != 0: page::setstyle(pn, "display", "none")
+	nv := page::el("settings-nav")
+	if nv == 0 || BUILT == page::ROOT: return
+	BUILT = page::ROOT
+	NAVS.clear(); TB.clear(); TH.clear(); BP.clear(); BB.clear()
+	PG.clear(); PG.append(src())
+	extra("user"); extra("admin")
+	PU.clear(); PU.append("look")
+	PA.clear(); PA.append("server")
+	modal::all(nv, "settings-nav-item", NAVS)
+	showdesk()
+	sync(s)
+	ph := tr("settings.search_placeholder", "Search settings (Ctrl+F)")
+	wrap := dom::element("div")
+	page::fill(wrap, str("<div class=\"settings-search-wrap\"><input type=\"search\" id=\"settings-search\" class=\"settings-search\" placeholder=\"", vfmt::e(ph[..])[..], "\" autocomplete=\"off\"></div>")[..])
+	sw := dom::NODES[wrap].first as int
+	dom::detach(sw)
+	dom::before(nv, sw, dom::NODES[nv].first as int)
+	lu := dom::element("div")
+	page::attr(lu, "class", "sp-list")
+	dom::before(dom::firstcls(nv, "settings-nav-user"), lu, dom::NODES[dom::firstcls(nv, "settings-nav-user")].first as int)
+	LU = lu
+	la := dom::element("div")
+	page::attr(la, "class", "sp-list")
+	dom::before(dom::firstcls(nv, "settings-nav-admin-group"), la, dom::NODES[dom::firstcls(nv, "settings-nav-admin-group")].first as int)
+	LA = la
+	page::cls(nv, "sp-nav", true)
+	page::cls(body("user"), "sp-body", true)
+	page::cls(body("admin"), "sp-body", true)
+	tips(body("user"))
+	tips(body("admin"))
+	dom::DIRTY = 1
+open(s core::Srv&):
+	m := page::el("settings-modal")
+	if m == 0: return
+	build(s)
+	sync(s)
+	showdesk()
+	modal::open("settings-modal")
+	tab(s, "user")
+	sdat::refresh(s)
+opened() bool: modal::top() == page::el("settings-modal") && modal::top() != 0
+applysearch():
+	m := page::el("settings-modal")
+	q := vfmt::lower(vfmt::trim(hin::value(page::el("settings-search"))[..]))
+	for sd split("user,admin", ','):
+		all int[>..] ~= []
+		secs(sd, all)
+		for i all.len:
+			id := dom::attrv(all[i], "id")
+			if id == "admin-mod-panel": continue
+			nv := nav(id)
+			ok := q.len == 0 || nv == 0 || !hidden(nv)
+			t byte[>..] ~= []
+			if ok && q.len > 0: dom::content(all[i], t)
+			tl := vfmt::lower(t[..])
+			hit := ok && (q.len == 0 || find(tl[..], q[..]) >= 0)
+			page::cls(all[i], "settings-search-hidden", !hit)
+			if nv != 0: page::cls(nv, "settings-search-hidden", !hit)
+		layout::scroll(body(sd), 0.0, 0.0)
+	page::cls(m, "sp-search", q.len > 0)
+	dom::DIRTY = 1
+subgo(side const byte[:], sec int):
+	b := body(side)
+	r := modal::rectof(sec)
+	rb := modal::rectof(b)
+	bx := layout::boxof(b)
+	x, y := layout::scrolled(bx)
+	layout::scroll(b, 0.0, y + r[1] - rb[1])
+	SPK = sec
+	SPY = -1.0
+	items int[>..] ~= []
+	modal::all(if side == "admin" { LA } else { LU }, "sp-sub-item", items)
+	for i items.len:
+		on := dom::attrv(items[i], "data-sp-sec") == dom::attrv(sec, "id")
+		page::cls(items[i], "active", on)
+		dom::setattr(items[i], "aria-current", if on { "true" } else { "false" })
+	dom::DIRTY = 1
+click(s core::Srv&, n int) bool:
+	m := page::el("settings-modal")
+	if m == 0: return false
+	if dom::upid(n, "open-settings-btn") != 0 || dom::upid(n, "mobile-settings-btn") != 0: open(s); return true
+	if !opened(): return false
+	if !modal::inside(m, n): return false
+	if dom::upid(n, "settings-tab-bar") != 0:
+		t := dom::up_cls(n, "settings-tab")
+		if t != 0: tab(s, if dom::attrv(t, "data-tab") == "admin" { "admin" } else { "user" })
+		return true
+	cat := dom::up_cls(n, "sp-cat")
+	if cat != 0: showpage(if modal::inside(LA, cat) { "admin" } else { "user" }, dom::attrv(cat, "data-sp")); return true
+	sb := dom::up_cls(n, "sp-sub-item")
+	if sb != 0:
+		sec := page::el(dom::attrv(sb, "data-sp-sec"))
+		if sec != 0: subgo(if modal::inside(LA, sb) { "admin" } else { "user" }, sec)
+		return true
+	tb := dom::up_cls(n, "sp-tip-btn")
+	if tb != 0: tipflip(tb); return true
+	false
+follow():
+	for sd ["admin", "user"]:
+		b := body(sd)
+		if b == 0 || hidden(b): continue
+		bx := layout::boxof(b)
+		x, y := layout::scrolled(bx)
+		if SPK != 0:
+			if SPY < 0.0: SPY = y
+			if y == SPY: continue
+			SPK = 0
+		items int[>..] ~= []
+		modal::all(if sd == "admin" { LA } else { LU }, "sp-sub-item", items)
+		if items.len == 0: continue
+		rb := modal::rectof(b)
+		line := rb[1] + 32.0
+		ci ~= 0
+		for i items.len:
+			sec := page::el(dom::attrv(items[i], "data-sp-sec"))
+			if sec != 0:
+				rs := modal::rectof(sec)
+				if rs[1] <= line: ci = i
+		for i items.len:
+			if dom::iscls(items[i], "active") != (i == ci):
+				page::cls(items[i], "active", i == ci)
+				dom::setattr(items[i], "aria-current", if i == ci { "true" } else { "false" })
+				dom::DIRTY = 1
+step(s core::Srv&):
+	if !opened(): return
+	follow()
+	q := hin::value(page::el("settings-search"))
+	if q[..] != SQ[..]: SQ.clear(); SQ.append(q[..]); applysearch()

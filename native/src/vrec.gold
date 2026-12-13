@@ -1,0 +1,133 @@
+into vrec.he
+lang he
+namespace vrec
+use std, ffi, os, math, codec.opus
+
+```he
+use rtc
+use core
+use page
+use hv_dom
+use panels
+use modals
+CRC int[>..] ~= []
+VMIC uint ~= 0 as uint
+VENC codec::OpusEnc[>..] ~= []
+VPK byte[>..] ~= []
+VLN int[>..] ~= []
+VON ~= false
+VT0 ~= 0.0
+VSHOWN ~= -1
+crc_init():
+	if CRC.len > 0: return
+	for i 256:
+		r ~= i << 24
+		for k 8: r = ((r << 1) ^ (if (r & 2147483648) != 0 { 79764919 } else { 0 })) & 4294967295
+		CRC.push(r)
+crc(b const byte[:]) int:
+	crc_init()
+	r ~= 0
+	for i b.len: r = ((r << 8) & 4294967295) ^ CRC[((r >> 24) ^ (b[i] as int)) & 255]
+	r
+le(v int, n int) byte[>..]:
+	o byte[>..] ~= []
+	for i n: o.push(((v >> (i * 8)) & 255) as! byte)
+	o
+page(flags int, gran int, seq int, lens const int[:], data const byte[:]) byte[>..]:
+	seg byte[>..] ~= []
+	for i lens.len:
+		for k lens[i] / 255: seg.push(255 as! byte)
+		seg.push((lens[i] % 255) as! byte)
+	o byte[>..] ~= []
+	g := le(gran, 8); s := le(1330, 4); q := le(seq, 4); z := le(0, 4)
+	o.append("OggS"); o.push(0 as! byte); o.push(flags as! byte); o.append(g[..]); o.append(s[..]); o.append(q[..]); o.append(z[..]); o.push(seg.len as! byte); o.append(seg[..]); o.append(data)
+	c := crc(o[..])
+	for i 4: o[22 + i] = ((c >> (i * 8)) & 255) as! byte
+	o
+ogg(pk const byte[:], ln const int[:]) byte[>..]:
+	o byte[>..] ~= []
+	h byte[>..] ~= []
+	t := le(312, 2); r := le(48000, 4); z := le(0, 3)
+	h.append("OpusHead"); h.push(1 as! byte); h.push(1 as! byte); h.append(t[..]); h.append(r[..]); h.append(z[..])
+	l1 int[>..] ~= []; l1.push(h.len)
+	p1 := page(2, 0, 0, l1[..], h[..]); o.append(p1[..])
+	g byte[>..] ~= []
+	v := le(5, 4); c := le(0, 4)
+	g.append("OpusTags"); g.append(v[..]); g.append("Haven"); g.append(c[..])
+	l2 int[>..] ~= []; l2.push(g.len)
+	p2 := page(0, 0, 1, l2[..], g[..]); o.append(p2[..])
+	i ~= 0; at ~= 0; seq ~= 2
+	while i < ln.len:
+		e := if i + 25 < ln.len { i + 25 } else { ln.len }
+		l3 int[>..] ~= []; sz ~= 0
+		for k i..e: l3.push(ln[k]); sz += ln[k]
+		pg := page(if e >= ln.len { 4 } else { 0 }, 312 + e * 960, seq, l3[..], pk[at..at + sz])
+		o.append(pg[..])
+		at += sz; i = e; seq += 1
+	o
+clock(secs int) byte[>..]: str(secs / 60, ":", if secs % 60 < 10 { "0" } else { "" }, secs % 60)
+bar(on bool):
+	b := page::el("voice-record-bar")
+	if b != 0: page::setstyle(b, "display", if on { "flex" } else { "none" })
+	v := page::el("voice-btn")
+	if v != 0: dom::cls(v, "recording", on)
+	dom::DIRTY = 1
+begin(s core::Srv&):
+	k := core::find_chan(s, s.cur[..])
+	if k < 0: return
+	rtc::a_init(0x10 as! u32)
+	sp ~= rtc::Spec{format: 0x8120 as i32, channels: 1 as i32, freq: 48000 as i32}
+	VMIC = rtc::a_open(rtc::dev_id(true, "") as! u32, sp, 0 as uint, 0 as uint)
+	enc, ok := codec::opus_enc_open(48000, 1, 2048)
+	if VMIC == 0 as uint || !ok:
+		if VMIC != 0 as uint: rtc::a_destroy(VMIC)
+		VMIC = 0 as uint
+		panels::toast(page::tr("voice_message.mic_denied")[..], "error")
+		return
+	VENC.clear(); VENC.push(enc); rtc::a_resume(VMIC)
+	VON = true; VT0 = time() as real; VPK.clear(); VLN.clear(); VSHOWN = -1
+	bar(true)
+finish(s core::Srv&, send bool):
+	if !VON: return
+	VON = false
+	if VMIC != 0 as uint: rtc::a_destroy(VMIC)
+	VMIC = 0 as uint
+	if VENC.len > 0: codec::opus_enc_close(VENC[0])
+	VENC.clear()
+	secs := (((time() as real) - VT0) + 0.5) as int
+	bar(false)
+	if !send || VLN.len == 0: return
+	if secs < 1:
+		panels::toast(page::tr("voice_message.too_short")[..], "error")
+		return
+	f := ogg(VPK[..], VLN[..])
+	p := str(s.kdir[..], "/voice-message-", secs / 60, "m", if secs % 60 < 10 { "0" } else { "" }, secs % 60, "s.ogg")
+	write_file_atomic(p[..], f[..])
+	core::upload(s, p[..])
+	VPK.clear(); VLN.clear()
+step(s core::Srv&):
+	if !VON: return
+	buf f32[>..] ~= []
+	n ~= 0
+	while VMIC != 0 as uint && (rtc::a_avail(VMIC) as int) >= 3840 && n < 25:
+		buf.resize(960, 0.0)
+		rtc::a_get(VMIC, ffi::ptr(bytes_of(buf[..])), 3840 as i32)
+		op, ok := codec::opus_encode_f32(VENC[0], buf[..], 960, 1200)
+		if ok: VPK.append(op[..]); VLN.push(op.len)
+		n += 1
+	secs := ((time() as real) - VT0) as int
+	if secs != VSHOWN:
+		VSHOWN = secs
+		t := page::el("voice-rec-time")
+		if t != 0: page::text(t, clock(secs)[..])
+		dom::DIRTY = 1
+	if secs >= 300: finish(s, true)
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "voice-btn"): (if VON { finish(s, true) } else { begin(s) }); return true
+	if modal::named(n, "voice-rec-send"): finish(s, true); return true
+	if modal::named(n, "voice-rec-cancel"): finish(s, false); return true
+	false
+key(s core::Srv&, name const byte[:]) bool:
+	if VON && name == "Escape": finish(s, false); return true
+	false
+```

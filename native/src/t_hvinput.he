@@ -1,0 +1,52 @@
+use hv_input
+use hv_dom
+use hv_css
+use hv_style
+use hv_layout
+use hv_ua
+use gfx
+BAD ~= 0
+check(name const byte[:], ok bool):
+	if !ok: BAD += 1
+	print(if ok { "PASS " } else { "FAIL " }, name)
+text(cp int, root int):
+	e ~= gfx::Event{..}
+	e.kind = gfx::EVENT_TEXT; e.codepoint = cp as u32
+	hin::feed(e, root)
+key(name const byte[:], root int):
+	e ~= gfx::Event{..}
+	e.kind = gfx::EVENT_KEY; e.scancode = gfx::scancode_of(name) as i32; e.down = true
+	hin::feed(e, root)
+main():
+	root := dom::document("<html><body><div id=\"d\"><span>old</span><b>older</b></div><textarea id=\"t\" data-submit=\"1\"></textarea></body></html>")
+	ua::load()
+	css::viewport(800.0, 600.0)
+	style::restyle(root)
+	layout::run(root, 800.0, 600.0)
+	box := dom::byid("t")
+	hin::focus(box, false)
+	text('h', root)
+	text('i', root)
+	check("typing fills the focused field", hin::value(box)[..] == "hi")
+	hin::OUT.clear()
+	key("Return", root)
+	sent ~= false
+	for i hin::OUT.len:
+		if hin::OUT[i].kind == hin::SUBMIT && hin::OUT[i].node == box: sent = true
+	check("return submits a data-submit field", sent)
+	d := dom::byid("d")
+	dom::empty(d)
+	fresh := dom::element("textarea")
+	dom::before(d, fresh, 0)
+	hin::focus(fresh, false)
+	hin::forget()
+	style::restyle(root)
+	layout::run(root, 800.0, 600.0)
+	check("a new node never takes the slot of a node freed in the same frame", hin::FOCUSED == fresh)
+	text('x', root)
+	check("typing still reaches it", hin::value(fresh)[..] == "x")
+	hin::setvalue(fresh, "word")
+	check("setvalue replaces", hin::value(fresh)[..] == "word")
+	hin::caret(); hin::reveal(); hin::blink(); hin::leave(); hin::scrollend(0, 0.0)
+	for e gfx::events(): hin::feed(e, 0)
+	print(if BAD == 0 { "ALL PASS" } else { "FAILURES " }, if BAD == 0 { "" } else { str(BAD) })

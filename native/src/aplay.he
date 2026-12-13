@@ -1,0 +1,241 @@
+namespace aplay
+use rtc
+use core
+use page
+use hv_dom
+use panels
+use modals
+use vfmt
+use view
+use hv_input
+use lang
+use proc
+use os
+use net.tcp
+use net.tls
+use codec.opus
+use codec.wav
+use codec.flac
+PURL byte[>..] ~= []
+PCM f32[>..] ~= []
+PH net::Http[>..] ~= []
+PST uint ~= 0 as uint
+PCH ~= 1
+PSKIP ~= 0
+PRATE ~= 48000
+PPOS ~= 0
+PON ~= false
+PMUTE ~= false
+PEND ~= false
+PSHOW ~= -1
+PICON ~= -1
+PVOL ~= -1
+vint(b const byte[:], at int, id bool, n int&) int:
+	f := b[at] as int
+	l ~= 1; m ~= 128
+	while l < 8 && (f & m) == 0:
+		l += 1; m = m >> 1
+	n = l
+	v ~= if id { f } else { f & (m - 1) }
+	ones ~= (f & (m - 1)) == (m - 1)
+	for i 1..l:
+		if at + i >= b.len: return -1
+		v = (v << 8) | (b[at + i] as int)
+		ones = ones && b[at + i] == 255
+	if !id && ones: return -1
+	v
+head(b const byte[:]) bool:
+	if b.len < 19 || b[0] != 'O' || b[1] != 'p' || b[2] != 'u' || b[3] != 's' || b[4] != 'H': return false
+	PCH = b[9] as int
+	PSKIP = (b[10] as int) | ((b[11] as int) << 8)
+	true
+ogg_packets(b const byte[:], pk byte[>..]&, ln int[>..]&) bool:
+	at ~= 0; n ~= 0
+	cur byte[>..] ~= []
+	while at + 27 <= b.len:
+		if b[at] != 'O' || b[at + 1] != 'g' || b[at + 2] != 'g' || b[at + 3] != 'S': break
+		ns := b[at + 26] as int
+		dp ~= at + 27 + ns
+		if dp > b.len: return ln.len > 0
+		for i ns:
+			sz := b[at + 27 + i] as int
+			if dp + sz > b.len: return ln.len > 0
+			cur.append(b[dp..dp + sz]); dp += sz
+			if sz < 255:
+				if n == 0 && !head(cur[..]): return false
+				if n >= 2: pk.append(cur[..]); ln.push(cur.len)
+				n += 1; cur.clear()
+		at = dp
+	ln.len > 0
+webm_packets(b const byte[:], pk byte[>..]&, ln int[>..]&) bool:
+	at ~= 0
+	while at < b.len - 2:
+		l1 ~= 0
+		id := vint(b, at, true, l1)
+		at += l1
+		if at >= b.len: break
+		l2 ~= 0
+		sz := vint(b, at, false, l2)
+		at += l2
+		if id == 0x18538067 || id == 0x1F43B675 || id == 0xA0 || id == 0x1654AE6B || id == 0xAE: continue
+		if sz < 0 || at + sz > b.len: break
+		if id == 0xA3 || id == 0xA1:
+			l3 ~= 0
+			tn := vint(b, at, false, l3)
+			if sz > l3 + 3: pk.append(b[at + l3 + 3..at + sz]); ln.push(sz - l3 - 3)
+		else if id == 0x63A2: head(b[at..at + sz])
+		at += sz
+	ln.len > 0
+ff_decode(data const byte[:]) bool:
+	if data.len < 8: return false
+	hm byte[>..] ~= []
+	env("HOME", hm)
+	dir := str(hm[..], "/.cache/haven-native")
+	make_dir(dir[..])
+	tmp := str(dir[..], "/aplay-", proc::pid(), ".bin")
+	if !write_file_atomic(tmp[..], data): return false
+	pr := proc::capture_simple(["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", tmp[..], "-t", "300", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1"], 15000)
+	delete_file(tmp[..])
+	if pr.stdout.len < 4: return false
+	PCH = 2; PRATE = 48000
+	n := pr.stdout.len / 2
+	for i n:
+		v := (pr.stdout[i * 2] as int) | ((pr.stdout[i * 2 + 1] as int) << 8)
+		PCM.push(((if v >= 32768 { v - 65536 } else { v }) as f32) / 32768.0)
+	PCM.len > 0
+decode(data const byte[:]) bool:
+	PCM.clear(); PCH = 2; PRATE = 48000; PSKIP = 0
+	if data.len > 12 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F':
+		w := codec::wav_decode(data)
+		if !w.ok || w.channels < 1 || w.channels > 2 || w.rate < 8000 || w.rate > 192000: return false
+		PCM.append(w.samples[..]); PCH = w.channels; PRATE = w.rate
+		return PCM.len > 0
+	if data.len > 4 && data[0] == 'f' && data[1] == 'L' && data[2] == 'a' && data[3] == 'C':
+		w := codec::flac_decode(data)
+		if !w.ok || w.channels < 1 || w.channels > 2 || w.rate < 8000 || w.rate > 192000: return false
+		PCM.append(w.samples[..]); PCH = w.channels; PRATE = w.rate
+		return PCM.len > 0
+	pk byte[>..] ~= []; ln int[>..] ~= []
+	got := if data.len > 4 && data[0] == 'O' && data[1] == 'g' { ogg_packets(data, pk, ln) } else if data.len > 4 && data[0] == 26 && data[1] == 69 { webm_packets(data, pk, ln) } else { false }
+	if !got || PCH < 1 || PCH > 2: return ff_decode(data)
+	dec, ok := codec::opus_dec_open(48000, PCH)
+	if !ok: return ff_decode(data)
+	at ~= 0
+	for i ln.len:
+		out, good := codec::opus_decode_f32(dec, pk[at..at + ln[i]], 5760, false)
+		at += ln[i]
+		if good: PCM.append(out[..])
+	codec::opus_dec_close(dec)
+	cut := PSKIP * PCH
+	if cut > 0 && cut < PCM.len:
+		rest f32[>..] ~= []
+		rest.append(PCM[cut..PCM.len]); PCM.clear(); PCM.append(rest[..])
+	if PCM.len > 0 { true } else { ff_decode(data) }
+total() int: PCM.len / max(PCH, 1)
+queued() int: if PST == 0 as uint { 0 } else { (rtc::a_queued(PST) as int) / (4 * max(PCH, 1)) }
+played() int: max(PPOS - queued(), 0)
+secs(f int) int: f / max(PRATE, 1)
+nodes() int[>..]:
+	o int[>..] ~= []
+	modal::all(page::ROOT, "aud", o)
+	o
+mine(n int) bool: dom::attrv(n, "data-src") == PURL[..]
+clock(sec int) byte[>..]: str(sec / 60, ":", if sec % 60 < 10 { "0" } else { "" }, sec % 60)
+refresh(force bool):
+	state := if PON { 1 } else { 0 }
+	fr := played()
+	sc := if total() > 0 { secs(fr) } else { 0 }
+	if !force && sc == PSHOW && state == PICON && (if PMUTE { 1 } else { 0 }) == PVOL && !PEND: return
+	PSHOW = sc; PICON = state; PVOL = if PMUTE { 1 } else { 0 }
+	for n nodes():
+		if !mine(n): continue
+		t := view::classed(n, "aud-time")
+		if t != 0: page::text(t, str(clock(sc)[..], " / ", clock(secs(total()))[..])[..])
+		f := view::classed(n, "aud-fill")
+		if f != 0: page::setstyle(f, "width", str(if total() > 0 { (fr * 100 / total()) } else { 0 }, "%")[..])
+		p := view::classed(n, "aud-play")
+		if p != 0: page::fill(p, vfmt::aud_icon(state)[..])
+		v := view::classed(n, "aud-vol")
+		if v != 0: page::fill(v, vfmt::aud_icon(if PMUTE { 3 } else { 2 })[..])
+	dom::DIRTY = 1
+topup():
+	if !PON || PST == 0 as uint: return
+	want := PRATE / 2
+	while queued() < want && PPOS < total():
+		n := if PPOS + 4800 < total() { 4800 } else { total() - PPOS }
+		chunk f32[>..] ~= []
+		chunk.resize(n * PCH, 0.0)
+		if !PMUTE: for i n * PCH: chunk[i] = PCM[PPOS * PCH + i]
+		rtc::a_put(PST, bytes_of(chunk[..]))
+		PPOS += n
+	if PPOS >= total() && queued() <= 0:
+		PON = false; PEND = true
+pause_now():
+	if !PON: return
+	fr := played()
+	if PST != 0 as uint: rtc::a_clear(PST)
+	PPOS = fr; PON = false
+start_at(fr int):
+	if PST != 0 as uint: rtc::a_clear(PST)
+	PPOS = if fr < 0 { 0 } else if fr >= total() { 0 } else { fr }
+	PON = true; PEND = false
+	topup()
+open_stream():
+	if PST != 0 as uint: rtc::a_destroy(PST)
+	rtc::a_init(0x10 as! u32)
+	sp ~= rtc::Spec{format: 0x8120 as i32, channels: PCH as i32, freq: PRATE as i32}
+	PST = rtc::a_open(4294967295 as! u32, sp, 0 as uint, 0 as uint)
+	if PST != 0 as uint: rtc::a_resume(PST)
+	PST != 0 as uint
+fetch(s core::Srv&, url const byte[:]):
+	pu := core::up_path(url)
+	if !starts_with(pu[..], "/uploads/") || s.st != core::S_LIVE: return
+	if PON: pause_now()
+	PURL.clear(); PURL.append(url); PCM.clear(); PEND = false; PPOS = 0
+	PH.clear()
+	PH.push(net::http_start("GET", str(s.base, pu)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
+	refresh(true)
+loaded(s core::Srv&):
+	good := PH[0].status == 200 && decode(PH[0].body[..]) && open_stream()
+	PH.clear()
+	if !good:
+		PURL.clear(); PCM.clear()
+		core::note(s, lang::t("That sound could not be played"))
+		refresh(true)
+		return
+	start_at(0)
+	refresh(true)
+step(s core::Srv&):
+	if PH.len > 0 && net::http_pump(PH[0]) != net::HTTP_PENDING: loaded(s)
+	if PON: topup()
+	if PON || PEND: refresh(PEND)
+	if PEND && !PON: PEND = false
+seek(s core::Srv&, n int, aud int):
+	bar := view::classed(aud, "aud-seek")
+	if bar == 0 || total() == 0: return
+	r := modal::rectof(bar)
+	frac := (hin::MX / hin::SC - r[0]) / max(r[2] - r[0], 1.0)
+	f := (clamp(frac, 0.0, 1.0) * (total() as real)) as int
+	if PON: start_at(f)
+	else:
+		PPOS = f
+		PEND = false
+	refresh(true)
+click(s core::Srv&, n int) bool:
+	aud := dom::up_cls(n, "aud")
+	if aud == 0: return false
+	url := dom::attrv(aud, "data-src")
+	same := url == PURL[..] && PCM.len > 0
+	if view::classed(aud, "aud-play") != 0 && dom::up_cls(n, "aud-play") != 0:
+		if same: (if PON { pause_now() } else { start_at(if PEND { 0 } else { PPOS }) }); refresh(true)
+		else if PH.len == 0: fetch(s, url)
+		return true
+	if dom::up_cls(n, "aud-seek") != 0:
+		if same: seek(s, n, aud)
+		return true
+	if dom::up_cls(n, "aud-vol") != 0:
+		PMUTE = !PMUTE
+		if PON: start_at(played())
+		refresh(true)
+		return true
+	true

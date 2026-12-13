@@ -1,0 +1,1118 @@
+namespace paint
+use hv_dom
+use hv_style
+use hv_value
+use hv_font
+use hv_layout
+use hv_svg
+use fxp
+use math
+use dictionary
+use gfx
+struct Inst { rect float4, clip float4, rclip float4, radii float4, cradii float4, c0 float4, c1 float4, param float4, uv float4, xf float4, ex float4, fx float4 }
+struct View { vp float4 }
+struct Batch { first i32, count i32, tex i32, target i32, fresh bool }
+struct Ctx { clip float4, rclip float4, cradii float4, m float4, ox f32, oy f32, alpha f32, bright f32, gray f32, poly f32 }
+struct Slot { x i32, y i32, w i32, h i32, left i32, top i32, color bool }
+struct Img { tex gfx::Texture, w i32, h i32 }
+struct Hit { node i32, kind i32, r float4 }
+struct Later { box i32, x f32, y f32, ctx i32, z i32, ctxroot bool }
+INSTS Inst[>..<] ~= []
+POLYS float4[>..] ~= []
+BATCHES Batch[>..<] ~= []
+CTXS Ctx[>..<] ~= []
+LATER Later[>..<] ~= []
+SLOTS Slot[>..<] ~= []
+IMGS Img[>..<] ~= []
+GKEYS ~= dictionary<int, i32>{}
+IKEYS ~= dictionary<i32, i32>{}
+LKEYS ~= dictionary<int, i32>{}
+VKEYS ~= dictionary<int, i32>{}
+PIPE ~= gfx::Pipeline{0}
+BUF ~= gfx::Buffer{0}
+ATLAS ~= gfx::Texture{0}
+LUT ~= gfx::Texture{0}
+BLANK ~= gfx::Texture{0}
+SMP ~= gfx::Sampler{0}
+LAYERTEX gfx::Texture[>..] ~= []
+BLURTEX gfx::Texture[6] ~= [gfx::Texture{0}; 6]
+SCENE ~= gfx::Texture{0}
+BOUNDS float4[>..] ~= []
+CUR ~= 0
+DEPTH ~= 0
+FRESH ~= false
+BLURRED ~= false
+LW ~= 0
+LH ~= 0
+CAP ~= 0
+ASIZE ~= 1024
+AX ~= 1
+AY ~= 1
+ASH ~= 0
+LROW ~= 0
+S ~= 1.0
+WIDTH ~= 0
+HEIGHT ~= 0
+FULL ~= false
+HITS Hit[>..] ~= []
+EDITBOX ~= 0
+EDITSCROLL ~= 0.0
+SELR float4[>..] ~= []
+CARETR ~= float4{0.0, 0.0, 0.0, 0.0}
+CARETC ~= 0 as u32
+SELC ~= 0 as u32
+bytes(n int) byte[>..]:
+	z byte[>..] ~= []
+	z.resize(n, 0)
+	z
+init(scale real):
+	S = scale
+	ASIZE = if scale > 1.4 { 2048 } else { 1024 }
+	PIPE = gfx::pipeline(embed_shader("shaders/hv.vert"), embed_shader("shaders/hv.frag"), gfx::PipelineDesc{primitive: gfx::TRIANGLE_STRIP, cull: gfx::CULL_NONE, blend: gfx::BLEND_PREMULTIPLIED})
+	CAP = 4096
+	z := bytes(CAP * 192)
+	BUF = gfx::buffer(gfx::BUFFER_STORAGE, CAP * 192, z[..])
+	a := bytes(ASIZE * ASIZE * 4)
+	ATLAS = gfx::texture(gfx::TextureDesc{width: ASIZE as i32, height: ASIZE as i32})
+	gfx::update_texture(ATLAS, a[..])
+	LUT = gfx::texture(gfx::TextureDesc{width: 256, height: 128})
+	BLANK = gfx::texture(gfx::TextureDesc{width: 1, height: 1})
+	b := bytes(4)
+	gfx::update_texture(BLANK, b[..])
+	SMP = gfx::sampler(gfx::LINEAR, gfx::CLAMP)
+resetatlas():
+	GKEYS = dictionary<int, i32>{}
+	VKEYS = dictionary<int, i32>{}
+	SLOTS.clear()
+	AX = 1; AY = 1; ASH = 0
+	a := bytes(ASIZE * ASIZE * 4)
+	gfx::update_texture(ATLAS, a[..])
+image(url int, rgba byte[:], w int, h int):
+	if w <= 0 || h <= 0 || rgba.len < w * h * 4: return
+	px byte[>..] ~= []
+	px.append(rgba[..w * h * 4])
+	for i w * h:
+		a := px[i * 4 + 3] as int
+		if a == 255: continue
+		px[i * 4] = (px[i * 4] as int * a / 255) as byte
+		px[i * 4 + 1] = (px[i * 4 + 1] as int * a / 255) as byte
+		px[i * 4 + 2] = (px[i * 4 + 2] as int * a / 255) as byte
+	k := IKEYS.get(url as i32, 0 as i32)
+	if k > 0:
+		let m .= IMGS[k - 1]
+		if m.w != w || m.h != h:
+			gfx::release(m.tex)
+			m.tex = gfx::texture(gfx::TextureDesc{width: w as i32, height: h as i32})
+			m.w = w as i32; m.h = h as i32
+		gfx::update_texture(m.tex, px[..])
+		return
+	t := gfx::texture(gfx::TextureDesc{width: w as i32, height: h as i32})
+	gfx::update_texture(t, px[..])
+	IMGS.push(Img{t, w as i32, h as i32})
+	IKEYS.insert(url as i32, IMGS.len as i32);
+hasimage(url int) bool: IKEYS.get(url as i32, 0 as i32) > 0
+stash(key int, out byte[>..]&, dw int, dh int) int:
+	k ~= 0
+	if dw <= 256 && dh <= 256:
+		ax, ay := atlasput(dw, dh)
+		if ax < 0: return 0
+		gfx::update_texture(ATLAS, gfx::Region{x: ax as i32, y: ay as i32, w: dw as i32, h: dh as i32}, out[..])
+		SLOTS.push(Slot{ax as i32, ay as i32, dw as i32, dh as i32, 0, 0, true})
+		k = SLOTS.len
+	else:
+		t := gfx::texture(gfx::TextureDesc{width: dw as i32, height: dh as i32})
+		gfx::update_texture(t, out[..])
+		IMGS.push(Img{t, dw as i32, dh as i32})
+		k = -IMGS.len
+	VKEYS.insert(key, k as i32)
+	k
+blit(k int, q float4, ctx int):
+	if k > 0: glyphquad(k - 1, q.x, q.y, float4{1.0, 1.0, 1.0, 1.0}, true, ctx)
+	else if k < 0: push(8, 0, q, zero(), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{0.0, 0.0, q.z, q.w}, float4{0.0, 0.0, 1.0, 1.0}, ctx, -k)
+shapeicon(d const byte[:], unit real, x real, y real, w real, h real, color u32, ctx int):
+	ix := floor(x * S); iy := floor(y * S)
+	ox := x * S - ix; oy := y * S - iy
+	dw := ceil(ox + w * S) as int; dh := ceil(oy + h * S) as int
+	if dw <= 0 || dh <= 0 || dw > 256 || dh > 256: return
+	key ~= svg::mix(svg::mix(svg::mix(97, dw * 4096 + dh), color as int), (ox * 16.0) as int * 64 + (oy * 16.0) as int)
+	for c d: key = svg::mix(key, c as int)
+	k ~= VKEYS.get(key, 0 as i32) as int
+	if k == 0:
+		out byte[>..] ~= []
+		svg::solid(d, dw, dh, color, svg::Mat{w * S / unit, 0.0, 0.0, h * S / unit, ox, oy}, out)
+		k = stash(key, out, dw, dh)
+	blit(k, float4{ix as f32, iy as f32, dw as f32, dh as f32}, ctx)
+vector(node int, src int, x real, y real, w real, h real, color u32, ctx int):
+	q := device(x, y, w, h)
+	dw := q.z as int; dh := q.w as int
+	if dw <= 0 || dh <= 0 || dw > 2048 || dh > 2048: return
+	key := svg::mix(if node != 0 { svg::fingerprint(node, 17, 0) } else { svg::mix(23, src) }, dw * 4096 + dh)
+	k ~= VKEYS.get(key, 0 as i32) as int
+	if k == 0:
+		out byte[>..] ~= []
+		if node != 0: svg::render(node, "", dw, dh, true, color, out)
+		else if !svg::bitmapof(src, dw, dh, out): return
+		k = stash(key, out, dw, dh)
+	blit(k, q, ctx)
+color4(c u32) float4: float4{value::chan(c, 0) as f32 / 255.0, value::chan(c, 1) as f32 / 255.0, value::chan(c, 2) as f32 / 255.0, value::chan(c, 3) as f32 / 255.0}
+alpha(c u32) int: value::chan(c, 3) as int
+surfaces(w int, h int):
+	for t LAYERTEX: gfx::release(t)
+	LAYERTEX.clear()
+	for k 6:
+		if BLURTEX[k].id != 0: gfx::release(BLURTEX[k]); BLURTEX[k] = gfx::Texture{0}
+	if SCENE.id != 0: gfx::release(SCENE); SCENE = gfx::Texture{0}
+	LW = w; LH = h
+rendertex(w int, h int) gfx::Texture: gfx::texture(gfx::TextureDesc{usage: gfx::SAMPLED | gfx::COLOR_TARGET, width: max(w, 1) as i32, height: max(h, 1) as i32})
+grow(rect float4, c Ctx):
+	let r .= BOUNDS[DEPTH - 1]
+	if c.m.x != 1.0 || c.m.y != 0.0 || c.m.z != 0.0 || c.m.w != 1.0:
+		r = float4{0.0, 0.0, WIDTH as f32, HEIGHT as f32}
+		return
+	r = float4{min(r.x, rect.x + c.ox - 2.0), min(r.y, rect.y + c.oy - 2.0), max(r.z, rect.x + rect.z + c.ox + 2.0), max(r.w, rect.y + rect.w + c.oy + 2.0)}
+composite(src int, alpha real, area float4, ctx int):
+	sz := float4{area.x / WIDTH, area.y / HEIGHT, (area.x + area.z) / WIDTH, (area.y + area.w) / HEIGHT}
+	push(8, 0, area, zero(), float4{1.0, 1.0, 1.0, alpha as f32}, zero(), float4{0.0, 0.0, area.z, area.w}, sz, ctx, -(src + 1))
+groupbegin() int:
+	prev := CUR
+	DEPTH += 1
+	while LAYERTEX.len < DEPTH: LAYERTEX.push(rendertex(LW, LH))
+	while BOUNDS.len < DEPTH: BOUNDS.push(zero())
+	BOUNDS[DEPTH - 1] = float4{WIDTH as f32, HEIGHT as f32, 0.0, 0.0}
+	CUR = DEPTH
+	FRESH = true
+	prev
+groupend(prev int, alpha real, ctx int):
+	layer := CUR
+	empty := FRESH
+	r := BOUNDS[DEPTH - 1]
+	CUR = prev
+	DEPTH -= 1
+	FRESH = false
+	if empty: return
+	x := floor(max(r.x, 0.0)); y := floor(max(r.y, 0.0))
+	w := ceil(min(r.z, WIDTH as f32)) - x; h := ceil(min(r.w, HEIGHT as f32)) - y
+	if w <= 0.0 || h <= 0.0: return
+	composite(layer, alpha * CTXS[ctx].alpha, float4{x as f32, y as f32, w as f32, h as f32}, 0)
+blurpass(target int, src int, kind int, area float4, dx real, dy real, sigma real):
+	keep := CUR; deep := DEPTH
+	CUR = target; DEPTH = 0
+	FRESH = true
+	sz := float4{area.x / WIDTH, area.y / HEIGHT, (area.x + area.z) / WIDTH, (area.y + area.w) / HEIGHT}
+	push(10, kind, area, zero(), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{(dx / WIDTH) as f32, (dy / HEIGHT) as f32, sigma as f32, 0.0}, sz, 0, -(src + 1))
+	CUR = keep; DEPTH = deep
+	FRESH = false
+backdrop(b int, x real, y real, alpha real, ctx int):
+	let s .= layout::st(b)
+	let B .= layout::BOXES[b]
+	c := CTXS[ctx]
+	bx := x * S + c.ox; by := y * S + c.oy; bw := B.w * S; bh := B.h * S
+	sigma := s.bblur * S
+	if bw <= 0.0 || bh <= 0.0 || sigma <= 0.0: return
+	level := if sigma <= 3.0 { 0 } else if sigma <= 8.0 { 1 } else { 2 }
+	k := (1 << level) as real
+	m := ceil(sigma * 3.0)
+	gx := floor(max(bx - m, 0.0)); gy := floor(max(by - m, 0.0))
+	gw := ceil(min(bx + bw + m, WIDTH as real)) - gx; gh := ceil(min(by + bh + m, HEIGHT as real)) - gy
+	if gw <= 0.0 || gh <= 0.0: return
+	a := level * 2; z := level * 2 + 1
+	for i [a, z]:
+		if BLURTEX[i].id == 0: BLURTEX[i] = rendertex(LW >> level, LH >> level)
+	if SCENE.id == 0: SCENE = rendertex(LW, LH)
+	BLURRED = true
+	area := float4{gx as f32, gy as f32, gw as f32, gh as f32}
+	here := CUR
+	last ~= here
+	if level > 0:
+		blurpass(200 + a, here, 1, area, k / 4.0, k / 4.0, 0.0)
+		blurpass(200 + z, 200 + a, 0, area, k, 0.0, sigma / k)
+		blurpass(200 + a, 200 + z, 0, area, 0.0, k, sigma / k)
+		last = 200 + a
+	else:
+		blurpass(200 + a, here, 0, area, 1.0, 0.0, sigma)
+		blurpass(200 + z, 200 + a, 0, area, 0.0, 1.0, sigma)
+		last = 200 + z
+	rx := (value::solve(s.rtl, B.w) * S) as f32
+	rr := float4{rx, rx, rx, rx}
+	sz := float4{(bx / WIDTH) as f32, (by / HEIGHT) as f32, ((bx + bw) / WIDTH) as f32, ((by + bh) / HEIGHT) as f32}
+	held := CTXS[ctx].gray
+	if s.bsat > 0.0 && s.bsat != 1.0: CTXS[ctx].gray = 1.0 - s.bsat
+	push(8, 0, float4{(x * S) as f32, (y * S) as f32, bw as f32, bh as f32}, rr, float4{1.0, 1.0, 1.0, alpha as f32}, zero(), float4{0.0, 0.0, bw as f32, bh as f32}, sz, ctx, -(last + 1))
+	CTXS[ctx].gray = held
+grouped(b int) bool:
+	let s .= layout::st(b)
+	let B .= layout::BOXES[b]
+	s.opacity < 0.999 && s.opacity > 0.001 && B.kind != layout::TEXT && B.kind != layout::INLINE && (B.first != 0 || B.kind == layout::REPLACED)
+push(kind int, flags int, rect float4, radii float4, c0 float4, c1 float4, param float4, uv float4, ctx int, tex int):
+	c := CTXS[ctx]
+	if c.alpha <= 0.001: return
+	if c.m.x == 1.0 && c.m.y == 0.0 && c.m.z == 0.0 && c.m.w == 1.0:
+		if rect.x + c.ox > c.clip.z + 2.0 || rect.y + c.oy > c.clip.w + 2.0 || rect.x + rect.z + c.ox < c.clip.x - 2.0 || rect.y + rect.w + c.oy < c.clip.y - 2.0: return
+	INSTS.push(Inst{rect, c.clip, c.rclip, radii, c.cradii, c0, c1, param, uv, c.m, float4{c.ox, c.oy, kind as f32, flags as f32}, float4{c.bright, c.gray, c.alpha, c.poly}})
+	i := INSTS.len - 1
+	if DEPTH > 0: grow(rect, c)
+	if BATCHES.len == 0 || FRESH || BATCHES[BATCHES.len - 1].target != CUR:
+		BATCHES.push(Batch{i as i32, 1, tex as i32, CUR as i32, FRESH})
+		FRESH = false
+	else:
+		let b .= BATCHES[BATCHES.len - 1]
+		if tex == 0 || b.tex == tex: b.count += 1
+		else if b.tex == 0:
+			b.tex = tex as i32; b.count += 1
+		else: BATCHES.push(Batch{i as i32, 1, tex as i32, CUR as i32, false})
+zero() float4: float4{0.0, 0.0, 0.0, 0.0}
+fill(x real, y real, w real, h real, radii float4, c u32, ctx int):
+	if alpha(c) == 0 || w <= 0.0 || h <= 0.0: return
+	push(0, 0, device(x, y, w, h), radii, color4(c), zero(), zero(), zero(), ctx, 0)
+snap(v real) real: floor(v * S + 0.5)
+device(x real, y real, w real, h real) float4:
+	x0 := snap(x); y0 := snap(y)
+	float4{x0 as f32, y0 as f32, (snap(x + w) - x0) as f32, (snap(y + h) - y0) as f32}
+radiusof(l value::Len, w real, h real) real:
+	if value::percentish(l): return value::solve(l, min(w, h))
+	value::solve(l, 0.0)
+radii(s style::Style, w real, h real) float4:
+	tl ~= max(radiusof(s.rtl, w, h), 0.0); tr ~= max(radiusof(s.rtr, w, h), 0.0)
+	br ~= max(radiusof(s.rbr, w, h), 0.0); bl ~= max(radiusof(s.rbl, w, h), 0.0)
+	f ~= 1.0
+	if tl + tr > w && tl + tr > 0.0: f = min(f, w / (tl + tr))
+	if bl + br > w && bl + br > 0.0: f = min(f, w / (bl + br))
+	if tl + bl > h && tl + bl > 0.0: f = min(f, h / (tl + bl))
+	if tr + br > h && tr + br > 0.0: f = min(f, h / (tr + br))
+	float4{(tl * f * S) as f32, (tr * f * S) as f32, (br * f * S) as f32, (bl * f * S) as f32}
+inset4(r float4, t real, rt real, b real, l real) float4:
+	float4{max(r.x - max(l, t) * S, 0.0) as f32, max(r.y - max(rt, t) * S, 0.0) as f32, max(r.z - max(rt, b) * S, 0.0) as f32, max(r.w - max(l, b) * S, 0.0) as f32}
+shadows(s style::Style, x real, y real, w real, h real, r float4, inner bool, bt real, br real, bb real, bl real, ctx int):
+	if s.nshadows <= 0: return
+	i ~= s.shadows + s.nshadows - 1
+	while i >= s.shadows:
+		sh := style::SHADOWS[i]
+		i -= 1
+		if sh.inset != inner || alpha(sh.color) == 0: continue
+		sigma := sh.blur * S / 2.0
+		if !inner:
+			ext := sh.blur * 1.5 + max(sh.spread, 0.0) + 2.0
+			qx := x + min(sh.x - ext, 0.0); qy := y + min(sh.y - ext, 0.0)
+			qw := max(x + w + sh.x + ext, x + w) - qx; qh := max(y + h + sh.y + ext, y + h) - qy
+			q := device(qx, qy, qw, qh)
+			e := device(x, y, w, h)
+			push(4, 0, q, r, color4(sh.color), zero(), float4{(sh.x * S) as f32, (sh.y * S) as f32, sigma as f32, (sh.spread * S) as f32}, float4{e.x - q.x, e.y - q.y, e.z, e.w}, ctx, 0)
+		else:
+			q := device(x + bl, y + bt, w - bl - br, h - bt - bb)
+			push(5, 0, q, inset4(r, bt, br, bb, bl), color4(sh.color), zero(), float4{(sh.x * S) as f32, (sh.y * S) as f32, sigma as f32, (sh.spread * S) as f32}, zero(), ctx, 0)
+premul(c u32) float4:
+	v := color4(c)
+	float4{v.x * v.w, v.y * v.w, v.z * v.w, v.w}
+stops(at int, k int, len real, pos real[32]&, col u32[32]&):
+	for i k:
+		st := style::STOPS[at + i]
+		col[i] = st.color
+		pos[i] = -1.0
+		if !st.auto: pos[i] = st.pct as real / 100.0 + st.px / max(len, 1.0)
+	if pos[0] < 0.0: pos[0] = 0.0
+	if pos[k - 1] < 0.0: pos[k - 1] = 1.0
+	i ~= 1
+	while i < k:
+		if pos[i] < 0.0:
+			j ~= i
+			while j < k && pos[j] < 0.0: j += 1
+			for q i..j: pos[q] = pos[i - 1] + (pos[j] - pos[i - 1]) * (q - i + 1) / (j - i + 1)
+			i = j
+		if pos[i] < pos[i - 1]: pos[i] = pos[i - 1]
+		i += 1
+ellipse(L style::Layer, w real, h real) real, real, real, real:
+	cx := value::solve(L.posx, w); cy := value::solve(L.posy, h)
+	fx := max(abs(cx), abs(w - cx)); fy := max(abs(cy), abs(h - cy))
+	rx ~= fx * 1.41421356; ry ~= fy * 1.41421356
+	if L.shape == 1:
+		rx = sqrt(fx * fx + fy * fy); ry = rx
+	if L.sx.k != value::AUTO:
+		rx = value::solve(L.sx, w); ry = rx
+		if L.sy.k != value::AUTO: ry = value::solve(L.sy, h)
+	return cx, cy, rx, ry
+faded(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, bl real, ctx int):
+	L := style::LAYERS[-s.mask - 1]
+	cx, cy, rx, ry := ellipse(L, w, h)
+	k := min(L.n as int, 32)
+	if k <= 0 || rx <= 0.0 || ry <= 0.0: return
+	pos real[32] ~= [0.0; 32]
+	col u32[32] ~= [0; 32]
+	stops(L.at as int, k, rx, pos, col)
+	m ~= s
+	m.mask = 0
+	cell := max(2.0, min(22.0, floor(max(w, h) / 48.0) as real))
+	for gy ceil(h / cell) as int:
+		for gx ceil(w / cell) as int:
+			ox := gx as real * cell; oy := gy as real * cell
+			dx := (ox + cell * 0.5 - cx) / rx; dy := (oy + cell * 0.5 - cy) / ry
+			t := sqrt(dx * dx + dy * dy)
+			a ~= alpha(col[k - 1]) as real
+			if t <= pos[0]: a = alpha(col[0]) as real
+			else:
+				for i 1..k:
+					if t > pos[i]: continue
+					lo := alpha(col[i - 1]) as real
+					a = lo + (alpha(col[i]) as real - lo) * (t - pos[i - 1]) / max(pos[i] - pos[i - 1], 0.0001)
+					break
+			if a < 1.0: continue
+			q := device(x + ox, y + oy, min(cell, w - ox), min(cell, h - oy))
+			x0 := floor(q.x + 0.5) as f32; y0 := floor(q.y + 0.5) as f32
+			clipped := cliprect(float4{x0, y0, floor(q.x + q.z + 0.5) as f32 - x0, floor(q.y + q.w + 0.5) as f32 - y0}, ctx)
+			c ~= CTXS[clipped]
+			c.alpha *= (a / 255.0) as f32
+			box(m, x, y, w, h, bt, br, bb, bl, addctx(c))
+lutrow(at int, n int, len real, repeating bool, period f32&) real:
+	pos real[32] ~= [0.0; 32]
+	col u32[32] ~= [0; 32]
+	k := min(n, 32)
+	if k <= 0: return 0.0
+	stops(at, k, len, pos, col)
+	span := if repeating { max(pos[k - 1], 0.001) } else { 1.0 }
+	period = span as f32
+	h ~= 1469598103
+	for q k:
+		h = (h * 1099511 + col[q] as int) & 0x3fffffffffff
+		h = (h * 1099511 + (pos[q] / span * 4096.0) as int) & 0x3fffffffffff
+	row := LKEYS.get(h, -1 as i32)
+	if row >= 0: return (row as real + 0.5) / 128.0
+	if LROW >= 128:
+		LROW = 0
+		LKEYS = dictionary<int, i32>{}
+	r := LROW
+	LROW += 1
+	LKEYS.insert(h, r as i32)
+	px byte[1024] ~= [0; 1024]
+	for t 256:
+		u := t / 255.0 * span
+		a ~= 0
+		while a + 1 < k - 1 && pos[a + 1] < u: a += 1
+		b := min(a + 1, k - 1)
+		f := if u <= pos[a] { 0.0 } else if u >= pos[b] || pos[b] <= pos[a] { 1.0 } else { (u - pos[a]) / (pos[b] - pos[a]) }
+		ca := premul(col[a]); cb := premul(col[b])
+		px[t * 4] = ((ca.x + (cb.x - ca.x) * f) * 255.0 + 0.5) as byte
+		px[t * 4 + 1] = ((ca.y + (cb.y - ca.y) * f) * 255.0 + 0.5) as byte
+		px[t * 4 + 2] = ((ca.z + (cb.z - ca.z) * f) * 255.0 + 0.5) as byte
+		px[t * 4 + 3] = ((ca.w + (cb.w - ca.w) * f) * 255.0 + 0.5) as byte
+	gfx::update_texture(LUT, gfx::Region{y: r as i32, w: 256, h: 1}, px[..])
+	(r as real + 0.5) / 128.0
+layers(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, bl real, r float4, ctx int):
+	if s.nlayers <= 0: return
+	ax := x + bl; ay := y + bt
+	aw := w - bl - br; ah := h - bt - bb
+	i ~= s.layers + s.nlayers - 1
+	while i >= s.layers:
+		L := style::LAYERS[i]
+		i -= 1
+		lw ~= aw; lh ~= ah
+		if L.size == 3:
+			if L.sx.k != value::AUTO: lw = value::solve(L.sx, aw)
+			if L.sy.k != value::AUTO: lh = value::solve(L.sy, ah)
+		px := ax + value::solve(L.posx, aw - lw); py := ay + value::solve(L.posy, ah - lh)
+		if L.kind == 1:
+			a := L.angle * 3.14159265358979 / 180.0
+			dx := sin(a); dy := -cos(a)
+			len := abs(lw * dx) + abs(lh * dy)
+			period ~= 1.0 as f32
+			row := lutrow(L.at, L.n, len, L.repeat == 7, period)
+			if L.size == 3 && (lw < aw - 0.01 || lh < ah - 0.01):
+				tc := cliprect(device(x, y, w, h), ctx)
+				once := L.repeat == 1
+				ty ~= if once { py } else { py - ceil((py - y) / max(lh, 1.0)) * max(lh, 1.0) }
+				while ty < y + h:
+					tx ~= if once { px } else { px - ceil((px - x) / max(lw, 1.0)) * max(lw, 1.0) }
+					while tx < x + w:
+						push(2, 0, device(tx, ty, lw, lh), zero(), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{dx as f32, dy as f32, (len * S) as f32, period}, float4{0.0, row as f32, 0.0, 0.0}, tc, 0)
+						if once: break
+						tx += max(lw, 1.0)
+					if once: break
+					ty += max(lh, 1.0)
+			else:
+				push(2, if L.repeat == 7 { 1 } else { 0 }, device(x, y, w, h), r, float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{dx as f32, dy as f32, (len * S) as f32, period}, float4{0.0, row as f32, 0.0, 0.0}, ctx, 0)
+		else if L.kind == 2:
+			cx, cy, rx, ry := ellipse(L, w, h)
+			period ~= 1.0 as f32
+			row := lutrow(L.at, L.n, rx, L.repeat == 7, period)
+			push(3, if L.repeat == 7 { 1 } else { 0 }, device(x, y, w, h), r, float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{(cx * S) as f32, (cy * S) as f32, (rx * S) as f32, (ry * S) as f32}, float4{0.0, row as f32, 0.0, 0.0}, ctx, 0)
+		else if L.kind == 3:
+			k := IKEYS.get(L.url, 0 as i32)
+			if k == 0 && svg::docof(L.url) > 0:
+				nw, nh := svg::extent(L.url)
+				dw ~= nw; dh ~= nh
+				if L.size == 1 || L.size == 2:
+					sc := if L.size == 1 { max(w / nw, h / nh) } else { min(w / nw, h / nh) }
+					dw = nw * sc; dh = nh * sc
+				else if L.size == 3:
+					dw = if L.sx.k != value::AUTO { value::solve(L.sx, w) } else { nw }
+					dh = if L.sy.k != value::AUTO { value::solve(L.sy, h) } else if L.sx.k != value::AUTO { dw * nh / nw } else { nh }
+				vector(0, L.url, ax + value::solve(L.posx, aw - dw), ay + value::solve(L.posy, ah - dh), dw, dh, 0xff000000, ctx)
+			if k == 0: continue
+			m := IMGS[k - 1]
+			nw := m.w as real; nh := m.h as real
+			dw ~= nw; dh ~= nh
+			if L.size == 1 || L.size == 2:
+				sc := if L.size == 1 { max(aw / nw, ah / nh) } else { min(aw / nw, ah / nh) }
+				dw = nw * sc; dh = nh * sc
+			else if L.size == 3:
+				dw = if L.sx.k != value::AUTO { value::solve(L.sx, aw) } else { nw }
+				dh = if L.sy.k != value::AUTO { value::solve(L.sy, ah) } else if L.sx.k != value::AUTO { dw * nh / nw } else { nh }
+			ix := ax + value::solve(L.posx, aw - dw); iy := ay + value::solve(L.posy, ah - dh)
+			q := device(x, y, w, h)
+			tile := L.repeat != 1 && L.repeat != 7 && (dw < w - 0.5 || dh < h - 0.5)
+			uv := float4{((x - ix) / dw) as f32, ((y - iy) / dh) as f32, ((x + w - ix) / dw) as f32, ((y + h - iy) / dh) as f32}
+			push(8, if tile { 1 } else { 0 }, q, r, float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{0.0, 0.0, q.z, q.w}, uv, ctx, k)
+border(x real, y real, w real, h real, r float4, t real, rt real, b real, l real, ct u32, cr u32, cb u32, cl u32, dashed int, ctx int):
+	if t <= 0.0 && rt <= 0.0 && b <= 0.0 && l <= 0.0: return
+	done ~= 0
+	for side 4:
+		bit := 1 << side
+		if (done & bit) != 0: continue
+		c := (if side == 0 { ct } else if side == 1 { cr } else if side == 2 { cb } else { cl }) as u32
+		wid := if side == 0 { t } else if side == 1 { rt } else if side == 2 { b } else { l }
+		if wid <= 0.0 || alpha(c) == 0: continue
+		mask ~= bit
+		for other side + 1..4:
+			oc := (if other == 1 { cr } else if other == 2 { cb } else { cl }) as u32
+			if oc == c: mask |= 1 << other
+		done |= mask
+		push(1, mask | (if dashed != 0 { 16 } else { 0 }), device(x, y, w, h), r, color4(c), zero(), float4{(if t > 0.0 { max(t * S, 1.0) } else { 0.0 }) as f32, (if rt > 0.0 { max(rt * S, 1.0) } else { 0.0 }) as f32, (if b > 0.0 { max(b * S, 1.0) } else { 0.0 }) as f32, (if l > 0.0 { max(l * S, 1.0) } else { 0.0 }) as f32}, zero(), ctx, 0)
+outline(s style::Style, x real, y real, w real, h real, r float4, ctx int):
+	if s.outw <= 0.0 || alpha(s.outc) == 0: return
+	g := s.outoff + s.outw
+	grow := (g * S) as f32
+	rr := float4{if r.x > 0.0 { r.x + grow } else { 0.0 }, if r.y > 0.0 { r.y + grow } else { 0.0 }, if r.z > 0.0 { r.z + grow } else { 0.0 }, if r.w > 0.0 { r.w + grow } else { 0.0 }}
+	border(x - g, y - g, w + 2.0 * g, h + 2.0 * g, rr, s.outw, s.outw, s.outw, s.outw, s.outc, s.outc, s.outc, s.outc, 0, ctx)
+box(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, bl real, ctx int):
+	if s.mask > 0:
+		masked(s, x, y, w, h, bt, br, bb, bl, ctx)
+		return
+	if s.mask < 0:
+		faded(s, x, y, w, h, bt, br, bb, bl, ctx)
+		return
+	if s.vis == 1 || w <= 0.0 && h <= 0.0 && s.outw <= 0.0: return
+	r := radii(s, w, h)
+	shadows(s, x, y, w, h, r, false, bt, br, bb, bl, ctx)
+	fill(x, y, w, h, r, s.bg, ctx)
+	layers(s, x, y, w, h, bt, br, bb, bl, r, ctx)
+	shadows(s, x, y, w, h, r, true, bt, br, bb, bl, ctx)
+	border(x, y, w, h, r, bt, br, bb, bl, s.bct, s.bcr, s.bcb, s.bcl, if s.bst >= 2 { 1 } else { 0 }, ctx)
+	outline(s, x, y, w, h, r, ctx)
+hit(node int, kind int, x real, y real, w real, h real, ctx int):
+	c := CTXS[ctx]; r := bounds(device(x, y, w, h), c)
+	k := float4{max(r.x, c.clip.x), max(r.y, c.clip.y), min(r.z, c.clip.z), min(r.w, c.clip.w)}
+	if node != 0 && k.z > k.x && k.w > k.y: HITS.push(Hit{node as i32, kind as i32, k})
+decorate(b int, x real, y real, ctx int):
+	let B .= layout::BOXES[b]
+	if B.kind == layout::TEXT || B.kind == layout::INLINE || B.kind == layout::BR: return
+	let s .= layout::st(b)
+	if s.pe == 0 && s.vis != 1: hit(B.node, 0, x, y, B.w, B.h, ctx)
+	box(s, x, y, B.w, B.h, B.bt, B.br, B.bb, B.bl, ctx)
+atlasput(w int, h int) int, int:
+	if AX + w + 1 > ASIZE:
+		AY += ASH + 1; AX = 1; ASH = 0
+	if AY + h + 1 > ASIZE:
+		FULL = true
+		return -1, -1
+	x := AX; y := AY
+	AX += w + 1
+	ASH = max(ASH, h)
+	return x, y
+glyphslot(face int, gid int, size real, sub int, color bool&) int:
+	F := font::FACES[face]
+	q := (size * 4.0 + 0.5) as int
+	key := (face << 40) | (gid << 18) | (q << 4) | (sub << 2) | (if F.boldfake { 2 } else { 0 }) | (if F.italfake { 1 } else { 0 })
+	k := GKEYS.get(key, 0 as i32)
+	if k > 0:
+		color = SLOTS[k - 1].color
+		return k - 1
+	if k < 0: return -1
+	out byte[>..] ~= []
+	m := font::bitmap(face, gid, size, sub, F.boldfake, F.italfake, out)
+	if m.w <= 0 || m.h <= 0:
+		GKEYS.insert(key, -1 as i32)
+		return -1
+	x, y := atlasput(m.w, m.h)
+	if x < 0: return -1
+	gfx::update_texture(ATLAS, gfx::Region{x: x as i32, y: y as i32, w: m.w, h: m.h}, out[..m.w * m.h * 4])
+	SLOTS.push(Slot{x as i32, y as i32, m.w, m.h, m.left, m.top, m.color})
+	GKEYS.insert(key, SLOTS.len as i32)
+	color = m.color
+	SLOTS.len - 1
+glyphquad(k int, x real, y real, c float4, color bool, ctx int):
+	g := SLOTS[k]
+	t := ASIZE as f32
+	push(7, if color { 1 } else { 0 }, float4{(x + g.left) as f32, (y - g.top) as f32, g.w as f32, g.h as f32}, zero(), c, zero(), zero(), float4{g.x as f32 / t, g.y as f32 / t, (g.x + g.w) as f32 / t, (g.y + g.h) as f32 / t}, ctx, 0)
+textrun(ch int, size real, src const byte[:], x real, base real, c u32, ls real, ctx int) real:
+	run := font::run(ch, size, src)
+	cc := color4(c)
+	by := floor(base * S + 0.5)
+	chars ~= 0; seen ~= 0
+	for g run.at..run.at + run.n:
+		gl := font::GL[g]
+		shift ~= 0.0
+		if ls != 0.0:
+			while seen < gl.cluster && seen < src.len:
+				if (src[seen] & 192) != 128: chars += 1
+				seen += 1
+			shift = ls * chars
+		px := (x + gl.x + shift) * S
+		ix ~= floor(px)
+		sub ~= ((px - ix) * 4.0 + 0.5) as int
+		if sub >= 4:
+			sub = 0; ix += 1.0
+		color ~= false
+		k := glyphslot(gl.face, gl.id as int, size * S, sub, color)
+		if k >= 0: glyphquad(k, ix, by - floor(gl.y * S + 0.5), cc, color, ctx)
+	run.width + (if ls != 0.0 { ls * countchars(src) } else { 0.0 })
+countchars(src const byte[:]) int:
+	n ~= 0
+	for c src: if (c & 192) != 128: n += 1
+	n
+unseen(x real, y real, w real, h real, slack real, ctx int) bool:
+	r := bounds(device(x - slack, y - slack, w + slack * 2.0, h + slack * 2.0), CTXS[ctx])
+	c := CTXS[ctx].clip
+	r.z <= c.x || r.x >= c.z || r.w <= c.y || r.y >= c.w
+textfrag(i int, ox real, oy real, ctx int):
+	f := layout::FR[i]
+	let s .= layout::st(f.box)
+	if s.vis == 1: return
+	if s.pe == 0: tn := layout::BOXES[f.box].node as int; hit(if tn != 0 && dom::NODES[tn].tag == 0 { dom::NODES[tn].up as int } else { tn }, 5, ox + f.x, oy + f.y, f.w, f.h, ctx)
+	if unseen(ox + f.x, oy + f.y, f.w, f.h, s.fsize, ctx): return
+	ch := layout::chain(s)
+	x := ox + f.x; base := oy + f.base
+	src := layout::TXT[f.a..f.b]
+	for t s.tshadows..s.tshadows + s.ntshadows:
+		sh := style::SHADOWS[t]
+		if alpha(sh.color) > 0 && sh.blur < 0.5: textrun(ch, s.fsize, src, x + sh.x, base + sh.y, sh.color, s.ls, ctx)
+		else if alpha(sh.color) > 0:
+			soft u32 := value::withalpha(sh.color, 0.25)
+			for q 4:
+				ddx real := (if q < 2 { -1.0 } else { 1.0 }) * sh.blur * 0.25
+				ddy real := (if q % 2 == 0 { -1.0 } else { 1.0 }) * sh.blur * 0.25
+				textrun(ch, s.fsize, src, x + sh.x + ddx, base + sh.y + ddy, soft, s.ls, ctx)
+	w := textrun(ch, s.fsize, src, x, base, s.color, s.ls, ctx)
+	if s.deco != 0:
+		pos, th := font::underline(ch, s.fsize)
+		thick := max(th, 1.0)
+		if (s.deco & 1) != 0: fill(x, base + max(pos, 1.0), f.w, thick, zero(), s.color, ctx)
+		if (s.deco & 2) != 0: fill(x, base - font::ascent(ch, s.fsize) * 0.3, f.w, thick, zero(), s.color, ctx)
+stick(c int, cx real, cy real) real, real:
+	m ~= layout::BOXES[c].up as int
+	while m != 0 && (layout::BOXES[m].flags & layout::SCROLLS) == 0: m = layout::BOXES[m].up as int
+	if m == 0: return cx, cy
+	ox, oy := layout::origin(m)
+	let P .= layout::BOXES[m]
+	let s .= layout::st(c)
+	nx ~= cx; ny ~= cy
+	if s.left.k != value::AUTO: nx = max(cx, ox + P.bl + value::solve(s.left, P.w))
+	if s.top.k != value::AUTO: ny = max(cy, oy + P.bt + value::solve(s.top, P.h))
+	return nx, ny
+deferred(b int) bool:
+	let B .= layout::BOXES[b]
+	if B.kind == layout::TEXT || B.kind == layout::INLINE || B.kind == layout::BR: return false
+	let s .= layout::st(b)
+	s.position != style::P_STATIC || s.iso != 0 || s.poly > 0 || s.opacity < 1.0 || s.bblur > 0.0 || s.xform > 0 || s.gray > 0.0 || (s.bright > 0.0 && s.bright != 1.0) || (s.zauto == 0 && B.up != 0 && (layout::BOXES[B.up].kind == layout::FLEX || layout::BOXES[B.up].kind == layout::GRID))
+stackroot(b int) bool:
+	let s .= layout::st(b)
+	s.position == style::P_FIXED || s.position == style::P_STICKY || s.iso != 0 || s.poly > 0 || s.zauto == 0 || s.opacity < 1.0 || s.bblur > 0.0 || s.xform > 0 || s.gray > 0.0 || (s.bright > 0.0 && s.bright != 1.0)
+addctx(c Ctx) int:
+	CTXS.push(c)
+	CTXS.len - 1
+polypush(vals f32[>..]&) f32:
+	n := vals.len / 2
+	while vals.len < 14: vals.push(0.0)
+	vals.push(n as f32)
+	vals.push(0.0)
+	for i 4: POLYS.push(float4{vals[i * 4], vals[i * 4 + 1], vals[i * 4 + 2], vals[i * 4 + 3]})
+	(POLYS.len / 4) as f32
+polyclip(k int, x real, y real, w real, h real, c Ctx) f32:
+	let P .= style::CLIPS[k - 1]
+	q := device(x, y, w, h)
+	vals f32[>..] ~= []
+	for i P.len / 2:
+		px := q.x + value::solve(P[i * 2], w) * S; py := q.y + value::solve(P[i * 2 + 1], h) * S
+		vals.push((c.m.x * px + c.m.z * py + c.ox) as f32)
+		vals.push((c.m.y * px + c.m.w * py + c.oy) as f32)
+	polypush(vals)
+turn(ax real, ay real, bx real, by real, cx real, cy real) real: (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+triangles(xs real[>..]&, ys real[>..]&, out int[>..]&):
+	ids int[>..] ~= []
+	area ~= 0.0
+	for i xs.len:
+		ids.push(i)
+		j := (i + 1) % xs.len
+		area += xs[i] * ys[j] - xs[j] * ys[i]
+	way ~= 1.0
+	if area < 0.0: way = -1.0
+	spins ~= 0
+	while ids.len >= 3 && spins < 400:
+		spins += 1
+		cut ~= -1
+		for i ids.len:
+			a := ids[(i + ids.len - 1) % ids.len]; b := ids[i]; c := ids[(i + 1) % ids.len]
+			bend := turn(xs[a], ys[a], xs[b], ys[b], xs[c], ys[c]) * way
+			if bend < -0.001: continue
+			if bend <= 0.001: cut = i; break
+			clear ~= true
+			for p ids:
+				if p == a || p == b || p == c: continue
+				if turn(xs[a], ys[a], xs[b], ys[b], xs[p], ys[p]) * way > 0.001 && turn(xs[b], ys[b], xs[c], ys[c], xs[p], ys[p]) * way > 0.001 && turn(xs[c], ys[c], xs[a], ys[a], xs[p], ys[p]) * way > 0.001: clear = false
+			if !clear: continue
+			out.push(a); out.push(b); out.push(c)
+			cut = i
+			break
+		if cut < 0: break
+		rest int[>..] ~= []
+		for i ids.len:
+			if i != cut: rest.push(ids[i])
+		ids.clear()
+		for v rest: ids.push(v)
+masked(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, bl real, ctx int):
+	let P .= style::CLIPS[s.mask - 1]
+	tw ~= w; th ~= h
+	if P[0].k != value::AUTO: tw = value::solve(P[0], w)
+	if P[1].k != value::AUTO: th = value::solve(P[1], h)
+	if tw < 1.0 || th < 1.0: return
+	xs real[>..] ~= []; ys real[>..] ~= []
+	for i P.len / 2 - 1:
+		xs.push(value::solve(P[i * 2 + 2], tw)); ys.push(value::solve(P[i * 2 + 3], th))
+	tri int[>..] ~= []
+	triangles(xs, ys, tri)
+	m ~= s
+	m.mask = 0
+	q := device(x, y, w, h)
+	at ~= 0.0
+	while at < w - 0.5:
+		for t tri.len / 3:
+			c ~= CTXS[ctx]
+			vals f32[>..] ~= []
+			for k 3:
+				i := tri[t * 3 + k]
+				px := q.x + (at + xs[i]) * S; py := q.y + ys[i] * S
+				vals.push((c.m.x * px + c.m.z * py + c.ox) as f32)
+				vals.push((c.m.y * px + c.m.w * py + c.oy) as f32)
+			c.poly = polypush(vals)
+			box(m, x, y, w, h, bt, br, bb, bl, addctx(c))
+		at += tw
+effects(b int, x real, y real, ctx int) int:
+	let s .= layout::st(b)
+	let B .= layout::BOXES[b]
+	if s.opacity >= 1.0 && s.poly == 0 && s.xform == 0 && s.gray <= 0.0 && !(s.bright > 0.0 && s.bright != 1.0): return ctx
+	c ~= CTXS[ctx]
+	if !grouped(b): c.alpha *= max(s.opacity, 0.0)
+	if s.bright > 0.0: c.bright *= s.bright
+	if s.gray > 0.0: c.gray = max(c.gray, s.gray)
+	if s.xform > 0:
+		X := style::XFORMS[s.xform - 1]
+		w := B.w as real; h := B.h as real
+		ox := (x + value::solve(X.ox, w)) * S; oy := (y + value::solve(X.oy, h)) * S
+		tx := value::solve(X.tx, w) * S; ty := value::solve(X.ty, h) * S
+		a := X.rot * 3.14159265358979 / 180.0
+		co := cos(a); si := sin(a)
+		ma := co * X.sx; mb := si * X.sx; mc := -si * X.sy; md := co * X.sy
+		e := ox + tx - (ma * ox + mc * oy); f := oy + ty - (mb * ox + md * oy)
+		pm := c.m
+		c.m = float4{(pm.x * ma + pm.z * mb) as f32, (pm.y * ma + pm.w * mb) as f32, (pm.x * mc + pm.z * md) as f32, (pm.y * mc + pm.w * md) as f32}
+		nx := pm.x * e + pm.z * f + c.ox; ny := pm.y * e + pm.w * f + c.oy
+		c.ox = nx as f32; c.oy = ny as f32
+	if s.poly > 0: c.poly = polyclip(s.poly, x, y, B.w, B.h, c)
+	addctx(c)
+bounds(q float4, c Ctx) float4:
+	x0 := c.m.x * q.x + c.m.z * q.y + c.ox; y0 := c.m.y * q.x + c.m.w * q.y + c.oy
+	x1 := c.m.x * (q.x + q.z) + c.m.z * (q.y + q.w) + c.ox; y1 := c.m.y * (q.x + q.z) + c.m.w * (q.y + q.w) + c.oy
+	float4{min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)}
+cliprect(q float4, ctx int) int:
+	c ~= CTXS[ctx]
+	r := bounds(q, c)
+	c.clip = float4{max(c.clip.x, r.x), max(c.clip.y, r.y), min(c.clip.z, r.z), min(c.clip.w, r.w)}
+	addctx(c)
+clipctx(b int, x real, y real, ctx int) int:
+	let B .= layout::BOXES[b]
+	if B.kind == layout::INLINE || B.kind == layout::TEXT: return ctx
+	let s .= layout::st(b)
+	if s.ovx == style::OV_VISIBLE && s.ovy == style::OV_VISIBLE: return ctx
+	if dom::tagname(B.node) == "html" || dom::tagname(B.node) == "body" || B.up == 0: return ctx
+	q := device(x + B.bl, y + B.bt, B.w - B.bl - B.br, B.h - B.bt - B.bb)
+	k := cliprect(q, ctx)
+	r := inset4(radii(s, B.w, B.h), B.bt, B.br, B.bb, B.bl)
+	if r.x > 0.0 || r.y > 0.0 || r.z > 0.0 || r.w > 0.0:
+		let c .= CTXS[k]
+		c.rclip = bounds(q, CTXS[ctx])
+		c.cradii = r
+	k
+recursive collect(b int, x real, y real, ctx int, pctx int):
+	let B .= layout::BOXES[b]
+	sx, sy := layout::scrolled(b)
+	inner := clipctx(b, x, y, ctx)
+	positioned := layout::st(b).position != style::P_STATIC
+	apctx := if positioned { inner } else { pctx }
+	c ~= B.first as int
+	while c != 0:
+		let C .= layout::BOXES[c]
+		if C.kind != layout::TEXT:
+			cx ~= x - sx + C.x; cy ~= y - sy + C.y
+			if C.kind == layout::INLINE: collect(c, cx, cy, inner, apctx)
+			else if deferred(c):
+				let s .= layout::st(c)
+				if s.position == style::P_STICKY:
+					nx, ny := stick(c, cx, cy)
+					cx = nx; cy = ny
+				if s.display != style::D_NONE:
+					base := if s.position == style::P_FIXED { 0 } else if s.position == style::P_ABS { apctx } else { inner }
+					cc := effects(c, cx, cy, base)
+					root := stackroot(c)
+					LATER.push(Later{c as i32, cx as f32, cy as f32, cc as i32, if s.zauto != 0 { 0 } else { s.z }, root})
+					if !root: collect(c, cx, cy, cc, apctx)
+			else: collect(c, cx, cy, inner, apctx)
+		c = C.next
+grip(rx real, ry real, ctx int):
+	for k 6:
+		dot(rx - 8.0 + k, ry - 3.0 - k, ctx)
+	for k 2: dot(rx - 4.0 + k, ry - 3.0 - k, ctx)
+dot(x real, y real, ctx int):
+	fill(x - 1.0, y, 1.0, 1.0, zero(), 0x99000000, ctx)
+	fill(x, y, 1.0, 1.0, zero(), 0xa6ffffff, ctx)
+recursive flow(b int, x real, y real, ctx int):
+	let B .= layout::BOXES[b]
+	if B.kind == layout::REPLACED: replaced(b, x, y, ctx)
+	inner ~= clipctx(b, x, y, ctx)
+	if B.kind == layout::REPLACED && B.first != 0 && (layout::BOXES[B.first].flags & layout::ANON) != 0: inner = cliprect(if dom::tagname(B.node) == "textarea" { device(x + B.bl, y + B.bt, B.w - B.bl - B.br - B.bar, B.h - B.bt - B.bb) } else { device(x + B.bl + B.pl, y + B.bt, B.w - B.bl - B.br - B.pl - B.pr - (if dom::attrv(B.node, "type") == "search" { layout::st(b).fsize + 2.0 } else { 0.0 }), B.h - B.bt - B.bb) }, ctx)
+	marker(b, x, y, inner)
+	sx, sy := layout::scrolled(b)
+	edit := b == EDITBOX && EDITBOX != 0
+	ox := x - sx - (if edit { EDITSCROLL } else { 0.0 }); oy := y - sy
+	if edit:
+		for k SELR.len: fill(ox + SELR[k].x, oy + SELR[k].y, SELR[k].z, SELR[k].w, zero(), SELC, inner)
+	if B.fc > 0:
+		i ~= B.fa + B.fc - 1
+		while i >= B.fa:
+			f := layout::FR[i]
+			if f.kind == 2:
+				if layout::st(f.box).pe == 0 && layout::st(f.box).vis != 1: hit(layout::BOXES[f.box].node, 0, ox + f.x, oy + f.y, f.w, f.h, inner)
+				box(layout::st(f.box), ox + f.x, oy + f.y, f.w, f.h, layout::BOXES[f.box].bt, layout::BOXES[f.box].br, layout::BOXES[f.box].bb, layout::BOXES[f.box].bl, inner)
+			i -= 1
+		for k B.fa..B.fa + B.fc: if layout::FR[k].kind == 1: textfrag(k, ox, oy, inner)
+	if edit && CARETC != 0: fill(ox + CARETR.x, oy + CARETR.y, CARETR.z, CARETR.w, zero(), CARETC, inner)
+	c ~= B.first as int
+	while c != 0:
+		let C .= layout::BOXES[c]
+		if C.kind != layout::TEXT && !deferred(c):
+			if C.kind == layout::INLINE: flow(c, ox + C.x, oy + C.y, inner)
+			else:
+				decorate(c, ox + C.x, oy + C.y, inner)
+				flow(c, ox + C.x, oy + C.y, inner)
+		c = C.next
+	scrollbar(b, x, y, ctx)
+	sidebar(b, x, y, ctx)
+	if layout::st(b).rsz > 0: grip(x + B.w - B.br, y + B.h - B.bb, ctx)
+marker(b int, x real, y real, ctx int):
+	let B .= layout::BOXES[b]
+	if B.node == 0 || B.kind == layout::INLINE || B.kind == layout::TEXT: return
+	let s .= layout::st(b)
+	if s.vis == 1: return
+	if (B.flags & layout::MARKER) != 0:
+		size := s.fsize * 0.66
+		open := dom::hasattr(dom::NODES[B.node].up, "open")
+		shapeicon(if open { "M0 0.07 0.5 0.93 1 0.07Z" } else { "M0.07 0 0.93 0.5 0.07 1Z" }, 1.0, x, y - size, size, size, s.color, ctx)
+		return
+	if s.display != style::D_ITEM || s.list == 1 || dom::tagname(B.node) != "li": return
+	ch := layout::chain(s)
+	asc := font::ascent(ch, s.fsize) as int
+	base := y + (if B.fbase >= 0.0 { B.fbase as real } else { (B.bt + B.pt) as real + asc })
+	left := x + B.bl + B.pl
+	if s.list == 2:
+		k ~= 1
+		p ~= dom::NODES[B.node].prev as int
+		while p != 0:
+			if dom::NODES[p].tag == dom::NODES[B.node].tag: k += 1
+			p = dom::NODES[p].prev
+		label byte[>..] ~= []
+		format(label, k, ". ")
+		textrun(ch, s.fsize, label[..], left - font::width(ch, s.fsize, label[..]), base, s.color, 0.0, ctx)
+		return
+	size := (asc * 2 / 3 + 1) / 2
+	r := (size * S / 2.0) as f32
+	fill(left - asc * 2 / 3 - 7, base - asc + 3 * (asc - asc * 2 / 3) / 2, size, size, float4{r, r, r, r}, s.color, ctx)
+sidebar(b int, x real, y real, ctx int):
+	let B .= layout::BOXES[b]
+	if (B.flags & layout::SCROLLS) == 0 || B.kind == layout::REPLACED || dom::tagname(B.node) == "textarea" || dom::tagname(B.node) == "input" || layout::barwidth(b) <= 0.0: return
+	let s .= layout::st(b)
+	if s.ovx < style::OV_AUTO: return
+	view := B.w - B.bl - B.br - B.bar
+	content := B.sw as real
+	if content <= view + 0.5: return
+	size := if B.bar > 0.0 { B.bar as real } else { 12.0 }
+	by := y + B.h - B.bb - size
+	sx, sy := layout::scrolled(b)
+	track := (if s.strack != 0 { s.strack } else { 0 as u32 }) as u32
+	thumb := (if s.sthumb != 0 { s.sthumb } else { 0xff9b9b9b as u32 }) as u32
+	fill(x + B.bl, by, view, size, zero(), track, ctx)
+	th := min(max(view * view / content, 17.0), view)
+	tx := x + B.bl + (view - th) * min(max(sx / (content - view), 0.0), 1.0)
+	inset := if size > 8.0 { 2.0 } else { 0.0 }
+	hit(B.node, 8, x + B.bl, by, view, size, ctx); hit(B.node, 7, tx, by, th, size, ctx)
+	r := ((size - 2.0 * inset) / 2.0 * S) as f32
+	fill(tx + inset, by + inset, th - 2.0 * inset, size - 2.0 * inset, float4{r, r, r, r}, thumb, ctx)
+scrollbar(b int, x real, y real, ctx int):
+	let B .= layout::BOXES[b]
+	if B.bar <= 0.0 || (B.flags & layout::SCROLLS) == 0: return
+	let s .= layout::st(b)
+	view := B.h - B.bt - B.bb
+	content := max(B.sh as real, view)
+	bx := x + B.w - B.br - B.bar
+	track := (if s.strack != 0 { s.strack } else { 0 as u32 }) as u32
+	fill(bx, y + B.bt, B.bar, view, zero(), track, ctx)
+	if content <= view + 0.5: return
+	sx, sy := layout::scrolled(b)
+	thumb := (if s.sthumb != 0 { s.sthumb } else { 0xff9b9b9b as u32 }) as u32
+	btn := min(B.bar as real, view / 2.0)
+	shapeicon("M0 1 0.5 0 1 1Z", 1.0, bx + B.bar / 2.0 - 3.0, y + B.bt + btn / 2.0 - 1.5, 6.0, 3.0, thumb, ctx)
+	shapeicon("M0 0 0.5 1 1 0Z", 1.0, bx + B.bar / 2.0 - 3.0, y + B.bt + view - btn / 2.0 - 1.5, 6.0, 3.0, thumb, ctx)
+	room := view - 2.0 * btn
+	th := min(max(room * view / content, 17.0), room)
+	ty := y + B.bt + btn + (room - th) * min(max(sy / (content - view), 0.0), 1.0)
+	hit(B.node, 3, bx, y + B.bt, B.bar, btn, ctx); hit(B.node, 4, bx, y + B.bt + view - btn, B.bar, btn, ctx); hit(B.node, 2, bx, y + B.bt + btn, B.bar, room, ctx); hit(B.node, 1, bx, ty, B.bar, th, ctx)
+	inset := if B.bar > 8.0 { 2.0 } else { 0.0 }
+	r := ((B.bar - 2.0 * inset) / 2.0 * S) as f32
+	fill(bx + inset, ty + inset, B.bar - 2.0 * inset, th - 2.0 * inset, float4{r, r, r, r}, thumb, ctx)
+replaced(b int, x real, y real, ctx int):
+	let B .= layout::BOXES[b]
+	let s .= layout::st(b)
+	if s.vis == 1: return
+	tag := dom::tagname(B.node)
+	cx := x + B.bl + B.pl; cy := y + B.bt + B.pt
+	cw := B.w - B.bl - B.br - B.pl - B.pr; chh := B.h - B.bt - B.bb - B.pt - B.pb
+	if cw <= 0.0 || chh <= 0.0: return
+	if tag == "svg":
+		vector(B.node, 0, cx, cy, cw, chh, s.color, ctx)
+		return
+	if tag == "canvas" && dom::hasattr(B.node, "data-fx"):
+		ops fxp::Op[>..] ~= []
+		fxp::emit(dom::attrv(B.node, "data-fx"), cw as real, chh as real, ops)
+		mono := font::chain("monospace", 400, false)
+		for o ops:
+			if o.kind == 0: fill(cx as real + o.x, cy as real + o.y, o.w, o.h, float4{o.r as f32, o.r as f32, o.r as f32, o.r as f32}, o.c, ctx)
+			else: textrun(mono, o.h, fxp::glyph(o.g), cx as real + o.x, cy as real + o.y, o.c, 0.0, ctx)
+		return
+	if tag == "img" || tag == "video" || tag == "canvas":
+		src := if tag == "img" { dom::known(dom::attrv(B.node, "src")) } else { dom::known(dom::attrv(B.node, "data-hv-frame")) }
+		if src < 0: return
+		k := IKEYS.get(src as i32, 0 as i32)
+		vec := k == 0 && svg::docof(src) > 0
+		if k == 0 && !vec: return
+		nw ~= 0.0; nh ~= 0.0
+		if vec: nw, nh = svg::extent(src)
+		else:
+			nw = IMGS[k - 1].w
+			nh = IMGS[k - 1].h
+		dw ~= cw as real; dh ~= chh as real
+		if s.ofit > 0:
+			fit := min(cw / nw, chh / nh)
+			sc := if s.ofit == 1 { max(cw / nw, chh / nh) } else if s.ofit == 3 { 1.0 } else if s.ofit == 4 { min(1.0, fit) } else { fit }
+			dw = nw * sc; dh = nh * sc
+		if vec:
+			vector(0, src, cx + (cw - dw) / 2.0, cy + (chh - dh) / 2.0, dw, dh, 0xff000000, ctx)
+			return
+		ix := cx + (cw - dw) / 2.0; iy := cy + (chh - dh) / 2.0
+		q := device(ix, iy, dw, dh)
+		e := device(cx, cy, cw, chh)
+		push(8, 0, q, radii(s, B.w, B.h), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{e.x - q.x, e.y - q.y, e.z, e.w}, float4{0.0, 0.0, 1.0, 1.0}, ctx, k)
+		return
+	control(b, x, y, ctx)
+attrnumber(n int, k const byte[:], fallback real) real:
+	v, ok := value::number(dom::attrv(n, k))
+	if ok { v as real } else { fallback }
+round4(r real) float4: float4{(r * S) as f32, (r * S) as f32, (r * S) as f32, (r * S) as f32}
+lighten(c u32) u32:
+	r := ((c >> 16) & 255) as int
+	g := ((c >> 8) & 255) as int
+	bl := (c & 255) as int
+	(0xff000000 as u32) | (((r + (255 - r) / 4) as u32) << 16) | (((g + (255 - g) / 4) as u32) << 8) | ((bl + (255 - bl) / 4) as u32)
+slider(b int, x real, y real, ctx int):
+	let B .= layout::BOXES[b]
+	let s .= layout::st(b)
+	lo := attrnumber(B.node, "min", 0.0); hi := attrnumber(B.node, "max", 100.0)
+	v := attrnumber(B.node, "value", (lo + hi) / 2.0)
+	f := if hi > lo { clamp((v - lo) / (hi - lo), 0.0, 1.0) } else { 0.0 }
+	accent := (if s.accent != 0 { s.accent } else { 0xffd86900 as u32 }) as u32
+	if s.appear != 1:
+		dark := s.scheme == 1
+		ty := y + B.h / 2.0
+		cc := x + 8.0 + f * (B.w - 16.0)
+		fill(x, ty - 3.0, B.w, 6.0, round4(3.0), (if dark { 0xfff3f3f3 } else { 0xffb2b2b2 }) as u32, ctx)
+		fill(x, ty - 3.0, cc - x, 6.0, round4(3.0), (if dark { lighten(accent) } else { accent }) as u32, ctx)
+		fill(cc - 7.0, ty - 7.0, 14.0, 14.0, round4(7.0), accent, ctx)
+		return
+	th ~= 4.0
+	if s.track > 0:
+		let T .= style::PST[s.track - 1]
+		th = if T.h.k == value::FIXED { value::solve(T.h, B.h) } else { B.h as real }
+		box(T, x, y + (B.h - th) / 2.0, B.w, th, T.bt, T.br, T.bb, T.bl, ctx)
+	tw ~= 13.0; hh ~= 13.0
+	if s.thumb > 0:
+		let H .= style::PST[s.thumb - 1]
+		if H.w.k == value::FIXED: tw = value::solve(H.w, B.w)
+		if H.h.k == value::FIXED: hh = value::solve(H.h, B.h)
+		ty := y + (B.h - th) / 2.0 + (if H.mt.k == value::FIXED { value::solve(H.mt, B.h) } else { 0.0 })
+		box(H, x + f * (B.w - tw), ty, tw, hh, H.bt, H.br, H.bb, H.bl, ctx)
+		return
+	cx := x + f * (B.w - tw)
+	if s.track <= 0:
+		fill(x, y + B.h / 2.0 - 2.0, B.w, 4.0, round4(2.0), 0xffb2b2b2, ctx)
+		fill(x, y + B.h / 2.0 - 2.0, cx - x + tw / 2.0, 4.0, round4(2.0), accent, ctx)
+	fill(cx, y + B.h / 2.0 - hh / 2.0, tw, hh, round4(tw / 2.0), accent, ctx)
+swatch(b int, x real, y real, ctx int):
+	let B .= layout::BOXES[b]
+	let s .= layout::st(b)
+	c, ok := value::color(dom::attrv(B.node, "value"), 0xff000000)
+	shade := (if ok { c } else { 0xff000000 as u32 }) as u32
+	ix ~= x + B.bl + B.pl; iy ~= y + B.bt + B.pt
+	iw ~= max(B.w - B.bl - B.br - B.pl - B.pr, 0.0); ih ~= max(B.h - B.bt - B.bb - B.pt - B.pb, 0.0)
+	if s.track > 0:
+		let T .= style::PST[s.track - 1]
+		fill(ix, iy, iw, ih, round4(value::solve(T.rtl, iw)), shade, ctx)
+		return
+	if s.appear != 1: ix += 2.0; iy += 3.0; iw = max(iw - 4.0, 0.0); ih = max(ih - 6.0, 0.0)
+	fill(ix, iy, iw, ih, round4(0.0), shade, ctx)
+	if s.appear != 1: border(ix, iy, iw, ih, round4(0.0), 1.0, 1.0, 1.0, 1.0, 0xff777777, 0xff777777, 0xff777777, 0xff777777, 0, ctx)
+picker(b int, t const byte[:], x real, y real, ctx int):
+	let B .= layout::BOXES[b]
+	let s .= layout::st(b)
+	light := value::chan(s.color, 0) + value::chan(s.color, 1) + value::chan(s.color, 2) > 382
+	ink := (if light { 0xffffffff as u32 } else { 0xff000000 as u32 }) as u32
+	sz := 15.0
+	ix := x + B.w - B.br - B.pr - 3.0 - sz; iy := y + B.h / 2.0 - 9.5
+	if t == "date": shapeicon("M20 3h-1V1h-2v2H7V1H5v2H4c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 18H4V8h16v13z", 24.0, ix, iy, sz, sz, ink, ctx)
+	else: shapeicon("M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z", 24.0, ix, iy, sz, sz, ink, ctx)
+control(b int, x real, y real, ctx int):
+	let B .= layout::BOXES[b]
+	let s .= layout::st(b)
+	tag := dom::tagname(B.node)
+	if tag != "input": return
+	t := dom::attrv(B.node, "type")
+	if t == "range": slider(b, x, y, ctx); return
+	if t == "color": swatch(b, x, y, ctx); return
+	if s.appear == 1: return
+	if t == "date" || t == "time": picker(b, t, x, y, ctx); return
+	if t != "checkbox" && t != "radio": return
+	d := min(B.w as real, B.h as real)
+	cx := x + (B.w as real - d) / 2.0
+	cy := y + (B.h as real - d) / 2.0
+	ind := t == "checkbox" && dom::hasattr(B.node, "data-indet")
+	on := ind || dom::hasattr(B.node, "checked")
+	dark := s.scheme == 1
+	off_ := dom::hasattr(B.node, "disabled")
+	accent := (if off_ { if dark { 0xff6e6e6e as u32 } else { 0xffcbcbcb as u32 } } else if s.accent != 0 { s.accent } else if dark { 0xffffc899 as u32 } else { 0xffd86900 as u32 }) as u32
+	mark := (if off_ && dark { 0xffbfbfbf } else if s.accent == 0 && dark { 0xff3b3b3b } else { 0xffffffff }) as u32
+	r := if t == "radio" { (d / 2.0 * S) as f32 } else { (2.5 * S) as f32 }
+	rr := float4{r, r, r, r}
+	off := (if dark { 0xff3b3b3b } else { 0xffffffff }) as u32
+	edge := (if dark { 0xff858585 } else { 0xff767676 }) as u32
+	fill(cx, cy, d, d, rr, (if on { accent } else { off }) as u32, ctx)
+	if !on: border(cx, cy, d, d, rr, 1.0, 1.0, 1.0, 1.0, edge, edge, edge, edge, 0, ctx)
+	else if t == "radio":
+		ri := if s.accent == 0 && dark { 0.092 } else { 0.22 }
+		di := if s.accent == 0 && dark { 0.17 } else { 0.3 }
+		rrr := (d * (0.5 - ri) * S) as f32
+		drr := (d * (0.5 - di) * S) as f32
+		fill(cx + d * ri, cy + d * ri, d * (1.0 - 2.0 * ri), d * (1.0 - 2.0 * ri), float4{rrr, rrr, rrr, rrr}, mark, ctx)
+		fill(cx + d * di, cy + d * di, d * (1.0 - 2.0 * di), d * (1.0 - 2.0 * di), float4{drr, drr, drr, drr}, accent, ctx)
+	else if ind: fill(cx + d * 0.2, cy + d * 0.42, d * 0.6, d * 0.16, float4{0.0, 0.0, 0.0, 0.0}, mark, ctx)
+	else:
+		shapeicon("M2.32 8.46L6.31 12.58L13.7 4.65L12.3 3.35L6.29 9.82L3.68 7.14z", 16.0, cx, cy, d, d, mark, ctx)
+recursive stacking(b int, x real, y real, ctx int):
+	g := grouped(b)
+	op := layout::st(b).opacity as real
+	if layout::st(b).bblur > 0.0: backdrop(b, x, y, if g { op } else { 1.0 }, ctx)
+	prev := if g { groupbegin() } else { 0 }
+	decorate(b, x, y, ctx)
+	from := LATER.len
+	collect(b, x, y, ctx, ctx)
+	for i from + 1..LATER.len:
+		v := LATER[i]
+		j ~= i - 1
+		while j >= from && LATER[j].z > v.z:
+			LATER[j + 1] = LATER[j]
+			j -= 1
+		LATER[j + 1] = v
+	to := LATER.len
+	k ~= from
+	painted ~= false
+	while k < to || !painted:
+		if !painted && (k >= to || LATER[k].z >= 0):
+			flow(b, x, y, ctx)
+			painted = true
+			continue
+		L := LATER[k]
+		k += 1
+		if L.ctxroot: stacking(L.box, L.x, L.y, L.ctx)
+		else:
+			decorate(L.box, L.x, L.y, L.ctx)
+			flow(L.box, L.x, L.y, L.ctx)
+	LATER.resize(from, Later{..})
+	if g: groupend(prev, op, ctx)
+canvas(root int) u32:
+	h ~= dom::NODES[root].first as int
+	while h != 0 && dom::tagname(h) != "html": h = dom::NODES[h].next
+	if h == 0: return 0xff000000 as u32
+	if alpha(style::STY[h].bg) > 0: return style::STY[h].bg
+	c ~= dom::NODES[h].first as int
+	while c != 0 && dom::tagname(c) != "body": c = dom::NODES[c].next
+	if c != 0 && alpha(style::STY[c].bg) > 0: return style::STY[c].bg
+	0xffffffff as u32
+begin(w int, h int):
+	WIDTH = w; HEIGHT = h
+	INSTS.clear(); POLYS.clear(); BATCHES.clear(); CTXS.clear(); LATER.clear(); HITS.clear()
+	CUR = 0; DEPTH = 0; FRESH = false; BLURRED = false
+	if w != LW || h != LH: surfaces(w, h)
+	if font::GL.len > 400000: font::flush()
+	if FULL:
+		FULL = false
+		resetatlas()
+	full := float4{0.0, 0.0, w as f32, h as f32}
+	CTXS.push(Ctx{full, full, zero(), float4{1.0, 0.0, 0.0, 1.0}, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0})
+tree(root int):
+	stacking(root, 0.0, 0.0, 0)
+	if BLURRED:
+		CUR = 300
+		FRESH = true
+		composite(0, 1.0, float4{0.0, 0.0, WIDTH as f32, HEIGHT as f32}, 0)
+		CUR = 0
+surface(id int, main gfx::Texture, target gfx::Texture) gfx::Texture:
+	if id == 0: return main
+	if id == 300: return target
+	if id >= 200: return BLURTEX[id - 200]
+	LAYERTEX[id - 1]
+draw(target gfx::Texture, clear u32):
+	n := INSTS.len
+	need := n + (POLYS.len + 11) / 12
+	if need > CAP:
+		gfx::release(BUF)
+		while CAP < need: CAP *= 2
+		z := bytes(CAP * 192)
+		BUF = gfx::buffer(gfx::BUFFER_STORAGE, CAP * 192, z[..])
+	if n > 0: gfx::update_buffer(BUF, 0, bytes_of(INSTS[..])[..n * 192])
+	if POLYS.len > 0: gfx::update_buffer(BUF, n * 192, bytes_of(POLYS[..])[..POLYS.len * 16])
+	c := color4(clear)
+	main := if BLURRED { SCENE } else { target }
+	open ~= -1
+	cleared ~= false
+	for k BATCHES.len:
+		B := BATCHES[k]
+		to := B.target as int
+		if to != open || B.fresh:
+			if open >= 0: gfx::end_pass()
+			wipe := B.fresh || (to == 0 && !cleared)
+			d ~= gfx::PassDesc{clear_color: wipe, color_value: if to == 0 { float4{c.x, c.y, c.z, 1.0} } else { float4{0.0, 0.0, 0.0, 0.0} }, cycle: 2}
+			d.color[0] = surface(to, main, target)
+			if !gfx::begin_pass(d): return
+			if to == 0: cleared = true
+			open = to
+			gfx::bind(PIPE)
+			gfx::bind_storage_buffer(gfx::VERTEX, 0, BUF)
+			gfx::uniforms(gfx::VERTEX, 0, View{float4{(n * 12) as f32, HEIGHT as f32, 2.0 / WIDTH as f32, 2.0 / HEIGHT as f32}})
+		gfx::bind_texture(gfx::FRAGMENT, 0, ATLAS, SMP)
+		gfx::bind_texture(gfx::FRAGMENT, 1, LUT, SMP)
+		gfx::bind_texture(gfx::FRAGMENT, 2, if B.tex > 0 { IMGS[B.tex - 1].tex } else if B.tex < 0 { surface(-B.tex - 1, main, target) } else { BLANK }, SMP)
+		gfx::draw(4, B.count, 0, B.first)
+	if open >= 0: gfx::end_pass()
+	else if gfx::begin_pass(target, gfx::Texture{0}, float4{c.x, c.y, c.z, 1.0}): gfx::end_pass()

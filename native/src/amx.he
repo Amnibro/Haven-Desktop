@@ -1,0 +1,290 @@
+namespace amx
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use mem
+use abk
+use adl
+use cty
+use vmsg
+use modals
+use gfx
+use json
+TQ net::Http[>..] ~= []
+TS net::Http[>..] ~= []
+SQ net::Http[>..] ~= []
+TURL byte[>..] ~= []
+TON ~= false
+POLL ~= 0.0
+TH ~= -1
+TX ~= -1
+MB ~= -1
+XQ ~= -1
+TAGS byte[>..] ~= []
+MEM byte[>..] ~= []
+PICK ~= false
+UID ~= 0
+sa(k const byte[:]) byte[>..]: page::tr(str("settings.admin.", k)[..])
+muted(t const byte[:]) byte[>..]: str("<p class=\"muted-text\">", vfmt::e(t)[..], "</p>")
+tunnel(s core::Srv&):
+	TQ.clear()
+	TQ.push(net::http_start("GET", str(s.base[..], "/api/tunnel/status")[..], abk::hdr(s, false)[..], ""))
+status(body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(body, d)
+	TON = core::gb(d, root, "active")
+	url := core::gs(d, root, "url")
+	starting := core::gb(d, root, "starting")
+	err := core::gs(d, root, "error")
+	TURL.clear()
+	if TON: TURL.append(url[..])
+	btn := page::el("tunnel-toggle-btn")
+	if btn != 0:
+		page::text(btn, page::tr(if TON { "settings.admin.tunnel_stop_btn" } else { "settings.admin.tunnel_start_btn" })[..])
+		page::attr(btn, "class", if TON { "btn-sm btn-danger" } else { "btn-sm btn-accent" })
+	st := page::el("tunnel-status-display")
+	if st == 0: return
+	line := if TURL.len > 0 { str(TURL[..]) } else if starting { sa("tunnel_starting") } else if err.len > 0 { str(err[..]) } else { sa("tunnel_inactive") }
+	page::text(st, line[..])
+	POLL = if starting { clock() + 2.0 } else { 0.0 }
+toggle(s core::Srv&):
+	want := str(if TON { "false" } else { "true" })
+	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"tunnel_enabled\",\"value\":\"", want[..], "\"}")[..])
+	pv := hin::value(page::el("tunnel-provider-select"))
+	body := str("{\"enabled\":", want[..], ",\"provider\":", core::jq(if pv.len > 0 { pv[..] } else { "localtunnel" })[..], "}")
+	TS.clear()
+	TS.push(net::http_start("POST", str(s.base[..], "/api/tunnel/sync")[..], abk::hdr(s, true)[..], body[..]))
+	st := page::el("tunnel-status-display")
+	if st != 0: page::text(st, sa(if TON { "tunnel_stopping" } else { "tunnel_starting" })[..])
+tags(s core::Srv&): TH = net::sio_call(s.ss[0], "admin-list-tags", "{}")
+open(s core::Srv&):
+	tunnel(s)
+	tags(s)
+	row := page::el("transfer-admin-row")
+	if row != 0: page::setstyle(row, "display", if vmsg::me(s).admin { "block" } else { "none" })
+span(ms int) byte[>..]:
+	h := ms / 3600000
+	m := (ms % 3600000) / 60000
+	if h > 0 { str(h, "h ", m, "m") } else { str(m, "m") }
+idle(d json::Doc&, a int):
+	host := page::el("idle-online-list")
+	if host == 0: return
+	o byte[>..] ~= []
+	hrs := core::gi(d, a, "thresholdHours")
+	c ~= core::kids(d, json::member(d, a, "users"))
+	while c >= 0:
+		un := core::gs(d, c, "username")
+		who := if un.len > 0 { str(un[..]) } else { sa("idle_online_unknown") }
+		tag := if core::gb(d, c, "isAdmin") { str(" <span class=\"muted-text\">", vfmt::e(sa("idle_online_admin")[..])[..], "</span>") } else { str("") }
+		on := span(core::gi(d, c, "onlineForMs"))
+		off := span(core::gi(d, c, "idleForMs"))
+		half := page::t1("settings.admin.idle_online_status", "online", on[..])
+		line := page::sub(half[..], "silent", off[..])
+		o.append(str("<div class=\"whitelist-item\" style=\"align-items:flex-start\"><span class=\"whitelist-username\" style=\"display:flex;flex-direction:column;gap:2px\"><span><strong>", vfmt::e(who[..])[..], "</strong>", tag[..], "</span><span class=\"muted-text\">", vfmt::e(line[..])[..], "</span></span></div>")[..])
+		c = d.nodes[c].next
+	if o.len == 0: o.append(muted(page::t1("settings.admin.idle_online_empty", "hours", str(if hrs > 0 { hrs } else { 4 })[..])[..])[..])
+	page::fill(host, o[..])
+tagrow(d json::Doc&, c int, roles int) byte[>..]:
+	id := core::gi(d, c, "id")
+	name := core::gs(d, c, "name")
+	rid := core::gi(d, c, "roleId")
+	opts byte[>..] ~= []
+	found ~= false
+	r ~= core::kids(d, roles)
+	while r >= 0:
+		v := core::gi(d, r, "id")
+		pick := if v == rid { str(" selected") } else { str("") }
+		if v == rid: found = true
+		rn := core::gs(d, r, "name")
+		opts.append(str("<option value=\"", v, "\"", pick[..], ">", vfmt::e(page::t1("settings.admin.tags_role_only", "role", rn[..])[..])[..], "</option>")[..])
+		r = d.nodes[r].next
+	any := if rid > 0 { str("") } else { str(" selected") }
+	gone := if rid > 0 && !found { str("<option value=\"", rid, "\" selected>", vfmt::e(sa("tags_role_missing")[..])[..], "</option>") } else { str("") }
+	label := vfmt::e(page::t1("settings.admin.tags_role_label", "name", name[..])[..])
+	uses := page::t1("settings.admin.tags_uses", "n", str(core::gi(d, c, "uses"))[..])
+	str("<div class=\"tag-admin-row\" data-tag-id=\"", id, "\" data-tag-name=\"", vfmt::e(name[..])[..], "\" data-tag-uses=\"", core::gi(d, c, "uses"), "\"><span class=\"tag-admin-name\">", vfmt::e(name[..])[..], "</span><span class=\"tag-admin-uses\">", vfmt::e(uses[..])[..], "</span><select class=\"tag-admin-role settings-select\" title=\"", label[..], "\"><option value=\"\"", any[..], ">", vfmt::e(sa("tags_role_anyone")[..])[..], "</option>", gone[..], opts[..], "</select><span class=\"tag-admin-row-actions\"><button class=\"btn-sm tag-admin-rename\">", vfmt::e(sa("tags_rename_btn")[..])[..], "</button> <button class=\"btn-sm btn-danger-fill tag-admin-delete\">", vfmt::e(sa("tags_delete_btn")[..])[..], "</button></span></div>")
+tagrows():
+	host := page::el("tag-admin-list")
+	if host == 0 || TAGS.len == 0: return
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(TAGS[..], d)
+	o byte[>..] ~= []
+	roles := json::member(d, root, "roles")
+	c ~= core::kids(d, json::member(d, root, "tags"))
+	while c >= 0:
+		o.append(tagrow(d, c, roles)[..])
+		c = d.nodes[c].next
+	if o.len == 0: o.append(muted(sa("tags_none")[..])[..])
+	page::fill(host, o[..])
+rename(row int):
+	name := dom::attrv(row, "data-tag-name")
+	page::fill(row, str("<input type=\"text\" class=\"tag-admin-edit-input settings-text-input\" maxlength=\"50\" value=\"", vfmt::e(name)[..], "\" autocomplete=\"off\"><span class=\"tag-admin-row-actions\"><button class=\"btn-sm btn-accent tag-admin-save\">", vfmt::e(sa("tags_save_btn")[..])[..], "</button> <button class=\"btn-sm tag-admin-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button></span>")[..])
+	list int[>..] ~= []
+	modal::all(row, "tag-admin-edit-input", list)
+	if list.len > 0: hin::focus(list[0], false)
+renameask(row int):
+	list int[>..] ~= []
+	modal::all(row, "tag-admin-edit-input", list)
+	if list.len == 0: return
+	v := hin::value(list[0])
+	fresh := vfmt::trim(v[..])
+	old byte[>..] ~= []
+	old.append(dom::attrv(row, "data-tag-name"))
+	id byte[>..] ~= []
+	id.append(dom::attrv(row, "data-tag-id"))
+	if fresh.len == 0 || fresh[..] == old[..]: tagrows(); return
+	half := page::t1("settings.admin.tags_rename_body", "from", old[..])
+	body := page::sub(half[..], "to", fresh[..])
+	mem::askfor(str("amxren|", id[..], "|", fresh[..])[..], sa("tags_rename_title")[..], body[..], sa("tags_rename_confirm")[..], true, false, "")
+	tagrows()
+dropask(row int):
+	name := dom::attrv(row, "data-tag-name")
+	half := page::t1("settings.admin.tags_delete_body", "name", name)
+	body := page::sub(half[..], "n", dom::attrv(row, "data-tag-uses"))
+	mem::askfor(str("amxdel|", dom::attrv(row, "data-tag-id"))[..], sa("tags_delete_title")[..], body[..], sa("tags_delete_confirm")[..], true, false, "")
+add(s core::Srv&):
+	inp := page::el("tag-admin-new")
+	v := hin::value(inp)
+	name := vfmt::trim(v[..])
+	if name.len == 0: return
+	TX = net::sio_call(s.ss[0], "admin-create-tag", str("{\"name\":", core::jq(name[..])[..], "}")[..])
+	hin::setvalue(inp, "")
+	core::note(s, page::t1("settings.admin.tags_added", "name", name[..])[..])
+confirmed(s core::Srv&, w const byte[:], v const byte[:]):
+	if w == "amxdel": TX = net::sio_call(s.ss[0], "admin-delete-tag", str("{\"tagId\":", v, "}")[..])
+	else if w == "amxren":
+		k := find(v, "|")
+		if k > 0: TX = net::sio_call(s.ss[0], "admin-rename-tag", str("{\"tagId\":", v[0..k], ",\"newName\":", core::jq(v[k + 1..v.len])[..], "}")[..])
+	else if w == "amxshut":
+		SQ.clear()
+		SQ.push(net::http_start("POST", str(s.base[..], "/api/admin/shutdown")[..], abk::hdr(s, false)[..], ""))
+changed(s core::Srv&, n int):
+	if !dom::iscls(n, "tag-admin-role"): return
+	row := dom::up_cls(n, "tag-admin-row")
+	v := hin::value(n)
+	role := if v.len > 0 { str(v[..]) } else { str("null") }
+	TX = net::sio_call(s.ss[0], "admin-set-tag-role", str("{\"tagId\":", dom::attrv(row, "data-tag-id"), ",\"roleId\":", role[..], "}")[..])
+members(s core::Srv&): MB = net::sio_call(s.ss[0], "get-all-members", "{}")
+transfer(s core::Srv&):
+	v := hin::value(page::el("transfer-admin-member"))
+	want := vfmt::lower(vfmt::trim(v[..])[..])
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(MEM[..], d)
+	c ~= core::kids(d, json::member(d, root, "members"))
+	while c >= 0:
+		un := core::gs(d, c, "username")
+		dn := core::gs(d, c, "displayName")
+		if (vfmt::lower(un[..])[..] == want[..] || vfmt::lower(dn[..])[..] == want[..]) && core::gi(d, c, "id") != s.uid && !core::gb(d, c, "banned"):
+			UID = core::gi(d, c, "id")
+			sheet(if dn.len > 0 { dn[..] } else { un[..] })
+			return
+		c = d.nodes[c].next
+	core::note(s, sa("transfer_pick")[..])
+ta(k const byte[:]) byte[>..]: page::tr(str("modals.transfer_admin.", k)[..])
+sheet(name const byte[:]):
+	warn := page::t1("modals.transfer_admin.warning", "username", vfmt::e(name)[..])
+	o byte[>..] ~= []
+	o.append(str("<div class=\"modal transfer-admin-modal\"><div class=\"modal-header\"><h4>🔑 ", vfmt::e(ta("title")[..])[..], "</h4><button class=\"modal-close-btn transfer-admin-close\">&times;</button></div><div class=\"modal-body\"><div class=\"transfer-admin-warning\"><div class=\"transfer-admin-warning-icon\">⚠️</div><div class=\"transfer-admin-warning-text\">", warn[..], "</div></div><p class=\"transfer-admin-note\">", ta("note")[..], "</p>")[..])
+	o.append(str("<div class=\"form-group\"><label class=\"form-label\">", vfmt::e(ta("password_label")[..])[..], "</label><input type=\"password\" id=\"transfer-admin-pw\" class=\"form-input\" placeholder=\"", vfmt::e(ta("password_placeholder")[..])[..], "\"></div><p id=\"transfer-admin-error\" class=\"transfer-admin-error\" style=\"display:none\"></p></div><div class=\"modal-actions\"><button class=\"btn-sm transfer-admin-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button class=\"btn-sm btn-danger transfer-admin-confirm\">", vfmt::e(ta("confirm_btn")[..])[..], "</button></div></div>")[..])
+	cty::pop("transfer-admin-overlay", o[..])
+send(s core::Srv&):
+	v := hin::value(page::el("transfer-admin-pw"))
+	if v.len == 0: return
+	XQ = net::sio_call(s.ss[0], "transfer-admin", str("{\"userId\":", UID, ",\"password\":", core::jq(v[..])[..], "}")[..])
+giphy(s core::Srv&):
+	inp := page::el("admin-giphy-key-input")
+	v := hin::value(inp)
+	k := vfmt::trim(v[..])
+	if k.len == 0: return
+	if k.len < 10 || k.len > 100: core::note(s, sa("gif_key_invalid")[..]); return
+	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"giphy_api_key\",\"value\":", core::jq(k[..])[..], "}")[..])
+	hin::setvalue(inp, "")
+	core::note(s, sa("gif_key_saved")[..])
+hours(s core::Srv&):
+	h := hin::value(page::el("idle-online-hours"))
+	v, ok := parse_int(h[..])
+	net::sio_emit(s.ss[0], "get-idle-online", str("{\"hours\":", if ok && v > 0 { v } else { 4 }, "}")[..])
+click(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "btn-sm")
+	if adl::hit(n, b, "tunnel-toggle-btn"): toggle(s); return true
+	if adl::hit(n, b, "tunnel-status-display") && TURL.len > 0: gfx::set_clipboard(TURL[..]); core::note(s, page::tr("common.copied")[..]); return true
+	if adl::hit(n, b, "idle-online-refresh"): hours(s); return true
+	if adl::hit(n, b, "admin-giphy-key-save"): giphy(s); return true
+	if adl::hit(n, b, "tag-admin-add-btn"): add(s); return true
+	if adl::hit(n, b, "server-shutdown-btn"): mem::askfor("amxshut|", page::tr("modals.common.confirm")[..], sa("shutdown_confirm")[..], page::tr("modals.common.confirm")[..], false, false, ""); return true
+	if adl::hit(n, b, "transfer-admin-member"): members(s); return false
+	if adl::hit(n, b, "transfer-admin-btn"):
+		if MEM.len > 0: transfer(s)
+		else: PICK = true; members(s)
+		return true
+	if b == 0: return false
+	row := dom::up_cls(n, "tag-admin-row")
+	if row != 0:
+		if dom::iscls(b, "tag-admin-rename"): rename(row)
+		else if dom::iscls(b, "tag-admin-delete"): dropask(row)
+		else if dom::iscls(b, "tag-admin-save"): renameask(row)
+		else if dom::iscls(b, "tag-admin-cancel"): tagrows()
+		else: return false
+		return true
+	if dom::up_cls(n, "transfer-admin-modal") == 0: return false
+	if dom::iscls(b, "transfer-admin-confirm"): send(s)
+	else if dom::iscls(b, "transfer-admin-cancel"): modal::close("transfer-admin-overlay")
+	else: return false
+	true
+event(nm const byte[:], d json::Doc&, a int):
+	if nm == "idle-online-list": idle(d, a)
+reply(s core::Srv&, h int, out byte[>..]&) bool:
+	ab byte[>..] ~= []
+	if h < 0 || !net::sio_ack(s.ss[0], h, ab): return false
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(ab[..], d)
+	out.append(core::node(d, if root >= 0 && json::kind(d, root) == json::K_ARR { d.nodes[root].first } else { root })[..])
+	true
+step(s core::Srv&):
+	if TQ.len > 0 && net::http_pump(TQ[0]) != net::HTTP_PENDING:
+		body byte[>..] ~= []
+		body.append(TQ[0].body[..])
+		TQ.clear()
+		status(body[..])
+	if TS.len > 0 && net::http_pump(TS[0]) != net::HTTP_PENDING:
+		TS.clear()
+		tunnel(s)
+	if POLL > 0.0 && clock() > POLL:
+		POLL = 0.0
+		tunnel(s)
+	if SQ.len > 0 && net::http_pump(SQ[0]) != net::HTTP_PENDING:
+		code := SQ[0].status
+		SQ.clear()
+		core::note(s, sa(if code == 200 { "shutdown_sent" } else { "update_failed" })[..])
+	t byte[>..] ~= []
+	if reply(s, TH, t):
+		TH = -1
+		TAGS.clear()
+		TAGS.append(t[..])
+		tagrows()
+	x byte[>..] ~= []
+	if reply(s, TX, x):
+		TX = -1
+		tags(s)
+	m byte[>..] ~= []
+	if reply(s, MB, m):
+		MB = -1
+		MEM.clear()
+		MEM.append(m[..])
+		if PICK: PICK = false; transfer(s)
+	r byte[>..] ~= []
+	if reply(s, XQ, r):
+		XQ = -1
+		d json::Doc ~= json::Doc{}
+		root, e := json::parse(r[..], d)
+		why := core::gs(d, root, "error")
+		line := page::el("transfer-admin-error")
+		if why.len > 0 && line != 0:
+			page::text(line, why[..])
+			page::setstyle(line, "display", "")
+			hin::setvalue(page::el("transfer-admin-pw"), "")
+		else:
+			modal::close("transfer-admin-overlay")
+			core::note(s, ta("success")[..])

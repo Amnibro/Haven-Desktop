@@ -1,0 +1,234 @@
+into abk.he
+lang he
+namespace abk
+use std, json, os
+
+```he
+use core
+use page
+use hv_dom
+use hv_input
+use look
+use vfmt
+use tstamp
+use cty
+use modals
+use adl
+use mem
+use vmsg
+use lang
+use eyes
+BL net::Http[>..] ~= []
+BA net::Http[>..] ~= []
+BK byte[>..] ~= []
+BN byte[>..] ~= []
+BP byte[>..] ~= []
+BI byte[>..] ~= []
+BW ~= 0.0
+HX := "0123456789ABCDEF"
+hdr(s core::Srv&, js bool) byte[>..]: str("Authorization: Bearer ", s.token[..], "\r\n", if js { "Content-Type: application/json\r\n" } else { "" })
+call(s core::Srv&, kind const byte[:], method const byte[:], path const byte[:], body const byte[:]):
+	BK.clear()
+	BK.append(kind)
+	BA.clear()
+	BA.push(net::http_start(method, str(s.base[..], path)[..], hdr(s, body.len > 0)[..], body))
+refresh(s core::Srv&):
+	BL.clear()
+	BL.push(net::http_start("GET", str(s.base[..], "/api/admin/auto-backups")[..], hdr(s, false)[..], ""))
+open(s core::Srv&):
+	if vmsg::me(s).admin: refresh(s)
+enc(v const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i v.len:
+		c := v[i] as int
+		keep := (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95 || c == 126
+		pc := if keep { str(v[i..i + 1]) } else { str("%", HX[c / 16..c / 16 + 1], HX[c % 16..c % 16 + 1]) }
+		o.append(pc[..])
+	o
+one(n int, d int) byte[>..]: str((n * 10 + d / 2) / d / 10, ".", (n * 10 + d / 2) / d % 10)
+fmtb(n int) byte[>..]: if n < 1024 { str(n, " B") } else if n < 1048576 { str(one(n, 1024)[..], " KB") } else if n < 1073741824 { str(one(n, 1048576)[..], " MB") } else { str((n * 100 + 536870912) / 1073741824 / 100, ".", tstamp::two((n * 100 + 536870912) / 1073741824 % 100)[..], " GB") }
+render(st int, b const byte[:]):
+	l := page::el("auto-backup-list")
+	if l == 0: return
+	o byte[>..] ~= []
+	if st != 200: o.append(str("<small class=\"settings-hint\" style=\"color:var(--danger)\">", page::t1("settings.admin.auto_backup_load_failed", "error", str("HTTP ", st)[..])[..], "</small>")[..])
+	else:
+		d json::Doc ~= json::Doc{}
+		root, err := json::parse(b, d)
+		fl := if root >= 0 { json::member(d, root, "files") } else { -1 }
+		c ~= core::kids(d, fl)
+		while c >= 0:
+			nm := core::gs(d, c, "name")
+			en := vfmt::e(nm[..])
+			mt, mok := json::as_f64(d, json::member(d, c, "mtime"))
+			ls := tstamp::localsecs((mt / 1000.0) as int)
+			cv := tstamp::civil(ls)
+			o.append(str("<div style=\"display:flex;gap:6px;align-items:center;justify-content:space-between;border:1px solid var(--border);padding:6px 8px;border-radius:4px\"><div style=\"min-width:0;flex:1\"><div style=\"overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:monospace;font-size:0.85em\">", en[..], "</div><small class=\"settings-hint\">", cv.m, "/", cv.d, "/", cv.y, ", ", tstamp::clock(ls, true)[..], " · ", fmtb(core::gi(d, c, "size"))[..], "</small></div><div style=\"display:flex;gap:4px;flex-shrink:0\"><button class=\"btn-sm auto-backup-dl-btn\" data-name=\"", en[..], "\">⬇️</button><button class=\"btn-sm auto-backup-del-btn\" data-name=\"", en[..], "\" title=\"", adl::tx("msg_toolbar.delete")[..], "\">🗑️</button></div></div>")[..])
+			c = d.nodes[c].next
+		if o.len == 0: o.append(str("<small class=\"settings-hint\">", adl::tx("settings.admin.auto_backup_none")[..], "</small>")[..])
+	page::fill(l, o[..])
+	dom::DIRTY = 1
+apply(d json::Doc&, root int):
+	look::put(page::el("auto-backup-enabled"), if core::gs(d, root, "auto_backup_enabled")[..] == "true" { "1" } else { "0" })
+	iv := core::gs(d, root, "auto_backup_interval_hours")
+	rt := core::gs(d, root, "auto_backup_retention")
+	sc := core::gs(d, root, "auto_backup_sections")
+	ivs := if iv.len > 0 { str(iv[..]) } else { str("24") }
+	rts := if rt.len > 0 { str(rt[..]) } else { str("7") }
+	scs := if sc.len > 0 { str(sc[..]) } else { str("channels,users,settings,messages") }
+	hin::setvalue(page::el("auto-backup-interval"), ivs[..])
+	hin::setvalue(page::el("auto-backup-retention"), rts[..])
+	for c adl::cbs(page::ROOT, "auto-backup-include"):
+		on ~= false
+		for p split(scs[..], ','): if vfmt::trim(p)[..] == dom::attrv(c, "value"): on = true
+		look::put(c, if on { "1" } else { "0" })
+picked(cls const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c adl::cbs(page::ROOT, cls): if dom::hasattr(c, "checked"): o.append(str(if o.len > 0 { "," } else { "" }, dom::attrv(c, "value"))[..])
+	o
+save(s core::Srv&):
+	en := dom::hasattr(page::el("auto-backup-enabled"), "checked")
+	iv := hin::value(page::el("auto-backup-interval"))
+	rt := hin::value(page::el("auto-backup-retention"))
+	sc := picked("auto-backup-include")
+	if en && sc.len == 0:
+		core::note(s, page::tr("toasts.backup_pick_one")[..], true)
+		return
+	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"auto_backup_enabled\",\"value\":\"", if en { "true" } else { "false" }, "\"}")[..])
+	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"auto_backup_interval_hours\",\"value\":", core::jq(if iv.len > 0 { iv[..] } else { "24" })[..], "}")[..])
+	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"auto_backup_retention\",\"value\":", core::jq(if rt.len > 0 { rt[..] } else { "7" })[..], "}")[..])
+	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"auto_backup_sections\",\"value\":", core::jq(sc[..])[..], "}")[..])
+	core::note(s, page::tr("settings.admin.auto_backup_saved")[..])
+reauth(purpose const byte[:], name const byte[:], include const byte[:]):
+	BP.clear()
+	BP.append(purpose)
+	BN.clear()
+	BN.append(name)
+	BI.clear()
+	BI.append(include)
+	cty::pop("admin-reauth-modal", str("<div class=\"modal\" style=\"max-width:380px\"><h3 class=\"modal-title\">", adl::tx("admin_reauth.title")[..], "</h3><p class=\"settings-hint reauth-hint\">", adl::tx("admin_reauth.hint")[..], "</p><div class=\"form-group reauth-pw-row\"><input type=\"password\" class=\"form-input reauth-pw\" id=\"reauth-pw\" data-submit=\"1\" placeholder=\"", adl::tx("admin_reauth.password")[..], "\" autocomplete=\"current-password\"></div><div class=\"form-group\"><input type=\"text\" class=\"form-input reauth-code\" id=\"reauth-code\" data-submit=\"1\" inputmode=\"numeric\" maxlength=\"11\" placeholder=\"", adl::tx("admin_reauth.code")[..], "\"></div><p class=\"reauth-error\" id=\"reauth-error\" style=\"color:var(--danger,#ed4245);min-height:1em;margin:0\"></p><div class=\"modal-actions\"><button class=\"btn-sm\" id=\"reauth-cancel\">", adl::tx("modals.common.cancel")[..], "</button><button class=\"btn-sm btn-accent\" id=\"reauth-ok\">", adl::tx("admin_reauth.continue")[..], "</button></div></div>")[..])
+	eyes::scan(page::el("admin-reauth-modal"))
+	hin::focus(page::el("reauth-pw"), false)
+rok(s core::Srv&):
+	pw := hin::value(page::el("reauth-pw"))
+	cd := hin::value(page::el("reauth-code"))
+	cv := vfmt::trim(cd[..])
+	if pw.len == 0:
+		page::text(page::el("reauth-error"), page::tr("admin_reauth.need_password")[..])
+		dom::DIRTY = 1
+		return
+	modal::close("admin-reauth-modal")
+	b byte[>..] ~= []
+	b.append(str("{\"purpose\":", core::jq(BP[..])[..], ",\"name\":", core::jq(BN[..])[..], ",\"include\":", core::jq(BI[..])[..], ",\"password\":", core::jq(pw[..])[..], ",\"code\":", core::jq(cv[..])[..], "}")[..])
+	call(s, "tick", "POST", "/api/admin/download-ticket", b[..])
+del(s core::Srv&, name const byte[:]): call(s, "del", "DELETE", str("/api/admin/auto-backups/", enc(name)[..])[..], "")
+submit(s core::Srv&, n int) bool:
+	if n != 0 && (n == page::el("reauth-pw") || n == page::el("reauth-code")):
+		rok(s)
+		return true
+	false
+click(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "btn-sm")
+	dl := dom::up_cls(n, "auto-backup-dl-btn")
+	dd := dom::up_cls(n, "auto-backup-del-btn")
+	if adl::hit(n, b, "auto-backup-save-btn"):
+		save(s)
+		return true
+	if adl::hit(n, b, "auto-backup-run-now-btn"):
+		call(s, "run", "POST", "/api/admin/auto-backups/run-now", "")
+		return true
+	if adl::hit(n, b, "auto-backup-refresh-btn"):
+		refresh(s)
+		return true
+	if adl::hit(n, b, "reauth-ok"):
+		rok(s)
+		return true
+	if adl::hit(n, b, "reauth-cancel"):
+		modal::close("admin-reauth-modal")
+		return true
+	if adl::hit(n, b, "backup-select-all-btn") || adl::hit(n, b, "backup-select-none-btn"):
+		for c adl::cbs(page::ROOT, "backup-include"): look::put(c, if adl::hit(n, b, "backup-select-all-btn") { "1" } else { "0" })
+		return true
+	if adl::hit(n, b, "run-cleanup-now-btn"):
+		net::sio_emit(s.ss[0], "run-cleanup-now", "{}")
+		core::note(s, page::tr("toasts.cleanup_triggered")[..])
+		return true
+	if adl::hit(n, b, "backup-download-btn"):
+		inc := picked("backup-include")
+		if inc.len == 0:
+			core::note(s, page::tr("toasts.backup_pick_one")[..], true)
+			return true
+		if find(inc[..], "messages") >= 0 || find(inc[..], "files") >= 0:
+			mem::askfor(str("bkheavy|", inc[..])[..], page::tr("modals.common.confirm")[..], page::tr("confirm.backup_heavy")[..], page::tr("modals.common.confirm")[..], false, false, "")
+			return true
+		reauth("backup", "", inc[..])
+		return true
+	if dl != 0:
+		reauth("auto-backup", dom::attrv(dl, "data-name"), "")
+		return true
+	if dd != 0:
+		mem::askfor(str("abdel|", dom::attrv(dd, "data-name"))[..], page::tr("modals.common.confirm")[..], page::t1("settings.admin.auto_backup_delete_confirm", "name", dom::attrv(dd, "data-name"))[..], page::tr("msg_toolbar.delete")[..], true, false, "")
+		return true
+	false
+safe_name(raw const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i raw.len:
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-': o.push(c)
+	if o.len == 0 || o[0] == '.' || find(o[..], "..") >= 0: return str("haven-backup.tar.gz")
+	o
+saved(s core::Srv&, b const byte[:], hd const byte[:], fb const byte[:]):
+	k := find(hd, "filename=\"")
+	r := if k >= 0 { str(hd[k + 10..]) } else { str("") }
+	e := find(r[..], "\"")
+	got := if e > 0 { str(r[0..e]) } else { str(fb) }
+	fnm := safe_name(if got.len == 0 || find(got[..], "/") >= 0 || find(got[..], "\\") >= 0 { fb } else { got[..] })
+	hm byte[>..] ~= []
+	env("HOME", hm)
+	dir := str(hm[..], "/Downloads")
+	make_dir(dir[..])
+	write_file_atomic(str(dir[..], "/", fnm[..])[..], b)
+	core::note(s, str(lang::t("Saved to Downloads:"), " ", fnm[..])[..])
+done(s core::Srv&, st int, b const byte[:], hd const byte[:]):
+	k := str(BK[..])
+	good := st >= 200 && st < 300
+	if k == "run":
+		rm := if good { str(page::tr("settings.admin.auto_backup_triggered")[..]) } else { page::t1("settings.admin.auto_backup_run_failed", "error", str("HTTP ", st)[..]) }
+		core::note(s, rm[..], !good)
+		BW = if good { clock() + 3.0 } else { 0.0 }
+	else if k == "del":
+		if good: refresh(s)
+		else: core::note(s, page::tr("settings.admin.auto_backup_delete_failed")[..], true)
+	else if k == "tick":
+		d json::Doc ~= json::Doc{}
+		root, err := json::parse(b, d)
+		tk := if root >= 0 { core::gs(d, root, "ticket") } else { str("") }
+		em := if root >= 0 { core::gs(d, root, "error") } else { str("") }
+		pf := page::tr("admin_reauth.failed")
+		if tk.len == 0: core::note(s, if em.len > 0 { em[..] } else { pf[..] }, true)
+		else:
+			path := if BP[..] == "auto-backup" { str("/api/admin/auto-backups/", enc(BN[..])[..], "?ticket=", tk[..]) } else { str("/api/admin/backup?ticket=", tk[..]) }
+			if BP[..] != "auto-backup": core::note(s, page::tr("toasts.backup_started")[..])
+			call(s, "get", "GET", path[..], "")
+	else if k == "get":
+		if good: saved(s, b, hd, BN[..])
+		else: core::note(s, page::tr("admin_reauth.failed")[..], true)
+step(s core::Srv&):
+	if BL.len > 0 && net::http_pump(BL[0]) != net::HTTP_PENDING:
+		lb byte[>..] ~= []
+		lb.append(BL[0].body[..])
+		ls := BL[0].status
+		BL.clear()
+		render(ls, lb[..])
+	if BA.len > 0 && net::http_pump(BA[0]) != net::HTTP_PENDING:
+		ab byte[>..] ~= []
+		ab.append(BA[0].body[..])
+		ah byte[>..] ~= []
+		ah.append(net::http_header(BA[0].head, "content-disposition")[..])
+		st := BA[0].status
+		BA.clear()
+		done(s, st, ab[..], ah[..])
+	if BW > 0.0 && clock() > BW:
+		BW = 0.0
+		refresh(s)
+```

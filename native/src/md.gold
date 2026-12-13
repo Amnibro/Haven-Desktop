@@ -1,0 +1,126 @@
+into md.he
+lang he
+namespace md
+use std, ui
+
+```he
+use core
+B := 1
+I := 2
+C := 4
+S := 8
+L := 16
+M := 32
+Q := 64
+H := 128
+K := 256
+P := 512
+E := 1024
+U := 2048
+names byte[>..] ~= []
+LH := 21.0
+PH := 228.0
+EW := 23.0
+struct Fonts { r ui::Font = ui::Font{0}, b ui::Font = ui::Font{0}, i ui::Font = ui::Font{0}, m ui::Font = ui::Font{0} }
+struct Lay { x f32 = 0.0, y f32 = 0.0, w f32 = 0.0 }
+pick(f Fonts&, st int) ui::Font: if (st & (C | K)) != 0 { f.m } else if (st & B) != 0 { f.b } else if (st & I) != 0 { f.i } else { f.r }
+starts(s const byte[:], p const byte[:]) bool: s.len >= p.len && s[0..p.len] == p
+pline(s const byte[:]) bool: o := if starts(s, "spoiler-img:") { 12 } else { 0 }; r := s[o..s.len]; find(r, " ") < 0 && ((starts(r, "/uploads/") && core::is_pic(r)) || (starts(r, "e2e-img:image/") && find(r, ":/uploads/") > 0))
+qend(t const byte[:], a int, e int) int:
+	k ~= a
+	while k < e && t[k] != '"': k += 1
+	k
+word(c byte) bool: (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128
+clen(c byte) int: if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+cpat(t const byte[:], i int, b int) int:
+	n := clen(t[i]); v ~= if n == 1 { t[i] as int } else if n == 2 { (t[i] as int) & 31 } else if n == 3 { (t[i] as int) & 15 } else { (t[i] as int) & 7 }
+	if i + n > b: return 0
+	for k n - 1: v = v * 64 + ((t[i + k + 1] as int) & 63)
+	v
+is_emoji(v int) bool: v >= 0x1F000 || (v >= 0x2600 && v < 0x27C0) || (v >= 0x2B00 && v < 0x2C00) || (v >= 0x2300 && v < 0x2400)
+emoji(t const byte[:], i int, b int) int:
+	if (t[i] as int) < 226 || !is_emoji(cpat(t, i, b)): return 0
+	j ~= i + clen(t[i])
+	while j < b:
+		w := cpat(t, j, b)
+		if w == 0xFE0F || (w >= 0x1F3FB && w <= 0x1F3FF): j += clen(t[j]); continue
+		if w != 0x200D || j + 3 >= b: break
+		j += 3; j += clen(t[j])
+	min(j, b) - i
+frag(out int[>..]&, l Lay&, a int, b int, st int, la int, lb int): out.push(l.x as int); out.push(l.y as int); out.push(a); out.push(b); out.push(st); out.push(la); out.push(lb)
+put(f Fonts&, t const byte[:], a int, b int, st int, la int, lb int, l Lay&, out int[>..]&):
+	ft := pick(f, st); i ~= a
+	while i < b:
+		s0 := i; e ~= i
+		while i < b:
+			j ~= i
+			while j < b && t[j] == ' ': j += 1
+			k ~= j
+			while k < b && t[k] != ' ': k += 1
+			ww := ui::text_width(ft, t[s0..k])
+			if ww > l.w && l.x == 0.0 && e == s0:
+				while k > j + 1 && (ui::text_width(ft, t[s0..k]) > l.w || (k < t.len && ((t[k] as int) & 192) == 128)): k -= 1
+				e = k; i = k; break
+			if l.x + ww > l.w: break
+			e = k; i = k
+		if e > s0: frag(out, l, s0, e, st, la, lb); l.x += ui::text_width(ft, t[s0..e])
+		if i < b: l.x = 0.0; l.y += LH
+		while i < b && l.x == 0.0 && t[i] == ' ': i += 1
+mark(t const byte[:], i int, b int) int:
+	c := t[i]; d := if i + 1 < b { t[i + 1] } else { ' ' }
+	if c == '*' && d == '*': return 20000 + B
+	if c == '~' && d == '~': return 20000 + S
+	if c == '|' && d == '|': return 20000 + H
+	if c == '_' && (d == '_' || d == ' '): return 0
+	if c == '*' || c == '_': return 10000 + I
+	if c == '`': return 10000 + C
+	0
+line(f Fonts&, t const byte[:], a int, b int, base int, l Lay&, out int[>..]&):
+	i ~= a; s0 ~= a; st ~= base
+	while i < b:
+		c := t[i]; m := if (st & C) != 0 && c != '`' { 0 } else { mark(t, i, b) }; n := m / 10000; bit := m % 10000; edge := i == a || !word(t[i - 1]); plain := (st & C) == 0
+		if n > 0 && c == '_' && (st & I) == 0 && !edge: i += 1; continue
+		if n > 0 && ((st & bit) != 0 || find(t[i + n..b], t[i..i + n]) >= 0): put(f, t, s0, i, st, 0, 0, l, out); st = st ^ bit; i += n; s0 = i; continue
+		if n > 0: i += n; continue
+		if plain && (starts(t[i..b], "http://") || starts(t[i..b], "https://")):
+			j ~= i
+			while j < b && t[j] != ' ': j += 1
+			put(f, t, s0, i, st, 0, 0, l, out); put(f, t, i, j, st | L, i, j, l, out); i = j; s0 = i; continue
+		p := if plain && starts(t[i..b], "[file:") { find(t[i..b], "](") } else { -1 }; q := if p < 0 { -1 } else { find(t[i + p..b], ")") }
+		if q > 0:
+			u := i + p + 2; bar := find(t[u..i + p + q], "|")
+			put(f, t, s0, i, st, 0, 0, l, out); put(f, t, i + 6, i + p, st | L, u, if bar < 0 { i + p + q } else { u + bar }, l, out); i = i + p + q + 1; s0 = i; continue
+		if plain && c == '@' && edge && i + 1 < b && word(t[i + 1]):
+			j ~= i + 1
+			while j < b && word(t[j]): j += 1
+			put(f, t, s0, i, st, 0, 0, l, out); put(f, t, i, j, st | M, 0, 0, l, out); i = j; s0 = i; continue
+		cj := if plain && c == ':' && names.len > 0 && i + 2 < b { find(t[i + 1..b], ":") } else { -1 }
+		if cj > 0 && cj < 40 && find(names[..], t[i..i + cj + 2]) >= 0:
+			put(f, t, s0, i, st, 0, 0, l, out)
+			if l.x + EW > l.w && l.x > 0.0: l.x = 0.0; l.y += LH
+			frag(out, l, i + 1, i + 1 + cj, st | E | U, 0, 0); l.x += EW; i += cj + 2; s0 = i; continue
+		g := if plain { emoji(t, i, b) } else { 0 }
+		if g > 0:
+			put(f, t, s0, i, st, 0, 0, l, out)
+			if l.x + EW > l.w && l.x > 0.0: l.x = 0.0; l.y += LH
+			frag(out, l, i, i + g, st | E, 0, 0); l.x += EW; i += g; s0 = i; continue
+		i += 1
+	put(f, t, s0, b, st, 0, 0, l, out)
+layout(f Fonts&, t const byte[:], w f32, out int[>..]&) f32:
+	out.clear(); l ~= Lay{w: w}; i ~= 0; code ~= false
+	while i < t.len:
+		e ~= i
+		while e < t.len && t[e] != '\n': e += 1
+		s := t[i..e]; fence := starts(s, "```"); one := fence && !code && s.len > 6 && s[s.len - 3..s.len] == "```"; h := if starts(s, "### ") { 4 } else if starts(s, "## ") { 3 } else if starts(s, "# ") { 2 } else { 0 }
+		if fence && !one: code = !code; i = e + 1; continue
+		kind := if one { 1 } else if code { 2 } else if pline(s) { 3 } else if starts(s, "e2e-file:{") && find(s, "\"name\":\"") > 0 { 5 } else if starts(s, "/uploads/") && s.len > 10 && find(s, " ") < 0 { 7 } else if starts(s, "> ") { 4 } else { 0 }
+		if kind == 1: put(f, t, i + 3, e - 3, K, 0, 0, l, out)
+		if kind == 2: put(f, t, i, e, K, 0, 0, l, out)
+		if kind == 3: frag(out, l, i, e, P, i, e); l.y += PH - LH
+		if kind == 4: line(f, t, i + 2, e, Q, l, out)
+		if kind == 7: put(f, t, i + 9, e, L, i, e, l, out)
+		if kind == 5: put(f, t, i + find(s, "\"name\":\"") + 8, qend(t, i + find(s, "\"name\":\"") + 8, e), L, i, e, l, out)
+		if kind == 0: line(f, t, i + h, e, if h > 0 { B } else { 0 }, l, out)
+		l.x = 0.0; l.y += LH; i = e + 1
+	max(l.y, LH)
+```

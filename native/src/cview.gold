@@ -1,0 +1,972 @@
+into cview.he
+lang he
+namespace cview
+use std, crypto.rand, json, net.http
+
+```he
+use core
+use lang
+use page
+use hv_dom
+use hv_input
+use hv_layout
+use modals
+use cty
+use vfmt
+use vmsg
+use tstamp
+use dcv
+CODE byte[>..] ~= []
+DATA byte[>..] ~= []
+ERR byte[>..] ~= []
+EV byte[>..] ~= []
+COLOR byte[>..] ~= []
+LASTSD byte[>..] ~= []
+LASTAD ~= -1
+RQ ~= -1
+AQ ~= -1
+AK ~= 0
+YR ~= 0
+MO ~= 0
+VIEW ~= 0
+EDIT ~= 0
+BSEL ~= 0
+BEDIT ~= 0
+BID ~= 0
+BR ~= 0
+BS ~= 0
+BWIN ~= -1
+BHAD ~= false
+DELK ~= 0
+ASKT byte[>..] ~= []
+ASKB byte[>..] ~= []
+LASTENT byte[>..] ~= []
+LOADED ~= false
+AT ~= 0.0
+SOON ~= 0.0
+SEEN ~= 0
+WANT byte[>..] ~= []
+WID ~= 0
+CFLASH ~= 0
+CFLASHAT ~= 0.0
+struct Grid { first int = 0, lead int = 0, days int = 0, cells int = 0, start int = 0 }
+mode(s core::Srv&) int:
+	k := core::find_chan(s, s.cur[..])
+	if k < 0 || s.chans[k].dm: 0 else: s.chans[k].mode
+cls(m int) const byte[:]: if m == 2 { "calendar-view" } else if m == 3 { "bracket-view" } else if m == 4 { "docs-view" } else if m == 5 { "overview-view" } else { "" }
+first(d json::Doc&, r int) int: if r >= 0 && json::kind(d, r) == json::K_ARR { d.nodes[r].first as int } else { r }
+event(m int) const byte[:]: if m == 2 { "calendar-events" } else if m == 3 { "bracket-list" } else if m == 5 { "overview-data" } else { "" }
+failed(m int) const byte[:]: if m == 2 { "calendar.load_failed" } else if m == 3 { "bracket.load_failed" } else { "overview.load_failed" }
+at(t const byte[:]) int: if t.len >= 19 { tstamp::parse_iso(t) } else { tstamp::parse_iso(str(t[0..min(10, t.len)], "T00:00:00")[..]) }
+utc(ls int) int: ls - tstamp::offset(ls - tstamp::offset(ls))
+local(t const byte[:]) int: tstamp::localsecs(at(t))
+now() int: tstamp::localsecs(time() as int)
+day(ls int) byte[>..]:
+	c := tstamp::civil(ls)
+	str(c.y, "-", tstamp::two(c.m)[..], "-", tstamp::two(c.d)[..])
+hhmm(ls int) byte[>..]: str(tstamp::two((ls % 86400) / 3600)[..], ":", tstamp::two((ls % 3600) / 60)[..])
+monthstart(y int, m int) int:
+	yy := y + tstamp::floordiv(m - 1, 12)
+	mm := m - tstamp::floordiv(m - 1, 12) * 12
+	at(str(yy, "-", tstamp::two(mm)[..], "-01")[..])
+grid() Grid:
+	f := monthstart(YR, MO)
+	lead := ((tstamp::floordiv(f, 86400) + 4) % 7 + 7) % 7
+	days := (monthstart(YR, MO + 1) - f) / 86400
+	Grid{first: f, lead: lead, days: days, cells: (lead + days + 7 - 1) / 7 * 7, start: f - lead * 86400}
+load(s core::Srv&, m int, quiet bool = false):
+	body ~= str("{\"code\":", core::jq(CODE[..])[..])
+	if m == 2:
+		g := grid()
+		body.append(str(",\"from\":\"", tstamp::iso(utc(g.start))[..], "\",\"to\":\"", tstamp::iso(utc(g.start + g.cells * 86400))[..], "\"")[..])
+	body.append("}")
+	RQ = net::sio_call(s.ss[0], event(m), body[..])
+	AT = clock()
+	LOADED = quiet
+begin(s core::Srv&, code const byte[:], m int):
+	CODE.clear()
+	CODE.append(code)
+	DATA.clear()
+	ERR.clear()
+	SOON = 0.0
+	SEEN = core::FRESH
+	load(s, m)
+	s.rev += 1
+send(s core::Srv&, k int, ev const byte[:], body const byte[:]):
+	AQ = net::sio_call(s.ss[0], ev, body)
+	AK = k
+shortday(ls int) byte[>..]:
+	c := tstamp::civil(ls)
+	str(tstamp::month(c.m, false)[..], " ", c.d)
+range(x int, y int) byte[>..]:
+	a := tstamp::clock(x, false); b := tstamp::clock(y, false)
+	if a.len > 3 && b.len > 3 && a[a.len - 2..a.len] == b[b.len - 2..b.len]: return str(a[0..a.len - 3], " – ", b[..])
+	str(a[..], " – ", b[..])
+when(a const byte[:], b const byte[:], allday bool, full bool) byte[>..]:
+	x := if allday { at(a) } else { local(a) }
+	y := if allday { at(b) } else { local(b) }
+	same := day(x)[..] == day(y)[..]
+	l := if full { str(tstamp::weekday(x)[..], ", ", tstamp::longdate(x)[..]) } else { shortday(x) }
+	r := if full { str(tstamp::weekday(y)[..], ", ", tstamp::longdate(y)[..]) } else { shortday(y) }
+	if allday:
+		days ~= str(l[..])
+		if !same: days.append(str(" – ", r[..])[..])
+		return str(days[..], " · ", page::tr("calendar.all_day")[..])
+	if same:
+		if !full: return range(x, y)
+		return str(l[..], ", ", range(x, y)[..])
+	join := if full { " at " } else { ", " }
+	str(l[..], join, tstamp::clock(x, false)[..], " – ", r[..], join, tstamp::clock(y, false)[..])
+allday(d json::Doc&, c int) bool: core::gb(d, c, "allDay") || core::gi(d, c, "allDay") != 0
+tint(d json::Doc&, c int) byte[>..]:
+	col := core::gs(d, c, "color")
+	if col.len == 0: return str("var(--accent)")
+	vfmt::e(col[..])
+on(d json::Doc&, c int, ds int) bool:
+	a := core::gs(d, c, "startsAt"); b := core::gs(d, c, "endsAt")
+	if allday(d, c):
+		k := day(ds)
+		return a.len >= 10 && b.len >= 10 && lang::cmp(a[0..10], k[..]) <= 0 && lang::cmp(b[0..10], k[..]) >= 0
+	s := local(a[..]); e := local(b[..])
+	s < ds + 86400 && (e > ds || s >= ds)
+later(d json::Doc&, a int, b int) bool:
+	x := allday(d, a); y := allday(d, b)
+	if x != y: return y
+	c := lang::cmp(core::gs(d, a, "startsAt")[..], core::gs(d, b, "startsAt")[..])
+	if c != 0: return c > 0
+	core::gi(d, a, "id") > core::gi(d, b, "id")
+order(d json::Doc&, arr int) int[>..]:
+	o int[>..] ~= []
+	c ~= core::kids(d, arr)
+	while c >= 0:
+		o.push(c)
+		i ~= o.len - 1
+		while i > 0 && later(d, o[i - 1], o[i]):
+			t := o[i - 1]
+			o[i - 1] = o[i]
+			o[i] = t
+			i -= 1
+		c = d.nodes[c].next
+	o
+btn(cl const byte[:], attr const byte[:], key const byte[:]) byte[>..]: str("<button type=\"button\" class=\"", cl, "\" ", attr, ">", vfmt::e(page::tr(key)[..])[..], "</button>")
+calendar(s core::Srv&) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(DATA[..], d)
+	o := first(d, r)
+	canpost := core::gb(d, o, "canPost")
+	g := grid()
+	c0 := tstamp::civil(g.first)
+	h ~= str("<div class=\"cal-root\" id=\"cal-root\"><div class=\"cal-toolbar\"><button type=\"button\" class=\"btn-sm cal-nav\" data-cal=\"prev\" aria-label=\"", vfmt::e(page::tr("calendar.previous_month")[..])[..], "\">‹</button><h2 class=\"cal-title\" aria-live=\"polite\">", tstamp::month(c0.m, true)[..], " ", c0.y, "</h2><button type=\"button\" class=\"btn-sm cal-nav\" data-cal=\"next\" aria-label=\"", vfmt::e(page::tr("calendar.next_month")[..])[..], "\">›</button>", btn("btn-sm", "data-cal=\"today\"", "calendar.today")[..], "<span class=\"cal-spacer\"></span>")
+	if canpost: h.append(str("<button type=\"button\" class=\"btn-sm btn-accent\" data-cal=\"add\">＋ ", vfmt::e(page::tr("calendar.add_event")[..])[..], "</button>")[..])
+	h.append("</div><div class=\"cal-grid\" role=\"grid\">")
+	for i 7: h.append(str("<div class=\"cal-weekday\" role=\"columnheader\">", tstamp::weekday(g.start + i * 86400)[0..3], "</div>")[..])
+	today := day(now())
+	ord := order(d, json::member(d, o, "events"))
+	for i g.cells:
+		ds := g.start + i * 86400
+		k := day(ds)
+		cc := tstamp::civil(ds)
+		chips byte[>..] ~= []
+		n ~= 0
+		for j ord.len:
+			c := ord[j]
+			if !on(d, c, ds): continue
+			n += 1
+			if n > 3: continue
+			title := vfmt::e(core::gs(d, c, "title")[..])
+			begin := local(core::gs(d, c, "startsAt")[..])
+			tm byte[>..] ~= []
+			if !allday(d, c) && begin >= ds: tm.append(str("<span class=\"cal-chip-time\">", tstamp::clock(begin, false)[..], "</span> ")[..])
+			chips.append(str("<button type=\"button\" class=\"cal-chip", if core::gs(d, c, "mine")[..] == "going" { " cal-chip-going" } else { "" }, "\" data-cal-event=\"", core::gi(d, c, "id"), "\" style=\"--cal-color:", tint(d, c)[..], "\" title=\"", title[..], "\">", tm[..], title[..], "</button>")[..])
+		if n > 3: chips.append(str("<button type=\"button\" class=\"cal-more\" data-cal-more=\"", k[..], "\">", vfmt::e(page::t1("calendar.more", "count", str(n - 3)[..])[..])[..], "</button>")[..])
+		h.append(str("<div class=\"cal-day", if cc.m != c0.m { " cal-other" } else { "" }, if k[..] == today[..] { " cal-today" } else { "" }, if canpost { " cal-can-add" } else { "" }, "\" role=\"gridcell\" data-day=\"", k[..], "\"><span class=\"cal-date\">", cc.d, "</span>", chips[..], "</div>")[..])
+	h.append("</div>")
+	if ERR.len > 0 || !LOADED: h.append(str("<p class=\"cal-status muted-text\">", if ERR.len > 0 { vfmt::e(ERR[..]) } else { vfmt::e(page::tr("calendar.loading")[..]) }, "</p>")[..])
+	h.append("<div class=\"cal-agenda\">")
+	any ~= false
+	for i g.days:
+		ds := g.first + i * 86400
+		items byte[>..] ~= []
+		for j ord.len:
+			c := ord[j]
+			if !on(d, c, ds) || i > 0 && on(d, c, ds - 86400): continue
+			loc := core::gs(d, c, "location")
+			going := core::gi(d, c, "going")
+			items.append(str("<button type=\"button\" class=\"cal-agenda-item\" data-cal-event=\"", core::gi(d, c, "id"), "\" style=\"--cal-color:", tint(d, c)[..], "\"><span class=\"cal-agenda-when\">", vfmt::e(when(core::gs(d, c, "startsAt")[..], core::gs(d, c, "endsAt")[..], allday(d, c), false)[..])[..], "</span><span class=\"cal-agenda-title\">", vfmt::e(core::gs(d, c, "title")[..])[..], "</span>")[..])
+			if loc.len > 0: items.append(str("<span class=\"cal-agenda-where\">📍 ", vfmt::e(loc[..])[..], "</span>")[..])
+			if going > 0: items.append(str("<span class=\"cal-agenda-count\">", vfmt::e(page::t1("calendar.going_count", "count", str(going)[..])[..])[..], "</span>")[..])
+			items.append("</button>")
+		if items.len > 0:
+			any = true
+			cc := tstamp::civil(ds)
+			h.append(str("<section class=\"cal-agenda-day\" data-cal-day=\"", day(ds)[..], "\"><h3>", tstamp::weekday(ds)[..], ", ", tstamp::month(cc.m, true)[..], " ", cc.d, "</h3>", items[..], "</section>")[..])
+	if !any && LOADED && ERR.len == 0: h.append(str("<p class=\"cal-empty muted-text\">", vfmt::e(page::tr(if canpost { "calendar.empty_can_add" } else { "calendar.empty" })[..])[..], "</p>")[..])
+	h.append("</div></div>")
+	h
+item(kind const byte[:], code const byte[:], id int, inner const byte[:]) byte[>..]: str("<li><button type=\"button\" class=\"ov-item\" data-ov-kind=\"", kind, "\" data-ov-code=\"", vfmt::e(code)[..], "\" data-ov-id=\"", id, "\">", inner, "</button></li>")
+where(d json::Doc&, n int) byte[>..]: str("<span class=\"ov-channel\">#", vfmt::e(core::gs(d, n, "channelName")[..])[..], "</span>")
+card(kind const byte[:], title const byte[:], items const byte[:], count int, empty const byte[:]) byte[>..]: str("<section class=\"ov-card ov-", kind, "\"><h3>", vfmt::e(title)[..], "</h3>", if !LOADED && DATA.len == 0 { str("<p class=\"muted-text\">", vfmt::e(page::tr("overview.loading")[..])[..], "</p>") } else if count > 0 { str("<ul class=\"ov-list\">", items, "</ul>") } else { str("<p class=\"muted-text ov-empty\">", vfmt::e(empty)[..], "</p>") }, "</section>")
+overview(s core::Srv&) byte[>..]:
+	sd json::Doc ~= json::Doc{}
+	sr, se := json::parse(s.settings[..], sd)
+	name ~= core::gs(sd, sr, "server_name")
+	if name.len == 0: name = core::gs(sd, sr, "server_name_effective")
+	if name.len == 0: name = str("Haven")
+	banner := core::gs(sd, sr, "server_banner")
+	icon := core::gs(sd, sr, "server_icon")
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(DATA[..], d)
+	o := first(d, r)
+	today := day(now())
+	ev byte[>..] ~= []
+	nev ~= 0
+	c ~= core::kids(d, json::member(d, o, "events"))
+	while c >= 0:
+		whole := allday(d, c)
+		starts := core::gs(d, c, "startsAt")
+		ends := core::gs(d, c, "endsAt")
+		if !whole || ends.len < 10 || lang::cmp(ends[0..10], today[..]) >= 0:
+			nev += 1
+			cv := tstamp::civil(if whole { at(starts[..]) } else { local(starts[..]) })
+			going := core::gi(d, c, "going")
+			ev.append(item("event", core::gs(d, c, "channelCode")[..], core::gi(d, c, "id"), str("<span class=\"ov-date\" style=\"--cal-color:", tint(d, c)[..], "\"><span class=\"ov-date-month\">", tstamp::month(cv.m, false)[..], "</span><span class=\"ov-date-day\">", cv.d, "</span></span><span class=\"ov-body\"><span class=\"ov-title\">", vfmt::e(core::gs(d, c, "title")[..])[..], "</span><span class=\"ov-meta\">", vfmt::e(when(starts[..], ends[..], whole, false)[..])[..], " · ", where(d, c)[..], if going > 0 { str(" · ", vfmt::e(page::t1("calendar.going_count", "count", str(going)[..])[..])[..]) } else { str("") }, if core::gs(d, c, "mine")[..] == "going" { str(" <span class=\"ov-going\">✓ ", vfmt::e(page::tr("calendar.going")[..])[..], "</span>") } else { str("") }, "</span></span>")[..])[..])
+		c = d.nodes[c].next
+	news byte[>..] ~= []
+	nn ~= 0
+	a ~= core::kids(d, json::member(d, o, "announcements"))
+	while a >= 0:
+		nn += 1
+		news.append(item("message", core::gs(d, a, "channelCode")[..], core::gi(d, a, "id"), str("<span class=\"ov-body\"><span class=\"ov-meta\"><strong>", vfmt::e(core::gs(d, a, "author")[..])[..], "</strong> · ", where(d, a)[..], " · ", vfmt::e(dcv::rel(core::gs(d, a, "createdAt")[..])[..])[..], "</span><span class=\"ov-excerpt\">", vfmt::e(vmsg::preview(core::gs(d, a, "excerpt")[..])[..])[..], "</span></span>")[..])[..])
+		a = d.nodes[a].next
+	topics byte[>..] ~= []
+	nt ~= 0
+	p ~= core::kids(d, json::member(d, o, "topics"))
+	while p >= 0:
+		nt += 1
+		title ~= core::gs(d, p, "title")
+		if title.len == 0: title = vmsg::preview(core::gs(d, p, "excerpt")[..])
+		replies := core::gi(d, p, "replies")
+		topics.append(item("topic", core::gs(d, p, "channelCode")[..], core::gi(d, p, "id"), str("<span class=\"ov-body\"><span class=\"ov-title\">", if core::gb(d, p, "closed") || core::gi(d, p, "closed") != 0 { "🔒 " } else { "" }, vfmt::e(title[..])[..], "</span><span class=\"ov-meta\">", where(d, p)[..], " · ", vfmt::e(page::t1(if replies == 1 { "overview.replies_one" } else { "overview.replies_other" }, "count", str(replies)[..])[..])[..], " · ", vfmt::e(page::t1("overview.active", "when", dcv::rel(core::gs(d, p, "activityAt")[..])[..])[..])[..], "</span></span>")[..])[..])
+		p = d.nodes[p].next
+	h byte[>..] ~= str("<div class=\"ov-root\" id=\"ov-root\"><header class=\"ov-hero", if banner.len > 0 { " ov-has-banner" } else { "" }, "\"", if banner.len > 0 { str(" style=\"background-image:url('", vfmt::e(banner[..])[..], "')\"") } else { str("") }, "><div class=\"ov-hero-inner\">", if icon.len > 0 { str("<img class=\"ov-icon\" src=\"", vfmt::e(icon[..])[..], "\" alt=\"\">") } else { str("") }, "<h2 class=\"ov-name\">", vfmt::e(name[..])[..], "</h2></div></header>")
+	if ERR.len > 0: h.append(str("<p class=\"ov-error\">", vfmt::e(ERR[..])[..], "</p>")[..])
+	h.append("<div class=\"ov-grid\">")
+	h.append(card("events", str("📅 ", page::tr("overview.events")[..])[..], ev[..], nev, page::tr("overview.no_events")[..])[..])
+	h.append(card("news", str("📢 ", page::tr("overview.announcements")[..])[..], news[..], nn, page::tr("overview.no_announcements")[..])[..])
+	h.append(card("topics", str("🗂️ ", page::tr("overview.topics")[..])[..], topics[..], nt, page::tr("overview.no_topics")[..])[..])
+	h.append("</div></div>")
+	h
+num(d json::Doc&, n int) int:
+	if n < 0: return -99
+	v, ok := json::as_i64(d, n)
+	if ok { v } else { -99 }
+elem(d json::Doc&, arr int, i int) int:
+	c ~= core::kids(d, arr)
+	k ~= i
+	while c >= 0 && k > 0:
+		c = d.nodes[c].next
+		k -= 1
+	c
+amount(d json::Doc&, arr int) int:
+	n ~= 0
+	c ~= core::kids(d, arr)
+	while c >= 0:
+		n += 1
+		c = d.nodes[c].next
+	n
+current(d json::Doc&, list int) int:
+	c ~= core::kids(d, list)
+	while c >= 0:
+		if core::gi(d, c, "id") == BSEL: return c
+		c = d.nodes[c].next
+	core::kids(d, list)
+entrant(d json::Doc&, b int, i int) byte[>..]:
+	o byte[>..] ~= []
+	s, ok := json::as_string(d, elem(d, json::member(d, b, "entrants"), i))
+	if ok: o.append(s)
+	o
+roundname(total int, r int) byte[>..]:
+	e := total - 1 - r
+	if e == 0: return page::tr("bracket.final")
+	if e == 1: return page::tr("bracket.semifinals")
+	if e == 2: return page::tr("bracket.quarterfinals")
+	page::t1("bracket.round", "n", str(r + 1)[..])
+sidehtml(d json::Doc&, b int, m int, i int) byte[>..]:
+	who := num(d, elem(d, json::member(d, m, "sides"), i))
+	won := num(d, json::member(d, m, "winner"))
+	cl := if who < 0 { "br-tbd" } else if won < 0 || core::gb(d, m, "bye") { "" } else if won == i { "br-win" } else { "br-lose" }
+	name := if who == -1 { page::tr("bracket.bye") } else if who < 0 { page::tr("bracket.tbd") } else { entrant(d, b, who) }
+	seed := if who < 0 { str("") } else { str(who + 1) }
+	str("<span class=\"br-side ", cl, "\"><span class=\"br-seed\">", seed[..], "</span><span class=\"br-name\">", vfmt::e(name[..])[..], "</span></span>")
+brackets(s core::Srv&) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(DATA[..], d)
+	o := first(d, r)
+	list := json::member(d, o, "brackets")
+	canpost := core::gb(d, o, "canPost")
+	b := current(d, list)
+	h ~= str("<div class=\"br-root\" id=\"br-root\"><div class=\"br-toolbar\">")
+	if amount(d, list) > 1:
+		h.append(str("<select class=\"br-pick settings-select\" aria-label=\"", vfmt::e(page::tr("bracket.pick")[..])[..], "\">")[..])
+		c ~= core::kids(d, list)
+		while c >= 0:
+			h.append(str("<option value=\"", core::gi(d, c, "id"), "\"", if c == b { " selected" } else { "" }, ">", vfmt::e(core::gs(d, c, "title")[..])[..], "</option>")[..])
+			c = d.nodes[c].next
+		h.append("</select>")
+	h.append("<span class=\"br-spacer\"></span>")
+	if canpost: h.append(str("<button type=\"button\" class=\"btn-sm btn-accent\" data-br-act=\"new\">＋ ", vfmt::e(page::tr("bracket.new")[..])[..], "</button>")[..])
+	h.append("</div>")
+	if ERR.len > 0 || !LOADED && DATA.len == 0: h.append(str("<p class=\"br-status muted-text\">", if ERR.len > 0 { vfmt::e(ERR[..]) } else { vfmt::e(page::tr("bracket.loading")[..]) }, "</p>")[..])
+	if b < 0:
+		if LOADED && ERR.len == 0: h.append(str("<p class=\"br-empty muted-text\">", vfmt::e(page::tr(if canpost { "bracket.empty_can_add" } else { "bracket.empty" })[..])[..], "</p>")[..])
+		h.append("</div>")
+		return h
+	rounds := json::member(d, b, "rounds")
+	total := amount(d, rounds)
+	me := vmsg::me(s)
+	own := core::gi(d, b, "createdBy") == me.id
+	mod := core::gb(d, o, "canModerate")
+	run := mod || own && canpost
+	matches ~= 0
+	done ~= 0
+	rd ~= core::kids(d, rounds)
+	while rd >= 0:
+		m ~= core::kids(d, rd)
+		while m >= 0:
+			if !core::gb(d, m, "bye"):
+				matches += 1
+				if num(d, json::member(d, m, "winner")) >= 0: done += 1
+			m = d.nodes[m].next
+		rd = d.nodes[rd].next
+	h.append(str("<header class=\"br-head\"><h2 class=\"br-title\">", vfmt::e(core::gs(d, b, "title")[..])[..], "</h2>")[..])
+	desc := core::gs(d, b, "description")
+	if desc.len > 0: h.append(str("<p class=\"br-desc\">", vfmt::e(desc[..])[..], "</p>")[..])
+	champ := num(d, json::member(d, b, "champion"))
+	if champ >= 0: h.append(str("<p class=\"br-champion\">🏆 ", vfmt::e(page::t1("bracket.champion", "name", entrant(d, b, champ)[..])[..])[..], "</p>")[..])
+	h.append(str("<p class=\"br-meta muted-text\">", vfmt::e(page::sub(page::t1("bracket.progress", "done", str(done)[..])[..], "total", str(matches)[..])[..])[..])[..])
+	who := core::gs(d, b, "creatorName")
+	if who.len > 0: h.append(str(" · ", vfmt::e(page::t1("bracket.started_by", "name", who[..])[..])[..])[..])
+	h.append("</p><div class=\"br-head-actions\">")
+	if run: h.append(btn("btn-sm", "data-br-act=\"edit\"", "bracket.edit")[..])
+	if mod || own: h.append(btn("btn-sm br-delete", "data-br-act=\"delete\"", "bracket.delete")[..])
+	h.append("</div></header><div class=\"br-tree\" role=\"list\">")
+	rd = core::kids(d, rounds)
+	ri ~= 0
+	while rd >= 0:
+		h.append(str("<section class=\"br-round\" role=\"listitem\"><h3 class=\"br-round-name\">", vfmt::e(roundname(total, ri)[..])[..], "</h3><div class=\"br-matches\">")[..])
+		m ~= core::kids(d, rd)
+		while m >= 0:
+			sides := json::member(d, m, "sides")
+			a := num(d, elem(d, sides, 0))
+			c := num(d, elem(d, sides, 1))
+			bye := core::gb(d, m, "bye")
+			won := num(d, json::member(d, m, "winner"))
+			cl := str("br-match", if bye { " br-bye" } else { "" }, if won >= 0 { " br-decided" } else { "" })
+			inner := str(sidehtml(d, b, m, 0)[..], sidehtml(d, b, m, 1)[..])
+			h.append(str("<div class=\"br-slot", if won >= 0 { " br-slot-decided" } else { "" }, "\">")[..])
+			if !bye && a != -99 && c != -99 && run:
+				label := page::sub(page::t1("bracket.report_label", "a", entrant(d, b, a)[..])[..], "b", entrant(d, b, c)[..])
+				h.append(str("<button type=\"button\" class=\"", cl[..], " br-playable\" data-br-match=\"", core::gi(d, m, "round"), ":", core::gi(d, m, "slot"), "\" aria-label=\"", vfmt::e(label[..])[..], "\">", inner[..], "</button>")[..])
+			else: h.append(str("<div class=\"", cl[..], "\">", inner[..], "</div>")[..])
+			note := core::gs(d, m, "note")
+			if note.len > 0: h.append(str("<span class=\"br-note\">", vfmt::e(note[..])[..], "</span>")[..])
+			h.append("</div>")
+			m = d.nodes[m].next
+		h.append("</div></section>")
+		rd = d.nodes[rd].next
+		ri += 1
+	h.append("</div></div>")
+	h
+locked(d json::Doc&, b int) bool:
+	rd ~= core::kids(d, json::member(d, b, "rounds"))
+	while rd >= 0:
+		m ~= core::kids(d, rd)
+		while m >= 0:
+			if !core::gb(d, m, "bye") && num(d, json::member(d, m, "winner")) >= 0: return true
+			m = d.nodes[m].next
+		rd = d.nodes[rd].next
+	false
+names() byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	for ln split(val("br-ed-entrants")[..], '\n'):
+		t := trim(ln)
+		if t.len > 0: o.push(str(t))
+	o
+tally():
+	m := page::el("br-edit")
+	if m == 0: return
+	hits int[>..] ~= []
+	modal::all(m, "br-count", hits)
+	if hits.len == 0: return
+	list := names()
+	page::text(hits[0], page::t1(if list.len == 1 { "bracket.entrant_count_one" } else { "bracket.entrant_count_other" }, "count", str(list.len)[..])[..])
+planner(s core::Srv&, edit bool):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(DATA[..], d)
+	o := first(d, r)
+	b := if edit { current(d, json::member(d, o, "brackets")) } else { -1 }
+	title byte[>..] ~= []
+	desc byte[>..] ~= []
+	list byte[>..] ~= []
+	BEDIT = 0
+	keep ~= false
+	if b >= 0:
+		BEDIT = core::gi(d, b, "id")
+		keep = locked(d, b)
+		title.append(core::gs(d, b, "title")[..])
+		desc.append(core::gs(d, b, "description")[..])
+		n := amount(d, json::member(d, b, "entrants"))
+		for i n:
+			if i > 0: list.push('\n')
+			list.append(entrant(d, b, i)[..])
+	LASTENT.clear()
+	LASTENT.append(list[..])
+	h ~= str("<div class=\"modal br-editor\" role=\"dialog\" aria-modal=\"true\"><h3>", vfmt::e(page::tr(if b >= 0 { "bracket.edit_title" } else { "bracket.new" })[..])[..], "</h3><label class=\"br-field\"><span>", vfmt::e(page::tr("bracket.name")[..])[..], "</span><input type=\"text\" class=\"settings-text-input\" id=\"br-ed-title\" maxlength=\"100\" value=\"", vfmt::e(title[..])[..], "\"></label>")
+	h.append(str("<label class=\"br-field\"><span>", vfmt::e(page::tr("bracket.description")[..])[..], "</span><textarea class=\"settings-text-input\" id=\"br-ed-desc\" maxlength=\"1000\" rows=\"2\">", vfmt::e(desc[..])[..], "</textarea></label><label class=\"br-field\"><span>", vfmt::e(page::tr("bracket.entrants")[..])[..], "</span><textarea class=\"settings-text-input br-entrants\" id=\"br-ed-entrants\" rows=\"8\" spellcheck=\"false\">", vfmt::e(list[..])[..], "</textarea></label><div class=\"br-entrant-bar\"><span class=\"br-count muted-text\" aria-live=\"polite\"></span>")[..])
+	if !keep: h.append(str("<button type=\"button\" class=\"btn-sm\" data-br-ed=\"shuffle\">🔀 ", vfmt::e(page::tr("bracket.shuffle")[..])[..], "</button>")[..])
+	h.append("</div>")
+	if keep: h.append(str("<p class=\"br-hint muted-text\">", vfmt::e(page::tr("bracket.keep_results")[..])[..], "</p>")[..])
+	h.append(str("<p class=\"br-error\" role=\"alert\" style=\"display:none\"></p><div class=\"modal-actions\" style=\"margin-top:12px\">", btn("btn-sm", "data-br-ed=\"cancel\"", "modals.common.cancel")[..], btn("btn-sm btn-accent", "data-br-ed=\"save\"", "bracket.save")[..], "</div></div>")[..])
+	cty::pop("br-edit", h[..])
+	tally()
+	hin::focus(page::el("br-ed-title"), false)
+brfail(id const byte[:], msg const byte[:]):
+	m := page::el(id)
+	if m == 0: return
+	hits int[>..] ~= []
+	modal::all(m, "br-error", hits)
+	if hits.len == 0: return
+	page::text(hits[0], msg)
+	page::setstyle(hits[0], "display", "")
+brsave(s core::Srv&):
+	title := val("br-ed-title")
+	list := names()
+	if trim(title[..]).len == 0: brfail("br-edit", page::tr("bracket.need_name")[..]); return
+	if list.len < 2: brfail("br-edit", page::tr("bracket.need_entrants")[..]); return
+	if list.len > 64: brfail("br-edit", page::t1("bracket.too_many", "count", "64")[..]); return
+	body ~= str("{\"title\":", core::jq(title[..])[..], ",\"description\":", core::jq(val("br-ed-desc")[..])[..], ",\"entrants\":[")
+	for i list.len:
+		if i > 0: body.push(',')
+		body.append(core::jq(list[i][..])[..])
+	if BEDIT != 0: body.append(str("],\"id\":", BEDIT, "}")[..])
+	else: body.append(str("],\"code\":", core::jq(CODE[..])[..], "}")[..])
+	send(s, 5, if BEDIT != 0 { "bracket-update" } else { "bracket-create" }, body[..])
+shuffle():
+	list := names()
+	if list.len < 2: return
+	order int[>..] ~= []
+	for i list.len: order.push(i)
+	i ~= list.len - 1
+	while i > 0:
+		rb := crypto::random_bytes(4)
+		j := (((rb[0] as int) << 16) | ((rb[1] as int) << 8) | (rb[2] as int)) % (i + 1)
+		t := order[i]
+		order[i] = order[j]
+		order[j] = t
+		i -= 1
+	o byte[>..] ~= []
+	for k order.len:
+		if k > 0: o.push('\n')
+		o.append(list[order[k]][..])
+	hin::setvalue(page::el("br-ed-entrants"), o[..])
+mark():
+	m := page::el("br-result")
+	if m == 0: return
+	hits int[>..] ~= []
+	modal::all(m, "br-result-side", hits)
+	for i hits.len:
+		on := cfnum(dom::attrv(hits[i], "data-br-win")) == BWIN
+		dom::cls(hits[i], "active", on)
+		dom::setattr(hits[i], "aria-pressed", if on { "true" } else { "false" })
+cfnum(t const byte[:]) int:
+	v, ok := parse_int(t)
+	if ok { v } else { -99 }
+game(s core::Srv&, round int, slot int):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(DATA[..], d)
+	o := first(d, r)
+	b := current(d, json::member(d, o, "brackets"))
+	if b < 0: return
+	rounds := json::member(d, b, "rounds")
+	m := elem(d, elem(d, rounds, round), slot)
+	if m < 0 || core::gb(d, m, "bye"): return
+	sides := json::member(d, m, "sides")
+	a := num(d, elem(d, sides, 0))
+	c := num(d, elem(d, sides, 1))
+	if a < 0 || c < 0: return
+	BID = core::gi(d, b, "id")
+	BR = round
+	BS = slot
+	BWIN = num(d, json::member(d, m, "winner"))
+	BHAD = BWIN >= 0
+	note := core::gs(d, m, "note")
+	h ~= str("<div class=\"modal br-result\" role=\"dialog\" aria-modal=\"true\"><h3>", vfmt::e(roundname(amount(d, rounds), round)[..])[..], "</h3><p class=\"muted-text br-result-hint\">", vfmt::e(page::tr("bracket.pick_winner")[..])[..], "</p><div class=\"br-result-sides\" role=\"group\" aria-label=\"", vfmt::e(page::tr("bracket.pick_winner")[..])[..], "\">")
+	h.append(str("<button type=\"button\" class=\"br-result-side\" data-br-win=\"0\"><span class=\"br-seed\">", a + 1, "</span> ", vfmt::e(entrant(d, b, a)[..])[..], "</button><button type=\"button\" class=\"br-result-side\" data-br-win=\"1\"><span class=\"br-seed\">", c + 1, "</span> ", vfmt::e(entrant(d, b, c)[..])[..], "</button></div>")[..])
+	h.append(str("<label class=\"br-field\"><span>", vfmt::e(page::tr("bracket.note")[..])[..], "</span><input type=\"text\" class=\"settings-text-input\" id=\"br-res-note\" maxlength=\"60\" placeholder=\"", vfmt::e(page::tr("bracket.note_placeholder")[..])[..], "\" value=\"", vfmt::e(note[..])[..], "\"></label><p class=\"br-error\" role=\"alert\" style=\"display:none\"></p><div class=\"modal-actions\" style=\"margin-top:12px\">")[..])
+	if BHAD: h.append(btn("btn-sm br-delete", "data-br-res=\"clear\"", "bracket.clear_result")[..])
+	h.append(str(btn("btn-sm", "data-br-res=\"cancel\"", "modals.common.cancel")[..], btn("btn-sm btn-accent", "data-br-res=\"save\"", "bracket.save")[..], "</div></div>")[..])
+	cty::pop("br-result", h[..])
+	mark()
+report(s core::Srv&, win int):
+	if win < 0 && !BHAD:
+		modal::close("br-result")
+		return
+	body ~= str("{\"id\":", BID, ",\"round\":", BR, ",\"slot\":", BS, ",\"winner\":")
+	if win < 0: body.append("null,\"note\":\"\"}")
+	else: body.append(str(win, ",\"note\":", core::jq(val("br-res-note")[..])[..], "}")[..])
+	send(s, 7, "bracket-result", body[..])
+brclick(s core::Srv&, n int) bool:
+	a ~= modal::owner(n, "data-br-act")
+	if a != 0:
+		k := vfmt::cp(dom::attrv(a, "data-br-act"))
+		if k[..] == "new": planner(s, false)
+		if k[..] == "edit": planner(s, true)
+		if k[..] == "delete":
+			d json::Doc ~= json::Doc{}
+			r, e := json::parse(DATA[..], d)
+			b := current(d, json::member(d, first(d, r), "brackets"))
+			if b >= 0:
+				BID = core::gi(d, b, "id")
+				DELK = 2
+				ASKT.clear()
+				ASKT.append(page::t1("bracket.delete_title", "title", core::gs(d, b, "title")[..])[..])
+				ASKB.clear()
+				ASKB.append(page::tr("bracket.delete_body")[..])
+				WANT = str("del")
+		return true
+	a = modal::owner(n, "data-br-match")
+	if a == 0: return false
+	v := vfmt::cp(dom::attrv(a, "data-br-match"))
+	at := find(v[..], ":")
+	if at > 0: game(s, cfnum(v[0..at]), cfnum(v[at + 1..v.len]))
+	true
+editorclick(s core::Srv&, n int) bool:
+	a := modal::owner(n, "data-br-ed")
+	if a == 0: return false
+	k := vfmt::cp(dom::attrv(a, "data-br-ed"))
+	if k[..] == "cancel": modal::close("br-edit")
+	if k[..] == "shuffle": shuffle()
+	if k[..] == "save": brsave(s)
+	true
+resultclick(s core::Srv&, n int) bool:
+	w := modal::owner(n, "data-br-win")
+	if w != 0:
+		BWIN = cfnum(dom::attrv(w, "data-br-win"))
+		mark()
+		return true
+	a := modal::owner(n, "data-br-res")
+	if a == 0: return false
+	k := vfmt::cp(dom::attrv(a, "data-br-res"))
+	if k[..] == "cancel": modal::close("br-result")
+	if k[..] == "clear": report(s, -1)
+	if k[..] == "save":
+		if BWIN < 0: brfail("br-result", page::tr("bracket.pick_winner")[..])
+		else: report(s, BWIN)
+	true
+changed(s core::Srv&, n int) bool:
+	if !dom::iscls(n, "br-pick"): return false
+	v := hin::value(n)
+	BSEL = cfnum(v[..])
+	s.rev += 1
+	true
+html(s core::Srv&) byte[>..]:
+	m := mode(s)
+	if m == 5: return overview(s)
+	if m == 2: return calendar(s)
+	if m == 3: return brackets(s)
+	if m == 4: return dcv::skeleton()
+	str("")
+viewer(s core::Srv&):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(EV[..], d)
+	o := first(d, r)
+	ev := json::member(d, o, "event")
+	if ev < 0: return
+	cd json::Doc ~= json::Doc{}
+	cr, ce := json::parse(DATA[..], cd)
+	co := first(cd, cr)
+	me := vmsg::me(s)
+	mine := core::gs(d, ev, "mine")
+	own := core::gi(d, ev, "createdBy") == me.id
+	VIEW = core::gi(d, ev, "id")
+	title := core::gs(d, ev, "title")
+	DELK = 1
+	ASKT.clear()
+	ASKT.append(page::t1("calendar.delete_title", "title", title[..])[..])
+	ASKB.clear()
+	ASKB.append(page::tr("calendar.delete_body")[..])
+	h ~= str("<div class=\"modal cal-event-modal\" role=\"dialog\" aria-modal=\"true\"><div class=\"cal-event-stripe\" style=\"--cal-color:", tint(d, ev)[..], "\"></div><h3 class=\"cal-event-title\">", vfmt::e(title[..])[..], "</h3><p class=\"cal-event-when\">🕒 ", vfmt::e(when(core::gs(d, ev, "startsAt")[..], core::gs(d, ev, "endsAt")[..], allday(d, ev), true)[..])[..], "</p>")
+	loc := core::gs(d, ev, "location")
+	if loc.len > 0: h.append(str("<p class=\"cal-event-where\">📍 ", vfmt::e(loc[..])[..], "</p>")[..])
+	desc := core::gs(d, ev, "description")
+	if desc.len > 0: h.append(str("<p class=\"cal-event-desc\">", vfmt::e(desc[..])[..], "</p>")[..])
+	who := core::gs(d, ev, "creatorName")
+	if who.len > 0: h.append(str("<p class=\"cal-event-by muted-text\">", vfmt::e(page::t1("calendar.added_by", "name", who[..])[..])[..], "</p>")[..])
+	h.append(str("<div class=\"cal-rsvp\" role=\"group\" aria-label=\"", vfmt::e(page::tr("calendar.your_answer")[..])[..], "\">")[..])
+	who_all byte[>..] ~= []
+	for st split("going maybe declined", ' '):
+		on := mine[..] == st
+		lbl := vfmt::e(page::tr(str("calendar.", st)[..])[..])
+		count byte[>..] ~= []
+		if st == "going": count.append(str(" · ", core::gi(d, ev, "going"))[..])
+		if st == "maybe": count.append(str(" · ", core::gi(d, ev, "maybe"))[..])
+		h.append(str("<button type=\"button\" class=\"btn-sm cal-rsvp-btn", if on { " active" } else { "" }, "\" data-rsvp=\"", st, "\" aria-pressed=\"", if on { "true" } else { "false" }, "\">", lbl[..], count[..], "</button>")[..])
+		names byte[>..] ~= []
+		n ~= 0
+		a ~= core::kids(d, json::member(d, o, "attendees"))
+		while a >= 0:
+			if core::gs(d, a, "status")[..] == st:
+				if n > 0: names.append(", ")
+				names.append(vfmt::e(core::gs(d, a, "name")[..])[..])
+				n += 1
+			a = d.nodes[a].next
+		if n > 0: who_all.append(str("<div class=\"cal-attendees-row\"><strong>", lbl[..], " (", n, ")</strong> ", names[..], "</div>")[..])
+	h.append(str("</div><div class=\"cal-attendees\">", who_all[..], "</div><div class=\"modal-actions\" style=\"margin-top:12px\">")[..])
+	mod := core::gb(cd, co, "canModerate")
+	if mod || own: h.append(btn("btn-sm cal-delete", "data-cal-act=\"delete\"", "calendar.delete")[..])
+	if mod || own && core::gb(cd, co, "canPost"): h.append(btn("btn-sm", "data-cal-act=\"edit\"", "calendar.edit")[..])
+	h.append(str(btn("btn-sm btn-accent", "data-cal-act=\"close\"", "modals.common.close")[..], "</div></div>")[..])
+	cty::pop("cal-view", h[..])
+field(label const byte[:], inner const byte[:]) byte[>..]: str("<label class=\"cal-field\"><span>", vfmt::e(page::tr(label)[..])[..], "</span>", inner, "</label>")
+editor(s core::Srv&, id int, dayk const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(EV[..], d)
+	ev := if id != 0 { json::member(d, first(d, r), "event") } else { -1 }
+	t := now()
+	hr := (t % 86400) / 3600
+	next := str(tstamp::two((hr + 1) % 24)[..], ":00")
+	sd ~= if dayk.len > 0 { str(dayk) } else { day(t) }
+	st ~= str(next[..])
+	ed ~= str(sd[..])
+	et ~= str(tstamp::two((hr + 2) % 24)[..], ":00")
+	title byte[>..] ~= []
+	loc byte[>..] ~= []
+	desc byte[>..] ~= []
+	COLOR.clear()
+	whole ~= false
+	if ev >= 0:
+		a := core::gs(d, ev, "startsAt"); b := core::gs(d, ev, "endsAt")
+		whole = allday(d, ev)
+		x := if whole { at(a[..]) } else { local(a[..]) }
+		y := if whole { at(b[..]) } else { local(b[..]) }
+		sd = day(x)
+		ed = day(y)
+		st = if whole { str(next[..]) } else { hhmm(x) }
+		et = if whole { str(next[..]) } else { hhmm(y) }
+		title.append(core::gs(d, ev, "title")[..])
+		loc.append(core::gs(d, ev, "location")[..])
+		desc.append(core::gs(d, ev, "description")[..])
+		COLOR.append(core::gs(d, ev, "color")[..])
+	EDIT = id
+	LASTAD = -1
+	LASTSD.clear()
+	LASTSD.append(sd[..])
+	hide := if whole { " style=\"display:none\"" } else { "" }
+	h ~= str("<div class=\"modal cal-editor\" role=\"dialog\" aria-modal=\"true\"><h3>", vfmt::e(page::tr(if ev >= 0 { "calendar.edit_event" } else { "calendar.new_event" })[..])[..], "</h3>", field("calendar.title", str("<input type=\"text\" class=\"settings-text-input\" id=\"cal-ed-title\" maxlength=\"100\" value=\"", vfmt::e(title[..])[..], "\" data-submit=\"1\">")[..])[..], "<label class=\"checkbox-row cal-allday\"><input type=\"checkbox\" id=\"cal-ed-allday\"", if whole { " checked" } else { "" }, "> <span>", vfmt::e(page::tr("calendar.all_day")[..])[..], "</span></label><div class=\"cal-field-row\">")
+	h.append(field("calendar.starts", str("<span class=\"cal-when-inputs\"><input type=\"date\" id=\"cal-ed-sd\" value=\"", sd[..], "\"><input type=\"time\" id=\"cal-ed-st\" value=\"", st[..], "\"", hide, "></span>")[..])[..])
+	h.append(field("calendar.ends", str("<span class=\"cal-when-inputs\"><input type=\"date\" id=\"cal-ed-ed\" value=\"", ed[..], "\"><input type=\"time\" id=\"cal-ed-et\" value=\"", et[..], "\"", hide, "></span>")[..])[..])
+	h.append("</div>")
+	h.append(field("calendar.location", str("<input type=\"text\" class=\"settings-text-input\" id=\"cal-ed-loc\" maxlength=\"200\" value=\"", vfmt::e(loc[..])[..], "\">")[..])[..])
+	h.append(field("calendar.description", str("<textarea class=\"settings-text-input\" id=\"cal-ed-desc\" maxlength=\"2000\" rows=\"4\">", vfmt::e(desc[..])[..], "</textarea>")[..])[..])
+	h.append(str("<div class=\"cal-field\"><span>", vfmt::e(page::tr("calendar.color")[..])[..], "</span><div class=\"cal-swatches\"><button type=\"button\" class=\"cal-swatch cal-swatch-none", if COLOR.len == 0 { " active" } else { "" }, "\" data-color=\"\" aria-label=\"", vfmt::e(page::tr("calendar.color_default")[..])[..], "\"></button>")[..])
+	for c split("#5865f2 #3ba55d #faa61a #ed4245 #eb459e #9b59b6 #1abc9c", ' '): h.append(str("<button type=\"button\" class=\"cal-swatch", if COLOR[..] == c { " active" } else { "" }, "\" data-color=\"", c, "\" style=\"--cal-color:", c, "\" aria-label=\"", c, "\"></button>")[..])
+	h.append(str("</div></div><p class=\"cal-error\" role=\"alert\" style=\"display:none\"></p><div class=\"modal-actions\" style=\"margin-top:12px\">", btn("btn-sm", "data-cal-act=\"cancel\"", "modals.common.cancel")[..], btn("btn-sm btn-accent", "data-cal-act=\"save\"", "calendar.save")[..], "</div></div>")[..])
+	cty::pop("cal-edit", h[..])
+	hin::focus(page::el("cal-ed-title"), false)
+val(id const byte[:]) byte[>..]:
+	n := page::el(id)
+	if n == 0: return str("")
+	v := hin::value(n)
+	str(v[..])
+fail(msg const byte[:]):
+	m := page::el("cal-edit")
+	if m == 0: return
+	hits int[>..] ~= []
+	modal::all(m, "cal-error", hits)
+	if hits.len == 0: return
+	page::text(hits[0], msg)
+	page::setstyle(hits[0], "display", "")
+save(s core::Srv&):
+	title := val("cal-ed-title")
+	cb := page::el("cal-ed-allday")
+	whole := cb != 0 && dom::hasattr(cb, "checked")
+	sd := val("cal-ed-sd")
+	ed ~= val("cal-ed-ed")
+	if ed.len < 10: ed = str(sd[..])
+	if trim(title[..]).len == 0: fail(page::tr("calendar.need_title")[..]); return
+	if sd.len < 10: fail(page::tr("calendar.need_date")[..]); return
+	st ~= val("cal-ed-st")
+	et ~= val("cal-ed-et")
+	if st.len < 5: st = str("00:00")
+	if et.len < 5: et = str("00:00")
+	a ~= str(sd[..])
+	b ~= str(ed[..])
+	if !whole:
+		a = tstamp::iso(utc(at(str(sd[..], "T", st[..], ":00")[..])))
+		b = tstamp::iso(utc(at(str(ed[..], "T", et[..], ":00")[..])))
+	body ~= str("{\"title\":", core::jq(title[..])[..], ",\"allDay\":", if whole { "true" } else { "false" }, ",\"startsAt\":", core::jq(a[..])[..], ",\"endsAt\":", core::jq(b[..])[..], ",\"location\":", core::jq(val("cal-ed-loc")[..])[..], ",\"description\":", core::jq(val("cal-ed-desc")[..])[..])
+	body.append(",\"color\":")
+	if COLOR.len == 0: body.append("null")
+	else: body.append(core::jq(COLOR[..])[..])
+	if EDIT != 0: body.append(str(",\"id\":", EDIT, "}")[..])
+	else: body.append(str(",\"code\":", core::jq(CODE[..])[..], "}")[..])
+	send(s, 3, if EDIT != 0 { "calendar-update" } else { "calendar-create" }, body[..])
+answer(s core::Srv&, b const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(b, d)
+	o := first(d, r)
+	if core::gb(d, o, "blocked"): return
+	er := core::gs(d, o, "error")
+	if o < 0 || er.len > 0:
+		msg ~= vfmt::cp(er[..])
+		if msg.len == 0: msg = page::tr(if AK == 1 { "calendar.load_failed" } else if AK >= 5 { "bracket.save_failed" } else { "calendar.save_failed" })
+		if AK == 3: fail(msg[..])
+		else if AK == 5: brfail("br-edit", msg[..])
+		else if AK == 7: brfail("br-result", msg[..])
+		else: core::note(s, msg[..], true)
+		return
+	if AK == 1:
+		EV.clear()
+		EV.append(b)
+		viewer(s)
+	if AK == 2: send(s, 1, "calendar-event", str("{\"id\":", VIEW, "}")[..])
+	if AK == 3:
+		modal::close("cal-edit")
+		ev := json::member(d, o, "event")
+		a := core::gs(d, ev, "startsAt")
+		if a.len >= 10:
+			c := tstamp::civil(if allday(d, ev) { at(a[..]) } else { local(a[..]) })
+			YR = c.y
+			MO = c.m
+		load(s, 2)
+		s.rev += 1
+	if AK == 4:
+		modal::close("cal-view")
+		load(s, 2)
+	if AK >= 5:
+		if AK == 5:
+			BSEL = core::gi(d, json::member(d, o, "bracket"), "id")
+			modal::close("br-edit")
+		if AK == 7: modal::close("br-result")
+		load(s, 3, true)
+key(s core::Srv&, kn const byte[:], ctrl bool, shift bool, alt bool) bool: dcv::key(s, kn, ctrl, shift, alt)
+confirmed(s core::Srv&):
+	if DELK == 3:
+		dcv::confirmed(s)
+		return
+	if DELK == 2: send(s, 6, "bracket-delete", str("{\"id\":", BID, "}")[..])
+	else: send(s, 4, "calendar-delete", str("{\"id\":", VIEW, "}")[..])
+heard(s core::Srv&, name const byte[:], data const byte[:]):
+	dcv::heard(s, name, data)
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(data, d)
+	id := core::gi(d, first(d, r), "id")
+	if name == "calendar-removed" && id == VIEW: modal::close("cal-view")
+	if name == "bracket-removed" && id == BID: modal::close("br-result")
+take() byte[>..]:
+	w := vfmt::cp(WANT[..])
+	WANT.clear()
+	w
+viewclick(s core::Srv&, n int) bool:
+	b := modal::owner(n, "data-rsvp")
+	if b != 0:
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(EV[..], d)
+		mine := core::gs(d, json::member(d, first(d, r), "event"), "mine")
+		st := vfmt::cp(dom::attrv(b, "data-rsvp"))
+		body ~= str("{\"id\":", VIEW, ",\"status\":")
+		if mine[..] == st[..]: body.append("null}")
+		else: body.append(str(core::jq(st[..])[..], "}")[..])
+		send(s, 2, "calendar-rsvp", body[..])
+		return true
+	a := modal::owner(n, "data-cal-act")
+	if a == 0: return false
+	act := vfmt::cp(dom::attrv(a, "data-cal-act"))
+	if act[..] == "close": modal::close("cal-view")
+	if act[..] == "edit":
+		modal::close("cal-view")
+		editor(s, VIEW, "")
+	if act[..] == "delete": WANT = str("del")
+	true
+editclick(s core::Srv&, n int) bool:
+	w := modal::owner(n, "data-color")
+	if w != 0:
+		COLOR.clear()
+		COLOR.append(dom::attrv(w, "data-color"))
+		hits int[>..] ~= []
+		modal::all(page::el("cal-edit"), "cal-swatch", hits)
+		for i hits.len: dom::cls(hits[i], "active", hits[i] == w)
+		return true
+	a := modal::owner(n, "data-cal-act")
+	if a == 0: return false
+	if dom::attrv(a, "data-cal-act") == "cancel": modal::close("cal-edit")
+	else: save(s)
+	true
+calclick(s core::Srv&, n int) bool:
+	b ~= modal::owner(n, "data-cal")
+	if b != 0:
+		k := vfmt::cp(dom::attrv(b, "data-cal"))
+		if k[..] == "add":
+			editor(s, 0, "")
+			return true
+		if k[..] == "today":
+			c := tstamp::civil(now())
+			YR = c.y
+			MO = c.m
+		else:
+			MO += if k[..] == "prev" { -1 } else { 1 }
+			if MO < 1: MO = 12; YR -= 1
+			if MO > 12: MO = 1; YR += 1
+		load(s, 2)
+		s.rev += 1
+		return true
+	b = modal::owner(n, "data-cal-event")
+	if b != 0:
+		send(s, 1, "calendar-event", str("{\"id\":", dom::attrv(b, "data-cal-event"), "}")[..])
+		return true
+	b = modal::owner(n, "data-cal-more")
+	if b != 0:
+		box := page::el("messages")
+		hits int[>..] ~= []
+		modal::all(box, "cal-agenda-day", hits)
+		for i hits.len:
+			if dom::attrv(hits[i], "data-cal-day") != dom::attrv(b, "data-cal-more"): continue
+			x, y := layout::scrolled(layout::boxof(box))
+			hr := modal::rectof(hits[i])
+			br := modal::rectof(box)
+			layout::scroll(box, x, y + hr[1] - br[1])
+			if CFLASH != 0: dom::cls(CFLASH, "cal-flash", false)
+			dom::cls(hits[i], "cal-flash", true)
+			CFLASH = hits[i]; CFLASHAT = clock(); dom::DIRTY = 1
+		return true
+	b = modal::owner(n, "data-day")
+	if b == 0: return false
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(DATA[..], d)
+	if core::gb(d, first(d, r), "canPost"):
+		k := vfmt::cp(dom::attrv(b, "data-day"))
+		editor(s, 0, k[..])
+	true
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "cal-view"): return viewclick(s, n)
+	if modal::named(n, "cal-edit"): return editclick(s, n)
+	if modal::named(n, "br-edit"): return editorclick(s, n)
+	if modal::named(n, "br-result"): return resultclick(s, n)
+	box := page::el("messages")
+	if box == 0 || !modal::inside(box, n): return false
+	if mode(s) == 2: return calclick(s, n)
+	if mode(s) == 3: return brclick(s, n)
+	if mode(s) == 4:
+		if !dcv::click(s, n): return false
+		if dcv::take()[..] == "ask":
+			DELK = 3
+			ASKT.clear()
+			ASKT.append(dcv::ASKT[..])
+			ASKB.clear()
+			ASKB.append(dcv::ASKB[..])
+			WANT = str("del")
+		return true
+	b := modal::owner(n, "data-ov-kind")
+	if b == 0: return false
+	kind := vfmt::cp(dom::attrv(b, "data-ov-kind"))
+	code := vfmt::cp(dom::attrv(b, "data-ov-code"))
+	id, ok := parse_int(dom::attrv(b, "data-ov-id"))
+	core::enter(s, code[..])
+	if kind[..] == "message": core::jump(s, id)
+	if kind[..] == "topic":
+		WID = id
+		WANT = str("thread")
+	if kind[..] == "event":
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(DATA[..], d)
+		c ~= core::kids(d, json::member(d, first(d, r), "events"))
+		while c >= 0:
+			if core::gi(d, c, "id") == id:
+				a := core::gs(d, c, "startsAt")
+				cv := tstamp::civil(if allday(d, c) { at(a[..]) } else { local(a[..]) })
+				YR = cv.y
+				MO = cv.m
+			c = d.nodes[c].next
+		begin(s, code[..], 2)
+		send(s, 1, "calendar-event", str("{\"id\":", id, "}")[..])
+	true
+watch():
+	if modal::isopen("br-edit"):
+		t := val("br-ed-entrants")
+		if t[..] != LASTENT[..]:
+			LASTENT.clear()
+			LASTENT.append(t[..])
+			tally()
+	if !modal::isopen("cal-edit"): return
+	cb := page::el("cal-ed-allday")
+	if cb == 0: return
+	whole := if dom::hasattr(cb, "checked") { 1 } else { 0 }
+	if whole != LASTAD:
+		LASTAD = whole
+		page::setstyle(page::el("cal-ed-st"), "display", if whole == 1 { "none" } else { "" })
+		page::setstyle(page::el("cal-ed-et"), "display", if whole == 1 { "none" } else { "" })
+	sd := val("cal-ed-sd")
+	if sd[..] != LASTSD[..]:
+		LASTSD.clear()
+		LASTSD.append(sd[..])
+		ed := val("cal-ed-ed")
+		n := page::el("cal-ed-ed")
+		if sd.len == 10 && ed.len == 10 && lang::cmp(ed[..], sd[..]) < 0: hin::setvalue(n, sd[..])
+step(s core::Srv&):
+	watch()
+	if CFLASH != 0 && clock() - CFLASHAT > 1.2:
+		dom::cls(CFLASH, "cal-flash", false); CFLASH = 0; dom::DIRTY = 1
+	if AQ >= 0 && RQ < 0:
+		b byte[>..] ~= []
+		if net::sio_ack(s.ss[0], AQ, b):
+			AQ = -1
+			answer(s, b[..])
+	m := mode(s)
+	if m == 4:
+		if dcv::CODE[..] != s.cur[..] || CODE.len != 0:
+			code := vfmt::cp(s.cur[..])
+			CODE.clear()
+			if dcv::CODE[..] != code[..]: dcv::reset(s, code[..])
+			s.rev += 1
+		dcv::step(s)
+		return
+	dcv::step(s)
+	if event(m).len == 0:
+		CODE.clear()
+		RQ = -1
+		return
+	if CODE[..] != s.cur[..]:
+		if m == 2:
+			c := tstamp::civil(now())
+			YR = c.y
+			MO = c.m
+		code := vfmt::cp(s.cur[..])
+		begin(s, code[..], m)
+	if RQ >= 0:
+		b byte[>..] ~= []
+		if net::sio_ack(s.ss[0], RQ, b):
+			RQ = -1
+			LOADED = true
+			d json::Doc ~= json::Doc{}
+			r, e := json::parse(b[..], d)
+			o := first(d, r)
+			er := core::gs(d, o, "error")
+			ERR.clear()
+			if o < 0 || er.len > 0:
+				msg := if er.len > 0 { vfmt::cp(er[..]) } else { page::tr(failed(m)) }
+				ERR.append(msg[..])
+			else: DATA.clear(); DATA.append(b[..])
+			s.rev += 1
+		else if !LOADED && clock() - AT > 10.0:
+			RQ = -1
+			LOADED = true
+			ERR.clear()
+			ERR.append(page::tr(failed(m))[..])
+			s.rev += 1
+	if SEEN != core::FRESH:
+		SEEN = core::FRESH
+		SOON = clock() + 1.5
+	if SOON > 0.0 && clock() >= SOON:
+		SOON = 0.0
+		load(s, m, true)
+```

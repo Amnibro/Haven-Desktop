@@ -1,0 +1,407 @@
+namespace adl
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use look
+use json
+WSEEN byte[>..] ~= []
+WRT ~= -1
+WGN byte[>..][>..] ~= []
+WGS int[>..] ~= []
+WGW byte[>..][>..] ~= []
+GN int[>..] ~= []
+GV int[>..] ~= []
+tx(k const byte[:]) byte[>..]:
+	x := page::tr(k)
+	vfmt::e(x[..])
+ids(raw const byte[:]) int[>..]:
+	o int[>..] ~= []
+	cur ~= -1
+	for i raw.len:
+		c := raw[i] as int
+		if c >= 48 && c <= 57: cur = (if cur < 0 { 0 } else { cur }) * 10 + c - 48
+		else if cur >= 0:
+			o.push(cur)
+			cur = -1
+	if cur >= 0: o.push(cur)
+	o
+inl(a const int[:], v int) bool:
+	for i a.len: if a[i] == v: return true
+	false
+cbs(root int, cls const byte[:]) int[>..]:
+	o int[>..] ~= []
+	if root == 0: return o
+	n ~= dom::step(root, root)
+	while n != 0:
+		if dom::iscls(n, cls): o.push(n)
+		n = dom::step(n, root)
+	o
+hit(n int, b int, id const byte[:]) bool: dom::attrv(n, "id") == id || (b != 0 && dom::attrv(b, "id") == id)
+emit(s core::Srv&, ev const byte[:], k const byte[:], v const byte[:]): net::sio_emit(s.ss[0], ev, str("{\"", k, "\":", core::jq(v)[..], "}")[..])
+wl(d json::Doc&, a int):
+	l := page::el("whitelist-list")
+	if l == 0: return
+	o byte[>..] ~= []
+	c ~= core::kids(d, a)
+	while c >= 0:
+		un := core::gs(d, c, "username")
+		eu := vfmt::e(un[..])
+		o.append(str("<div class=\"whitelist-item\"><span class=\"whitelist-username\">", eu[..], "</span><button class=\"btn-sm btn-danger-sm whitelist-remove-btn\" data-username=\"", eu[..], "\">✕</button></div>")[..])
+		c = d.nodes[c].next
+	body := if o.len > 0 { str(o[..]) } else { str("<p class=\"muted-text\">", tx("settings.admin.no_whitelisted_users")[..], "</p>") }
+	page::fill(l, body[..])
+	dom::DIRTY = 1
+dl(d json::Doc&, a int):
+	l := page::el("automod-domain-list")
+	if l == 0: return
+	o byte[>..] ~= []
+	c ~= core::kids(d, a)
+	while c >= 0:
+		dm := core::gs(d, c, "domain")
+		ed := vfmt::e(dm[..])
+		deny := core::gs(d, c, "mode")[..] == "deny"
+		nt := core::gs(d, c, "note")
+		sub := core::gb(d, c, "include_subdomains") || core::gi(d, c, "include_subdomains") != 0
+		sh := if sub { str(" <span class=\"muted-text\">", tx("settings.admin.automod_subdomains")[..], "</span>") } else { str("") }
+		nh := if nt.len > 0 { str("<span class=\"muted-text\"> (", vfmt::e(nt[..])[..], ")</span>") } else { str("") }
+		o.append(str("<div class=\"whitelist-item\"><span class=\"whitelist-username\"><strong style=\"color:", if deny { "var(--danger, #e5534b)" } else { "var(--accent, #5865f2)" }, "\">", tx(if deny { "settings.admin.automod_block_badge" } else { "settings.admin.automod_allow_badge" })[..], "</strong> ", ed[..], sh[..], nh[..], "</span><button class=\"btn-sm btn-danger-sm automod-domain-remove-btn\" data-domain=\"", ed[..], "\">✕</button></div>")[..])
+		c = d.nodes[c].next
+	body := if o.len > 0 { str(o[..]) } else { str("<p class=\"muted-text\">", tx("settings.admin.automod_no_domains")[..], "</p>") }
+	page::fill(l, body[..])
+	dom::DIRTY = 1
+lg(d json::Doc&, a int):
+	h := page::el("automod-top-hosts")
+	l := page::el("automod-log-list")
+	if h != 0:
+		ho byte[>..] ~= []
+		c ~= core::kids(d, json::member(d, a, "hostCounts"))
+		while c >= 0:
+			hs := core::gs(d, c, "host")
+			eh := vfmt::e(hs[..])
+			tt := page::t1("settings.admin.automod_allow_host", "host", eh[..])
+			ho.append(str("<button class=\"btn-sm automod-allow-host\" data-host=\"", eh[..], "\" title=\"", vfmt::e(tt[..])[..], "\">", eh[..], " <span class=\"muted-text\">", core::gi(d, c, "hits"), "</span></button>")[..])
+			c = d.nodes[c].next
+		hb := if ho.len > 0 { str("<small class=\"settings-hint\">", tx("settings.admin.automod_top_domains")[..], "</small><div style=\"display:flex;flex-wrap:wrap;gap:6px;margin-top:6px\">", ho[..], "</div>") } else { str("") }
+		page::fill(h, hb[..])
+	if l != 0:
+		o byte[>..] ~= []
+		c ~= core::kids(d, json::member(d, a, "entries"))
+		while c >= 0:
+			un := core::gs(d, c, "username")
+			ru := core::gs(d, c, "rule")
+			cn := core::gs(d, c, "channel_name")
+			hs := core::gs(d, c, "host")
+			ca := core::gs(d, c, "created_at")
+			chh := if cn.len > 0 { str(" <span class=\"muted-text\">", vfmt::e(page::t1("settings.admin.automod_in_channel", "name", vfmt::e(cn[..])[..])[..])[..], "</span>") } else { str("") }
+			hh := if hs.len > 0 { str("<span class=\"muted-text\">", vfmt::e(hs[..])[..], "</span>") } else { str("") }
+			o.append(str("<div class=\"whitelist-item\" style=\"align-items:flex-start\"><span class=\"whitelist-username\" style=\"display:flex;flex-direction:column;gap:2px\"><span><strong>", vfmt::e(un[..])[..], "</strong> <span class=\"muted-text\">", vfmt::e(ru[..])[..], "</span>", chh[..], "</span>", hh[..], "<span class=\"muted-text\">", vfmt::e(ca[..])[..], "</span></span></div>")[..])
+			c = d.nodes[c].next
+		body := if o.len > 0 { str(o[..]) } else { str("<p class=\"muted-text\">", tx("settings.admin.automod_nothing_blocked")[..], "</p>") }
+		page::fill(l, body[..])
+	dom::DIRTY = 1
+mc(d json::Doc&, a int):
+	e := page::el("media-cache-stats")
+	if e == 0: return
+	items := core::gi(d, a, "items")
+	t10 := (core::gi(d, a, "bytes") * 10 + 524288) / 1048576
+	sz := str(t10 / 10, ".", t10 % 10)
+	tt := page::sub(page::t1(if items == 1 { "settings.admin.media_cache_one" } else { "settings.admin.media_cache_other" }, "count", str(items)[..])[..], "size", sz[..])
+	page::fill(e, str(vfmt::e(tt[..])[..], " <button class=\"btn-sm\" id=\"media-cache-clear\" style=\"margin-left:6px\">", tx("settings.admin.media_cache_clear")[..], "</button>")[..])
+	dom::DIRTY = 1
+event(nm const byte[:], d json::Doc&, a int):
+	if nm == "whitelist-list": wl(d, a)
+	else if nm == "automod-domain-list": dl(d, a)
+	else if nm == "automod-log": lg(d, a)
+	else if nm == "media-cache-stats": mc(d, a)
+open(s core::Srv&):
+	net::sio_emit(s.ss[0], "get-whitelist", "")
+	net::sio_emit(s.ss[0], "get-automod-domains", "")
+	net::sio_emit(s.ss[0], "get-automod-log", "{\"limit\":100}")
+	net::sio_emit(s.ss[0], "get-media-cache-stats", "")
+chk(on bool) const byte[:]: if on { " checked" } else { "" }
+lbl(sub bool) const byte[:]: if sub { "<label style=\"display:flex;align-items:center;gap:6px;padding:3px 4px;font-size:0.85rem;margin-left:18px\">" } else { "<label style=\"display:flex;align-items:center;gap:6px;padding:3px 4px;font-size:0.85rem\">" }
+joinl(s core::Srv&, d json::Doc&, root int):
+	l := page::el("default-join-channels-list")
+	if l == 0: return
+	raw := core::gs(d, root, "default_join_channels")
+	sel := ids(raw[..])
+	all := raw.len == 0 || raw[0] != '['
+	o byte[>..] ~= []
+	for i s.chans.len:
+		if s.chans[i].dm || s.chans[i].parent != 0 || s.chans[i].priv: continue
+		on := all || inl(sel[..], s.chans[i].id)
+		o.append(str(lbl(false), "<input type=\"checkbox\" class=\"default-join-channel-cb\" data-cid=\"", s.chans[i].id, "\"", chk(on), "><span>#", vfmt::e(s.chans[i].name[..])[..], "</span></label>")[..])
+	body := if o.len > 0 { str(o[..]) } else { str("<p class=\"muted-text\" style=\"margin:4px 0;font-size:0.85rem\">", tx("settings.admin.invite_links.no_public_channels")[..], "</p>") }
+	page::fill(l, body[..])
+glt(s core::Srv&, a int, b int) bool:
+	if s.chans[a].pos != s.chans[b].pos: return s.chans[a].pos < s.chans[b].pos
+	x := vfmt::lower(s.chans[a].name[..])
+	y := vfmt::lower(s.chans[b].name[..])
+	x[..] < y[..]
+grow(s core::Srv&, i int, sub bool, sel const int[:]) byte[>..]:
+	tg byte[>..] ~= []
+	if s.chans[i].priv: tg.append(page::tr("settings.admin.guest_access.private")[..])
+	if s.chans[i].kind[..] == "voice": tg.append(str(if tg.len > 0 { ", " } else { "" }, page::tr("settings.admin.guest_access.voice")[..])[..])
+	th := if tg.len > 0 { str(" <small style=\"color:var(--text-muted)\">(", vfmt::e(tg[..])[..], ")</small>") } else { str("") }
+	pa := if sub { str(" data-parent=\"", s.chans[i].parent, "\"") } else { str("") }
+	str(lbl(sub), "<input type=\"checkbox\" class=\"guest-channel-cb\" data-cid=\"", s.chans[i].id, "\"", pa[..], chk(inl(sel, s.chans[i].id)), "><span>", if sub { "↳ " } else { "#" }, vfmt::e(s.chans[i].name[..])[..], th[..], "</span></label>")
+guestl(s core::Srv&, d json::Doc&, root int):
+	l := page::el("guest-channels-list")
+	if l == 0: return
+	sel := ids(core::gs(d, root, "guest_channels")[..])
+	ps int[>..] ~= []
+	for i s.chans.len: if !s.chans[i].dm && s.chans[i].parent == 0: ps.push(i)
+	for i ps.len:
+		for j i + 1..ps.len:
+			if glt(s, ps[j], ps[i]):
+				t := ps[i]
+				ps[i] = ps[j]
+				ps[j] = t
+	o byte[>..] ~= []
+	for i ps.len:
+		o.append(grow(s, ps[i], false, sel[..])[..])
+		sb int[>..] ~= []
+		for k s.chans.len: if !s.chans[k].dm && s.chans[k].parent == s.chans[ps[i]].id && s.chans[k].parent != 0: sb.push(k)
+		for a sb.len:
+			for b a + 1..sb.len:
+				if glt(s, sb[b], sb[a]):
+					t := sb[a]
+					sb[a] = sb[b]
+					sb[b] = t
+		for a sb.len: o.append(grow(s, sb[a], true, sel[..])[..])
+	body := if o.len > 0 { str(o[..]) } else { str("<p class=\"muted-text\" style=\"margin:4px 0;font-size:0.85rem\">", tx("settings.admin.invite_links.no_channels")[..], "</p>") }
+	page::fill(l, body[..])
+	GN.clear()
+	GV.clear()
+wrow() byte[>..]: str("<div class=\"automod-word-group\"><div class=\"automod-word-group-head\"><input type=\"text\" class=\"settings-text-input awg-name\" maxlength=\"40\" placeholder=\"", tx("settings.admin.automod_words_name")[..], "\"><label class=\"awg-strikes-label\"><span>", tx("settings.admin.automod_words_strikes")[..], "</span><input type=\"number\" class=\"awg-strikes\" min=\"1\" max=\"100\" step=\"1\"></label><button type=\"button\" class=\"btn-sm danger awg-remove\" title=\"", tx("settings.admin.automod_words_remove")[..], "\">×</button></div><textarea class=\"settings-text-input awg-words\" rows=\"3\" placeholder=\"", tx("settings.admin.automod_words_placeholder")[..], "\"></textarea></div>")
+wfill():
+	l := page::el("automod-word-groups")
+	if l == 0: return
+	o byte[>..] ~= []
+	for i WGN.len: o.append(wrow()[..])
+	page::fill(l, o[..])
+	rows := cbs(l, "automod-word-group")
+	for i rows.len:
+		if i >= WGN.len: break
+		hin::setvalue(dom::firstcls(rows[i], "awg-name"), WGN[i][..])
+		hin::setvalue(dom::firstcls(rows[i], "awg-strikes"), str(WGS[i])[..])
+		hin::setvalue(dom::firstcls(rows[i], "awg-words"), WGW[i][..])
+	dom::DIRTY = 1
+wcollect():
+	l := page::el("automod-word-groups")
+	if l == 0: return
+	WGN.clear()
+	WGS.clear()
+	WGW.clear()
+	rows := cbs(l, "automod-word-group")
+	for i rows.len:
+		WGN.push(str(hin::value(dom::firstcls(rows[i], "awg-name"))[..]))
+		sv := hin::value(dom::firstcls(rows[i], "awg-strikes"))
+		p, ok := parse_int(sv[..])
+		WGS.push(if ok { p } else { 1 })
+		WGW.push(str(hin::value(dom::firstcls(rows[i], "awg-words"))[..]))
+wset(d json::Doc&, root int):
+	raw := core::gs(d, root, "automod_words")
+	r := if raw.len > 0 { str(raw[..]) } else { str("[]") }
+	if r[..] == WSEEN[..] && WRT == page::ROOT: return
+	WSEEN.clear()
+	WSEEN.append(r[..])
+	WRT = page::ROOT
+	wd json::Doc ~= json::Doc{}
+	q, qe := json::parse(r[..], wd)
+	WGN.clear()
+	WGS.clear()
+	WGW.clear()
+	g ~= if q >= 0 { core::kids(wd, q) } else { -1 }
+	while g >= 0:
+		WGN.push(core::gs(wd, g, "name"))
+		st := core::gi(wd, g, "strikes")
+		WGS.push(if st < 1 { 1 } else if st > 100 { 100 } else { st })
+		wj byte[>..] ~= []
+		w ~= core::kids(wd, json::member(wd, g, "words"))
+		while w >= 0:
+			ws, wok := json::as_string(wd, w)
+			if wok: wj.append(str(if wj.len > 0 { "\n" } else { "" }, ws)[..])
+			w = wd.nodes[w].next
+		WGW.push(str(wj[..]))
+		g = wd.nodes[g].next
+	wfill()
+wsplit(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	cur byte[>..] ~= []
+	n ~= 0
+	for i t.len + 1:
+		c := if i < t.len { t[i] } else { '\n' }
+		if c == '\n' || c == '\r' || c == ',':
+			w := vfmt::trim(cur[..])
+			if w.len > 0 && n < 300:
+				o.append(str(if n > 0 { "," } else { "" }, core::jq(w[..])[..])[..])
+				n += 1
+			cur.clear()
+		else: cur.push(c)
+	if n == 0: o.clear()
+	o
+wsave(s core::Srv&):
+	wcollect()
+	o byte[>..] ~= []
+	for i WGN.len:
+		wj := wsplit(WGW[i][..])
+		if wj.len == 0: continue
+		nm := vfmt::trim(WGN[i][..])
+		nn := if nm.len > 40 { str(nm[0..40]) } else { str(nm[..]) }
+		sk := if WGS[i] < 1 { 1 } else if WGS[i] > 100 { 100 } else { WGS[i] }
+		o.append(str(if o.len > 0 { "," } else { "" }, "{\"name\":", core::jq(nn[..])[..], ",\"strikes\":", sk, ",\"words\":[", wj[..], "]}")[..])
+	js := str("[", o[..], "]")
+	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"automod_words\",\"value\":", core::jq(js[..])[..], "}")[..])
+	core::note(s, page::tr("settings.admin.automod_words_saved")[..])
+apply(s core::Srv&, d json::Doc&, root int):
+	joinl(s, d, root)
+	guestl(s, d, root)
+	wset(d, root)
+setall(cls const byte[:], list const byte[:], on bool):
+	cs := cbs(page::el(list), cls)
+	for i cs.len: look::put(cs[i], if on { "1" } else { "0" })
+	dom::DIRTY = 1
+picked(cls const byte[:], list const byte[:], sep const byte[:]) byte[>..]:
+	cs := cbs(page::el(list), cls)
+	o byte[>..] ~= []
+	for i cs.len: if dom::hasattr(cs[i], "checked"): o.append(str(if o.len > 0 { sep } else { "" }, dom::attrv(cs[i], "data-cid"))[..])
+	o
+count(cls const byte[:], list const byte[:], on bool) int:
+	cs := cbs(page::el(list), cls)
+	n ~= 0
+	for i cs.len: if dom::hasattr(cs[i], "checked") == on: n += 1
+	n
+wadd(s core::Srv&):
+	i := page::el("whitelist-username-input")
+	v := hin::value(i)
+	u := vfmt::trim(v[..])
+	if u.len == 0: return
+	emit(s, "whitelist-add", "username", u[..])
+	hin::setvalue(i, "")
+dadd(s core::Srv&):
+	i := page::el("automod-domain-input")
+	v := hin::value(i)
+	u := vfmt::trim(v[..])
+	if u.len == 0: return
+	md := hin::value(page::el("automod-domain-mode"))
+	sb := page::el("automod-include-subdomains")
+	net::sio_emit(s.ss[0], "add-automod-domain", str("{\"domain\":", core::jq(u[..])[..], ",\"mode\":\"", if md[..] == "deny" { "deny" } else { "allow" }, "\",\"includeSubdomains\":", if sb == 0 || dom::hasattr(sb, "checked") { "true" } else { "false" }, "}")[..])
+	hin::setvalue(i, "")
+submit(s core::Srv&, n int) bool:
+	if n != 0 && n == page::el("whitelist-username-input"):
+		wadd(s)
+		return true
+	if n != 0 && n == page::el("automod-domain-input"):
+		dadd(s)
+		return true
+	false
+click(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "btn-sm")
+	rb ~= dom::up_cls(n, "whitelist-remove-btn")
+	if rb != 0:
+		emit(s, "whitelist-remove", "username", dom::attrv(rb, "data-username")[..])
+		return true
+	rb = dom::up_cls(n, "automod-domain-remove-btn")
+	if rb != 0:
+		emit(s, "remove-automod-domain", "domain", dom::attrv(rb, "data-domain")[..])
+		return true
+	rb = dom::up_cls(n, "automod-allow-host")
+	if rb != 0:
+		net::sio_emit(s.ss[0], "add-automod-domain", str("{\"domain\":", core::jq(dom::attrv(rb, "data-host")[..])[..], ",\"mode\":\"allow\",\"includeSubdomains\":true}")[..])
+		net::sio_emit(s.ss[0], "get-automod-log", "{\"limit\":100}")
+		return true
+	rb = dom::up_cls(n, "awg-remove")
+	if rb != 0:
+		row := dom::up_cls(rb, "automod-word-group")
+		wcollect()
+		rows := cbs(page::el("automod-word-groups"), "automod-word-group")
+		for i rows.len:
+			if rows[i] == row && i < WGN.len:
+				remove_at(WGN, i)
+				remove_at(WGS, i)
+				remove_at(WGW, i)
+				break
+		wfill()
+		return true
+	if hit(n, b, "whitelist-add-btn"):
+		wadd(s)
+		return true
+	if hit(n, b, "automod-domain-add"):
+		dadd(s)
+		return true
+	if hit(n, b, "automod-refresh-log"):
+		net::sio_emit(s.ss[0], "get-automod-log", "{\"limit\":100}")
+		return true
+	if hit(n, b, "media-cache-clear"):
+		net::sio_emit(s.ss[0], "clear-media-cache", "")
+		return true
+	if hit(n, b, "automod-word-add-group"):
+		wcollect()
+		WGN.push(str(""))
+		WGS.push(1)
+		WGW.push(str(""))
+		wfill()
+		return true
+	if hit(n, b, "automod-word-save"):
+		wsave(s)
+		return true
+	if hit(n, b, "default-join-channels-all-btn"):
+		setall("default-join-channel-cb", "default-join-channels-list", true)
+		return true
+	if hit(n, b, "default-join-channels-none-btn"):
+		setall("default-join-channel-cb", "default-join-channels-list", false)
+		return true
+	if hit(n, b, "guest-channels-all-btn"):
+		setall("guest-channel-cb", "guest-channels-list", true)
+		return true
+	if hit(n, b, "guest-channels-none-btn"):
+		setall("guest-channel-cb", "guest-channels-list", false)
+		return true
+	if hit(n, b, "default-join-channels-save-btn"):
+		tot := count("default-join-channel-cb", "default-join-channels-list", true) + count("default-join-channel-cb", "default-join-channels-list", false)
+		pk := count("default-join-channel-cb", "default-join-channels-list", true)
+		ps := picked("default-join-channel-cb", "default-join-channels-list", ",")
+		val := if pk == tot { str("") } else { str("[", ps[..], "]") }
+		net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"default_join_channels\",\"value\":", core::jq(val[..])[..], "}")[..])
+		tm := if pk == tot { page::tr("settings.admin.default_join.all") } else { page::t1(if pk == 1 { "settings.admin.default_join.one" } else { "settings.admin.default_join.other" }, "count", str(pk)[..]) }
+		core::note(s, tm[..])
+		return true
+	if hit(n, b, "guest-channels-save-btn"):
+		pk := count("guest-channel-cb", "guest-channels-list", true)
+		ps := picked("guest-channel-cb", "guest-channels-list", ",")
+		net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"guest_channels\",\"value\":", core::jq(ps[..])[..], "}")[..])
+		tm := if pk == 0 { page::tr("settings.admin.guest_access.zero") } else { page::t1(if pk == 1 { "settings.admin.guest_access.one" } else { "settings.admin.guest_access.other" }, "count", str(pk)[..]) }
+		core::note(s, tm[..])
+		return true
+	false
+watch():
+	l := page::el("guest-channels-list")
+	cs := cbs(l, "guest-channel-cb")
+	same ~= cs.len == GN.len
+	if same: for i cs.len: if cs[i] != GN[i]: same = false
+	if !same:
+		GN.clear()
+		GV.clear()
+		for i cs.len:
+			GN.push(cs[i])
+			GV.push(if dom::hasattr(cs[i], "checked") { 1 } else { 0 })
+		return
+	for i cs.len:
+		on := dom::hasattr(cs[i], "checked")
+		if on == (GV[i] == 1): continue
+		cid := dom::attrv(cs[i], "data-cid")
+		if on && dom::hasattr(cs[i], "data-parent"):
+			pid := dom::attrv(cs[i], "data-parent")
+			for k cs.len: if dom::attrv(cs[k], "data-cid") == pid[..]: look::put(cs[k], "1")
+		if !on && !dom::hasattr(cs[i], "data-parent"):
+			for k cs.len: if dom::hasattr(cs[k], "data-parent") && dom::attrv(cs[k], "data-parent") == cid[..]: look::put(cs[k], "0")
+		GN.clear()
+		GV.clear()
+		for k cs.len:
+			GN.push(cs[k])
+			GV.push(if dom::hasattr(cs[k], "checked") { 1 } else { 0 })
+		dom::DIRTY = 1
+		break

@@ -1,0 +1,43 @@
+use app
+use core
+use rtc
+use lang
+use os
+use gfx
+use ui
+ok(t bool, what const byte[:]): print(if t { "PASS " } else { "FAIL " }, what); flush_stdout()
+snap(tag const byte[:]): s := app::envs("HN_SHOT"); if s.len > 0 { gfx::save_png(gfx::screen(), str(s, ".", tag, ".png")[..]) }
+near(x real, y real, by real) bool: x - y < by && y - x < by
+main():
+	a app::App ~= app::App{}; app::load(a); f ~= 0; live ~= 0; st ~= 0; t0 ~= 0.0; hold ~= 0.0; shown ~= false; fed ~= false; queued ~= false; paused ~= false; sought ~= false; next ~= false; theirs ~= false; theirp ~= false; ended ~= false; yt ~= false; stopped ~= false
+	if !gfx::open("Haven", 1280, 800, gfx::PRESENT_ON_WORK as int): print("no window: ", gfx::error()[..]); exit(1)
+	g app::Art ~= app::Art{}; c := app::start(a, g); a.all = true
+	while gfx::frame() && f < 40000 && st < 99:
+		app::tick(c, a, g, f); f += 1
+		if live == 0 && a.srv.len > 0 && a.srv[0].st == core::S_LIVE && a.srv[0].cur.len > 0 && !a.form: live = f
+		if live == 0: continue
+		now := clock(); el := now - t0; have := g.mp0 + (g.mfed as real) / 48000.0
+		if st == 0 && f - live == 5: a.ring = 1; st = 1; t0 = now; continue
+		if st == 1 && core::in_call(a.srv[0]) && el > 1.5: app::slash(a, "/play /uploads/tone7.wav"); st = 2; t0 = now; continue
+		if st == 2 && el > 3.2:
+			p := core::mus_pos(a.srv[0]); shown = a.musw && a.srv[0].mus.on && a.srv[0].mus.title[..] == "tone7.wav"; fed = g.mst == 3 && g.mfed > 48000 && near(have, p + 0.35, 0.4) && near(a.srv[0].mus.dur, 7.0, 0.3); queued = a.srv[0].mus.q.len == 1 && a.srv[0].mus.q[0].title[..] == "Second tune"
+			print("first: on ", a.srv[0].mus.on, " mst ", g.mst, " fed ", g.mfed, " lead ms ", ((have - p) * 1000.0) as int, " dur ms ", (a.srv[0].mus.dur * 1000.0) as int, " queue ", a.srv[0].mus.q.len); snap("music"); core::mus_ctl(a.srv[0], false); hold = core::mus_pos(a.srv[0]); st = 3; t0 = now; continue
+		if st == 3 && el > 1.0: paused = g.mp == 0 && !a.srv[0].mus.play && near(core::mus_pos(a.srv[0]), hold, 0.01); core::mus_seek(a.srv[0], 5.0); core::mus_ctl(a.srv[0], true); st = 4; t0 = now; continue
+		if st == 4 && el > 1.2: p := core::mus_pos(a.srv[0]); sought = a.srv[0].mus.play && p > 5.9 && p < 6.8 && near(have, p + 0.35, 0.4); print("seek: pos ms ", (p * 1000.0) as int, " have ms ", (have * 1000.0) as int); st = 5; t0 = now; continue
+		if st == 5 && (a.srv[0].mus.title[..] == "Second tune" || el > 9.0): next = a.srv[0].mus.on && a.srv[0].mus.title[..] == "Second tune" && a.srv[0].mus.q.len == 0; st = 6; t0 = now; continue
+		if st == 6 && el > 1.6: theirs = !a.srv[0].mus.play && near(a.srv[0].mus.pos, 1.0, 0.05) && g.mp == 0; print("their pause: play ", a.srv[0].mus.play, " pos ms ", (a.srv[0].mus.pos * 1000.0) as int); st = 7; continue
+		if st == 7 && el > 3.5: p := core::mus_pos(a.srv[0]); theirp = a.srv[0].mus.play && p > 0.9 && p < 2.2 && g.mfed > 4800; print("their play: play ", a.srv[0].mus.play, " pos ms ", (p * 1000.0) as int, " fed ", g.mfed); st = 8; continue
+		if st == 8 && (!a.srv[0].mus.on || el > 12.0): ended = !a.srv[0].mus.on && g.mp == 0; core::mus_share(a.srv[0], "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "Stream test"); st = 9; t0 = now; continue
+		if st == 9 && ((g.mst == 3 && g.mfed > 24000) || el > 9.0): yt = a.srv[0].mus.on && g.mst == 3 && g.mfed > 24000 && a.srv[0].mus.title[..] == "Stream test"; print("stream: mst ", g.mst, " fed ", g.mfed); core::mus_stop(a.srv[0]); st = 10; t0 = now; continue
+		if st == 10 && el > 1.0: stopped = !a.srv[0].mus.on && g.mst == 0; core::call_leave(a.srv[0]); st = 11; t0 = now; continue
+		if st == 11 && el > 0.5: st = 99; continue
+	ok(shown, "/play with a file on the server shares it and shows it as now playing")
+	ok(fed, "the track is fetched, decoded and played in step with the room clock")
+	ok(queued, "a track someone else queued shows under Up next")
+	ok(paused, "Pause stops the player and holds the position")
+	ok(sought, "Seek jumps and the player follows")
+	ok(next, "the next queued track starts when one ends")
+	ok(theirs && theirp, "another person's pause, seek and play reach this client")
+	ok(ended, "the music ends for the room when the queue runs out")
+	ok(yt, "a YouTube link plays through yt-dlp when it is installed")
+	ok(stopped, "Stop ends the music and frees the player")

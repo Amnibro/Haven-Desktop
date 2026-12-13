@@ -1,0 +1,218 @@
+into dmpip.he
+lang he
+namespace dmpip
+use std, os, json
+
+```he
+use core
+use page
+use view
+use vmsg
+use vfmt
+use prefs
+use usr
+use hv_dom
+use hv_input
+use hv_layout
+SHOWN ~= -1
+SEEN ~= -1
+PIN ~= 0.0
+OWN byte[>..] ~= []
+PX ~= 0.0
+PY ~= 0.0
+PW ~= 420.0
+PH ~= 540.0
+GRAB ~= 0
+GX ~= 0.0
+GY ~= 0.0
+REPLY ~= 0
+panel() int: page::el("dm-pip-panel")
+input() int: page::el("dm-pip-input")
+inside(n int) bool: n != 0 && dom::upid(n, "dm-pip-panel") != 0
+index(s core::Srv&, id int) int:
+	for i s.pipm.len:
+		if s.pipm[i].id == id: return i
+	-1
+message(id int) int: view::seek(page::el("dm-pip-messages"), "data-msg-id", str(id)[..])
+blank(v const byte[:]) bool:
+	for i v.len:
+		if (v[i] as int) > 32: return false
+	true
+unreply():
+	REPLY = 0
+	view::show("dm-pip-reply-bar", false, "flex")
+open(s core::Srv&, code const byte[:]):
+	k := core::find_chan(s, code)
+	if k < 0 || !s.chans[k].dm || code == s.cur[..] || panel() == 0: return
+	s.pip.clear(); s.pip.append(code); s.pipm.clear(); s.pipin = false; s.pipgen += 1; s.chans[k].unread = 0; s.chans[k].ment = 0; s.rev += 1
+	unreply()
+	core::pip_ask(s)
+	box := load(s)
+	dress(s, box)
+	if input() != 0: hin::setvalue(input(), ""); hin::focus(input(), false)
+load(s core::Srv&) bool:
+	saved := prefs::get(s, "pip.dm", "")
+	vals real[>..] ~= []
+	n ~= 0
+	b ~= 0
+	for i saved.len + 1:
+		if i == saved.len || (saved[i] as int) == 44:
+			v, ok := parse_int(saved[b..i])
+			if ok: vals.push(v as real); n += 1
+			b = i + 1
+	vw := layout::VW as real; vh := layout::VH as real
+	PW = if n == 4 { vals[2] } else { 420.0 }
+	PH = if n == 4 { vals[3] } else { 540.0 }
+	PW = max(320.0, min(PW, min(720.0, vw - 28.0))); PH = max(280.0, min(PH, vh - 28.0))
+	PX = if n == 4 { vals[0] } else { vw - PW - 20.0 }
+	PY = if n == 4 { vals[1] } else { vh - PH - 80.0 }
+	true
+place():
+	vw := layout::VW as real; vh := layout::VH as real
+	PX = max(0.0, min(PX, vw - PW)); PY = max(0.0, min(PY, vh - PH))
+	page::attr(panel(), "style", str("display:flex;left:", PX as int, "px;top:", PY as int, "px;width:", PW as int, "px;height:", PH as int, "px"))
+dress(s core::Srv&, sized bool):
+	k := core::find_chan(s, s.pip[..])
+	if k < 0 || panel() == 0: return
+	if input() != 0: page::attr(input(), "data-submit", "1")
+	header(s, k)
+	grip()
+	sd json::Doc ~= json::Doc{}
+	sr, se := json::parse(s.settings[..], sd)
+	banner := core::gs(sd, sr, "server_banner")
+	page::attr(page::el("dm-pip-banner"), "style", if banner.len > 0 { str("background-image:url('", vfmt::e(banner[..])[..], "')") } else { str("") })
+	page::cls(panel(), "no-banner", banner.len == 0)
+	place()
+	OWN.clear(); OWN.append(s.base[..])
+	SHOWN = -1
+header(s core::Srv&, k int):
+	let c .= s.chans[k]
+	mine := c.peer == s.uid
+	name := if c.group { str(c.name[..]) } else { usr::nick(s, c.peer, c.name[..]) }
+	title := if c.group { str("👥 ", name[..]) } else if mine { str("📝 ", page::t1("dm_runtime.self_title", "name", name[..])[..]) } else { str("@ ", name[..]) }
+	page::text(page::el("dm-pip-title"), title[..])
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(c.js[..], d)
+	tg := json::member(d, root, "dm_target")
+	pic := core::gs(d, tg, "avatar")
+	shape := core::gs(d, tg, "avatarShape")
+	if shape[..] != "square" && shape[..] != "squircle" && shape[..] != "hexagon" && shape[..] != "diamond": shape.clear(); shape.append("circle")
+	online ~= mine
+	status byte[>..] ~= []
+	peer := c.peer
+	for i s.users.len:
+		if s.users[i].id == peer:
+			online = s.users[i].on; status.clear(); status.append(s.users[i].status[..])
+			if s.users[i].avatar.len > 0: pic.clear(); pic.append(s.users[i].avatar[..])
+	dot := if !online || status[..] == "invisible" { " offline" } else if status[..] == "away" { " away" } else if status[..] == "dnd" { " dnd" } else { "" }
+	label := page::tr(if !online { "app.profile.offline" } else if status[..] == "dnd" { "app.profile.dnd" } else if status[..] == "away" { "app.profile.away" } else if status[..] == "invisible" { "app.profile.invisible" } else { "app.profile.online" })
+	face := if pic.len > 0 { str("<span class=\"dm-pip-avatar-face avatar-", shape[..], "\"><img src=\"", vfmt::e(pic[..])[..], "\" alt=\"\"></span>") } else { str("<span class=\"dm-pip-avatar-face avatar-", shape[..], "\" style=\"background-color:", vmsg::tint(name[..]), "\"><span class=\"dm-pip-avatar-initial\">", vfmt::e(vmsg::initial(name[..]))[..], "</span></span>") }
+	point := if c.group { str("") } else { str("<span class=\"dm-pip-status-dot", dot, "\" title=\"", vfmt::e(label[..])[..], "\"></span>") }
+	page::fill(page::el("dm-pip-avatar-wrap"), str(face[..], point[..])[..])
+render(s core::Srv&):
+	list := page::el("dm-pip-messages")
+	if list == 0 || (SHOWN == s.pipgen && SEEN == s.rev): return
+	stick := SHOWN != s.pipgen || hin::fromend(list) < 80.0
+	SHOWN = s.pipgen; SEEN = s.rev
+	if s.pipm.len == 0:
+		page::fill(list, str("<div class=\"dm-pip-loading\">", vfmt::e(page::tr(if s.pipin { "dm_runtime.no_messages" } else { "thread_list.loading" })[..])[..], "</div>")[..])
+		return
+	core::swap_pip(s)
+	html := vmsg::list(s)
+	core::swap_pip(s)
+	page::fill(list, html[..])
+	if stick: page::BOTTOM = list; PIN = clock() + 3.0
+who(s core::Srv&, k int) byte[>..]: str(s.pipm[k].user[..])
+reply(s core::Srv&, id int):
+	k := index(s, id)
+	if k < 0: return
+	REPLY = id
+	t byte[>..] ~= []; t.append(s.pipm[k].text[..])
+	cut ~= min(t.len, 60)
+	while cut > 0 && cut < t.len && ((t[cut] as int) & 192) == 128: cut -= 1
+	pre byte[>..] ~= []; pre.append(t[0..cut])
+	if t.len > cut: pre.append("…")
+	view::show("dm-pip-reply-bar", true, "flex")
+	page::fill(page::el("dm-pip-reply-preview-text"), page::sub(page::t1("thread_runtime.replying_to", "author", vfmt::e(who(s, k)[..])[..])[..], "preview", vfmt::e(pre[..])[..])[..])
+	hin::focus(input(), false)
+quote(s core::Srv&, id int):
+	k := index(s, id)
+	if k < 0: return
+	q byte[>..] ~= []
+	q.append(page::t1("thread_runtime.wrote", "author", who(s, k)[..])[..]); q.append("\n> ")
+	t byte[>..] ~= []; t.append(s.pipm[k].text[..])
+	for i t.len:
+		q.push(t[i])
+		if (t[i] as int) == 10: q.append("> ")
+	q.push('\n')
+	v := hin::value(input())
+	o byte[>..] ~= []
+	if v.len > 0: o.append(v[..]); o.push('\n')
+	o.append(q[..])
+	hin::setvalue(input(), o[..])
+	hin::focus(input(), false)
+send(s core::Srv&):
+	v := hin::value(input())
+	if s.pip.len == 0 || blank(v[..]): return
+	if quick(s, v[..]): hin::setvalue(input(), ""); unreply()
+quick(s core::Srv&, t const byte[:]) bool:
+	if s.pip.len == 0: return false
+	core::swap_pip(s)
+	ok := core::say_to(s, t, REPLY, false, 0)
+	core::swap_pip(s)
+	ok
+hide():
+	view::show("dm-pip-panel", false, "flex")
+	page::fill(page::el("dm-pip-messages"), "")
+close(s core::Srv&):
+	if s.pip.len == 0: return
+	s.pip.clear(); s.pipm.clear(); s.pipgen += 1; GRAB = 0
+	unreply()
+	hide()
+	if input() != 0: hin::setvalue(input(), "")
+escape(s core::Srv&) bool:
+	if s.pip.len == 0: return false
+	if REPLY > 0: unreply(); return true
+	if !blank(hin::value(input())[..]): return false
+	close(s)
+	true
+click(s core::Srv&, n int) bool:
+	if !inside(n): return false
+	if dom::upid(n, "dm-pip-close") != 0: close(s)
+	else if dom::upid(n, "dm-pip-send") != 0: send(s)
+	else if dom::upid(n, "dm-pip-reply-close-btn") != 0: unreply()
+	else: return false
+	true
+drag(s core::Srv&):
+	d := hin::DOWN
+	if d == 0 || !inside(d):
+		if GRAB > 0: prefs::set(s, "pip.dm", str(PX as int, ",", PY as int, ",", PW as int, ",", PH as int)[..])
+		GRAB = 0
+		return
+	mx := hin::MX / hin::SC; my := hin::MY / hin::SC
+	if GRAB == 0:
+		GRAB = if mx > PX + PW - 14.0 && my > PY + PH - 14.0 { 2 } else if dom::up_cls(d, "dm-pip-header") != 0 && dom::up_cls(d, "icon-btn") == 0 { 1 } else { -1 }
+		GX = if GRAB == 2 { mx - PW } else { mx - PX }
+		GY = if GRAB == 2 { my - PH } else { my - PY }
+	if GRAB == 1 && (mx - GX != PX || my - GY != PY): PX = mx - GX; PY = my - GY; place()
+	if GRAB == 2 && (mx - GX != PW || my - GY != PH):
+		PW = max(320.0, min(mx - GX, min(720.0, layout::VW as real - PX))); PH = max(280.0, min(my - GY, layout::VH as real - PY))
+		place()
+grip():
+	if page::el("dm-pip-grip") != 0 || panel() == 0: return
+	g := dom::element("div")
+	page::attr(g, "id", "dm-pip-grip")
+	page::attr(g, "style", "position:absolute;right:1px;bottom:1px;width:10px;height:10px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 0 45%,var(--text-muted) 45% 55%,transparent 55% 70%,var(--text-muted) 70% 80%,transparent 80%)")
+	dom::before(panel(), g, 0)
+step(s core::Srv&):
+	if OWN[..] != s.base[..]:
+		if OWN.len > 0: hide()
+		OWN.clear(); OWN.append(s.base[..])
+		if s.pip.len > 0: box := load(s); dress(s, box)
+	if s.pip.len == 0: return
+	if s.pip[..] == s.cur[..]: close(s); return
+	render(s)
+	list := page::el("dm-pip-messages")
+	if clock() < PIN && list != 0 && hin::fromend(list) > 0.5: hin::scrollend(list, 0.0)
+	drag(s)
+```

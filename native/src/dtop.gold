@@ -1,0 +1,279 @@
+into dtop.he
+lang he
+namespace dtop
+use std, ffi, gfx, os
+
+```he
+use core
+use app
+use shell
+use page
+use hv_dom
+use hv_input
+use modals
+use panels
+use input_hook
+use vfmt
+VERSION := "3.0.2"
+extern "libSDL3.so.0" {
+	w_flash(w uint, op i32) bool = "SDL_FlashWindow";
+}
+NAMES := "mute,deafen,ptt,ptm"
+CFG byte[>..][>..] ~= []
+IDX int[>..] ~= []
+FED int[>..] ~= []
+HOOK ~= 0
+STALE ~= true
+REC ~= -1
+LONE byte[>..] ~= []
+HELD ~= 0
+PTMHELD ~= false
+PTMUSER ~= false
+LAST ~= 0.0
+OPEN ~= false
+DONE ~= 0
+SEEN ~= 0
+name(i int) const byte[:]:
+	if i == 0: return "mute"
+	if i == 1: return "deafen"
+	if i == 2: return "ptt"
+	"ptm"
+file() byte[>..]: str(app::dir()[..], "/desktop")
+load():
+	if CFG.len > 0: return
+	for v ["CommandOrControl+Shift+M", "CommandOrControl+Shift+D", "", "", "hold", "1", "0"]: CFG.push(str(v))
+	b byte[>..] ~= []
+	if !read_file(file()[..], b): return
+	i ~= 0
+	for ln split(b[..], '\n'):
+		if i < CFG.len: CFG[i] = vfmt::cp(ln)
+		i += 1
+save():
+	o byte[>..] ~= []
+	for i CFG.len: o.append(str(CFG[i][..], "\n")[..])
+	make_dir(app::dir()[..])
+	write_file_atomic(file()[..], o[..])
+ptthold() bool: CFG[4][..] != "toggle"
+wire():
+	STALE = false
+	input_hook::clear()
+	IDX.clear()
+	n ~= 0
+	for i 4:
+		ok := i != REC && CFG[i].len > 0 && input_hook::bind(name(i), CFG[i][..], i == 3 || i == 2 && ptthold())
+		IDX.push(if ok { n } else { -1 })
+		if ok: n += 1
+	driver byte[>..] ~= []
+	env("SDL_VIDEO_DRIVER", driver)
+	if n > 0 && HOOK == 0: HOOK = if driver[..] != "offscreen" && input_hook::start_mode(true) { 1 } else { -1 }
+	if n == 0 && HOOK == 1:
+		input_hook::stop()
+		HOOK = 0
+call_of(a app::App&) int:
+	for k a.srv.len:
+		if core::in_call(a.srv[k]): return k
+	-1
+act(a app::App&, i int, down bool):
+	k := call_of(a)
+	if k < 0:
+		PTMHELD = false
+		return
+	muted := a.srv[k].call[0].mute
+	if i == 0 && down: core::call_mute(a.srv[k])
+	if i == 1 && down: core::call_deafen(a.srv[k])
+	if i == 2:
+		if ptthold():
+			if PTMHELD: PTMUSER = !down
+			else if muted == down: core::call_mute(a.srv[k])
+		else if down && clock() - LAST > 0.25:
+			LAST = clock()
+			if PTMHELD: PTMUSER = !PTMUSER
+			else: core::call_mute(a.srv[k])
+	if i == 3:
+		if down && !PTMHELD:
+			PTMHELD = true
+			PTMUSER = muted
+			if !muted: core::call_mute(a.srv[k])
+		else if !down && PTMHELD:
+			PTMHELD = false
+			if !PTMUSER && a.srv[k].call[0].mute && !a.srv[k].call[0].deaf: core::call_mute(a.srv[k])
+release():
+	for i FED.len:
+		if FED[i] < 0: input_hook::feed_mouse(0 - FED[i], false)
+		else if FED[i] > 0: input_hook::feed_key(FED[i], false)
+	FED.clear()
+feed(code int, down bool):
+	if code == 0: return
+	if code < 0: input_hook::feed_mouse(0 - code, down)
+	else: input_hook::feed_key(code, down)
+	at ~= -1
+	for i FED.len:
+		if FED[i] == code: at = i
+	if down && at < 0: FED.push(code)
+	if !down && at >= 0: FED[at] = 0
+modname(kn const byte[:]) const byte[:]:
+	if ends_with(kn, "Ctrl") || ends_with(kn, "GUI"): return "CommandOrControl"
+	if ends_with(kn, "Shift"): return "Shift"
+	if ends_with(kn, "Alt"): return "Alt"
+	""
+codeof(kn const byte[:]) int:
+	for side, i in ["Left Ctrl", "Right Ctrl", "Left Shift", "Right Shift", "Left Alt", "Right Alt", "Left GUI", "Right GUI"]:
+		if kn == side: return [29, 97, 42, 54, 56, 100, 125, 126][i]
+	input_hook::key_code(kn)
+finish(accel const byte[:]):
+	i := REC
+	REC = -1
+	DONE |= 1 << i
+	was := vfmt::cp(CFG[i][..])
+	CFG[i] = vfmt::cp(accel)
+	input_hook::clear()
+	if accel.len > 0 && !input_hook::bind("probe", accel, true):
+		CFG[i] = vfmt::cp(was[..])
+		panels::toast(page::tr("platform.shortcuts.register_failed")[..], "error")
+	STALE = true
+	save()
+	paint()
+capture(a app::App&, e gfx::Event) bool:
+	load()
+	key := e.kind == gfx::EVENT_KEY
+	btn := e.kind == gfx::EVENT_MOUSE_BUTTON && e.button as int >= 2 && e.button as int != 3
+	if !key && !btn: return false
+	kn := if key { gfx::key_name(e.scancode as int) } else { str("") }
+	if REC < 0:
+		if HOOK != 1: feed(if key { codeof(kn[..]) } else { 0 - (e.button as int) }, e.down)
+		return false
+	if btn:
+		if e.down: finish(str("Mouse", e.button as int)[..])
+		return true
+	m := modname(kn[..])
+	if m.len > 0:
+		if e.down:
+			LONE = str(m)
+			el := page::el(str("shortcut-key-", name(REC))[..])
+			if el != 0: page::text(el, str(m, "…")[..])
+		else if LONE[..] == m:
+			accel := vfmt::cp(LONE[..])
+			finish(accel[..])
+		return true
+	if !e.down: return true
+	o byte[>..] ~= []
+	mods := e.mods as int
+	if (mods & ((gfx::MOD_CTRL | gfx::MOD_GUI) as int)) != 0: o.append("CommandOrControl+")
+	if (mods & (gfx::MOD_ALT as int)) != 0: o.append("Alt+")
+	if (mods & (gfx::MOD_SHIFT as int)) != 0: o.append("Shift+")
+	if kn[..] == "CapsLock": o.append("Capslock")
+	else: o.append(kn[..])
+	finish(o[..])
+	true
+shown(accel const byte[:]) byte[>..]:
+	if accel.len == 0: return str("-")
+	replace(replace(accel, "CommandOrControl", "Ctrl/Cmd")[..], "Control", "Ctrl")
+paint():
+	for i 4:
+		el := page::el(str("shortcut-key-", name(i))[..])
+		if el != 0:
+			v := if i == REC { str("…") } else { shown(CFG[i][..]) }
+			page::text(el, v[..])
+			page::cls(el, "recording-label", i == REC)
+	btns int[>..] ~= []
+	modal::all(page::el("shortcut-table"), "shortcut-record-btn", btns)
+	for b btns:
+		for i 4:
+			if dom::attrv(b, "data-action") != name(i): continue
+			page::cls(b, "recording", i == REC)
+			if i == REC: page::text(b, page::tr("platform.shortcuts.press_key")[..])
+			else if (DONE & (1 << i)) != 0: page::text(b, page::tr("platform.shortcuts.record")[..])
+check(id const byte[:], on bool):
+	el := page::el(id)
+	if el == 0: return
+	if on: dom::setattr(el, "checked", "")
+	else: dom::unset(el, "checked")
+sync(a app::App&):
+	check("pref-start-on-login", shell::auto_on())
+	check("pref-start-hidden", CFG[6][..] == "1")
+	check("pref-minimize-to-tray", a.tray)
+	check("pref-flash-taskbar", CFG[5][..] == "1")
+	flash := page::el("pref-flash-taskbar-row")
+	if flash != 0: page::setstyle(flash, "display", "")
+	check("pref-voice-mute-on-join", a.vmj)
+	check("pref-voice-listener-only", a.vlis)
+	row := page::el("pref-start-hidden-row")
+	if row != 0: page::setstyle(row, "display", if shell::auto_on() { "" } else { "none" })
+	for id ["pref-hide-menu-bar", "pref-force-sdr", "pref-disable-gpu-vsync", "pref-unlimit-frame-rate", "pref-linux-vaapi", "pref-linux-x11", "pref-linux-software-draw"]:
+		box := page::el(id)
+		if box != 0: page::setstyle(dom::up_cls(box, "toggle-row"), "display", "none")
+	sel := page::el("ptt-mode-select")
+	if sel != 0: hin::setvalue(sel, CFG[4][..])
+	ver := page::el("desktop-version-info")
+	if ver != 0: page::text(ver, str("Haven Desktop v", VERSION)[..])
+	paint()
+click(a app::App&, n int) bool:
+	load()
+	rec := dom::up_cls(n, "shortcut-record-btn")
+	clr := dom::up_cls(n, "shortcut-clear-btn")
+	if rec != 0 || clr != 0:
+		which := dom::attrv(if rec != 0 { rec } else { clr }, "data-action")
+		for i 4:
+			if which != name(i): continue
+			if clr != 0:
+				CFG[i] = str("")
+				REC = -1
+				save()
+			else:
+				REC = if REC == i { -1 } else { i }
+				LONE.clear()
+		STALE = true
+		paint()
+		return true
+	if n == 0: return false
+	id := vfmt::cp(dom::attrv(n, "id"))
+	on := dom::hasattr(n, "checked")
+	if id[..] == "pref-start-on-login": shell::auto_set(on, CFG[6][..] == "1")
+	else if id[..] == "pref-start-hidden":
+		CFG[6] = str(if on { "1" } else { "0" })
+		save()
+		if shell::auto_on(): shell::auto_set(true, on)
+	else if id[..] == "pref-minimize-to-tray":
+		a.tray = on
+		a.vdirty = true
+	else if id[..] == "pref-flash-taskbar":
+		CFG[5] = str(if on { "1" } else { "0" })
+		save()
+	else if id[..] == "pref-voice-mute-on-join":
+		a.vmj = on
+		a.vdirty = true
+	else if id[..] == "pref-voice-listener-only":
+		a.vlis = on
+		a.vdirty = true
+		app::vapply(a)
+	else: return false
+	sync(a)
+	true
+step(a app::App&):
+	load()
+	if STALE: wire()
+	if HOOK == 1: input_hook::pump()
+	else if !gfx::focused() && FED.len > 0: release()
+	for i 4:
+		if IDX.len <= i || IDX[i] < 0: continue
+		down := input_hook::held(IDX[i])
+		if down != ((HELD & (1 << i)) != 0):
+			HELD ^= 1 << i
+			act(a, i, down)
+	open := page::el("settings-modal") != 0 && modal::top() == page::el("settings-modal")
+	if open && !OPEN: sync(a)
+	if !open && REC >= 0:
+		REC = -1
+		STALE = true
+	OPEN = open
+	sel := page::el("ptt-mode-select")
+	if open && sel != 0:
+		v := vfmt::cp(hin::value(sel)[..])
+		if (v[..] == "hold" || v[..] == "toggle") && v[..] != CFG[4][..]:
+			CFG[4] = vfmt::cp(v[..])
+			save()
+			STALE = true
+	if shell::NOTES != SEEN:
+		SEEN = shell::NOTES
+		if !gfx::focused() && CFG[5][..] == "1": w_flash(gfx::WIN, 2 as i32)
+```

@@ -1,0 +1,326 @@
+namespace mlg
+use core
+use page
+use hv_dom
+use hv_input
+use look
+use vfmt
+use vmsg
+use tstamp
+use modals
+use lang
+use mem
+use alg
+use abk
+use json
+MQ ~= -1
+PQ ~= -1
+WQ ~= -1
+MH net::Http[>..] ~= []
+MT byte[>..] ~= []
+RB byte[>..][>..] ~= []
+MC byte[>..] ~= []
+ML byte[>..] ~= []
+KV byte[>..] ~= []
+tm(iso const byte[:]) byte[>..]:
+	if iso.len == 0: return str("")
+	c := tstamp::parse_iso(iso)
+	if c < 0: return str(iso)
+	tstamp::fmtdt(c)
+lnk(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		if starts_with(s[i..s.len], "[file:"):
+			e := find(s[i..s.len], "](/uploads/")
+			if e > 0:
+				k := find(s[i + e..s.len], ")")
+				if k > 0:
+					o.append("📎 ")
+					o.append(s[i + 6..i + e])
+					i += e + k + 1
+					continue
+		o.push(s[i])
+		i += 1
+	o
+rall(s const byte[:], a const byte[:], b const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	if a.len == 0: o.append(s); return o
+	i ~= 0
+	while i < s.len:
+		k := find(s[i..s.len], a)
+		if k < 0: o.append(s[i..s.len]); break
+		o.append(s[i..i + k])
+		o.append(b)
+		i += k + a.len
+	o
+body(d json::Doc&, ent int, s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	o.append(lnk(s)[..])
+	fl ~= core::kids(d, json::member(d, ent, "files"))
+	while fl >= 0:
+		p := core::gs(d, fl, "path")
+		nm := core::gs(d, fl, "name")
+		x := rall(o[..], str("/uploads/", p[..])[..], str("📎 ", nm[..])[..])
+		o.clear()
+		o.append(x[..])
+		fl = d.nodes[fl].next
+	vfmt::e(o[..])
+cur(d json::Doc&, n int) byte[>..]:
+	s, ok := json::as_string(d, n)
+	if ok: return str(s)
+	str("")
+howt(d json::Doc&, dl int) byte[>..]:
+	hw := core::gs(d, dl, "how")
+	by := json::member(d, dl, "by")
+	bd := core::gs(d, by, "display")
+	bu := core::gs(d, by, "username")
+	nm := if bd.len > 0 { str(bd[..]) } else { str(bu[..]) }
+	k := str("message_logs.how_", hw[..])
+	r := page::t1(k[..], "name", nm[..])
+	if r.len == 0 || r[..] == k[..]: return str(hw[..])
+	r
+person(d json::Doc&, a int) byte[>..]:
+	id := core::gi(d, a, "id")
+	hid := alg::isnum(json::kind(d, json::member(d, a, "id")))
+	alg::who(core::gs(d, a, "display")[..], core::gs(d, a, "username")[..], id, hid, core::gb(d, a, "deleted"), "audit-actor")
+fileurl(s core::Srv&, ent int, p const byte[:]) byte[>..]:
+	str(s.base[..], "/api/message-logs/file?entry=", ent, "&path=", abk::enc(p)[..], "&mt=", abk::enc(MT[..])[..])
+files(s core::Srv&, d json::Doc&, ent int, eid int) byte[>..]:
+	o byte[>..] ~= []
+	fl ~= core::kids(d, json::member(d, ent, "files"))
+	while fl >= 0:
+		p := core::gs(d, fl, "path")
+		nm := core::gs(d, fl, "name")
+		ty := core::gs(d, fl, "type")
+		st := core::gs(d, fl, "state")
+		u := fileurl(s, eid, p[..])
+		eu := vfmt::e(u[..])
+		en := vfmt::e(nm[..])
+		gone := st[..] == "gone"
+		disk := if st[..] == "deleted" { str("uploads/deleted-attachments/", p[..]) } else { str("uploads/", p[..]) }
+		media ~= str("")
+		if gone: media = str("<div class=\"muted-text\">", vfmt::e(page::tr("message_logs.file_gone")[..])[..], "</div>")
+		else if starts_with(ty[..], "image/"): media = str("<a href=\"", eu[..], "\" target=\"_blank\" rel=\"noopener\"><img class=\"message-log-media\" src=\"", eu[..], "\" alt=\"", en[..], "\" loading=\"lazy\"></a>")
+		else if starts_with(ty[..], "video/"): media = str("<video class=\"message-log-media\" src=\"", eu[..], "\" controls preload=\"metadata\"></video>")
+		else if starts_with(ty[..], "audio/"): media = str("<audio src=\"", eu[..], "\" controls preload=\"none\"></audio>")
+		nmh := if gone { str(en[..]) } else { str("<a href=\"", eu[..], "\" target=\"_blank\" rel=\"noopener\" download=\"", en[..], "\">📎 ", en[..], "</a>") }
+		pth := if gone { str("") } else { str("<div class=\"message-log-path\">", vfmt::e(page::t1("message_logs.file_on_disk", "path", disk[..])[..])[..], "</div>") }
+		o.append(str("<div class=\"message-log-file\">", media[..], "<div>", nmh[..], "</div>", pth[..], "</div>")[..])
+		fl = d.nodes[fl].next
+	if o.len == 0: return o
+	str("<div class=\"message-log-section\"><div class=\"message-log-label\">", vfmt::e(page::tr("message_logs.files_heading")[..])[..], "</div><div class=\"message-log-files\">", o[..], "</div></div>")
+edits(d json::Doc&, ent int) byte[>..]:
+	o byte[>..] ~= []
+	vs := json::member(d, ent, "versions")
+	if json::count(d, vs) == 0: return o
+	dl := json::member(d, ent, "deleted")
+	isd := json::kind(d, dl) == json::K_OBJ
+	rows byte[>..] ~= []
+	v ~= core::kids(d, vs)
+	i ~= 0
+	lastrep byte[>..] ~= []
+	while v >= 0:
+		lb := if i == 0 { str(page::tr("message_logs.version_original")[..]) } else { page::t1("message_logs.version_n", "n", str(i)[..]) }
+		lastrep.clear()
+		lastrep.append(tm(core::gs(d, v, "replacedAt")[..])[..])
+		rows.append(str("<tr><td>", vfmt::e(lb[..])[..], "</td><td class=\"message-log-text\">", body(d, ent, core::gs(d, v, "content")[..])[..], "</td><td>", vfmt::e(tm(core::gs(d, v, "writtenAt")[..])[..])[..], "</td><td>", vfmt::e(lastrep[..])[..], "</td></tr>")[..])
+		i += 1
+		v = d.nodes[v].next
+	lastn := if isd { json::member(d, dl, "content") } else { json::member(d, ent, "current") }
+	cn := if lastn >= 0 { cur(d, lastn) } else { str("") }
+	if lastn >= 0 && json::kind(d, lastn) == json::K_STR:
+		lbl := page::tr(if isd { "message_logs.version_deleted" } else { "message_logs.version_now" })
+		dat := if isd { vfmt::e(tm(core::gs(d, dl, "at")[..])[..]) } else { str("") }
+		rows.append(str("<tr class=\"message-log-latest\"><td>", vfmt::e(lbl[..])[..], "</td><td class=\"message-log-text\">", body(d, ent, cn[..])[..], "</td><td>", vfmt::e(lastrep[..])[..], "</td><td>", dat[..], "</td></tr>")[..])
+	cur0 := json::member(d, ent, "current")
+	gone := if !isd && json::kind(d, cur0) != json::K_STR { str("<div class=\"muted-text\">", vfmt::e(page::tr("message_logs.message_gone")[..])[..], "</div>") } else { str("") }
+	str("<div class=\"message-log-section\"><div class=\"message-log-label\">", vfmt::e(page::tr("message_logs.edits_heading")[..])[..], "</div><table class=\"message-log-edits\"><thead><tr><th>", vfmt::e(page::tr("message_logs.col_version")[..])[..], "</th><th>", vfmt::e(page::tr("message_logs.col_text")[..])[..], "</th><th>", vfmt::e(page::tr("message_logs.col_written")[..])[..], "</th><th>", vfmt::e(page::tr("message_logs.col_replaced")[..])[..], "</th></tr></thead><tbody>", rows[..], "</tbody></table>", gone[..], "</div>")
+pres(s core::Srv&, d json::Doc&, ent int, eid int) byte[>..]:
+	pv := json::member(d, ent, "preserved")
+	hint := vfmt::e(page::tr("message_logs.preserve_hint")[..])
+	if json::kind(d, pv) == json::K_OBJ:
+		by := core::gs(d, pv, "by")
+		lb := page::sub(page::t1("message_logs.preserved_by", "name", by[..])[..], "time", tm(core::gs(d, pv, "at")[..])[..])
+		ub := if vmsg::me(s).admin { str("<button class=\"btn-xs\" data-unpreserve=\"", eid, "\">", vfmt::e(page::tr("message_logs.unpreserve_btn")[..])[..], "</button>") } else { str("") }
+		return str("<span class=\"message-log-preserved\" title=\"", hint[..], "\">📌 ", vfmt::e(lb[..])[..], "</span>", ub[..])
+	str("<button class=\"btn-xs\" data-preserve=\"", eid, "\" title=\"", hint[..], "\">📌 ", vfmt::e(page::tr("message_logs.preserve_btn")[..])[..], "</button>")
+entry(s core::Srv&, d json::Doc&, ent int) byte[>..]:
+	eid := core::gi(d, ent, "id")
+	a := json::member(d, ent, "author")
+	ch := json::member(d, ent, "channel")
+	cn := core::gs(d, ch, "name")
+	where := if cn.len > 0 { page::t1("message_logs.in_channel", "channel", cn[..]) } else { str(page::tr("message_logs.deleted_channel")[..]) }
+	dl := json::member(d, ent, "deleted")
+	isd := json::kind(d, dl) == json::K_OBJ
+	nv := json::count(d, json::member(d, ent, "versions"))
+	status := if isd { str("<div class=\"message-log-status deleted\">🗑️ ", vfmt::e(howt(d, dl)[..])[..], " · ", vfmt::e(tm(core::gs(d, dl, "at")[..])[..])[..], "</div>") } else { str("") }
+	edited := if nv > 0 { str("<div class=\"message-log-status edited\">✏️ ", vfmt::e(page::t1("message_logs.edited_times", "count", str(nv)[..])[..])[..], "</div>") } else { str("") }
+	bd := if isd && nv == 0 { str("<div class=\"message-log-text message-log-body\">", body(d, ent, cur(d, json::member(d, dl, "content"))[..])[..], "</div>") } else { str("") }
+	au := core::gs(d, a, "username")
+	ad := core::gs(d, a, "display")
+	hasid := alg::isnum(json::kind(d, json::member(d, a, "id")))
+	wh := core::gs(d, a, "webhook")
+	shn := if ad.len > 0 { str(ad[..]) } else { str(wh[..]) }
+	nm0 := if ad.len > 0 { str(ad[..]) } else { str(au[..]) }
+	pe := if hasid || au.len > 0 { person(d, a) } else { str("<span class=\"audit-actor\">", vfmt::e(shn[..])[..], "</span>") }
+	avh := alg::avh(core::gs(d, a, "avatar")[..], core::gs(d, a, "avatarShape")[..], nm0[..])
+	sent := page::t1("message_logs.sent", "time", tm(core::gs(d, ent, "sentAt")[..])[..])
+	mid := core::gi(d, ent, "messageId")
+	str("<div class=\"message-log-entry\" data-id=\"", eid, "\"><div class=\"message-log-head\">", avh[..], "<div class=\"message-log-who\"><div>", pe[..], " <span class=\"audit-action\">", vfmt::e(where[..])[..], "</span></div><div class=\"audit-meta\">", vfmt::e(sent[..])[..], " · #", mid, "</div></div><div class=\"message-log-actions\">", pres(s, d, ent, eid)[..], "</div></div>", status[..], edited[..], bd[..], edits(d, ent)[..], files(s, d, ent, eid)[..], "</div>")
+draw(s core::Srv&):
+	l := page::el("message-logs-list")
+	if l == 0: return
+	o byte[>..] ~= []
+	n ~= 0
+	for i RB.len:
+		d json::Doc ~= json::Doc{}
+		root := alg::top(RB[i][..], d)
+		c ~= core::kids(d, json::member(d, root, "entries"))
+		while c >= 0:
+			o.append(entry(s, d, c)[..])
+			n += 1
+			c = d.nodes[c].next
+	if n == 0: page::fill(l, alg::empty(page::tr("message_logs.empty")[..])[..])
+	else: page::fill(l, o[..])
+	page::setstyle(page::el("message-logs-load-more"), "display", if MC.len > 0 { "" } else { "none" })
+	dom::DIRTY = 1
+linked(on bool):
+	page::setstyle(page::el("message-logs-linked"), "display", if on { "" } else { "none" })
+	dom::DIRTY = 1
+load(s core::Srv&, more bool):
+	alg::ensure()
+	if !more:
+		RB.clear()
+		MC.clear()
+		page::fill(page::el("message-logs-list"), alg::empty(page::tr("message_logs.loading")[..])[..])
+		page::setstyle(page::el("message-logs-load-more"), "display", "none")
+	kd := hin::value(page::el("message-logs-kind"))
+	uid := if alg::PK[1] >= 0 { str(alg::PK[1]) } else { str("null") }
+	ids := if ML.len > 0 { str(ML[..]) } else { str("null") }
+	bf := if more && MC.len > 0 { str(MC[..]) } else { str("null") }
+	KV.clear()
+	KV.append(kd[..])
+	MQ = net::sio_call(s.ss[0], "get-message-logs", str("{\"kind\":", core::jq(kd[..])[..], ",\"userId\":", uid[..], ",\"messageIds\":", ids[..], ",\"before\":", bf[..], "}")[..])
+	dom::DIRTY = 1
+got(s core::Srv&, b const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root := alg::top(b, d)
+	er := if root >= 0 { core::gs(d, root, "error") } else { str("") }
+	if root < 0 || er.len > 0:
+		msg := if er.len > 0 { str(er[..]) } else { str(page::tr("message_logs.load_failed")[..]) }
+		page::fill(page::el("message-logs-list"), alg::empty(msg[..])[..])
+		page::setstyle(page::el("message-logs-load-more"), "display", "none")
+		dom::DIRTY = 1
+		return
+	RB.push(str(b))
+	es := json::member(d, root, "entries")
+	c ~= core::kids(d, es)
+	cu byte[>..] ~= []
+	n ~= 0
+	while c >= 0:
+		cn := json::member(d, c, "cursor")
+		cu.clear()
+		if cn >= 0: json::format_node(cu, d, cn)
+		n += 1
+		c = d.nodes[c].next
+	MC.clear()
+	if core::gb(d, root, "hasMore") && n > 0: MC.append(cu[..])
+	draw(s)
+open(s core::Srv&, kind const byte[:], uid int, uname const byte[:], ids const byte[:]):
+	alg::ensure()
+	modal::open("message-logs-modal")
+	hin::setvalue(page::el("message-logs-kind"), kind)
+	alg::PK[1] = uid
+	alg::PN[1].clear()
+	alg::PN[1].append(uname)
+	hin::setvalue(page::el("message-logs-member"), uname)
+	alg::LV[1].clear()
+	alg::LV[1].append(uname)
+	look::put(page::el("message-logs-id-only"), "0")
+	alg::IV[1].clear()
+	alg::IV[1].append("0")
+	ML.clear()
+	ML.append(ids)
+	linked(ids.len > 0)
+	w := page::el("message-logs-wipe-btn")
+	if w != 0: page::setstyle(w, "display", if uid >= 0 && vmsg::me(s).admin { "" } else { "none" })
+	if MT.len == 0 && MH.len == 0: MH.push(net::http_start("GET", str(s.base[..], "/api/media-token")[..], abk::hdr(s, false)[..], ""))
+	load(s, false)
+setpres(s core::Srv&, id int, on bool):
+	PQ = net::sio_call(s.ss[0], "set-message-log-preserved", str("{\"id\":", id, ",\"preserved\":", if on { "true" } else { "false" }, "}")[..])
+dowipe(s core::Srv&, id int):
+	WQ = net::sio_call(s.ss[0], "wipe-member-message-logs", str("{\"userId\":", id, "}")[..])
+click(s core::Srv&, n int) bool:
+	alg::ensure()
+	b := dom::up_cls(n, "btn-xs")
+	if b != 0 && dom::hasattr(b, "data-preserve") && dom::up_cls(b, "message-log-entry") != 0:
+		iv, ok := parse_int(dom::attrv(b, "data-preserve"))
+		if ok: setpres(s, iv, true)
+		return true
+	if b != 0 && dom::hasattr(b, "data-unpreserve") && dom::up_cls(b, "message-log-entry") != 0:
+		mem::askfor(str("mlunp|", dom::attrv(b, "data-unpreserve"))[..], page::tr("modals.common.confirm")[..], page::tr("message_logs.unpreserve_confirm")[..], page::tr("modals.common.confirm")[..], true, false, "")
+		return true
+	id := alg::bid(n)
+	if id[..] == "open-message-logs-btn": open(s, "all", -1, "", ""); return true
+	if id[..] == "message-logs-refresh-btn": load(s, false); return true
+	if id[..] == "message-logs-load-more": load(s, true); return true
+	if id[..] == "close-message-logs-btn": modal::close("message-logs-modal"); return true
+	if id[..] == "message-logs-show-all":
+		ML.clear()
+		linked(false)
+		load(s, false)
+		return true
+	if id[..] == "message-logs-wipe-btn":
+		if alg::PK[1] >= 0:
+			nm := if alg::PN[1].len > 0 { str(alg::PN[1][..]) } else { str("ID ", alg::PK[1]) }
+			mem::askfor(str("mlwipe|", alg::PK[1])[..], page::tr("modals.common.confirm")[..], page::t1("message_logs.wipe_confirm", "name", nm[..])[..], page::tr("modals.common.confirm")[..], true, false, "")
+		return true
+	false
+step(s core::Srv&):
+	alg::ensure()
+	mb byte[>..] ~= []
+	if MQ >= 0 && net::sio_ack(s.ss[0], MQ, mb):
+		MQ = -1
+		got(s, mb[..])
+	pb byte[>..] ~= []
+	if PQ >= 0 && net::sio_ack(s.ss[0], PQ, pb):
+		PQ = -1
+		pd json::Doc ~= json::Doc{}
+		pr := alg::top(pb[..], pd)
+		er := if pr >= 0 { core::gs(pd, pr, "error") } else { str("") }
+		em := if er.len > 0 { str(er[..]) } else { str(page::tr("message_logs.failed")[..]) }
+		if pr < 0 || er.len > 0: core::note(s, em[..], true)
+		else: load(s, false)
+	wb byte[>..] ~= []
+	if WQ >= 0 && net::sio_ack(s.ss[0], WQ, wb):
+		WQ = -1
+		wd json::Doc ~= json::Doc{}
+		wr := alg::top(wb[..], wd)
+		er := if wr >= 0 { core::gs(wd, wr, "error") } else { str("") }
+		em := if er.len > 0 { str(er[..]) } else { str(page::tr("message_logs.failed")[..]) }
+		if wr < 0 || er.len > 0: core::note(s, em[..], true)
+		else:
+			core::note(s, page::t1("message_logs.wiped", "count", str(core::gi(wd, wr, "removed"))[..])[..])
+			load(s, false)
+	if MH.len > 0 && net::http_pump(MH[0]) != net::HTTP_PENDING:
+		tb byte[>..] ~= []
+		tb.append(MH[0].body[..])
+		MH.clear()
+		td json::Doc ~= json::Doc{}
+		tr0, te := json::parse(tb[..], td)
+		MT.clear()
+		MT.append(core::gs(td, tr0, "token")[..])
+		if RB.len > 0 && modal::top() == page::el("message-logs-modal"): draw(s)
+	if alg::CH == 1:
+		alg::CH = -1
+		w := page::el("message-logs-wipe-btn")
+		if w != 0: page::setstyle(w, "display", if alg::PK[1] >= 0 && vmsg::me(s).admin { "" } else { "none" })
+		if alg::PK[1] >= 0:
+			ML.clear()
+			linked(false)
+		load(s, false)
+	sel := page::el("message-logs-kind")
+	if sel != 0 && modal::top() == page::el("message-logs-modal") && MQ < 0:
+		cv := hin::value(sel)
+		if cv[..] != KV[..]: load(s, false)

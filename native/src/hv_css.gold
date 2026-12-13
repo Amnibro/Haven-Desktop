@@ -1,0 +1,551 @@
+into hv_css.he
+lang he
+namespace css
+use std, dictionary
+
+```he
+use hv_dom
+use hv_value
+struct Simple { kind byte, op byte, name i32, val dom::Sp, list i32, n i32, a i32, b i32 }
+struct Compound { at i32, n i32, comb byte }
+struct Selector { at i32, n i32, spec i32, pseudo i32 }
+struct Decl { prop i32, val dom::Sp, important bool, hasvar bool, custom bool }
+struct Rule { sel i32, at i32, n i32, media i32, order i32 }
+struct Media { q dom::Sp, parent i32, on bool }
+struct Face { fam dom::Sp, url dom::Sp, weight i32, italic bool, adjust f32, range dom::Sp }
+SIMPLES Simple[>..] ~= []
+COMPOUNDS Compound[>..] ~= []
+SELS Selector[>..] ~= []
+LISTS i32[>..] ~= []
+DECLS Decl[>..] ~= []
+struct Key { name i32, pct f32, at i32, n i32 }
+KEYS Key[>..] ~= []
+RULES Rule[>..] ~= []
+RNEXT i32[>..] ~= []
+UNIV i32[>..] ~= []
+MEDIA Media[>..] ~= []
+FACES Face[>..] ~= []
+TS Simple[>..<] ~= []
+TC Compound[>..<] ~= []
+TL i32[>..<] ~= []
+NMB byte[>..] ~= []
+BYID ~= dictionary<i32, i32>{}
+BYCLS ~= dictionary<i32, i32>{}
+BYTAG ~= dictionary<i32, i32>{}
+HAS_FOCUS_WITHIN ~= false
+ident(c int) bool: dom::alpha(c) || (c >= '0' && c <= '9') || c == '-' || c == '_' || c >= 128
+skipws(s const byte[:], i int) int:
+	j ~= i
+	while j < s.len && dom::blank(s[j]): j += 1
+	j
+closer(s const byte[:], i int) int:
+	d ~= 0; j ~= i
+	while j < s.len:
+		c := s[j]
+		if c == '"' || c == '\'':
+			j += 1
+			while j < s.len && s[j] != c: j += if s[j] == '\\' { 2 } else { 1 }
+		else if c == '(' || c == '[' || c == '{': d += 1
+		else if c == ')' || c == ']' || c == '}':
+			d -= 1
+			if d == 0: return j
+		j += 1
+	s.len
+topsplit(s const byte[:], sep int, from int) int:
+	d ~= 0; j ~= from
+	while j < s.len:
+		c := s[j]
+		if c == '"' || c == '\'':
+			j += 1
+			while j < s.len && s[j] != c: j += if s[j] == '\\' { 2 } else { 1 }
+		else if c == '(' || c == '[': d += 1
+		else if c == ')' || c == ']': d -= 1
+		else if c == sep && d == 0: return j
+		j += 1
+	s.len
+readname(s const byte[:], i int, out byte[>..]&) int:
+	j ~= i
+	out.clear()
+	while j < s.len:
+		c := s[j]
+		if c == '\\' && j + 1 < s.len:
+			out.push(s[j + 1]); j += 2; continue
+		if !ident(c): break
+		out.push(c); j += 1
+	j
+pseudocode(n const byte[:]) int:
+	if n == "hover": return 1
+	if n == "active": return 2
+	if n == "focus": return 3
+	if n == "focus-visible": return 4
+	if n == "focus-within": return 5
+	if n == "disabled": return 7
+	if n == "checked": return 8
+	if n == "first-child" || n == "first-of-type": return 9
+	if n == "last-child" || n == "last-of-type": return 10
+	if n == "nth-child" || n == "nth-of-type": return 11
+	if n == "only-child": return 12
+	if n == "empty": return 13
+	if n == "root": return 14
+	if n == "not": return 15
+	if n == "is" || n == "where" || n == "-webkit-any" || n == "matches": return 16
+	if n == "has": return 17
+	if n == "enabled": return 18
+	if n == "nth-last-child": return 19
+	23
+elementcode(n const byte[:]) int:
+	if n == "before": return 1
+	if n == "after": return 2
+	if n == "placeholder": return 3
+	if n == "-webkit-scrollbar": return 4
+	if n == "-webkit-scrollbar-thumb": return 5
+	if n == "-webkit-scrollbar-track": return 7
+	if n == "-webkit-slider-thumb": return 8
+	if n == "-webkit-slider-runnable-track": return 9
+	if n == "selection": return 10
+	if n == "marker": return 12
+	if n == "-webkit-color-swatch": return 13
+	11
+nth(a const byte[:], s Simple&):
+	t byte[>..] ~= []
+	for c a: if !dom::blank(c): t.push(c)
+	if t == "odd": s.a = 2; s.b = 1; return
+	if t == "even": s.a = 2; s.b = 0; return
+	k ~= 0
+	while k < t.len && t[k] != 'n': k += 1
+	if k == t.len:
+		v, ok := parse_int(t[..], 10)
+		s.a = 0; s.b = if ok { v } else { -1 }
+		return
+	av, aok := parse_int(t[..k], 10)
+	s.a = if k == 0 || t[..k] == "+" { 1 } else if t[..k] == "-" { -1 } else if aok { av } else { 0 }
+	rest := t[k + 1..]
+	from := if rest.len > 0 && rest[0] == '+' { 1 } else { 0 }
+	bv, bok := parse_int(rest[from..], 10)
+	s.b = if bok { bv } else { 0 }
+recursive selector(s const byte[:], depth int = 0) int:
+	bc := TC.len
+	if depth > 32:
+		SELS.push(Selector{COMPOUNDS.len as i32, 0 as i32, 0 as i32, 0 as i32})
+		return SELS.len - 1
+	spec ~= 0; pel ~= 0; comb ~= 0
+	i ~= 0
+	while i < s.len:
+		j := skipws(s, i)
+		if j > i && comb == 0 && TC.len > bc: comb = ' '
+		i = j
+		if i >= s.len: break
+		c := s[i]
+		if c == '>' || c == '+' || c == '~':
+			comb = c; i = skipws(s, i + 1); continue
+		bs := TS.len
+		while i < s.len && !dom::blank(s[i]) && s[i] != '>' && s[i] != '+' && s[i] != '~':
+			d := s[i]
+			sm ~= Simple{..}
+			if d == '*': i += 1; continue
+			if d == '#' || d == '.':
+				i = readname(s, i + 1, NMB)
+				sm.kind = if d == '#' { 2 } else { 3 }; sm.name = dom::atom(NMB[..])
+				spec += if d == '#' { 10000 } else { 100 }
+			else if d == '[':
+				e := closer(s, i)
+				body := s[i + 1..e]
+				k := readname(body, skipws(body, 0), NMB)
+				sm.kind = 4; sm.name = dom::atom(NMB[..])
+				k2 := skipws(body, k)
+				if k2 < body.len:
+					op := body[k2]
+					sm.op = if op == '=' { 1 } else if op == '~' { 2 } else if op == '|' { 3 } else if op == '^' { 4 } else if op == '$' { 5 } else { 7 }
+					k3 := min(body.len, k2 + (if op == '=' { 1 } else { 2 }))
+					v0 := skipws(body, k3)
+					v ~= trim(body[v0..])
+					if v.len > 2 && (v[v.len - 1] == 'i' || v[v.len - 1] == 's') && v[v.len - 2] == ' ': v = trim(v[..v.len - 2])
+					if v.len >= 2 && (v[0] == '"' || v[0] == '\''): v = v[1..v.len - 1]
+					sm.val = dom::pool(v)
+				spec += 100
+				i = e + 1
+			else if d == ':':
+				double := i + 1 < s.len && s[i + 1] == ':'
+				i = readname(s, i + (if double { 2 } else { 1 }), NMB)
+				if double || NMB == "before" || NMB == "after":
+					pel = elementcode(NMB[..])
+					if i < s.len && s[i] == '(': i = closer(s, i) + 1
+					continue
+				code := pseudocode(NMB[..])
+				where := NMB == "where"
+				sm.kind = 5; sm.op = code
+				if code == 5: HAS_FOCUS_WITHIN = true
+				if i < s.len && s[i] == '(':
+					e := closer(s, i)
+					args := s[i + 1..e]
+					i = e + 1
+					if code == 11 || code == 19: nth(args, sm); spec += 100
+					else if code >= 15 && code <= 17:
+						base := TL.len
+						best ~= 0; p ~= 0
+						while p <= args.len:
+							q := topsplit(args, ',', p)
+							part := trim(args[p..q])
+							if part.len > 0:
+								id := selector(part, depth + 1)
+								best = max(best, SELS[id].spec as int)
+								TL.push(id as i32)
+							p = q + 1
+						sm.list = LISTS.len; sm.n = TL.len - base
+						for t base..TL.len: LISTS.push(TL[t])
+						TL.resize(base, 0 as i32)
+						if !where: spec += best
+					else: spec += 100
+				else: spec += 100
+			else:
+				k := readname(s, i, NMB)
+				if k == i: i += 1; continue
+				i = k
+				sm.kind = 1; sm.name = dom::atom(NMB[..])
+				spec += 1
+			TS.push(sm)
+		at := SIMPLES.len
+		for t bs..TS.len: SIMPLES.push(TS[t])
+		TS.resize(bs, Simple{..})
+		TC.push(Compound{at as i32, (SIMPLES.len - at) as i32, comb as! byte})
+		comb = 0
+	cat := COMPOUNDS.len
+	for t bc..TC.len: COMPOUNDS.push(TC[t])
+	TC.resize(bc, Compound{..})
+	SELS.push(Selector{cat as i32, (COMPOUNDS.len - cat) as i32, spec as i32, pel as i32})
+	SELS.len - 1
+declarations(body const byte[:]) int, int:
+	at := DECLS.len
+	p ~= 0
+	while p < body.len:
+		q := topsplit(body, ';', p)
+		item := trim(body[p..q])
+		p = q + 1
+		c := topsplit(item, ':', 0)
+		if c >= item.len || c == 0: continue
+		key := trim(item[..c])
+		v ~= trim(item[c + 1..])
+		important ~= false
+		b ~= v.len
+		while b > 0 && v[b - 1] != '!': b -= 1
+		if b > 0 && trim(v[b..]) == "important": important = true; v = trim(v[..b - 1])
+		custom := starts_with(key, "--")
+		low byte[>..] ~= []
+		for ch key: low.push(if !custom && ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch })
+		hv ~= false
+		for k 0..max(v.len - 3, 0): if v[k] == 'v' && v[k + 1] == 'a' && v[k + 2] == 'r' && v[k + 3] == '(': hv = true; break
+		DECLS.push(Decl{dom::atom(low[..]) as i32, dom::pool(v), important, hv, custom})
+	return at, DECLS.len - at
+bucket(d dictionary<i32, i32>&, key int, r int):
+	head := d.get(key as i32, 0 as i32)
+	RNEXT[r] = head
+	d.insert(key as i32, (r + 1) as i32);
+add(sel int, at int, n int, media int):
+	r := RULES.len
+	RULES.push(Rule{sel as i32, at as i32, n as i32, media as i32, r as i32})
+	RNEXT.push(0)
+	S := SELS[sel]
+	if S.n == 0: return
+	last := COMPOUNDS[S.at + S.n - 1]
+	id ~= 0; cl ~= 0; tg ~= 0
+	for k last.at..last.at + last.n:
+		sm := SIMPLES[k]
+		if sm.kind == 2: id = sm.name
+		if sm.kind == 3 && cl == 0: cl = sm.name
+		if sm.kind == 1: tg = sm.name
+	if id != 0: bucket(BYID, id, r)
+	else if cl != 0: bucket(BYCLS, cl, r)
+	else if tg != 0: bucket(BYTAG, tg, r)
+	else: UNIV.push(r as i32);
+fontface(body const byte[:]):
+	at, n := declarations(body)
+	f ~= Face{..}
+	f.weight = 400; f.adjust = 1.0
+	for i at..at + n:
+		d := DECLS[i]; key := dom::name(d.prop); v := dom::view(d.val)
+		if key == "font-family": f.fam = dom::pool(unquote(v))
+		if key == "font-style": f.italic = v == "italic"
+		if key == "font-weight":
+			w, ok := parse_int(v, 10)
+			f.weight = if ok { w } else if v == "bold" { 700 } else { 400 }
+		if key == "size-adjust":
+			pc, ok := parse_flt(v[..max(v.len - 1, 0)])
+			if ok: f.adjust = (pc / 100.0) as f32
+		if key == "unicode-range": f.range = d.val
+		if key == "src":
+			a := find(v, "url(")
+			if a >= 0:
+				e := closer(v, a + 3)
+				f.url = dom::pool(unquote(trim(v[a + 4..e])))
+	DECLS.resize(at, Decl{..})
+	FACES.push(f)
+unquote(s const byte[:]) const byte[:]:
+	if s.len >= 2 && (s[0] == '"' || s[0] == '\''): return s[1..s.len - 1]
+	s
+recursive rules(s const byte[:], media int, depth int = 0):
+	if depth > 32: return
+	i ~= 0
+	while i < s.len:
+		i = skipws(s, i)
+		if i >= s.len: break
+		if s[i] == '}' || s[i] == ';': i += 1; continue
+		b ~= i
+		while b < s.len && s[b] != '{' && s[b] != ';':
+			if s[b] == '"' || s[b] == '\'':
+				q := s[b]; b += 1
+				while b < s.len && s[b] != q: b += 1
+			b += 1
+		if b >= s.len: break
+		head := trim(s[i..b])
+		if s[b] == ';': i = b + 1; continue
+		e := closer(s, b)
+		body := s[b + 1..e]
+		i = e + 1
+		if head.len > 0 && head[0] == '@':
+			if starts_with(head, "@media"):
+				mq := if head.len > 6 { trim(head[6..]) } else { head[0..0] }
+				MEDIA.push(Media{dom::pool(mq), media as i32, false})
+				rules(body, MEDIA.len, depth + 1)
+			else if starts_with(head, "@supports"): rules(body, media, depth + 1)
+			else if starts_with(head, "@font-face"): fontface(body)
+			else if starts_with(head, "@keyframes"): keyframes(if head.len > 10 { trim(head[10..head.len]) } else { head[0..0] }, body)
+			continue
+		at, n := declarations(body)
+		p ~= 0
+		while p <= head.len:
+			q := topsplit(head, ',', p)
+			part := trim(head[p..q])
+			if part.len > 0: add(selector(part, 0), at, n, media)
+			p = q + 1
+keyframes(name const byte[:], body const byte[:]):
+	i ~= 0
+	while i < body.len:
+		o ~= i
+		while o < body.len && body[o] != '{': o += 1
+		if o >= body.len: return
+		stops := trim(body[i..o])
+		e := closer(body, o)
+		at, n := declarations(body[o + 1..e])
+		i = e + 1
+		for part split(stops, ','):
+			t := trim(part)
+			if t.len == 0: continue
+			pct ~= 0.0
+			if t == "to": pct = 100.0
+			else if t != "from": pct = value::length(t[0..t.len - 1], 16.0).px as real
+			KEYS.push(Key{dom::atom(name) as i32, pct as f32, at as i32, n as i32})
+uncomment(src const byte[:], out byte[>..]&):
+	i ~= 0
+	while i < src.len:
+		c := src[i]
+		if c == 0xEF && i + 2 < src.len && src[i + 1] == 0xBB && src[i + 2] == 0xBF:
+			i += 3
+			continue
+		if c == '/' && i + 1 < src.len && src[i + 1] == '*':
+			i += 2
+			while i + 1 < src.len && !(src[i] == '*' && src[i + 1] == '/'): i += 1
+			i += 2; out.push(' '); continue
+		if c == '"' || c == '\'':
+			out.push(c); i += 1
+			while i < src.len && src[i] != c:
+				if src[i] == '\\' && i + 1 < src.len: out.push(src[i]); i += 1
+				out.push(src[i]); i += 1
+		if i < src.len: out.push(src[i]); i += 1
+sheet(src const byte[:]):
+	clean byte[>..] ~= []
+	uncomment(src, clean)
+	rules(clean[..], 0)
+reset():
+	SIMPLES.clear(); COMPOUNDS.clear(); SELS.clear(); LISTS.clear(); DECLS.clear(); KEYS.clear(); RULES.clear(); RNEXT.clear(); UNIV.clear(); MEDIA.clear(); FACES.clear(); BYID = dictionary<i32, i32>{}; BYCLS = dictionary<i32, i32>{}; BYTAG = dictionary<i32, i32>{}
+feature(t const byte[:], w real, h real) bool:
+	x ~= trim(t)
+	if x.len > 4 && starts_with(x, "not "): return !feature(x[4..], w, h)
+	if x.len > 5 && starts_with(x, "only "): x = trim(x[5..])
+	if x == "screen" || x == "all": return true
+	if x.len == 0 || x[0] != '(': return false
+	body := trim(x[1..max(x.len - 1, 1)])
+	c := topsplit(body, ':', 0)
+	key := trim(body[..c])
+	v := if c < body.len { trim(body[c + 1..]) } else { "" }
+	num ~= 0.0
+	k ~= 0
+	while k < v.len && ((v[k] >= '0' && v[k] <= '9') || v[k] == '.'): k += 1
+	nv, ok := parse_flt(v[..k])
+	if ok: num = nv
+	if k < v.len && (v[k..] == "em" || v[k..] == "rem"): num *= 16.0
+	if key == "max-width": return w <= num
+	if key == "min-width": return w >= num
+	if key == "max-height": return h <= num
+	if key == "min-height": return h >= num
+	if key == "orientation": return (v == "portrait") == (h > w)
+	if key == "prefers-reduced-motion": return v == "no-preference"
+	if key == "prefers-color-scheme": return v == "light"
+	if key == "prefers-contrast": return v == "no-preference"
+	if key == "hover" || key == "any-hover": return v != "none"
+	if key == "pointer" || key == "any-pointer": return v == "fine"
+	if key == "display-mode": return v == "browser"
+	false
+media_match(q const byte[:], w real, h real) bool:
+	p ~= 0
+	while p <= q.len:
+		e := topsplit(q, ',', p)
+		part := trim(q[p..e])
+		all ~= part.len > 0; a ~= 0
+		while all && a < part.len:
+			n := find(part[a..], " and ")
+			term := if n < 0 { part[a..] } else { part[a..a + n] }
+			all = feature(term, w, h)
+			a = if n < 0 { part.len } else { a + n + 5 }
+		if all: return true
+		p = e + 1
+	false
+viewport(w real, h real) bool:
+	changed ~= false
+	for i MEDIA.len:
+		let m .= MEDIA[i]
+		v := media_match(dom::view(m.q), w, h) && (m.parent == 0 || MEDIA[m.parent - 1].on)
+		if v != m.on: m.on = v; changed = true
+	changed
+active(r int) bool:
+	m := RULES[r].media
+	m == 0 || MEDIA[m - 1].on
+attrmatch(sm Simple, n int) bool:
+	p := dom::attr(n, sm.name)
+	if p.n < 0: return false
+	if sm.op == 0: return true
+	v := dom::view(p); want := dom::view(sm.val)
+	if sm.op == 1: return v == want
+	if sm.op == 4: return want.len > 0 && starts_with(v, want)
+	if sm.op == 5: return want.len > 0 && ends_with(v, want)
+	if sm.op == 7: return want.len > 0 && find(v, want) >= 0
+	if sm.op == 3: return v == want || (v.len > want.len && starts_with(v, want) && v[want.len] == '-')
+	found ~= false
+	each_word(v) { if it == want { found = true } }
+	found
+element_at(n int) bool: n != 0 && dom::NODES[n].tag != 0
+prevel(n int) int:
+	p ~= dom::NODES[n].prev as int
+	while p != 0 && dom::NODES[p].tag == 0: p = dom::NODES[p].prev
+	p
+nextel(n int) int:
+	p ~= dom::NODES[n].next as int
+	while p != 0 && dom::NODES[p].tag == 0: p = dom::NODES[p].next
+	p
+position(n int, back bool) int:
+	c ~= 1
+	p ~= if back { nextel(n) } else { prevel(n) }
+	while p != 0:
+		c += 1
+		p = if back { nextel(p) } else { prevel(p) }
+	c
+nthfits(a int, b int, pos int) bool:
+	if a == 0: return pos == b
+	k := pos - b
+	k % a == 0 && k / a >= 0
+isempty(n int) bool:
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		if dom::NODES[c].tag != 0: return false
+		for ch dom::view(dom::NODES[c].text): if !dom::blank(ch): return false
+		c = dom::NODES[c].next
+	true
+recursive matches(sel int, k int, n int) bool:
+	S := SELS[sel]
+	C := COMPOUNDS[S.at + k]
+	if !element_at(n): return false
+	for t C.at..C.at + C.n:
+		sm := SIMPLES[t]
+		let d .= dom::NODES[n]
+		ok ~= true
+		if sm.kind == 1: ok = d.tag == sm.name
+		else if sm.kind == 2: ok = d.id == sm.name
+		else if sm.kind == 3: ok = dom::hascls(n, sm.name)
+		else if sm.kind == 4: ok = attrmatch(sm, n)
+		else:
+			code := sm.op as int
+			if code == 1: ok = (d.flags & dom::HOVER) != 0
+			else if code == 2: ok = (d.flags & dom::ACTIVE) != 0
+			else if code == 3: ok = (d.flags & dom::FOCUS) != 0
+			else if code == 4: ok = (d.flags & dom::RING) != 0
+			else if code == 5: ok = (d.flags & 64) != 0
+			else if code == 7: ok = (d.flags & dom::DISABLED) != 0
+			else if code == 18: ok = (d.flags & dom::DISABLED) == 0
+			else if code == 8: ok = (d.flags & dom::CHECKED) != 0
+			else if code == 9: ok = prevel(n) == 0
+			else if code == 10: ok = nextel(n) == 0
+			else if code == 11: ok = nthfits(sm.a, sm.b, position(n, false))
+			else if code == 19: ok = nthfits(sm.a, sm.b, position(n, true))
+			else if code == 12: ok = prevel(n) == 0 && nextel(n) == 0
+			else if code == 13: ok = isempty(n)
+			else if code == 14: ok = d.up != 0 && dom::NODES[d.up].up == 0
+			else if code == 15 || code == 16:
+				hit ~= false
+				for q sm.list..sm.list + sm.n:
+					id := LISTS[q] as int
+					if SELS[id].n > 0 && matches(id, SELS[id].n - 1, n): hit = true; break
+				ok = if code == 15 { !hit } else { hit }
+			else if code == 17:
+				ok = false
+				for q sm.list..sm.list + sm.n:
+					id := LISTS[q] as int
+					if SELS[id].n == 0: continue
+					cmb := COMPOUNDS[SELS[id].at].comb
+					direct := cmb == '>'
+					m ~= if cmb == '+' || cmb == '~' { nextel(n) } else if direct { dom::NODES[n].first as int } else { dom::step(n, n) }
+					while m != 0:
+						if element_at(m) && matches(id, SELS[id].n - 1, m): ok = true; break
+						m = if cmb == '+' { 0 } else if cmb == '~' { nextel(m) } else if direct { dom::NODES[m].next as int } else { dom::step(m, n) }
+					if ok: break
+			else: ok = false
+		if !ok: return false
+	if k == 0: return true
+	cb := C.comb
+	if cb == '>':
+		p := dom::NODES[n].up as int
+		return element_at(p) && matches(sel, k - 1, p)
+	if cb == '+':
+		p ~= prevel(n)
+		return p != 0 && matches(sel, k - 1, p)
+	if cb == '~':
+		p ~= prevel(n)
+		while p != 0:
+			if matches(sel, k - 1, p): return true
+			p = prevel(p)
+		return false
+	p ~= dom::NODES[n].up as int
+	while element_at(p):
+		if matches(sel, k - 1, p): return true
+		p = dom::NODES[p].up
+	false
+selects(sel int, n int) bool:
+	S := SELS[sel]
+	S.n > 0 && matches(sel, S.n - 1, n)
+SKEY ~= dictionary<int, int>{}
+SANY ~= false
+SBUILT ~= 0
+stateindex():
+	for i SBUILT..SELS.len:
+		S := SELS[i]
+		for k S.n as int:
+			C := COMPOUNDS[S.at + k]
+			dyn ~= false
+			for t C.at..C.at + C.n:
+				sm := SIMPLES[t]
+				if sm.kind != 1 && sm.kind != 2 && sm.kind != 3 && sm.kind != 4 && sm.op >= 1 && sm.op <= 5: dyn = true
+			if !dyn: continue
+			mark := if k + 1 < S.n as int && (COMPOUNDS[S.at + k + 1].comb == '+' || COMPOUNDS[S.at + k + 1].comb == '~') { 3 } else { 1 }
+			key ~= 0
+			for t C.at..C.at + C.n:
+				sm := SIMPLES[t]
+				if sm.kind == 2 || sm.kind == 3: key = (sm.name as int) * 8 + sm.kind as int; break
+				if sm.kind == 1: key = (sm.name as int) * 8 + 1
+			if key == 0: SANY = true
+			else: SKEY.insert(key, SKEY.get(key, 0) | mark)
+	SBUILT = SELS.len
+stateful(n int) int:
+	stateindex()
+	let d .= dom::NODES[n]
+	v ~= (if SANY { 1 } else { 0 }) | SKEY.get((d.tag as int) * 8 + 1, 0) | (if d.id != 0 { SKEY.get((d.id as int) * 8 + 2, 0) } else { 0 })
+	for i d.ca..d.ca + d.cn: v |= SKEY.get((dom::CLS[i] as int) * 8 + 3, 0)
+	v
+```

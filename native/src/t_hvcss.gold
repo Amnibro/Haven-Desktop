@@ -1,0 +1,28 @@
+into t_hvcss.he
+lang he
+use std, std, os
+
+```he
+use hv_dom
+use hv_css
+use hv_value
+use hv_style
+main():
+	src byte[>..] ~= []
+	read_file(args()[1][..], src)
+	root := dom::document(src[..])
+	sh byte[>..] ~= []
+	read_file(args()[2][..], sh)
+	t0 := clock()
+	css::sheet(sh[..])
+	print("rules ", css::RULES.len, " decls ", css::DECLS.len, " parse ms ", ((clock() - t0) * 1000.0) as int)
+	css::viewport(1280.0, 800.0)
+	t1 := clock()
+	style::restyle(root)
+	print("restyle ms ", ((clock() - t1) * 1000.0) as int, " pst ", style::PST.len, " scopes ", style::SCOPE_UP.len, " layers ", style::LAYERS.len)
+	for id ["app", "message-input", "messages", "channel-list", "status-bar", "send-btn"]:
+		n := dom::byid(id)
+		if n == 0: continue
+		s := style::STY[n]
+		print(id, " disp ", s.display, " bg ", s.bg, " color ", s.color, " fs ", s.fsize, " pad ", s.pt.px, " ", s.pl.px, " r ", s.rtl.px)
+```

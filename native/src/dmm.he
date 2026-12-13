@@ -1,0 +1,244 @@
+namespace dmm
+use core
+use page
+use usr
+use vfmt
+use hv_dom
+use hv_input
+use modals
+use panels
+use cty
+use thm
+use look
+use ctl
+use lang
+use json
+use net.http
+CODE byte[>..] ~= []
+ADDTO byte[>..] ~= []
+WHO byte[>..] ~= []
+PQ ~= -1
+DQ ~= -1
+struct Person { id int = 0, name byte[>..] = [] }
+pins(s core::Srv&) byte[>..]: look::prefstr(s, "pinned_dms")
+codes(s core::Srv&) byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	raw := pins(s)
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(raw[..], d)
+	c ~= core::kids(d, r)
+	while c >= 0:
+		v, ok := json::as_string(d, c)
+		if ok: o.push(str(v))
+		c = d.nodes[c].next
+	o
+pinned(s core::Srv&, code const byte[:]) bool: find(pins(s)[..], str("\"", code, "\"")[..]) >= 0
+pin(s core::Srv&, code const byte[:]):
+	had := pinned(s, code)
+	list := codes(s)
+	out byte[>..] ~= []
+	n ~= 0
+	for c list:
+		if c[..] == code || core::find_chan(s, c[..]) < 0: continue
+		out.append(str(if n > 0 { "," } else { "" }, core::jq(c[..])[..])[..])
+		n += 1
+	if !had:
+		if n >= 50:
+			panels::toast(page::t1("channels.dm_pin_limit", "count", "50")[..], "error")
+			return
+		out.append(str(if n > 0 { "," } else { "" }, core::jq(code)[..])[..])
+	value := str("[", out[..], "]")
+	if out.len > 0: thm::save(s, "pinned_dms", value[..])
+	else:
+		net::sio_emit(s.ss[0], "delete-preference", "{\"key\":\"pinned_dms\"}")
+		look::prefpatch(s, "pinned_dms", "")
+	net::sio_emit(s.ss[0], "get-preferences", "{}")
+alone(s core::Srv&, k int) bool:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	m ~= core::kids(d, json::member(d, r, "group_members"))
+	if m < 0: return false
+	while m >= 0:
+		if core::gi(d, m, "id") != s.uid: return false
+		m = d.nodes[m].next
+	true
+named(s core::Srv&, k int) byte[>..]: str(if s.chans[k].name.len > 0 { s.chans[k].name[..] } else { "group" })
+files(s core::Srv&) byte[>..]:
+	o byte[>..] ~= []
+	if s.cur[..] != CODE[..]: return str("[]")
+	for i s.msgs.len:
+		at ~= 0
+		let t .= s.msgs[i].text
+		while at < t.len:
+			hit := find(t[at..], "/uploads/")
+			if hit < 0: break
+			a := at + hit + 9
+			b ~= a
+			while b < t.len && ((t[b] >= 'a' && t[b] <= 'z') || (t[b] >= 'A' && t[b] <= 'Z') || (t[b] >= '0' && t[b] <= '9') || t[b] == '_' || t[b] == '-' || t[b] == '.'): b += 1
+			if b > a && !starts_with(t[a..b], "deleted-attachments"): o.append(str(if o.len > 0 { "," } else { "" }, core::jq(str("/uploads/", t[a..b])[..])[..])[..])
+			at = b
+	str("[", o[..], "]")
+ask(s core::Srv&, kind int, code const byte[:], text const byte[:], label const byte[:]):
+	CODE = vfmt::cp(code)
+	ctl::OVERCODE.clear()
+	ctl::OVERCODE.append(code)
+	ctl::ask(kind, 0, str("⚠️ ", text)[..], "", label, true)
+want(s core::Srv&, act const byte[:], code const byte[:]) bool:
+	k := core::find_chan(s, code)
+	if act == "dm-group-add": picker(s, code); return true
+	if k < 0: return false
+	if act == "dm-delete":
+		ask(s, 47, code, page::tr("channels.dm_delete_confirm")[..], page::tr("msg_toolbar.delete")[..])
+		return true
+	if act == "dm-group-leave":
+		CODE = vfmt::cp(code)
+		ctl::OVERCODE.clear()
+		ctl::OVERCODE.append(code)
+		ctl::ask(48, 0, page::tr("modals.common.confirm")[..], page::t1("groups.leave_confirm", "group", named(s, k)[..])[..], page::tr("modals.common.confirm")[..], false)
+		return true
+	if act == "dm-group-delete":
+		ask(s, 49, code, page::t1("groups.delete_confirm", "group", named(s, k)[..])[..], page::tr("groups.delete")[..])
+		return true
+	if act == "dm-group-delete-all":
+		ask(s, 50, code, page::t1("groups.delete_all_confirm", "group", named(s, k)[..])[..], page::tr("groups.delete_all")[..])
+		return true
+	false
+confirmed(s core::Srv&, kind int, code const byte[:]):
+	CODE = vfmt::cp(code)
+	k := core::find_chan(s, code)
+	if k < 0: return
+	if kind == 49 && !alone(s, k):
+		panels::toast(page::tr("groups.delete_not_alone")[..], "error")
+		return
+	payload := str("{\"code\":", core::jq(code)[..], ",\"attachments\":", files(s)[..], if kind == 47 { ",\"confirmed\":true}" } else { "}" })
+	if kind == 47: DQ = net::sio_call(s.ss[0], "delete-dm", payload[..])
+	else: net::sio_emit(s.ss[0], if kind == 50 { "delete-group-dm-for-everyone" } else { "leave-group-dm" }, payload[..])
+picker(s core::Srv&, code const byte[:]):
+	ADDTO = vfmt::cp(code)
+	home ~= core::find_chan(s, s.cur[..])
+	if home >= 0 && s.chans[home].dm: home = -1
+	if home < 0:
+		for i s.chans.len:
+			if !s.chans[i].dm:
+				home = i
+				break
+	arg ~= str("{}")
+	if home >= 0: arg = str("{\"channelCode\":", core::jq(s.chans[home].code[..])[..], "}")
+	PQ = net::sio_call(s.ss[0], "get-all-members", arg[..])
+add(list Person[>..]&, s core::Srv&, id int, name const byte[:]):
+	if id == 0 || id == s.uid: return
+	for i list.len: if list[i].id == id: return
+	list.push(Person{id: id, name: usr::nick(s, id, name)})
+build(s core::Srv&, buf byte[>..]&):
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(buf, d)
+	people Person[>..] ~= []
+	m ~= core::kids(d, json::member(d, r, "members"))
+	while m >= 0:
+		dn ~= core::gs(d, m, "displayName")
+		if dn.len == 0: dn = core::gs(d, m, "username")
+		add(people, s, core::gi(d, m, "id"), dn[..])
+		m = d.nodes[m].next
+	for i s.users.len: add(people, s, s.users[i].id, s.users[i].name[..])
+	for i s.chans.len:
+		if !s.chans[i].dm || s.chans[i].group: continue
+		cd json::Doc ~= json::Doc{}
+		cr, ce := json::parse(s.chans[i].js[..], cd)
+		t := json::member(cd, cr, "dm_target")
+		if t >= 0: add(people, s, core::gi(cd, t, "id"), core::gs(cd, t, "username")[..])
+	for i 1..people.len:
+		j ~= i
+		while j > 0 && lang::cmp(people[j].name[..], people[j - 1].name[..]) < 0:
+			t := copy(people[j])
+			people[j] = copy(people[j - 1])
+			people[j - 1] = t
+			j -= 1
+	taken byte[>..] ~= []
+	invited byte[>..] ~= []
+	k := core::find_chan(s, ADDTO[..])
+	if ADDTO.len > 0 && k >= 0:
+		cd json::Doc ~= json::Doc{}
+		cr, ce := json::parse(s.chans[k].js[..], cd)
+		taken = ids(cd, json::member(cd, cr, "group_members"))
+		invited = ids(cd, json::member(cd, cr, "group_pending"))
+	rows byte[>..] ~= []
+	for i people.len:
+		needle := str(",", people[i].id, ",")
+		note ~= str("")
+		if find(invited[..], needle[..]) >= 0: note = page::tr("groups.already_invited")
+		if find(taken[..], needle[..]) >= 0: note = page::tr("groups.already_in_group")
+		rows.append(str("<label class=\"gp-row", if note.len > 0 { " gp-row-taken" } else { "" }, "\" data-name=\"", vfmt::e(vfmt::lower(people[i].name[..])[..])[..], "\"><input type=\"checkbox\" class=\"gp-box\" data-uid=\"", people[i].id, "\"", if note.len > 0 { " disabled" } else { "" }, "><span>", vfmt::e(people[i].name[..])[..], "</span>")[..])
+		if note.len > 0: rows.append(str("<span class=\"gp-taken\">", vfmt::e(note[..])[..], "</span>")[..])
+		rows.append("</label>")
+	title := page::tr(if ADDTO.len > 0 { "groups.add_people" } else { "groups.new_group" })
+	go := page::tr(if ADDTO.len > 0 { "groups.invite" } else { "groups.create" })
+	o byte[>..] ~= []
+	o.append(str("<div class=\"modal group-picker\"><h3 class=\"gp-title\">", vfmt::e(title[..])[..], "</h3><input class=\"gp-name settings-text-input\" maxlength=\"50\" placeholder=\"", vfmt::e(page::tr("groups.name_placeholder")[..])[..], "\"", if ADDTO.len > 0 { " style=\"display:none\"" } else { "" }, "><input class=\"gp-search settings-text-input\" type=\"search\" placeholder=\"", vfmt::e(page::tr("groups.search_people")[..])[..], "\">")[..])
+	o.append(str("<div class=\"gp-list\">", rows[..], "</div><p class=\"gp-hint\">", vfmt::e(page::tr("groups.e2e_hint")[..])[..], "</p><div class=\"modal-actions\"><button class=\"btn-sm gp-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button class=\"btn-sm btn-accent gp-go\" disabled>", vfmt::e(go[..])[..], "</button></div></div>")[..])
+	cty::pop("group-picker-modal", o[..])
+ids(d json::Doc&, n int) byte[>..]:
+	o ~= str(",")
+	c ~= core::kids(d, n)
+	while c >= 0:
+		o.append(str(core::gi(d, c, "id"), ",")[..])
+		c = d.nodes[c].next
+	o
+boxes() int[>..]:
+	o int[>..] ~= []
+	modal::all(page::el("group-picker-modal"), "gp-box", o)
+	o
+chosen() byte[>..]:
+	o byte[>..] ~= []
+	all := boxes()
+	for x all: if dom::hasattr(x, "checked"): o.append(str(if o.len > 0 { "," } else { "" }, dom::attrv(x, "data-uid"))[..])
+	o
+tally():
+	n ~= 0
+	all := boxes()
+	for x all: if dom::hasattr(x, "checked"): n += 1
+	go := dom::firstcls(page::el("group-picker-modal"), "gp-go")
+	if go == 0: return
+	if n >= (if ADDTO.len > 0 { 1 } else { 2 }) && n <= 49: dom::unset(go, "disabled")
+	else: dom::setattr(go, "disabled", "")
+changed(s core::Srv&, n int) bool:
+	ov := page::el("group-picker-modal")
+	if ov == 0 || !modal::inside(ov, n): return false
+	if dom::iscls(n, "gp-search"):
+		typed := hin::value(n)
+		q := vfmt::lower(vfmt::trim(typed[..]))
+		rows int[>..] ~= []
+		modal::all(ov, "gp-row", rows)
+		for row rows: page::setstyle(row, "display", if q.len == 0 || find(dom::attrv(row, "data-name"), q[..]) >= 0 { "" } else { "none" })
+	else: tally()
+	dom::DIRTY = 1
+	true
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "new-group-dm-btn"): picker(s, ""); return true
+	ov := page::el("group-picker-modal")
+	if ov == 0 || !modal::inside(ov, n): return false
+	if dom::up_cls(n, "gp-cancel") != 0:
+		modal::close("group-picker-modal")
+		return true
+	go := dom::up_cls(n, "gp-go")
+	if go != 0 && !dom::hasattr(go, "disabled"):
+		picked := chosen()
+		if ADDTO.len > 0: net::sio_emit(s.ss[0], "invite-group-dm", str("{\"code\":", core::jq(ADDTO[..])[..], ",\"userIds\":[", picked[..], "]}")[..])
+		else:
+			typed := hin::value(dom::firstcls(ov, "gp-name"))
+			net::sio_emit(s.ss[0], "start-group-dm", str("{\"userIds\":[", picked[..], "],\"name\":", core::jq(vfmt::trim(typed[..]))[..], "}")[..])
+		modal::close("group-picker-modal")
+		return true
+	false
+step(s core::Srv&):
+	pb byte[>..] ~= []
+	if PQ >= 0 && net::sio_ack(s.ss[0], PQ, pb):
+		PQ = -1
+		build(s, pb)
+	db byte[>..] ~= []
+	if DQ >= 0 && net::sio_ack(s.ss[0], DQ, db):
+		DQ = -1
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(db, d)
+		er := core::gs(d, r, "error")
+		if er.len > 0: panels::toast(er[..], "error")
+		else: net::sio_emit(s.ss[0], "get-channels", "")

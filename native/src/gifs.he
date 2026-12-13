@@ -1,0 +1,272 @@
+namespace gifpick
+use dmpip
+use thr
+use core
+use page
+use vfmt
+use vmsg
+use hv_dom
+use hv_input
+use app
+use panels
+use pickers
+use view
+use modals
+use json
+OPEN ~= false
+TAB ~= 0
+DUE ~= 0.0
+RETRY ~= 0.0
+READY ~= false
+SEEN byte[>..] ~= []
+FAVS byte[>..][>..] ~= []
+REQ net::Http[>..] ~= []
+SEARCHING ~= false
+path() byte[>..]: str(app::dir()[..], "/gif.favs")
+load():
+	READY = true
+	f byte[>..] ~= []
+	if !read_file(path()[..], f): return
+	for ln split(f[..], '\n'): if ln.len > 0: FAVS.push(str(ln))
+save():
+	o byte[>..] ~= []
+	for r FAVS: o.append(str(r[..], "\n")[..])
+	write_file_atomic(path()[..], o[..])
+part(row const byte[:], k int) byte[>..]:
+	n ~= 0
+	for p split(row, '\t'):
+		if n == k: return str(p)
+		n += 1
+	str("")
+flat(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	o.append(t)
+	for i o.len: if o[i] == '\t' || o[i] == '\n': o[i] = ' '
+	o
+isfav(full const byte[:]) bool:
+	for r FAVS: if part(r[..], 0)[..] == full: return true
+	false
+toggle(full const byte[:], tiny const byte[:], title const byte[:]) bool:
+	for i FAVS.len:
+		if part(FAVS[i][..], 0)[..] == full:
+			remove_at(FAVS, i)
+			save()
+			return false
+	row byte[>..] ~= []
+	row.append(str(flat(full)[..], "\t", flat(tiny)[..], "\t", flat(title)[..])[..])
+	nxt byte[>..][>..] ~= []
+	nxt.push(row)
+	for r FAVS: if nxt.len < 200: nxt.push(copy(r))
+	FAVS = nxt
+	save()
+	true
+card(full const byte[:], tiny const byte[:], title const byte[:]) byte[>..]:
+	on := isfav(full)
+	label := page::tr(if on { "gifs.unfavorite" } else { "gifs.favorite" })
+	str("<div class=\"gif-item\"><img src=\"", vfmt::e(tiny)[..], "\" alt=\"", vfmt::e(if title.len > 0 { title } else { "GIF" })[..], "\" data-full=\"", vfmt::e(full)[..], "\"><button type=\"button\" class=\"gif-fav-btn", if on { " favorited" } else { "" }, "\" data-full=\"", vfmt::e(full)[..], "\" data-tiny=\"", vfmt::e(tiny)[..], "\" data-title=\"", vfmt::e(title)[..], "\" title=\"", vfmt::e(label[..])[..], "\" aria-label=\"", vfmt::e(label[..])[..], "\" aria-pressed=\"", if on { "true" } else { "false" }, "\">", if on { "★" } else { "☆" }, "</button></div>")
+grid(h const byte[:]):
+	g := page::el("gif-grid")
+	if g != 0: page::fill(g, h)
+	dom::DIRTY = 1
+empty(key const byte[:]) byte[>..]: str("<div class=\"gif-picker-empty\">", vfmt::e(page::tr(key)[..])[..], "</div>")
+query() byte[>..]: str(pick::cut(hin::value(page::el("gif-search-input"))[..]))
+admin(s core::Srv&) bool:
+	w ~= vmsg::me(s)
+	w.admin || vmsg::has(w, "manage_server")
+footer(provider const byte[:]):
+	if provider.len == 0: return
+	f := view::classed(page::el("gif-picker"), "gif-picker-footer")
+	label := if provider == "tenor" { "Tenor" } else if provider == "klipy" { "KLIPY" } else { "GIPHY" }
+	if f != 0: page::text(f, page::t1("gifs.powered_by", "provider", label)[..])
+guide(s core::Srv&):
+	if !admin(s):
+		grid(str("<div class=\"gif-setup-guide\"><h3>🎞️ ", page::tr("gifs.setup.unavailable_title")[..], "</h3><p>", page::tr("gifs.setup.unavailable_desc")[..], "</p></div>")[..])
+		return
+	grid(str("<div class=\"gif-setup-guide\"><h3>🎞️ ", page::tr("gifs.setup.title")[..], "</h3><p>", page::tr("gifs.setup.powered_by")[..], "</p><ol><li>", page::tr("gifs.setup.step_1")[..], "</li><li>", page::tr("gifs.setup.step_2")[..], "</li><li>", page::tr("gifs.setup.step_3")[..], "</li><li>", page::tr("gifs.setup.step_4")[..], "</li><li>", page::tr("gifs.setup.step_5")[..], "</li></ol><div class=\"gif-setup-input-row\"><input type=\"text\" id=\"gif-provider-key-input\" placeholder=\"", vfmt::e(page::tr("gifs.setup.key_placeholder")[..])[..], "\" spellcheck=\"false\" autocomplete=\"off\"><button id=\"gif-provider-key-save\">", page::tr("gifs.setup.save_btn")[..], "</button></div><p class=\"gif-setup-note\">💡 ", page::tr("gifs.setup.note")[..], "</p></div>")[..])
+enc(q const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c q:
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~': o.push(c)
+		else:
+			hex := "0123456789ABCDEF"
+			o.push('%'); o.push(hex[(c >> 4) as int]); o.push(hex[(c & 15) as int])
+	o
+fetch(s core::Srv&, path const byte[:], found bool):
+	REQ.clear()
+	SEARCHING = found
+	grid(empty(if found { "gifs.searching" } else { "thread_list.loading" })[..])
+	REQ.push(net::http_start("GET", str(s.base[..], path)[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+trending(s core::Srv&): fetch(s, "/api/gif/trending?limit=20", false)
+search(s core::Srv&, q const byte[:]): fetch(s, str("/api/gif/search?q=", enc(q)[..], "&limit=20")[..], true)
+favorites():
+	q := pick::low(query()[..])
+	h byte[>..] ~= []
+	n ~= 0
+	for r FAVS:
+		title := part(r[..], 2)
+		if q.len > 0 && find(pick::low(title[..])[..], q[..]) < 0: continue
+		h.append(card(part(r[..], 0)[..], part(r[..], 1)[..], title[..])[..])
+		n += 1
+	if n == 0: grid(empty(if q.len > 0 { "gifs.no_favorite_matches" } else { "gifs.no_favorites" })[..])
+	else: grid(h[..])
+arrived(s core::Srv&, body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(body, d)
+	if root < 0: grid(empty(if SEARCHING { "gifs.search_failed" } else { "gifs.load_failed" })[..]); return
+	er := core::gs(d, root, "error")
+	if er[..] == "gif_not_configured": guide(s); return
+	if er.len > 0: grid(str("<div class=\"gif-picker-empty\">", vfmt::e(er[..])[..], "</div>")[..]); return
+	list := json::member(d, root, "results")
+	c ~= if list >= 0 { core::kids(d, list) } else { -1 }
+	h byte[>..] ~= []
+	n ~= 0
+	while c >= 0:
+		tiny := core::gs(d, c, "tiny")
+		if tiny.len > 0:
+			full := core::gs(d, c, "full")
+			h.append(card(if full.len > 0 { full[..] } else { tiny[..] }, tiny[..], core::gs(d, c, "title")[..])[..])
+			n += 1
+		c = d.nodes[c].next
+	footer(core::gs(d, root, "provider")[..])
+	if n == 0 && SEARCHING: grid(empty("gifs.no_results")[..])
+	else: grid(h[..])
+tab_set(s core::Srv&, t int):
+	TAB = t
+	DUE = 0.0
+	REQ.clear()
+	tabs int[>..] ~= []
+	modal::all(page::el("gif-picker"), "gif-tab", tabs)
+	for i tabs.len: dom::cls(tabs[i], "active", (dom::attrv(tabs[i], "data-gif-tab") == "favorites") == (t == 1))
+	box := page::el("gif-search-input")
+	if box != 0: page::attr(box, "placeholder", page::tr(if t == 1 { "gifs.search_favorites" } else { "header.gif_search_placeholder" })[..])
+	q := query()
+	if t == 1: favorites()
+	else if q.len > 0: search(s, q[..])
+	else: trending(s)
+shut():
+	dock()
+	OPEN = false
+	DUE = 0.0
+	REQ.clear()
+	g := page::el("gif-picker")
+	if g != 0: page::setstyle(g, "display", "none")
+	dom::DIRTY = 1
+show(s core::Srv&):
+	if !READY: load()
+	pick::close()
+	modal::fmt_open(false)
+	OPEN = true
+	g := page::el("gif-picker")
+	if g != 0: page::setstyle(g, "display", "flex")
+	box := page::el("gif-search-input")
+	if box != 0: hin::setvalue(box, "")
+	SEEN.clear()
+	tab_set(s, 0)
+	if box != 0: hin::focus(box, false)
+	dom::DIRTY = 1
+TARGET ~= 0
+float(id const byte[:]):
+	g := page::el("gif-picker")
+	a := page::el(id)
+	if g == 0 || a == 0: return
+	r := modal::rectof(a)
+	wide := (page::WIDE as real / page::SCALE as real) as int
+	tall := page::TALL as real / page::SCALE as real
+	dom::cls(g, "gif-picker-floating", true)
+	page::lift(g, max(8, min(r[0] as int, wide - 348)), "bottom", (tall - r[1] + 8.0) as int)
+dock():
+	g := page::el("gif-picker")
+	if g == 0 || !dom::iscls(g, "gif-picker-floating"): return
+	dom::cls(g, "gif-picker-floating", false)
+	page::drop(g)
+post(a app::App&, url const byte[:]) bool:
+	shut()
+	if !starts_with(url, "https://") && !starts_with(url, "http://"): return false
+	if TARGET == 1: thr::post_reply(a.srv[a.at], url); return false
+	if TARGET == 2: dmpip::quick(a.srv[a.at], url); return false
+	if a.srv[a.at].fuse:
+		box := page::el("message-input")
+		if box != 0: hin::setvalue(box, url)
+		a.srv[a.at].resend = true
+		return false
+	core::say(a.srv[a.at], url, a.reply)
+	a.reply > 0
+click(a app::App&, n int) int:
+	which ~= -1
+	if modal::named(n, "gif-btn"): which = 0
+	if modal::named(n, "thread-gif-btn"): which = 1
+	if modal::named(n, "dm-pip-gif-btn"): which = 2
+	if which >= 0:
+		was := OPEN && TARGET == which
+		shut()
+		if was: return 1
+		TARGET = which
+		show(a.srv[a.at])
+		if which > 0: float(if which == 1 { "thread-gif-btn" } else { "dm-pip-gif-btn" })
+		return 1
+	if !OPEN: return 0
+	g := page::el("gif-picker")
+	if g == 0 || !modal::inside(g, n):
+		shut()
+		return 0
+	tab := dom::up_cls(n, "gif-tab")
+	if tab != 0:
+		tab_set(a.srv[a.at], if dom::attrv(tab, "data-gif-tab") == "favorites" { 1 } else { 0 })
+		return 1
+	star := dom::up_cls(n, "gif-fav-btn")
+	if star != 0:
+		toggle(dom::attrv(star, "data-full"), dom::attrv(star, "data-tiny"), dom::attrv(star, "data-title"))
+		if TAB == 1: favorites()
+		else:
+			on := isfav(dom::attrv(star, "data-full"))
+			dom::cls(star, "favorited", on)
+			page::text(star, if on { "★" } else { "☆" })
+			dom::DIRTY = 1
+		return 1
+	if modal::named(n, "gif-provider-key-save"):
+		key := pick::typed(page::el("gif-provider-key-input"))
+		if key.len == 0: return 1
+		if key.len < 10 || key.len > 100:
+			panels::toast(page::tr("settings.admin.gif_key_invalid")[..], "error")
+			return 1
+		net::sio_emit(a.srv[a.at].ss[0], "update-server-setting", str("{\"key\":\"giphy_api_key\",\"value\":", core::jq(key)[..], "}")[..])
+		grid(empty("gifs.setup.saved")[..])
+		RETRY = time() + 0.5
+		return 1
+	if dom::tagname(n) == "img" && dom::hasattr(n, "data-full"):
+		return if post(a, dom::attrv(n, "data-full")) { 2 } else { 1 }
+	1
+key(a app::App&, name const byte[:]) bool:
+	if !OPEN: return false
+	if name == "Escape": shut(); return true
+	if (name == "Return" || name == "Keypad Enter") && hin::FOCUSED != 0 && hin::FOCUSED == page::el("gif-provider-key-input"): return click(a, page::el("gif-provider-key-save")) > 0
+	false
+step(s core::Srv&):
+	w ~= vmsg::me(s)
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.settings[..], d)
+	none := root >= 0 && core::gs(d, root, "gif_search_available")[..] == "false"
+	top := view::body()
+	html := if top == 0 { 0 } else { dom::NODES[top].up as int }
+	if html != 0:
+		if none && !(w.admin || vmsg::has(w, "manage_server")): dom::setattr(html, "data-no-gif", "")
+		else: dom::unset(html, "data-no-gif")
+	if !OPEN: return
+	cur := query()
+	if cur[..] != SEEN[..]:
+		SEEN.clear()
+		SEEN.append(cur[..])
+		DUE = 0.0
+		if TAB == 1: favorites()
+		else if cur.len == 0: trending(s)
+		else: DUE = time() + 0.35
+	if DUE > 0.0 && time() >= DUE:
+		DUE = 0.0
+		search(s, cur[..])
+	if RETRY > 0.0 && time() >= RETRY:
+		RETRY = 0.0
+		trending(s)
+	if REQ.len > 0 && net::http_pump(REQ[0]) != net::HTTP_PENDING:
+		body := copy(REQ[0].body)
+		REQ.clear()
+		if TAB == 0: arrived(s, body[..])

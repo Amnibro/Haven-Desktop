@@ -1,0 +1,42 @@
+namespace ptheme
+use hv_value
+use hv_dom
+use page
+use math
+lum(r real, g real, b real) real: 0.2126 * value::lin(r) + 0.7152 * value::lin(g) + 0.0722 * value::lin(b)
+reads(cols u32[>..]&, tint real, text real, alpha real) bool:
+	t := lum(text, text, text)
+	for i cols.len:
+		c := cols[i] as u32
+		v := lum(value::chan(c, 0) as real / 255.0 * (1.0 - alpha) + tint * alpha, value::chan(c, 1) as real / 255.0 * (1.0 - alpha) + tint * alpha, value::chan(c, 2) as real / 255.0 * (1.0 - alpha) + tint * alpha)
+		if (max(t, v) + 0.05) / (min(t, v) + 0.05) < 4.5: return false
+	true
+need(cols u32[>..]&, tint real, text real) real:
+	step ~= 0
+	while step < 90 && !reads(cols, tint, text, step as real / 100.0): step += 1
+	step as real / 100.0
+glass(top u32, bottom u32) real, bool:
+	cols u32[>..] ~= []
+	gray := min(value::chroma(top), value::chroma(bottom)) < 0.02
+	for i 33:
+		cols.push(value::okmix(top, bottom, i as real / 32.0, true))
+		if gray: cols.push(value::okmix(top, bottom, i as real / 32.0, false))
+	light := need(cols, 0.0, 1.0); dark := need(cols, 1.0, 0.0)
+	inkdark := dark < light
+	return max(0.25, if inkdark { dark } else { light }), inkdark
+color(h const byte[:]) u32, bool:
+	if h.len < 4 || h[0] != '#': return 0, false
+	return value::hexcolor(h[1..h.len])
+apply(el int, top const byte[:], bottom const byte[:]) bool:
+	a, oka := color(top)
+	b, okb := color(bottom)
+	if el == 0 || !oka || !okb: return false
+	alpha, inkdark := glass(a, b)
+	page::cls(el, "has-profile-theme", true)
+	page::attr(el, "data-ink", if inkdark { "dark" } else { "light" })
+	page::attr(el, "data-fade", "oklch")
+	page::setstyle(el, "--profile-theme-top", top)
+	page::setstyle(el, "--profile-theme-bottom", bottom)
+	pct := round(alpha * 100.0) as int
+	page::setstyle(el, "--profile-theme-glass", str("0.", if pct < 10 { "0" } else { "" }, pct)[..])
+	true

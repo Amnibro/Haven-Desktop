@@ -1,0 +1,32 @@
+into t_seal.he
+lang he
+use std, os, net.http
+
+```he
+use core
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+spin(s core::Srv&, sec real):
+	t0 := clock()
+	while clock() - t0 < sec: core::pump(s); sleep_ms(5)
+same(a const byte[:], b const byte[:]) bool: a.len == b.len && a.len > 0 && a == b
+plain(s core::Srv&, m const byte[:], out byte[>..]&) bool: h := net::http_json("GET", str(s.base, core::up_path(m))[..], s.token[..], "", 9000); h.status == 200 && core::blob_get(s, m, h.body[..], out)
+main():
+	s core::Srv ~= core::Srv{}; s.kdir = envs("HN_DIR"); f byte[>..] ~= []; o byte[>..] ~= []; read_file(envs("HN_PIC")[..], f)
+	core::sign_in(s, envs("HN_URL")[..], envs("HN_USER")[..], envs("HN_PASS")[..]); spin(s, 5.0); dmk ~= -1; pair ~= -1; keyed ~= -1; card ~= -1
+	for i s.chans.len { if s.chans[i].dm && !s.chans[i].group { dmk = i } }
+	core::enter(s, s.chans[max(dmk, 0)].code[..]); spin(s, 3.0)
+	for i s.msgs.len:
+		t := s.msgs[i].text[..]
+		if core::begins(t, "e2e-img:"): pair = i
+		if core::begins(t, "spoiler-img:e2e-img:"): keyed = i
+		if core::begins(t, "e2e-file:{"): card = i
+	print(if s.keys.on && pair >= 0 && keyed >= 0 && card >= 0 { "PASS" } else { "FAIL" }, " encrypted picture and file lines arrive: ", pair, " ", keyed, " ", card)
+	print(if pair >= 0 && plain(s, s.msgs[max(pair, 0)].text[..], o) && same(o[..], f[..]) { "PASS" } else { "FAIL" }, " a picture sealed with the pair key opens: ", o.len)
+	print(if keyed >= 0 && plain(s, s.msgs[max(keyed, 0)].text[..], o) && same(o[..], f[..]) { "PASS" } else { "FAIL" }, " a picture sealed with its own key opens: ", o.len)
+	print(if card >= 0 && plain(s, s.msgs[max(card, 0)].text[..], o) && same(o[..], "the plan is in this file\n") && core::up_name(s.msgs[max(card, 0)].text[..])[..] == "plan_notes.txt" { "PASS" } else { "FAIL" }, " an encrypted file opens and gets a safe name: ", core::up_name(s.msgs[max(card, 0)].text[..])[..])
+	print(if core::up_name("e2e-file:{\"url\":\"/uploads/a.enc\",\"name\":\"../../.ssh/x'y\"}")[..] == "_._.__.ssh_x_y" { "PASS" } else { "FAIL" }, " a hostile file name is made harmless: ", core::up_name("e2e-file:{\"url\":\"/uploads/a.enc\",\"name\":\"../../.ssh/x'y\"}")[..])
+	n := s.msgs.len; core::upload(s, envs("HN_PIC")[..]); spin(s, 5.0); z := s.msgs.len - 1; sent := s.msgs.len > n && core::begins(s.msgs[z].text[..], "e2e-img:image/png:/uploads/")
+	print(if sent && plain(s, s.msgs[z].text[..], o) && same(o[..], f[..]) { "PASS" } else { "FAIL" }, " a picture sent here goes up encrypted and reads back: ", s.msgs[z].text[0..min(s.msgs[z].text.len, 28)], " note=", s.note[..])
+	h := net::http_json("GET", str(s.base, core::up_path(s.msgs[z].text[..]))[..], s.token[..], "", 9000)
+	print(if h.status == 200 && h.body.len == f.len + 28 && !same(h.body[12..h.body.len - 16], f[..]) { "PASS" } else { "FAIL" }, " the server holds only the sealed bytes: ", h.body.len, " vs ", f.len)
+```

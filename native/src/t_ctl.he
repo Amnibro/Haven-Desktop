@@ -1,0 +1,268 @@
+use app
+use look
+use ntf
+use ctl
+use dtop
+use input_hook
+use page
+use hv_dom
+use hv_layout
+use hv_input
+use core
+use gfx
+use os
+A app::App ~= app::App{}
+G app::Art ~= app::Art{}
+N ~= 0
+PX ~= 0.0
+PY ~= 0.0
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+tick() bool:
+	if !app::alive(A): exit(3)
+	p := ctl::tick(A, G, N)
+	N += 1
+	p
+run(k int):
+	for i k: tick()
+settle():
+	quiet ~= 0
+	t0 := clock()
+	while quiet < 25 && clock() - t0 < 20.0: quiet = if tick() { 0 } else { quiet + 1 }
+cut(s const byte[:], sep byte) byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	w byte[>..] ~= []
+	for i s.len:
+		if s[i] == sep:
+			if w.len > 0: o.push(copy(w))
+			w.clear()
+		else: w.push(s[i])
+	if w.len > 0: o.push(copy(w))
+	o
+simple(n int, s const byte[:]) bool:
+	if dom::NODES[n].tag == 0: return false
+	if s[0] == '#': return dom::attrv(n, "id") == s[1..s.len]
+	if s[0] == '.': return dom::iscls(n, s[1..s.len])
+	if s[0] == '[':
+		k := find(s, "=")
+		return if k < 0 { dom::hasattr(n, s[1..s.len - 1]) } else { dom::attrv(n, s[1..k]) == s[k + 1..s.len - 1] }
+	dom::tagname(n) == s
+chain(n int, parts byte[>..][>..]&) bool:
+	if !simple(n, parts[parts.len - 1][..]): return false
+	i ~= parts.len - 2
+	m ~= dom::NODES[n].up as int
+	while i >= 0 && m != 0:
+		if simple(m, parts[i][..]): i -= 1
+		m = dom::NODES[m].up as int
+	i < 0
+all(sel const byte[:]) int[>..]:
+	parts := cut(sel, ' ')
+	o int[>..] ~= []
+	m ~= dom::step(page::ROOT, page::ROOT)
+	while m != 0:
+		if chain(m, parts): o.push(m)
+		m = dom::step(m, page::ROOT)
+	o
+spot(n int, out real[>..]&) bool:
+	pos real[>..] ~= []
+	seen int[>..] ~= []
+	pos.resize(dom::NODES.len * 4, 0.0)
+	seen.resize(dom::NODES.len, 0)
+	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	out.clear()
+	for i 4: out.push(pos[n * 4 + i])
+	seen[n] != 0
+visible(sel const byte[:]) int[>..]:
+	o int[>..] ~= []
+	list := all(sel)
+	r real[>..] ~= []
+	for i list.len:
+		if spot(list[i], r): o.push(list[i])
+	o
+one(sel const byte[:]) int:
+	at := find(sel, "@")
+	list := visible(if at < 0 { sel } else { sel[0..at] })
+	k ~= 0
+	if at >= 0:
+		neg := sel[at + 1] == '-'
+		for i at + 1..sel.len: if sel[i] >= '0' && sel[i] <= '9': k = k * 10 + (sel[i] - '0') as int
+		if neg: k = list.len - k
+	if k >= 0 && k < list.len { list[k] } else { 0 }
+recursive inner(n int, o byte[>..]&):
+	if dom::NODES[n].tag == 0: o.append(dom::view(dom::NODES[n].text))
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		inner(c, o)
+		c = dom::NODES[c].next as int
+aim(sel const byte[:]) bool:
+	n := one(sel)
+	at real[>..] ~= []
+	if n == 0 || !spot(n, at):
+		print("MISS ", sel)
+		return false
+	PX = (at[0] + at[2]) / 2.0
+	PY = (at[1] + at[3]) / 2.0
+	true
+pull(arg const byte[:]):
+	t := find(arg, ">")
+	if t < 0 || !aim(arg[0..t]): return
+	ax := PX
+	ay := PY
+	gfx::inject_mouse(ax as f32, ay as f32, 0, false)
+	run(3)
+	gfx::inject_mouse(ax as f32, ay as f32, 1, true)
+	run(3)
+	if !aim(arg[t + 1..arg.len]):
+		gfx::inject_mouse(ax as f32, ay as f32, 1, false)
+		return
+	for i 8:
+		f := ((i + 1) as real) / 8.0
+		gfx::inject_mouse((ax + (PX - ax) * f) as f32, (ay + (PY - ay) * f) as f32, 0, false)
+		run(2)
+	gfx::inject_mouse(PX as f32, PY as f32, 1, false)
+	settle()
+click(button int):
+	gfx::inject_mouse(PX as f32, PY as f32, 0, false); run(3)
+	gfx::inject_mouse(PX as f32, PY as f32, button, true); run(2)
+	gfx::inject_mouse(PX as f32, PY as f32, button, false); settle()
+key(name const byte[:]):
+	ctrl := starts_with(name, "ctrl+")
+	shift := starts_with(name, "shift+")
+	alt := starts_with(name, "alt+")
+	k := if ctrl { name[5..name.len] } else if shift { name[6..name.len] } else if alt { name[4..name.len] } else { name }
+	if ctrl: gfx::inject_key("Left Ctrl", true)
+	if shift: gfx::inject_key("Left Shift", true)
+	if alt: gfx::inject_key("Left Alt", true)
+	gfx::inject_key(k, true); run(2)
+	gfx::inject_key(k, false)
+	if alt: gfx::inject_key("Left Alt", false)
+	if shift: gfx::inject_key("Left Shift", false)
+	if ctrl: gfx::inject_key("Left Ctrl", false)
+	settle()
+dump(sel const byte[:]):
+	list := all(sel)
+	print("DUMP ", sel, " count ", list.len)
+	for i min(list.len, 8):
+		at real[>..] ~= []
+		shown := spot(list[i], at)
+		t byte[>..] ~= []
+		inner(list[i], t)
+		if dom::tagname(list[i]) == "textarea" || dom::tagname(list[i]) == "input": t = hin::value(list[i])
+		for j t.len: if t[j] == '\n': t[j] = ' '
+		print("  ", dom::tagname(list[i]), " .", dom::attrv(list[i], "class"), " | ", t[0..min(t.len, 90)], " | ", if shown { str((at[0]) as int, ",", (at[1]) as int, " ", (at[2] - at[0]) as int, "x", (at[3] - at[1]) as int) } else { str("hidden") })
+words(sel const byte[:]):
+	list := all(sel)
+	for i list.len:
+		t byte[>..] ~= []
+		inner(list[i], t)
+		o byte[>..] ~= []
+		gap ~= true
+		for j t.len:
+			sp := t[j] == '\n' || t[j] == ' ' || t[j] == '\t'
+			if sp: if !gap: o.push(' ')
+			else: o.push(t[j])
+			gap = sp
+		print("TXT ", dom::attrv(list[i], "id"), " | ", o[..])
+ctls():
+	b := page::el("settings-body-user")
+	m ~= dom::step(b, b)
+	while m != 0:
+		g := if dom::NODES[m].tag != 0 { dom::tagname(m) } else { "" }
+		id := if g.len > 0 { dom::attrv(m, "id") } else { "" }
+		ty := if g == "input" { dom::attrv(m, "type") } else { "" }
+		if id.len > 0 && (g == "select" || ty == "checkbox" || ty == "range" || ty == "number" || ty == "text"):
+			v := look::cur(m)
+			print("CTL ", id, "=", v[..])
+		m = dom::step(m, b)
+scroll(sel const byte[:]):
+	n := one(sel)
+	at real[>..] ~= []
+	if n == 0 || !spot(n, at):
+		print("MISS ", sel)
+		return
+	m ~= dom::NODES[n].up as int
+	while m != 0:
+		b := layout::boxof(m)
+		if b != 0:
+			mx, my := layout::reach(b)
+			hold real[>..] ~= []
+			if my > 0.0 && spot(m, hold):
+				x, y := layout::scrolled(b)
+				layout::scroll(m, x, y + (at[1] + at[3]) / 2.0 - (hold[1] + hold[3]) / 2.0)
+				dom::DIRTY = 1
+				page::STUCK = false
+				break
+		m = dom::NODES[m].up as int
+	settle()
+state():
+	let s .= A.srv[A.at]
+	print("STATE chan ", s.cur[..], " msgs ", s.msgs.len, " reply ", A.reply, " last ", if s.msgs.len > 0 { s.msgs[s.msgs.len - 1].text[..] } else { "" }, " snd ", ntf::N, ":", ntf::LAST[..])
+step(s const byte[:]):
+	c := find(s, ":")
+	verb := if c < 0 { s } else { s[0..c] }
+	arg := if c < 0 { s[0..0] } else { s[c + 1..s.len] }
+	if verb == "click":
+		if aim(arg): click(1)
+	else if verb == "tap":
+		p := split(arg, ',')
+		x, o1 := parse_int(p[0])
+		y, o2 := parse_int(p[1])
+		PX = x as real
+		PY = y as real
+		click(1)
+	else if verb == "menu":
+		if aim(arg): click(3)
+	else if verb == "side":
+		dir, ok := parse_int(arg)
+		ctl::nav_go(A, dir as int)
+	else if verb == "hover":
+		if aim(arg):
+			gfx::inject_mouse(PX as f32, PY as f32, 0, false); settle()
+	else if verb == "type": gfx::inject_text(arg); settle()
+	else if verb == "drag": pull(arg)
+	else if verb == "ih":
+		p := split(arg, ',')
+		code, ok := parse_int(p[0])
+		input_hook::feed_key(code, p[1][..] == "1")
+		dtop::step(A)
+	else if verb == "sdl":
+		p := split(arg, ',')
+		sc, o1 := parse_int(p[0])
+		md, o2 := parse_int(p[1])
+		down := p[2][..] == "1"
+		e := gfx::Event{kind: gfx::EVENT_KEY, scancode: sc as i32, keycode: 0 as i32, mods: md as i32, down: down, repeat: false, button: 0 as i32, clicks: 0 as i32, codepoint: 0 as u32, x: 0.0 as f32, y: 0.0 as f32}
+		print("sdl ", gfx::key_name(sc)[..], " used ", dtop::capture(A, e))
+	else if verb == "call":
+		c := A.srv[A.at].call
+		print("call ", core::in_call(A.srv[A.at]), " mute ", if core::in_call(A.srv[A.at]) { c[0].mute } else { false }, " deaf ", if core::in_call(A.srv[A.at]) { c[0].deaf } else { false })
+	else if verb == "join":
+		core::call_join(A.srv[A.at], 0.0, false)
+	else if verb == "key": key(arg)
+	else if verb == "scroll": scroll(arg)
+	else if verb == "wait": run(ctl::num(arg))
+	else if verb == "dump": dump(arg)
+	else if verb == "text": words(arg)
+	else if verb == "state": state()
+	else if verb == "ctls": ctls()
+	else if verb == "shot": gfx::save_png(gfx::screen(), arg); print("SHOT ", arg)
+	else: print("UNKNOWN ", s)
+	flush_stdout()
+main():
+	app::prepare()
+	url := envs("HN_URL")
+	if url.len == 0: app::load(A)
+	else:
+		A.keep = false
+		A.srv.push(core::Srv{})
+		A.srv[0].kdir = app::dir()
+		core::sign_in(A.srv[0], url[..], envs("HN_USER")[..], envs("HN_PASS")[..])
+	if !gfx::open("t_ctl", 1280, 800, gfx::PRESENT_ON_WORK as int): exit(2)
+	app::start(A, G)
+	page::begin(1.0)
+	t0 := clock()
+	while clock() - t0 < 40.0 && !(page::STAGE == 3 && (A.srv.len == 0 || A.srv[0].st != core::S_LOGIN && A.srv[0].st != core::S_LINK && (A.srv[0].st != core::S_LIVE || A.srv[0].msgs.len > 0))): tick()
+	settle()
+	print("READY stage ", page::STAGE, " servers ", A.srv.len)
+	script := envs("CTL")
+	steps := cut(script[..], ';')
+	for i steps.len: step(steps[i][..])
+	gfx::close()

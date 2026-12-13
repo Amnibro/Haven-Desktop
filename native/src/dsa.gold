@@ -1,0 +1,185 @@
+into dsa.he
+lang he
+namespace dsa
+use std, crypto.sha3, crypto.rand
+
+```he
+Q := 8380417
+struct Key { rho byte[>..] = [], kk byte[>..] = [], tr byte[>..] = [], s1 int[>..] = [], s2 int[>..] = [], t0 int[>..] = [], a int[>..] = [], pub byte[>..] = [], z int[>..] = [], on bool = false }
+md(x int) int: r := x % Q; if r < 0 { r + Q } else { r }
+cen(x int) int: if x > Q / 2 { x - Q } else { x }
+mag(x int) int: c := cen(x); if c < 0 { 0 - c } else { c }
+xof(k int, a const byte[:], b const byte[:], n int) byte[>..]:
+	s ~= if k == 128 { crypto::shake128_new() } else { crypto::shake256_new() }; o byte[>..] ~= []
+	crypto::shake_absorb(s, a); crypto::shake_absorb(s, b); crypto::shake_squeeze(s, o, n); o
+two(a int, b int) byte[>..]: o byte[>..] ~= []; o.push((a & 255) as! byte); o.push((b & 255) as! byte); o
+zetas() int[>..]:
+	p int[>..] ~= []; o int[>..] ~= []; v ~= 1
+	for i 256 { p.push(v); v = v * 1753 % Q }
+	for i 256:
+		b ~= 0
+		for j 8 { b |= ((i >> j) & 1) << (7 - j) }
+		o.push(p[b])
+	o
+ntt(w int[>..]&, o int, z int[>..]&):
+	k ~= 0; ln ~= 128
+	while ln >= 1:
+		st ~= 0
+		while st < 256:
+			k += 1; zt := z[k]
+			for j ln:
+				a := o + st + j; t := zt * w[a + ln] % Q; w[a + ln] = md(w[a] - t); w[a] = md(w[a] + t)
+			st += 2 * ln
+		ln = ln / 2
+intt(w int[>..]&, o int, z int[>..]&):
+	k ~= 256; ln ~= 1
+	while ln < 256:
+		st ~= 0
+		while st < 256:
+			k -= 1; zt := Q - z[k]
+			for j ln:
+				a := o + st + j; t := w[a]; w[a] = md(t + w[a + ln]); w[a + ln] = md(t - w[a + ln]) * zt % Q
+			st += 2 * ln
+		ln = ln * 2
+	for j 256 { w[o + j] = w[o + j] * 8347681 % Q }
+rej_ntt(rho const byte[:], col int, row int, out int[>..]&, off int):
+	n ~= 0; want ~= 840
+	while n < 256:
+		b := xof(128, rho, two(col, row)[..], want); n = 0; i ~= 0
+		while i + 2 < b.len && n < 256:
+			v := (b[i] as int) | ((b[i + 1] as int) << 8) | (((b[i + 2] as int) & 127) << 16); i += 3
+			if v < Q: out[off + n] = v; n += 1
+		want = want * 2
+rej_eta(rp const byte[:], nonce int, out int[>..]&, off int):
+	n ~= 0; want ~= 544
+	while n < 256:
+		b := xof(256, rp, two(nonce, nonce >> 8)[..], want); n = 0; i ~= 0
+		while i < b.len && n < 256:
+			z0 := (b[i] as int) & 15; z1 := (b[i] as int) >> 4; i += 1
+			if z0 < 15: out[off + n] = md(2 - z0 % 5); n += 1
+			if z1 < 15 && n < 256: out[off + n] = md(2 - z1 % 5); n += 1
+		want = want * 2
+bits(b const byte[:], pos int, n int) int:
+	v ~= 0
+	for k n { v |= (((b[(pos + k) >> 3] as int) >> ((pos + k) & 7)) & 1) << k }
+	v
+packs(o byte[>..]&, vals int[>..]&, n int):
+	acc ~= 0; nb ~= 0
+	for i vals.len:
+		acc |= vals[i] << nb; nb += n
+		while nb >= 8: o.push((acc & 255) as! byte); acc = acc >> 8; nb -= 8
+hi(r int) int:
+	r0 ~= r % 523776
+	if r0 > 261888: r0 -= 523776
+	if r - r0 == Q - 1 { 0 } else { (r - r0) / 523776 }
+lo(r int) int:
+	r0 ~= r % 523776
+	if r0 > 261888: r0 -= 523776
+	if r - r0 == Q - 1 { r0 - 1 } else { r0 }
+mulacc(k Key&, row int, v int[>..]&, out int[>..]&, off int):
+	for x 256:
+		acc ~= 0
+		for j 7 { acc = (acc + k.a[(row * 7 + j) * 256 + x] * v[j * 256 + x]) % Q }
+		out[off + x] = acc
+keygen(k Key&, seed const byte[:]) bool:
+	e := xof(256, seed, two(8, 7)[..], 128); t int[>..] ~= []; t1 int[>..] ~= []; k.on = false
+	if seed.len != 32: return false
+	k.rho.clear(); k.kk.clear(); k.pub.clear(); k.a.clear(); k.s1.clear(); k.s2.clear(); k.t0.clear()
+	k.rho.append(e[0..32]); k.kk.append(e[96..128]); k.z = zetas(); k.a.resize(56 * 256, 0); k.s1.resize(7 * 256, 0); k.s2.resize(8 * 256, 0); k.t0.resize(8 * 256, 0); t.resize(8 * 256, 0); t1.resize(8 * 256, 0)
+	for i 8:
+		for j 7 { rej_ntt(e[0..32], j, i, k.a, (i * 7 + j) * 256) }
+	for j 7 { rej_eta(e[32..96], j, k.s1, j * 256) }
+	for i 8 { rej_eta(e[32..96], 7 + i, k.s2, i * 256) }
+	for j 7 { ntt(k.s1, j * 256, k.z) }
+	for i 8:
+		mulacc(k, i, k.s1, t, i * 256); intt(t, i * 256, k.z)
+		for x 256:
+			v := md(t[i * 256 + x] + k.s2[i * 256 + x]); h := (v + 4095) >> 13; t1[i * 256 + x] = h; k.t0[i * 256 + x] = md(v - (h << 13))
+	for i 8 { ntt(k.s2, i * 256, k.z); ntt(k.t0, i * 256, k.z) }
+	k.pub.append(e[0..32]); packs(k.pub, t1, 10); k.tr = xof(256, k.pub[..], "", 64); k.on = true; true
+ball(ct const byte[:], c int[>..]&):
+	want ~= 600; done ~= false
+	while !done:
+		b := xof(256, ct, "", want); pos ~= 8; ok ~= true
+		for x 256 { c[x] = 0 }
+		for t 60:
+			i := 196 + t
+			while pos < b.len && (b[pos] as int) > i: pos += 1
+			ok = ok && pos < b.len
+			j := if ok { b[pos] as int } else { 0 }; pos += 1
+			c[i] = c[j]; c[j] = if (((b[t >> 3] as int) >> (t & 7)) & 1) == 1 { Q - 1 } else { 1 }
+		done = ok; want = want * 2
+sign(k Key&, msg const byte[:]) byte[>..]:
+	o byte[>..] ~= []; mp byte[>..] ~= []; mp.push(0 as! byte); mp.push(0 as! byte); mp.append(msg); mu := xof(256, k.tr[..], mp[..], 64); kb byte[>..] ~= []; kb.append(k.kk[..]); kb.append(crypto::random_bytes(32)[..]); rpp := xof(256, kb[..], mu[..], 64)
+	y int[>..] ~= []; yh int[>..] ~= []; w int[>..] ~= []; c int[>..] ~= []; z int[>..] ~= []; r int[>..] ~= []; tmp int[>..] ~= []; w1 int[>..] ~= []; hint int[>..] ~= []; kappa ~= 0; tries ~= 0
+	y.resize(7 * 256, 0); yh.resize(7 * 256, 0); w.resize(8 * 256, 0); c.resize(256, 0); z.resize(7 * 256, 0); r.resize(8 * 256, 0); tmp.resize(256, 0); w1.resize(8 * 256, 0); hint.resize(8 * 256, 0)
+	if !k.on: return o
+	while tries < 2000:
+		tries += 1; good ~= true; wt ~= 0
+		for j 7:
+			b := xof(256, rpp[..], two(kappa + j, (kappa + j) >> 8)[..], 640)
+			for x 256 { y[j * 256 + x] = md(524288 - bits(b[..], 20 * x, 20)); yh[j * 256 + x] = y[j * 256 + x] }
+			ntt(yh, j * 256, k.z)
+		kappa += 7
+		for i 8:
+			mulacc(k, i, yh, w, i * 256); intt(w, i * 256, k.z)
+			for x 256 { w1[i * 256 + x] = hi(w[i * 256 + x]) }
+		we byte[>..] ~= []; packs(we, w1, 4); ct := xof(256, mu[..], we[..], 64); ball(ct[..], c); ntt(c, 0, k.z)
+		for j 7:
+			for x 256 { tmp[x] = c[x] * k.s1[j * 256 + x] % Q }
+			intt(tmp, 0, k.z)
+			for x 256 { z[j * 256 + x] = md(y[j * 256 + x] + tmp[x]); good = good && mag(z[j * 256 + x]) < 524288 - 120 }
+		for i 8:
+			for x 256 { tmp[x] = c[x] * k.s2[i * 256 + x] % Q }
+			intt(tmp, 0, k.z)
+			for x 256 { r[i * 256 + x] = md(w[i * 256 + x] - tmp[x]); lv := lo(r[i * 256 + x]); good = good && lv < 261888 - 120 && lv > 120 - 261888 }
+		if !good: continue
+		for i 8:
+			for x 256 { tmp[x] = c[x] * k.t0[i * 256 + x] % Q }
+			intt(tmp, 0, k.z)
+			for x 256 { hb := if hi(md(r[i * 256 + x] + tmp[x])) != hi(r[i * 256 + x]) { 1 } else { 0 }; hint[i * 256 + x] = hb; wt += hb; good = good && mag(tmp[x]) < 261888 }
+		if !good || wt > 75: continue
+		zp int[>..] ~= []; zp.resize(7 * 256, 0); hp byte[>..] ~= []; hp.resize(83, 0); idx ~= 0
+		for x 7 * 256 { zp[x] = 524288 - cen(z[x]) }
+		for i 8:
+			for x 256 { if hint[i * 256 + x] == 1 { hp[idx] = x as! byte; idx += 1 } }
+			hp[75 + i] = idx as! byte
+		o.append(ct[..]); packs(o, zp, 20); o.append(hp[..]); return o
+	o
+use_hint(h int, r int) int:
+	r1 := hi(r); r0 := lo(r)
+	if h == 0 { r1 } else if r0 > 0 { (r1 + 1) & 15 } else { (r1 + 15) & 15 }
+verify(pub const byte[:], msg const byte[:], sig const byte[:]) bool:
+	if pub.len != 2592 || sig.len != 4627: return false
+	rho := pub[0..32]; ct := sig[0..64]; z int[>..] ~= []; z.resize(7 * 256, 0); h int[>..] ~= []; h.resize(8 * 256, 0); zt := zetas()
+	for j 7 * 256:
+		v := md(524288 - bits(sig[64..4544], 20 * j, 20))
+		if mag(v) >= 524288 - 120: return false
+		z[j] = v
+	k ~= 0
+	for i 8:
+		lim := sig[4544 + 75 + i] as int
+		if lim < k || lim > 75: return false
+		prev ~= -1
+		while k < lim:
+			idx := sig[4544 + k] as int
+			if idx <= prev: return false
+			h[i * 256 + idx] = 1; prev = idx; k += 1
+	for j k..75 { if sig[4544 + j] != 0 { return false } }
+	tr := xof(256, pub, "", 64); mp byte[>..] ~= []; mp.push(0 as! byte); mp.push(0 as! byte); mp.append(msg); mu := xof(256, tr[..], mp[..], 64)
+	c int[>..] ~= []; c.resize(256, 0); ball(ct, c); ntt(c, 0, zt)
+	for j 7 { ntt(z, j * 256, zt) }
+	w1 int[>..] ~= []; w1.resize(8 * 256, 0); row int[>..] ~= []; row.resize(256, 0); acc int[>..] ~= []; acc.resize(256, 0); t1 int[>..] ~= []; t1.resize(256, 0)
+	for i 8:
+		for x 256 { acc[x] = 0; t1[x] = md(bits(pub[32 + i * 320..32 + (i + 1) * 320], 10 * x, 10) << 13) }
+		for j 7:
+			rej_ntt(rho, j, i, row, 0)
+			for x 256 { acc[x] = (acc[x] + row[x] * z[j * 256 + x]) % Q }
+		ntt(t1, 0, zt)
+		for x 256 { acc[x] = md(acc[x] - (c[x] * t1[x] % Q)) }
+		intt(acc, 0, zt)
+		for x 256 { w1[i * 256 + x] = use_hint(h[i * 256 + x], acc[x]) }
+	we byte[>..] ~= []; packs(we, w1, 4); ct2 := xof(256, mu[..], we[..], 64); diff ~= 0
+	for i 64 { diff |= (ct[i] ^ ct2[i]) as int }
+	diff == 0
+```

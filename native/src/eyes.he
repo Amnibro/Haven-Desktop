@@ -1,0 +1,49 @@
+namespace eyes
+use page
+use hv_dom
+use hv_input
+use hv_css
+SEEN ~= -1
+show() const byte[:]: "<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z\"></path><circle cx=\"12\" cy=\"12\" r=\"3\"></circle></svg>"
+hide() const byte[:]: "<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\"></path><line x1=\"1\" y1=\"1\" x2=\"23\" y2=\"23\"></line></svg>"
+sheet() const byte[:]: ".haven-pw-wrap { position: relative; display: block; width: 100%; } .haven-pw-wrap input { padding-right: 30px !important; width: 100% !important; box-sizing: border-box !important; } .haven-pw-eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: transparent; border: none; cursor: pointer; color: var(--text-muted, #888); padding: 2px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; line-height: 0; } .haven-pw-eye:hover { color: var(--text-primary, #fff); background: rgba(255,255,255,0.06); }"
+mk(inp int):
+	p := dom::NODES[inp].up as int
+	if p == 0 || dom::hasattr(inp, "data-no-eye") || dom::hasattr(inp, "data-eye-attached") || dom::attrv(inp, "type") != "password": return
+	w := dom::element("span")
+	dom::setattr(w, "class", "haven-pw-wrap")
+	dom::before(p, w, inp)
+	dom::detach(inp)
+	dom::attach(w, inp)
+	dom::setattr(inp, "data-eye-attached", "1")
+	h := dom::element("div")
+	lb := page::tr("auth.aria.show_password")
+	page::fill(h, str("<button type=\"button\" class=\"haven-pw-eye\" tabindex=\"-1\" aria-label=\"", lb[..], "\">", show(), "</button>")[..])
+	b := dom::NODES[h].first as int
+	dom::detach(b)
+	dom::attach(w, b)
+scan(root int):
+	all int[>..] ~= []
+	m ~= dom::step(root, root)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::tagname(m) == "input" && dom::attrv(m, "type") == "password": all.push(m)
+		m = dom::step(m, root)
+	for i all.len: mk(all[i])
+	dom::DIRTY = 1
+step():
+	if SEEN == page::ROOT || page::ROOT == 0: return
+	SEEN = page::ROOT
+	css::sheet(sheet())
+	scan(page::ROOT)
+click(n int) bool:
+	b := dom::up_cls(n, "haven-pw-eye")
+	if b == 0: return false
+	inp := dom::NODES[dom::NODES[b].up as int].first as int
+	showing := dom::attrv(inp, "type") == "text"
+	dom::setattr(inp, "type", if showing { "password" } else { "text" })
+	page::fill(b, if showing { show() } else { hide() })
+	lb := page::tr(if showing { "auth.aria.show_password" } else { "auth.aria.hide_password" })
+	dom::setattr(b, "aria-label", lb[..])
+	hin::focus(inp, false)
+	dom::DIRTY = 1
+	true

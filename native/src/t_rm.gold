@@ -1,0 +1,25 @@
+into t_rm.he
+lang he
+use std, os
+
+```he
+use core
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+spin(s core::Srv&, sec real):
+	t0 := clock()
+	while clock() - t0 < sec: core::pump(s); sleep_ms(5)
+has(s core::Srv&, t const byte[:]) bool:
+	k ~= false
+	for i s.msgs.len { if find(s.msgs[i].text[..], t) >= 0 { k = true } }
+	k
+main():
+	s core::Srv ~= core::Srv{}; s.kdir = envs("HN_DIR"); core::sign_in(s, envs("HN_URL")[..], envs("HN_USER")[..], envs("HN_PASS")[..]); spin(s, 5.0); tag := str("Pick ", clock() as int)
+	core::role_menu(s, "no bars here"); spin(s, 0.5); print(if find(s.note[..], "Write it like this") == 0 { "PASS" } else { "FAIL" }, " a role menu without entries explains the format")
+	core::role_menu(s, str(tag, " | 🎮 No Such Role 77")[..]); spin(s, 2.0); print(if find(s.note[..], "No role is named") == 0 { "PASS" } else { "FAIL" }, " an unknown role name is reported: ", s.note[..])
+	core::role_menu(s, str(tag, " | 🎮 ", envs("HN_ROLE"))[..]); spin(s, 3.0); print(if has(s, tag[..]) { "PASS" } else { "FAIL" }, " a role menu posts with its title: ", s.note[..])
+	print(if s.pgm >= 0 { "PASS" } else { "FAIL" }, " the server reply time is measured: ", s.pgm, " ms")
+	fu ~= -1; fc byte[>..] ~= []
+	for i s.chans.len { if s.chans[i].forum { fu = s.chans[i].unread; fc = copy(s.chans[i].code) } }
+	if envs("HN_FORUM").len > 0: print(if fu > 0 { "PASS" } else { "FAIL" }, " a forum with a new reply shows as unread: ", fu)
+	if envs("HN_FORUM").len > 0 && fc.len > 0: core::enter(s, fc[..]); spin(s, 1.5); gen := copy(s.chans[0].code); core::enter(s, gen[..]); spin(s, 1.5); k := core::find_chan(s, fc[..]); print(if k >= 0 && s.chans[k].unread == 0 { "PASS" } else { "FAIL" }, " and reading it clears the mark")
+```

@@ -1,0 +1,964 @@
+into modals.he
+lang he
+namespace modal
+use std, json, gfx
+
+```he
+use core
+use page
+use hv_dom
+use hv_input
+use panels
+use vmsg
+use vfmt
+use pickers
+use view
+use tstamp
+use suggest
+use hv_layout
+use usr
+OPEN int[>..] ~= []
+MENU ~= 0
+MUID ~= 0
+XA byte[>..] ~= []
+XU ~= 0
+BIO byte[>..] ~= []
+LOOK ~= 0
+LOOKIN ~= 0
+SDUNIT ~= 0
+TSIG byte[>..] ~= []
+STREV ~= -1
+PICKA byte[>..] ~= []
+PICKI ~= 0
+PICKN ~= 0
+MMSG ~= 0
+MNODE ~= 0
+MFIX ~= false
+STON ~= false
+SCHEDIT ~= 0
+SLIST ~= -1
+SOP ~= -1
+SOPK ~= 0
+SOPT byte[>..] ~= []
+SOPW ~= 0
+SCN byte[>..][>..] ~= []
+SID int[>..] ~= []
+SAT int[>..] ~= []
+SCT byte[>..][>..] ~= []
+FMT ~= 0
+FMTON ~= false
+LASTK ~= false
+LASTA ~= 0
+LASTB ~= 0
+FKEYS := ["bold", "italic", "underline", "strike", "highlight", "spoiler", "code", "codeblock", "quote", "heading", "subtext", "list", "numbered", "link", "colour", "rule", "table", "mention", "channel", "emoji"]
+FBEF := ["**", "*", "__", "~~", "==", "||", "`", "```\n", "> ", "# ", "-# ", "- ", "1. ", "[", "c#FF00EF ", "---", "| A | B |\n| --- | --- |\n| 1 | 2 |", "@", "#", ":"]
+FAFT := ["**", "*", "__", "~~", "==", "||", "`", "\n```", "", "", "", "", "", "](https://example.com)", " #c", "", "", "", "", ":"]
+FBLK := [false, false, false, false, false, false, false, true, true, true, true, true, true, false, false, true, true, false, false, false]
+SDLAST byte[>..] ~= []
+named(n int, id const byte[:]) bool:
+	m ~= n
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::attrv(m, "id") == id: return true
+		m = dom::NODES[m].up as int
+	false
+info(s core::Srv&, key const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.info[..], d)
+	if root < 0: return str("")
+	core::gs(d, root, key)
+infob(s core::Srv&, key const byte[:]) bool:
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.info[..], d)
+	root >= 0 && core::gb(d, root, key)
+shown(s core::Srv&) byte[>..]:
+	m := info(s, "displayName")
+	if m.len > 0: return m
+	info(s, "username")
+val(id const byte[:]) byte[>..]: hin::value(page::el(id))
+put(id const byte[:], v const byte[:]):
+	n := page::el(id)
+	if n != 0: hin::setvalue(n, v)
+mark(id const byte[:], on bool):
+	n := page::el(id)
+	if n == 0: return
+	if on: dom::setattr(n, "checked", "")
+	else: dom::unset(n, "checked")
+	dom::DIRTY = 1
+ticked(id const byte[:]) bool: dom::hasattr(page::el(id), "checked")
+headpair(cls const byte[:]) byte[>..]: str("<button type=\"button\" class=\"", cls, "\" title=\"", vfmt::e(page::tr("media_runtime.modal.expand")[..])[..], "\">⛶</button><button type=\"button\" class=\"", cls, "\" title=\"", vfmt::e(page::tr("modals.common.close")[..])[..], "\">✕</button>")
+chrome(n int):
+	card := view::classed(n, "modal")
+	if card == 0 || view::classed(card, "modal-controls") != 0: return
+	ph := view::classed(card, "perm-matrix-header")
+	if ph != 0:
+		if view::classed(card, "modal-expand-btn") == 0:
+			hb := dom::element("div")
+			page::fill(hb, headpair("modal-expand-btn modal-expand-btn-inline")[..])
+			while dom::NODES[hb].first != 0:
+				b := dom::NODES[hb].first as int
+				dom::detach(b)
+				dom::attach(ph, b)
+			dom::release(hb)
+		return
+	sc := view::classed(card, "settings-close-btn")
+	if sc != 0:
+		if view::classed(card, "modal-expand-btn") == 0:
+			eb := dom::element("div")
+			page::fill(eb, str("<button type=\"button\" class=\"modal-expand-btn modal-expand-btn-inline\" title=\"", vfmt::e(page::tr("media_runtime.modal.expand")[..])[..], "\">⛶</button>")[..])
+			ex := dom::NODES[eb].first as int
+			dom::detach(ex)
+			dom::before(dom::NODES[sc].up as int, ex, sc)
+		return
+	if dom::hasattr(dom::NODES[card].up as int, "data-dyn") || dom::iscls(card, "ct-editor") || dom::iscls(card, "ct-picker") || dom::iscls(card, "android-beta-promo") || dom::iscls(card, "desktop-promo") || dom::iscls(card, "donors-modal-box") || dom::iscls(card, "media-gallery-modal") || view::classed(card, "settings-close-btn") != 0: return
+	box := dom::element("div")
+	page::attr(box, "class", "modal-controls")
+	dom::before(card, box, 0)
+	page::fill(box, headpair("modal-expand-btn")[..])
+open(id const byte[:]):
+	n := page::el(id)
+	if n == 0: return
+	chrome(n)
+	page::setstyle(n, "display", "flex")
+	OPEN.push(n)
+	dom::DIRTY = 1
+shut(n int):
+	page::setstyle(n, "display", "none")
+	for i OPEN.len:
+		if OPEN[i] == n: remove_at(OPEN, i); break
+	dom::DIRTY = 1
+close(id const byte[:]):
+	n := page::el(id)
+	if n != 0: shut(n)
+isopen(id const byte[:]) bool:
+	n := page::el(id)
+	for i OPEN.len:
+		if OPEN[i] == n: return n != 0
+	false
+top() int: if OPEN.len == 0 { 0 } else { OPEN[OPEN.len - 1] }
+clean(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	gap ~= false
+	for i t.len:
+		c := t[i]
+		if c == ' ' || c == '\t' || c == '\n': gap = o.len > 0; continue
+		if gap: o.push(' '); gap = false
+		o.push(c)
+	o
+marks(t const byte[:]) int:
+	n ~= 0
+	for i t.len { if (t[i] & 0xc0) != 0x80 { n += 1 } }
+	n
+rename_open(s core::Srv&):
+	put("rename-input", shown(s)[..])
+	BIO = info(s, "bio")
+	put("edit-profile-bio", BIO[..])
+	bd := info(s, "birthday")
+	put("edit-profile-birthday", bd[..])
+	n := page::el("edit-profile-birthday")
+	if n != 0 && bd.len > 0: dom::setattr(n, "disabled", "")
+	if n != 0 && bd.len == 0: dom::unset(n, "disabled")
+	mark("edit-profile-birthday-hidden", infob(s, "birthdayHidden"))
+	mark("edit-profile-birthday-hide-year", info(s, "birthdayHideYear")[..] != "false")
+	open("rename-modal")
+	box := page::el("rename-input")
+	LOOK = box
+	LOOKIN = 3
+rename_save(s core::Srv&):
+	nm := clean(val("rename-input")[..])
+	if marks(nm[..]) < 2: panels::toast(page::tr("toasts.display_name_too_short")[..], "error"); return
+	if nm[..] != shown(s)[..]: net::sio_emit(s.ss[0], "rename-user", str("{\"username\":", core::jq(nm[..]), "}")[..])
+	bio := val("edit-profile-bio")
+	if bio[..] != BIO[..]: net::sio_emit(s.ss[0], "set-bio", str("{\"bio\":", core::jq(bio[..]), "}")[..])
+	bd := if info(s, "birthday").len > 0 { str("") } else { val("edit-profile-birthday") }
+	hid := ticked("edit-profile-birthday-hidden")
+	hy := ticked("edit-profile-birthday-hide-year")
+	chg := bd.len > 0 || hid != infob(s, "birthdayHidden") || hy != (info(s, "birthdayHideYear")[..] != "false")
+	pre := if bd.len > 0 { str("\"birthday\":", core::jq(bd[..]), ",") } else { str("") }
+	if chg: net::sio_emit(s.ss[0], "set-birthday", str("{", pre[..], "\"hidden\":", if hid { "true" } else { "false" }, ",\"hideYear\":", if hy { "true" } else { "false" }, "}")[..])
+	close("rename-modal")
+inside(t int, n int) bool:
+	m ~= n
+	while m != 0:
+		if m == t: return true
+		m = dom::NODES[m].up as int
+	false
+dismiss(t int, n int) bool:
+	m ~= n
+	while m != 0 && m != t:
+		if dom::tagname(m) == "button":
+			id := dom::attrv(m, "id")
+			return find(id, "cancel") >= 0 || find(id, "close") >= 0 || find(id, "-done") >= 0
+		m = dom::NODES[m].up as int
+	false
+menu_close():
+	if MENU != 0: dom::detach(MENU); MENU = 0; MUID = 0; dom::DIRTY = 1
+menu_button(label const byte[:], act const byte[:], danger bool = false) byte[>..]:
+	str("<button class=\"user-ctx-btn", if danger { " user-ctx-danger" } else { "" }, "\" data-ctx=\"", act, "\">", vfmt::e(label)[..], "</button>")
+user_menu(s core::Srv&, uid int, at float2):
+	menu_close()
+	name := core::uname(s, uid)
+	body byte[>..] ~= []
+	body.append(str("<div class=\"user-ctx-header\">", vfmt::e(name[..])[..], "</div>")[..])
+	body.append(menu_button(str("👤 ", page::tr("context.view_profile"))[..], "profile")[..])
+	w := vmsg::me(s)
+	canmod := w.admin || w.level >= 25
+	canban := w.admin || vmsg::has(w, "ban_user")
+	canprom := vmsg::has(w, "promote_user")
+	canbadge := vmsg::has(w, "manage_badges")
+	if uid == s.uid:
+		body.append(menu_button(str("👑 ", page::tr("users.gear_menu.role_management"))[..], "roles")[..])
+		body.append(menu_button(str("🏅 ", page::tr("badges.menu"))[..], "badges")[..])
+	else:
+		body.append(menu_button(str("💬 ", page::tr("users.direct_message"))[..], "dm")[..])
+		ib byte[>..] ~= []
+		na ~= 0
+		for i s.chans.len:
+			if s.chans[i].dm || s.chans[i].name.len == 0 || (s.chans[i].priv && !w.admin): continue
+			tp := if s.chans[i].topic.len > 0 { str(s.chans[i].topic[..]) } else { str(s.chans[i].name[..]) }
+			ib.append(str("<button data-ctx=\"invite:", s.chans[i].id, "\" title=\"", vfmt::e(tp[..])[..], "\"># ", vfmt::e(s.chans[i].name[..])[..], "</button>")[..])
+			na += 1
+		if ib.len > 0: body.append(str("<div class=\"user-ctx-submenu-wrapper\"><button class=\"user-ctx-submenu-trigger\">📨 ", page::tr("context.invite_to_channel")[..], " <span class=\"user-ctx-arrow\">▸</span></button><div class=\"user-ctx-submenu\">", ib[..], "</div></div>")[..])
+		body.append(menu_button(str("🏷️ ", page::tr("users.set_nickname"))[..], "nick")[..])
+		canadd := (canmod || canprom || canban) && na > 0
+		if canprom || canadd || canbadge:
+			body.append("<div class=\"user-ctx-divider\"></div>")
+			if canprom: body.append(menu_button(str("👑 ", page::tr("users.gear_menu.role_management"))[..], "roles")[..])
+			if canbadge: body.append(menu_button(str("🏅 ", page::tr("badges.menu"))[..], "badges")[..])
+			if canadd: body.append(menu_button(str("➕ ", page::tr("users.gear_menu.add_to_channel"))[..], "addch")[..])
+		mu := usr::muted(s, uid)
+		bl := usr::blocked(s, uid)
+		body.append(menu_button(str(if mu { "🔔 " } else { "🔕 " }, page::tr(if mu { "mute.unmute_member" } else { "mute.mute_member" }))[..], "mutefor")[..])
+		body.append(menu_button(str(if bl { "✅ " } else { "🚫 " }, page::tr(if bl { "blocks.unblock" } else { "blocks.block" }))[..], "blockfor")[..])
+		sd json::Doc ~= json::Doc{}
+		sr, se := json::parse(s.settings[..], sd)
+		canreset := w.admin && sr >= 0 && core::gs(sd, sr, "admin_password_reset_enabled")[..] == "true"
+		canlogs := w.admin || vmsg::has(w, "view_audit_log")
+		if canmod || canban || w.admin:
+			body.append("<div class=\"user-ctx-divider\"></div>")
+			if canmod: body.append(str(menu_button(str("👢 ", page::tr("users.gear_menu.kick"))[..], "kick")[..], menu_button(str("⏳ ", page::tr("users.gear_menu.mute"))[..], "mute")[..], menu_button(str("⌛ ", page::tr("users.gear_menu.unmute"))[..], "unmute")[..])[..])
+			if canmod || canban: body.append(menu_button(str("⚠️ ", page::tr("mod_cases.warn"))[..], "warn")[..])
+			if canmod || canban || canlogs: body.append(menu_button(str("📝 ", page::tr("mod_cases.add_mod_note"))[..], "note")[..])
+			if canlogs: body.append(str("<div class=\"user-ctx-submenu-wrapper\"><button class=\"user-ctx-submenu-trigger\">📜 ", page::tr("mod_cases.logs")[..], " <span class=\"user-ctx-arrow\">▸</span></button><div class=\"user-ctx-submenu\"><button data-ctx=\"logaudit\">", page::tr("settings.pages.audit")[..], "</button><button data-ctx=\"logmsg\">", page::tr("message_logs.title")[..], "</button></div></div>")[..])
+			if canban: body.append(menu_button(str("🖥️ ", page::tr("users.gear_menu.sessions"))[..], "sess")[..])
+			if canban: body.append(menu_button(str("⛔ ", page::tr("users.gear_menu.ban"))[..], "ban", true)[..])
+			if w.admin: body.append(menu_button(str("🗑️ ", page::tr("users.gear_menu.delete_user"))[..], "delete-user", true)[..])
+			if canreset: body.append(menu_button(str("🔑 ", page::tr("users.gear_menu.reset_password"))[..], "resetpw", true)[..])
+	MENU = dom::element("div")
+	MUID = uid
+	page::attr(MENU, "id", "user-context-menu")
+	page::attr(MENU, "class", "user-context-menu")
+	page::attr(MENU, "style", str("left:", at.x as int, "px;top:", at.y as int, "px;display:block")[..])
+	dom::before(view::body(), MENU, 0)
+	page::fill(MENU, body[..])
+	MFIX = true
+	dom::DIRTY = 1
+recursive gather(n int, out byte[>..][>..]&):
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		if dom::NODES[c].tag != 0 && dom::hasattr(c, "data-action") && !dom::hasattr(c, "hidden"): out.push(str(dom::attrv(c, "data-action")))
+		gather(c, out)
+		c = dom::NODES[c].next as int
+owner(n int, attr const byte[:]) int:
+	b ~= n
+	while b != 0 && !(dom::NODES[b].tag != 0 && dom::hasattr(b, attr)): b = dom::NODES[b].up as int
+	b
+ctx_item(emoji const byte[:], act const byte[:], key const byte[:], danger bool = false) byte[>..]:
+	str("<button class=\"channel-ctx-item", if danger { " danger" } else { "" }, "\" data-action=\"", act, "\">", emoji, " <span>", vfmt::e(page::tr(key)[..])[..], "</span></button>")
+listed(acts const byte[>..][>..]&, a const byte[:]) bool:
+	for i acts.len: if acts[i][..] == a: return true
+	false
+msg_menu(s core::Srv&, n int, x int, y int):
+	menu_close()
+	holder := owner(n, "data-msg-id")
+	if holder == 0: return
+	id, idok := parse_int(dom::attrv(holder, "data-msg-id"))
+	if !idok || id <= 0: return
+	bar := view::classed(holder, "msg-toolbar")
+	acts byte[>..][>..] ~= []
+	if bar != 0: gather(bar, acts)
+	arch := listed(acts, "unarchive")
+	body byte[>..] ~= []
+	if listed(acts, "edit") && !arch: body.append(ctx_item("✏️", "edit", "msg_toolbar.edit")[..])
+	if listed(acts, "reply"):
+		body.append(ctx_item("↩️", "reply", "msg_toolbar.reply")[..])
+		body.append(ctx_item("💬", "quote", "msg_toolbar.quote")[..])
+	if listed(acts, "pin"): body.append(ctx_item("📌", "pin", "msg_toolbar.pin")[..])
+	if listed(acts, "unpin"): body.append(ctx_item("📌", "unpin", "msg_toolbar.unpin")[..])
+	body.append("<hr class=\"channel-ctx-sep\">")
+	body.append(ctx_item("😀", "react", "msg_toolbar.react")[..])
+	if listed(acts, "thread"): body.append(ctx_item("🧵", "thread", "msg_toolbar.thread")[..])
+	if listed(acts, "copy-link"): body.append(ctx_item("🔗", "copy-link", "msg_toolbar.copy_link")[..])
+	if listed(acts, "archive"): body.append(ctx_item("🛡️", "archive", "app.messages.protect_btn")[..])
+	if listed(acts, "unarchive"): body.append(ctx_item("🛡️", "unarchive", "app.messages.unprotect_btn")[..])
+	if listed(acts, "nsfw"): body.append(ctx_item("🔞", "nsfw", "msg_toolbar.mark_nsfw")[..])
+	if listed(acts, "unnsfw"): body.append(ctx_item("🔞", "unnsfw", "msg_toolbar.unmark_nsfw")[..])
+	if listed(acts, "delete") && !arch:
+		body.append("<hr class=\"channel-ctx-sep\">")
+		body.append(ctx_item("🗑️", "delete", "msg_toolbar.delete", true)[..])
+	MENU = dom::element("div")
+	MMSG = id; MNODE = n; MFIX = true
+	page::attr(MENU, "id", "message-context-menu")
+	page::attr(MENU, "class", "channel-ctx-menu")
+	page::attr(MENU, "style", str("left:", x, "px;top:", y, "px")[..])
+	dom::before(view::body(), MENU, 0)
+	page::fill(MENU, body[..])
+	dom::DIRTY = 1
+menu_fit():
+	if !MFIX || MENU == 0: return
+	r := rectof(MENU)
+	if r[2] <= 0.0: return
+	MFIX = false
+	w := r[2] - r[0]; h := r[3] - r[1]
+	if r[2] > layout::VW: page::setstyle(MENU, "left", str((layout::VW - w - 8.0) as int, "px")[..])
+	if r[3] > layout::VH: page::setstyle(MENU, "top", str((layout::VH - h - 8.0) as int, "px")[..])
+	dom::DIRTY = 1
+menu_click(s core::Srv&, n int) bool:
+	if MENU == 0: return false
+	if !inside(MENU, n): menu_close(); return false
+	b ~= n
+	while b != 0 && dom::attrv(b, "data-ctx").len == 0 && dom::attrv(b, "data-action").len == 0: b = dom::NODES[b].up as int
+	if b == 0: return true
+	if dom::attrv(b, "data-action").len > 0:
+		PICKA.clear(); PICKA.append(dom::attrv(b, "data-action")); PICKI = MMSG; PICKN = MNODE
+		menu_close()
+		return true
+	act := dom::attrv(b, "data-ctx")
+	uid := MUID
+	menu_close()
+	if act == "profile": panels::open_profile(s, uid, n)
+	else if act == "dm": core::dm(s, uid)
+	else:
+		XA.clear()
+		XA.append(act)
+		XU = uid
+	true
+recursive all(n int, cls const byte[:], out int[>..]&):
+	if dom::NODES[n].tag == 0: return
+	if dom::iscls(n, cls): out.push(n)
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		all(c, cls, out)
+		c = dom::NODES[c].next as int
+poll_rows(vals byte[>..][>..]&):
+	list := page::el("poll-options-list")
+	if list == 0: return
+	o byte[>..] ~= []
+	for i vals.len:
+		ph := page::tr("modals.poll.option_placeholder")
+		at := find(ph[..], "{{number}}")
+		num := if at < 0 { str(ph[..]) } else { str(ph[0..at], i + 1, ph[at + 10..ph.len]) }
+		o.append(str("<div class=\"poll-option-row\"><input type=\"text\" class=\"poll-option-input\" maxlength=\"100\" data-submit=\"1\" placeholder=\"", vfmt::e(num[..])[..], "\" value=\"", vfmt::e(vals[i][..])[..], "\"><button type=\"button\" class=\"poll-option-imgbtn\" title=\"", vfmt::e(page::tr("modals.poll.add_image")[..])[..], "\">🖼️</button><button class=\"poll-option-remove\" title=\"", vfmt::e(page::tr("modals.poll.remove_option")[..])[..], "\" style=\"display:", if vals.len > 2 { "" } else { "none" }, "\">×</button></div>")[..])
+	page::fill(list, o[..])
+poll_values() byte[>..][>..]:
+	found int[>..] ~= []
+	list := page::el("poll-options-list")
+	vals byte[>..][>..] ~= []
+	if list == 0: return vals
+	all(list, "poll-option-input", found)
+	for i found.len: vals.push(hin::value(found[i]))
+	vals
+poll_open():
+	put("poll-question-input", "")
+	mark("poll-multi-vote", false)
+	mark("poll-anonymous", false)
+	vals byte[>..][>..] ~= []
+	vals.push(str("")); vals.push(str(""))
+	poll_rows(vals)
+	open("poll-modal")
+	box := page::el("poll-question-input")
+	if box != 0: hin::focus(box, false)
+poll_add(s core::Srv&):
+	vals := poll_values()
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.settings[..], d)
+	cap ~= if root < 0 { 10 } else { core::gi(d, root, "max_poll_options") }
+	if cap <= 0: cap = 10
+	if vals.len >= cap: return
+	vals.push(str(""))
+	poll_rows(vals)
+poll_drop(n int):
+	row ~= n
+	while row != 0 && !dom::iscls(row, "poll-option-row"): row = dom::NODES[row].up as int
+	if row == 0: return
+	found int[>..] ~= []
+	all(page::el("poll-options-list"), "poll-option-row", found)
+	vals := poll_values()
+	for i found.len:
+		if found[i] == row: remove_at(vals, i); break
+	if vals.len < 2: return
+	poll_rows(vals)
+poll_send(s core::Srv&):
+	q := clean(val("poll-question-input")[..])
+	if q.len == 0: return
+	opts byte[>..] ~= []
+	count ~= 0
+	vals := poll_values()
+	for i vals.len:
+		t := clean(vals[i][..])
+		if t.len == 0: continue
+		if count > 0: opts.push(',')
+		opts.append(core::jq(t[..])[..])
+		count += 1
+	if count < 2: return
+	net::sio_emit(s.ss[0], "create-poll", str("{\"question\":", core::jq(q[..]), ",\"options\":[", opts[..], "],\"multiVote\":", if ticked("poll-multi-vote") { "true" } else { "false" }, ",\"anonymous\":", if ticked("poll-anonymous") { "true" } else { "false" }, "}")[..])
+	close("poll-modal")
+hush(s core::Srv&):
+	b := page::el("silent-btn")
+	if b == 0 || dom::iscls(b, "active") == s.hush: return
+	dom::cls(b, "active", s.hush)
+	page::attr(b, "aria-pressed", if s.hush { "true" } else { "false" })
+	page::attr(b, "title", page::tr(if s.hush { "app.input_bar.silent_btn_armed" } else { "app.input_bar.silent_btn" })[..])
+	dom::DIRTY = 1
+fuse(s core::Srv&):
+	b := page::el("self-destruct-btn")
+	if b == 0 || dom::iscls(b, "active") == s.fuse: return
+	dom::cls(b, "active", s.fuse)
+	page::attr(b, "aria-pressed", if s.fuse { "true" } else { "false" })
+	page::attr(b, "title", page::tr(if s.fuse { "app.input_bar.self_destruct_btn_armed" } else { "app.input_bar.self_destruct_btn" })[..])
+	dom::DIRTY = 1
+shows(id const byte[:], on bool):
+	n := page::el(id)
+	if n != 0: page::setstyle(n, "display", if on { "" } else { "none" })
+fuse_ms(raw const byte[:]) int:
+	t := clean(raw)
+	dig ~= 0
+	frac ~= 0
+	fd ~= 0
+	dot ~= false
+	for i t.len:
+		c := t[i]
+		if c == '.' || c == ',':
+			if dot: return 0
+			dot = true
+		else if c >= '0' && c <= '9':
+			if dot:
+				fd += 1
+				if fd > 2: return 0
+				frac = frac * 10 + ((c as int) - 48)
+			else:
+				dig = dig * 10 + ((c as int) - 48)
+				if dig > 9999: return 0
+		else:
+			return 0
+	if t.len == 0 || (fd == 0 && dot && t.len == 1): return 0
+	if fd == 1: frac = frac * 10
+	h := dig * 100 + frac
+	ms := h * (if SDUNIT == 1 { 36000 } else { 600 })
+	if ms >= 30000 && ms <= 86400000 { ms } else { 0 }
+fuse_unit(u int):
+	SDUNIT = u
+	list int[>..] ~= []
+	all(page::el("self-destruct-modal"), "tsm-mer-btn", list)
+	for i list.len:
+		on := (dom::attrv(list[i], "data-sd-unit") == "hours") == (u == 1)
+		dom::cls(list[i], "active", on)
+		page::attr(list[i], "aria-pressed", if on { "true" } else { "false" })
+	dom::DIRTY = 1
+fuse_preview():
+	ms := fuse_ms(val("sd-amount")[..])
+	shows("sd-preview", ms > 0)
+	if ms == 0: return
+	secs ~= (ms + 500) / 1000
+	parts byte[>..] ~= []
+	for u 3:
+		sz := if u == 0 { 3600 } else if u == 1 { 60 } else { 1 }
+		c := secs / sz
+		secs -= c * sz
+		if c == 0: continue
+		if parts.len > 0: parts.append(", ")
+		parts.append(str(c, " ", if u == 0 { "hour" } else if u == 1 { "minute" } else { "second" }, if c == 1 { "" } else { "s" })[..])
+	ph := page::tr("modals.self_destruct.preview")
+	at := find(ph[..], "{{time}}")
+	pn := page::el("sd-preview")
+	line := if at < 0 { str(ph[..]) } else { str(ph[0..at], parts[..], ph[at + 8..ph.len]) }
+	if pn != 0: page::text(pn, line[..])
+fuse_open():
+	put("sd-amount", "")
+	shows("sd-error", false)
+	shows("sd-logging", false)
+	fuse_unit(0)
+	SDLAST.clear()
+	fuse_preview()
+	open("self-destruct-modal")
+	box := page::el("sd-amount")
+	if box != 0: hin::focus(box, false)
+fuse_send(s core::Srv&):
+	ms := fuse_ms(val("sd-amount")[..])
+	if ms == 0:
+		shows("sd-error", true)
+		box := page::el("sd-amount")
+		if box != 0: hin::focus(box, false)
+		return
+	s.fuses = max(1, min(86400, (ms + 500) / 1000))
+	s.resend = true
+	close("self-destruct-modal")
+numv(id const byte[:]) int:
+	t := clean(val(id)[..])
+	if t.len == 0: return 0
+	n, ok := parse_int(t)
+	if ok { n } else { -999 }
+scope(pfx const byte[:]) int: page::el(if pfx == "sch" { "schedule-modal" } else { "time-modal" })
+mer_of(pfx const byte[:]) byte[>..]: str(dom::attrv(scope(pfx), "data-mer"))
+hour24(pfx const byte[:]) int:
+	h := numv(str(pfx, "-hour")[..])
+	mode := mer_of(pfx)
+	if h < 0 { return h }
+	if mode[..] == "24" { return h }
+	base := h % 12
+	if mode[..] == "PM" { base + 12 } else { base }
+set_mer(pfx const byte[:], mode const byte[:], seed int):
+	card := scope(pfx)
+	if card == 0: return
+	dom::setattr(card, "data-mer", mode)
+	list int[>..] ~= []
+	all(card, "tsm-mer-btn", list)
+	for i list.len: dom::cls(list[i], "active", dom::attrv(list[i], "data-mer") == mode)
+	hour := page::el(str(pfx, "-hour")[..])
+	if hour == 0: return
+	h24 ~= if seed >= 0 { seed } else { hour24(pfx) }
+	if h24 < 0: h24 = 0
+	is24 := mode == "24"
+	dom::setattr(hour, "min", if is24 { "0" } else { "1" })
+	dom::setattr(hour, "max", if is24 { "23" } else { "12" })
+	hin::setvalue(hour, str(if is24 { h24 } else if h24 % 12 == 0 { 12 } else { h24 % 12 })[..])
+	dom::DIRTY = 1
+when(pfx const byte[:]) int:
+	y := numv(str(pfx, "-year")[..])
+	mo := numv(str(pfx, "-month")[..])
+	d := numv(str(pfx, "-day")[..])
+	mi := numv(str(pfx, "-minute")[..])
+	se := numv(str(pfx, "-second")[..])
+	h := hour24(pfx)
+	if y < 0 || mo < 1 || mo > 12 || d < 1 || d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59 || se < 0 || se > 59: return -1
+	secs := tstamp::wall(y, mo, d, h, mi, se)
+	c := tstamp::civil(tstamp::localsecs(secs))
+	if c.y != y || c.m != mo || c.d != d: return -1
+	secs
+STYLES := ["F", "f", "D", "d", "t", "T", "R"]
+time_styles():
+	box := page::el("tsm-styles")
+	if box == 0 || dom::NODES[box].first != 0: return
+	o byte[>..] ~= []
+	for i STYLES.len: o.append(str("<div class=\"tsm-style-row\" data-style=\"", STYLES[i], "\"><span class=\"tsm-style-preview\"></span><button type=\"button\" class=\"btn-sm btn-accent tsm-style-insert\" data-style=\"", STYLES[i], "\">", vfmt::e(page::tr("modals.time.insert_btn")[..])[..], "</button></div>")[..])
+	page::fill(box, o[..])
+time_preview():
+	secs := when("tsm")
+	rows int[>..] ~= []
+	all(page::el("tsm-styles"), "tsm-style-row", rows)
+	for i rows.len:
+		prev := view::classed(rows[i], "tsm-style-preview")
+		btn := view::classed(rows[i], "tsm-style-insert")
+		if prev == 0: continue
+		dom::cls(prev, "tsm-invalid", secs < 0)
+		if secs < 0:
+			page::text(prev, "-")
+			if btn != 0: dom::setattr(btn, "disabled", "")
+		else:
+			st := dom::attrv(rows[i], "data-style")
+			page::fill(prev, tstamp::html(secs, st[0])[..])
+			if btn != 0: dom::unset(btn, "disabled")
+	dom::DIRTY = 1
+time_open():
+	seed("tsm", time() as int)
+	time_styles()
+	time_preview()
+	open("time-modal")
+	box := page::el("tsm-hour")
+	if box != 0: hin::focus(box, false)
+time_insert(style const byte[:]):
+	secs := when("tsm")
+	if secs < 0: return
+	st := if find("FfDdtTR", style) >= 0 && style.len == 1 { style } else { "f" }
+	close("time-modal")
+	box := page::el("message-input")
+	if box != 0: pick::insert(box, str("<t:", secs, ":", st, ">")[..])
+fmt_html(s core::Srv&) byte[>..]:
+	o byte[>..] ~= []
+	if FMT == 0:
+		for i FKEYS.len:
+			sample := if i == 15 || i == 16 || i == 17 || i == 18 { str("") } else if i == 19 { str("smile") } else { str(page::tr("format_picker.sample_text")[..]) }
+			syntax := str(FBEF[i], sample[..], FAFT[i])
+			demo := if FBLK[i] || sample.len == 0 { str("") } else { str("<span class=\"format-row-demo message-content\">", vfmt::format(syntax[..], page::tr("common.copy")[..], page::tr("app.messages.spoiler")[..])[..], "</span>") }
+			o.append(str("<button type=\"button\" class=\"format-row\" data-before=\"", vfmt::e(FBEF[i])[..], "\" data-after=\"", vfmt::e(FAFT[i])[..], "\" data-sample=\"", vfmt::e(sample[..])[..], "\"", if FBLK[i] { " data-block=\"1\"" } else { "" }, ">\n<span class=\"format-row-label\">", vfmt::e(page::tr(str("format_picker.", FKEYS[i])[..])[..])[..], "</span>\n<code class=\"format-row-syntax\">", vfmt::e(syntax[..])[..], "</code>", demo[..], "</button>")[..])
+		return o
+	all int[>..] ~= []
+	suggest::offered(s, all)
+	if all.len == 0: return str("<div class=\"format-picker-hint\">", vfmt::e(page::tr("format_picker.no_commands")[..])[..], "</div>")
+	o.append(str("<div class=\"format-picker-hint\">", vfmt::e(page::tr("format_picker.commands_hint")[..])[..], "</div>")[..])
+	for k all.len:
+		c := all[k]
+		desc ~= pick::SD[c]
+		for z pick::BI.len: if pick::BI[z] == c && pick::BC[z][..] == s.cur[..]: desc = pick::BD[z]
+		args := if pick::SA[c].len > 0 { str(" ", vfmt::e(pick::SA[c][..])[..]) } else { str("") }
+		o.append(str("<button type=\"button\" class=\"format-row format-row-command\" data-cmd=\"", vfmt::e(pick::SC[c][..])[..], "\">\n<span class=\"format-row-cmd\">/", vfmt::e(pick::SC[c][..])[..], args[..], "</span>\n<span class=\"format-row-desc\">", vfmt::e(desc[..])[..], "</span></button>")[..])
+	o
+fmt_draw(s core::Srv&):
+	box := page::el("format-picker")
+	if box == 0: return
+	tabs int[>..] ~= []
+	all(box, "gif-tab", tabs)
+	for i tabs.len: dom::cls(tabs[i], "active", (dom::attrv(tabs[i], "data-format-tab") == "commands") == (FMT == 1))
+	list := page::el("format-picker-list")
+	if list != 0: page::fill(list, fmt_html(s)[..])
+	dom::DIRTY = 1
+fmt_open(on bool):
+	FMTON = on
+	box := page::el("format-picker")
+	if box != 0: page::setstyle(box, "display", if on { "flex" } else { "none" })
+fmt_shown() bool: FMTON
+fmt_wrap(before const byte[:], after const byte[:], sample const byte[:], blk bool):
+	box := page::el("message-input")
+	if box == 0: return
+	v := hin::value(box)
+	a ~= v.len
+	b ~= v.len
+	if LASTK:
+		a = clamp(LASTA, 0, v.len)
+		b = clamp(LASTB, a, v.len)
+	sel := v[a..b]
+	inner := if sel.len > 0 { str(sel) } else { str(sample) }
+	lead := if blk && a > 0 && v[a - 1] != '\n' { "\n" } else { "" }
+	t := str(v[0..a], lead, before, inner[..], after, v[b..v.len])
+	hin::setvalue(box, t[..])
+	hin::focus(box, false)
+	s0 := a + lead.len + before.len
+	picked := sel.len == 0 && sample.len > 0
+	hin::ANCHOR = if picked { s0 } else { s0 + inner.len + after.len }
+	hin::CARET = if picked { s0 + sample.len } else { s0 + inner.len + after.len }
+	dom::DIRTY = 1
+fmt_command(cmd const byte[:]):
+	box := page::el("message-input")
+	if box == 0: return
+	v := hin::value(box)
+	at ~= 0
+	if v.len > 0 && v[0] == '/':
+		at = 1
+		while at < v.len && !vfmt::blank(v[at]): at += 1
+		if at < v.len: at += 1
+	t := str("/", cmd, " ", v[at..v.len])
+	hin::setvalue(box, t[..])
+	hin::focus(box, false)
+	hin::CARET = cmd.len + 2; hin::ANCHOR = hin::CARET
+	dom::DIRTY = 1
+fmt_click(s core::Srv&, n int) bool:
+	if named(n, "format-btn"):
+		now := !fmt_shown()
+		pick::close()
+		fmt_open(now)
+		if now: fmt_draw(s)
+		return true
+	if !fmt_shown(): return false
+	box := page::el("format-picker")
+	if !inside(box, n):
+		fmt_open(false)
+		return false
+	tab := dom::up_cls(n, "gif-tab")
+	if tab != 0:
+		FMT = if dom::attrv(tab, "data-format-tab") == "commands" { 1 } else { 0 }
+		fmt_draw(s)
+		return true
+	row := dom::up_cls(n, "format-row")
+	if row == 0: return true
+	if dom::hasattr(row, "data-cmd"): fmt_command(dom::attrv(row, "data-cmd"))
+	else: fmt_wrap(dom::attrv(row, "data-before"), dom::attrv(row, "data-after"), dom::attrv(row, "data-sample"), dom::hasattr(row, "data-block"))
+	fmt_open(false)
+	true
+seed(pfx const byte[:], secs int):
+	ls := tstamp::localsecs(secs)
+	c := tstamp::civil(ls)
+	sod := ((ls % 86400) + 86400) % 86400
+	put(str(pfx, "-year")[..], str(c.y)[..])
+	put(str(pfx, "-month")[..], str(c.m)[..])
+	put(str(pfx, "-day")[..], str(c.d)[..])
+	put(str(pfx, "-minute")[..], str(sod / 60 % 60)[..])
+	put(str(pfx, "-second")[..], str(sod % 60)[..])
+	set_mer(pfx, if sod / 3600 < 12 { "AM" } else { "PM" }, sod / 3600)
+sch_preview(content const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	first ~= true
+	for ln split(content, '\n'):
+		l := pick::cut(ln)
+		file := if starts_with(l, "[file:") { find(l, "](/uploads/") } else { -1 }
+		line := if file > 0 { str("📄 ", l[6..file]) } else if starts_with(l, "/uploads/") && find(l, " ") < 0 { str("🖼️ ", l[find(l, "/uploads/") + 9..l.len]) } else { str(ln) }
+		if !first: o.push('\n')
+		first = false
+		o.append(line[..])
+	o
+sch_draw(items int[>..]&):
+	list := page::el("schedule-list")
+	if list == 0: return
+	if SID.len == 0:
+		page::fill(list, str("<p class=\"muted-text\" style=\"font-size:0.8rem\">", vfmt::e(page::tr("modals.schedule.none")[..])[..], "</p>")[..])
+		return
+	o byte[>..] ~= []
+	for i SID.len: o.append(str("<div class=\"schedule-item\" data-id=\"", SID[i], "\"><div class=\"schedule-item-main\"><span class=\"schedule-item-when\">", vfmt::e(tstamp::fmtdt(SAT[i])[..])[..], "</span><span class=\"schedule-item-chan\">#", vfmt::e(SCN[i][..])[..], "</span><div class=\"schedule-item-text\">", vfmt::e(sch_preview(SCT[i][..])[..])[..], "</div></div><div class=\"schedule-item-actions\"><button type=\"button\" class=\"btn-sm\" data-act=\"edit\">", vfmt::e(page::tr("msg_toolbar.edit")[..])[..], "</button><button type=\"button\" class=\"btn-sm danger\" data-act=\"cancel\">", vfmt::e(page::tr("modals.schedule.cancel_send")[..])[..], "</button></div></div>")[..])
+	page::fill(list, o[..])
+	dom::DIRTY = 1
+sch_items(d json::Doc&, root int):
+	SID.clear(); SAT.clear(); SCT.clear(); SCN.clear()
+	list := if root >= 0 { json::member(d, root, "items") } else { -1 }
+	c ~= if list >= 0 { core::kids(d, list) } else { -1 }
+	while c >= 0:
+		SID.push(core::gi(d, c, "id"))
+		SAT.push(tstamp::parse_iso(core::gs(d, c, "sendAt")[..]))
+		SCT.push(core::gs(d, c, "content"))
+		SCN.push(core::gs(d, c, "channelName"))
+		c = d.nodes[c].next
+	sch_draw(SID)
+sch_reset():
+	SCHEDIT = 0
+	put("schedule-text", "")
+	n := page::el("schedule-save")
+	if n != 0: page::text(n, page::tr("modals.schedule.schedule_btn")[..])
+sch_open(s core::Srv&, prefill const byte[:]):
+	k := core::find_chan(s, s.cur[..])
+	if k < 0 || s.chans[k].dm:
+		panels::toast(page::tr("modals.schedule.not_here")[..], "error")
+		return
+	box := page::el("message-input")
+	typed := if prefill.len > 0 { str(prefill) } else if box != 0 { hin::value(box) } else { str("") }
+	put("schedule-text", typed[..])
+	seed("sch", (time() as int) + 3600 - ((time() as int) + 3600) % 60)
+	SCHEDIT = 0
+	n := page::el("schedule-save")
+	if n != 0: page::text(n, page::tr("modals.schedule.schedule_btn")[..])
+	open("schedule-modal")
+	t := page::el("schedule-text")
+	if t != 0: hin::focus(t, false)
+	SLIST = net::sio_call(s.ss[0], "get-scheduled-messages", "{}")
+sch_send(s core::Srv&):
+	typed := clean(val("schedule-text")[..])
+	at := when("sch")
+	if typed.len == 0: return
+	if at < 0 || at < (time() as int) + 30:
+		panels::toast(page::tr("modals.schedule.in_past")[..], "error")
+		return
+	SOPT.clear()
+	SOPT.append(typed)
+	SOPK = if SCHEDIT > 0 { 2 } else { 1 }
+	SOPW = at
+	if SCHEDIT > 0: SOP = net::sio_call(s.ss[0], "update-scheduled-message", str("{\"id\":", SCHEDIT, ",\"content\":", core::jq(typed)[..], ",\"sendAt\":\"", tstamp::iso(at)[..], "\"}")[..])
+	else: SOP = net::sio_call(s.ss[0], "schedule-message", str("{\"code\":", core::jq(s.cur[..])[..], ",\"content\":", core::jq(typed)[..], ",\"sendAt\":\"", tstamp::iso(at)[..], "\"}")[..])
+sch_row(s core::Srv&, n int):
+	row := dom::up_cls(n, "schedule-item")
+	if row == 0: return
+	id, idok := parse_int(dom::attrv(row, "data-id"))
+	if dom::attrv(n, "data-act") == "cancel":
+		SOPK = 3
+		SOP = net::sio_call(s.ss[0], "cancel-scheduled-message", str("{\"id\":", id, "}")[..])
+		return
+	for i SID.len:
+		if SID[i] == id:
+			SCHEDIT = id
+			put("schedule-text", SCT[i][..])
+			seed("sch", SAT[i])
+			b := page::el("schedule-save")
+			if b != 0: page::text(b, page::tr("modals.common.save")[..])
+sch_poll(s core::Srv&):
+	bb byte[>..] ~= []
+	if SLIST >= 0 && net::sio_ack(s.ss[0], SLIST, bb):
+		SLIST = -1
+		d json::Doc ~= json::Doc{}
+		root, pe := json::parse(bb[..], d)
+		if root >= 0: sch_items(d, json::element(d, root, 0))
+	if SOP >= 0 && net::sio_ack(s.ss[0], SOP, bb):
+		SOP = -1
+		d json::Doc ~= json::Doc{}
+		root, pe := json::parse(bb[..], d)
+		r := if root >= 0 { json::element(d, root, 0) } else { -1 }
+		er := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+		if r < 0 || er.len > 0:
+			msg := if er.len > 0 { str(er[..]) } else { page::tr("toasts.role_server_no_response") }
+			panels::toast(msg[..], "error")
+			return
+		if SOPK == 3:
+			sch_items(d, r)
+			return
+		panels::toast(page::t1(if SOPK == 2 { "modals.schedule.updated" } else { "modals.schedule.scheduled" }, "when", tstamp::fmtdt(SOPW)[..])[..], "success")
+		box := page::el("message-input")
+		if SOPK == 1 && box != 0 && clean(hin::value(box)[..])[..] == SOPT[..]: hin::setvalue(box, "")
+		sch_reset()
+		sch_items(d, r)
+rectof(n int) real[>..]:
+	pos real[>..] ~= []
+	seen int[>..] ~= []
+	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
+	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	o real[>..] ~= []
+	for k 4: o.push(pos[n * 4 + k])
+	o
+status_make():
+	if page::el("status-picker") != 0: return
+	btn := page::el("user-status-btn")
+	if btn == 0: return
+	bar := dom::NODES[btn].up as int
+	box := dom::element("div")
+	page::attr(box, "id", "status-picker")
+	page::attr(box, "class", "status-picker")
+	page::attr(box, "style", "display:none")
+	dom::before(bar, box, 0)
+	page::fill(box, str("<div class=\"status-option status-set-custom\" data-focus-custom=\"1\">", page::tr("app.profile.set_status")[..], "</div><div class=\"status-option\" data-status=\"online\"><span class=\"user-dot\"></span> ", page::tr("app.profile.online")[..], "</div><div class=\"status-option\" data-status=\"away\"><span class=\"user-dot away\"></span> ", page::tr("app.profile.away")[..], "</div><div class=\"status-option\" data-status=\"dnd\"><span class=\"user-dot dnd\"></span> ", page::tr("app.profile.dnd")[..], "</div><div class=\"status-option\" data-status=\"invisible\"><span class=\"user-dot invisible\"></span> ", page::tr("app.profile.invisible")[..], "</div><div class=\"status-text-row\"><input type=\"text\" id=\"status-text-input\" placeholder=\"", vfmt::e(page::tr("app.profile.custom_status_placeholder")[..])[..], "\" maxlength=\"128\"></div><div class=\"status-activity-row\"><div class=\"status-activity-label\">", page::tr("app.profile.share_activity_title")[..], "</div><label class=\"status-activity-toggle\" title=\"", vfmt::e(page::tr("app.profile.share_activity_hint")[..])[..], "\"><span>", page::tr("app.profile.music_activity")[..], "</span><input type=\"checkbox\" id=\"status-music-activity\"></label><label class=\"status-activity-toggle\" title=\"", vfmt::e(page::tr("app.profile.share_activity_hint")[..])[..], "\"><span>", page::tr("app.profile.game_activity")[..], "</span><input type=\"checkbox\" id=\"status-game-activity\"></label></div>")[..])
+status_sync(s core::Srv&):
+	status_make()
+	st := info(s, "status")
+	txt := clean(info(s, "statusText")[..])
+	dot := page::el("user-status-dot")
+	if dot != 0:
+		dom::cls(dot, "away", st[..] == "away")
+		dom::cls(dot, "dnd", st[..] == "dnd")
+		dom::cls(dot, "invisible", st[..] == "invisible")
+	line := page::el("user-bar-status-text")
+	if line != 0:
+		showing := if txt.len > 0 { str(txt) } else { page::tr("app.profile.set_status") }
+		page::text(line, showing[..])
+		page::attr(line, "title", showing[..])
+		dom::cls(line, "is-empty", txt.len == 0)
+	box := page::el("status-text-input")
+	if box != 0 && hin::FOCUSED != box: hin::setvalue(box, txt[..])
+	dom::DIRTY = 1
+status_open(s core::Srv&, custom bool):
+	status_make()
+	pick := page::el("status-picker")
+	btn := page::el("user-status-btn")
+	if pick == 0 || btn == 0: return
+	if STON:
+		STON = false
+		page::setstyle(pick, "display", "none")
+		return
+	box := page::el("status-text-input")
+	if box != 0: hin::setvalue(box, clean(info(s, "statusText")[..])[..])
+	r := rectof(btn)
+	page::setstyle(pick, "left", str(r[0] as int, "px")[..])
+	page::setstyle(pick, "right", "auto")
+	page::setstyle(pick, "width", "220px")
+	if layout::VH - r[3] > 220.0:
+		page::setstyle(pick, "top", str((r[3] + 4.0) as int, "px")[..])
+		page::setstyle(pick, "bottom", "auto")
+	else:
+		page::setstyle(pick, "bottom", str((layout::VH - r[1] + 4.0) as int, "px")[..])
+		page::setstyle(pick, "top", "auto")
+	page::setstyle(pick, "display", "block")
+	STON = true
+	if custom && box != 0: hin::focus(box, false)
+	dom::DIRTY = 1
+status_set(s core::Srv&, st const byte[:]):
+	txt := clean(val("status-text-input")[..])
+	net::sio_emit(s.ss[0], "set-status", str("{\"status\":", core::jq(st)[..], ",\"statusText\":", core::jq(txt[..])[..], "}")[..])
+	STON = false
+	page::setstyle(page::el("status-picker"), "display", "none")
+status_click(s core::Srv&, n int) bool:
+	if named(n, "user-status-btn") || named(n, "user-status-dot"): status_open(s, false); return true
+	if named(n, "user-bar-status-text"): status_open(s, true); return true
+	if !STON: return false
+	pick := page::el("status-picker")
+	if !inside(pick, n):
+		STON = false
+		page::setstyle(pick, "display", "none")
+		return false
+	opt := dom::up_cls(n, "status-option")
+	if opt != 0:
+		if dom::hasattr(opt, "data-focus-custom"):
+			box := page::el("status-text-input")
+			if box != 0: hin::focus(box, false)
+		else: status_set(s, dom::attrv(opt, "data-status"))
+		return true
+	if dom::iscls(n, "status-activity-toggle") || named(n, "status-music-activity") || named(n, "status-game-activity"):
+		mark("status-music-activity", false)
+		mark("status-game-activity", false)
+		STON = false
+		page::setstyle(pick, "display", "none")
+		return true
+	true
+copy_code(s core::Srv&):
+	k := core::find_chan(s, s.cur[..])
+	if k < 0: return
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.chans[k].js[..], d)
+	masked := root >= 0 && core::gs(d, root, "display_code")[..] == "••••••••"
+	if masked: return
+	gfx::set_clipboard(s.cur[..])
+	panels::toast(page::tr("toasts.channel_code_copied")[..], "success")
+click(s core::Srv&, n int) bool:
+	if menu_click(s, n): return true
+	if fmt_click(s, n): return true
+	if status_click(s, n): return true
+	t := top()
+	if t != 0 && n == t: shut(t); return true
+	if t != 0 && inside(t, n):
+		x ~= n
+		while x != 0 && x != t && !dom::iscls(x, "modal-expand-btn"): x = dom::NODES[x].up as int
+		if x != 0 && x != t:
+			if dom::NODES[x].next == 0: shut(t)
+			else:
+				card := view::classed(t, "modal")
+				on := !dom::iscls(card, "modal-maximized")
+				dom::cls(card, "modal-maximized", on)
+				page::text(x, if on { "⊖" } else { "⛶" })
+				dom::DIRTY = 1
+			return true
+	if t != 0 && inside(t, n) && dismiss(t, n): shut(t); return true
+	if named(n, "poll-btn"): poll_open(); return true
+	if named(n, "poll-add-option-btn"): poll_add(s); return true
+	if named(n, "poll-create-btn"): poll_send(s); return true
+	if t != 0 && dom::iscls(n, "poll-option-remove"): poll_drop(n); return true
+	if named(n, "silent-btn"): s.hush = !s.hush; hush(s); return true
+	if named(n, "self-destruct-btn"): s.fuse = !s.fuse; fuse(s); return true
+	if t != 0 && named(n, "sd-send"): fuse_send(s); return true
+	if t != 0 && dom::hasattr(n, "data-sd-unit"): fuse_unit(if dom::attrv(n, "data-sd-unit") == "hours" { 1 } else { 0 }); fuse_preview(); return true
+	if named(n, "time-btn"): time_open(); return true
+	if t != 0 && dom::iscls(n, "tsm-style-insert"): time_insert(dom::attrv(n, "data-style")); return true
+	if t != 0 && dom::iscls(n, "tsm-mer-btn") && named(n, "time-modal"): set_mer("tsm", dom::attrv(n, "data-mer"), -1); time_preview(); return true
+	if named(n, "schedule-save"): sch_send(s); return true
+	if t != 0 && n != 0 && named(n, "schedule-modal") && dom::hasattr(n, "data-act"): sch_row(s, n); return true
+	if t != 0 && dom::iscls(n, "tsm-mer-btn") && named(n, "schedule-modal"): set_mer("sch", dom::attrv(n, "data-mer"), -1); return true
+	if named(n, "copy-code-btn"): copy_code(s); return true
+	if named(n, "cancel-rename-btn"): close("rename-modal"); return true
+	if named(n, "save-rename-btn"): rename_save(s); return true
+	if named(n, "rename-btn") || named(n, "user-bar-avatar") || named(n, "profile-popup-edit-btn"): panels::close_profile(); rename_open(s); return true
+	false
+key(s core::Srv&, name const byte[:]) bool:
+	t := top()
+	if (name == "Return" || name == "Keypad Enter") && t != 0 && t == page::el("self-destruct-modal"): fuse_send(s); return true
+	if (name == "Return" || name == "Keypad Enter") && STON && hin::FOCUSED != 0 && hin::FOCUSED == page::el("status-text-input"): status_set(s, info(s, "status")[..]); return true
+	if name == "Escape" && MENU != 0: menu_close(); return true
+	if name == "Escape" && t != 0: shut(t); return true
+	false
+settle(s core::Srv&):
+	hush(s)
+	menu_fit()
+	if s.rev != STREV:
+		STREV = s.rev
+		status_sync(s)
+	sch_poll(s)
+	cb := page::el("message-input")
+	if cb != 0 && hin::FOCUSED == cb:
+		LASTK = true
+		LASTA = min(hin::ANCHOR, hin::CARET)
+		LASTB = max(hin::ANCHOR, hin::CARET)
+	fuse(s)
+	if s.fuseask:
+		s.fuseask = false
+		fuse_open()
+	t := top()
+	if t != 0 && t == page::el("time-modal"):
+		sig byte[>..] ~= []
+		for i 6: sig.append(val(["tsm-year", "tsm-month", "tsm-day", "tsm-hour", "tsm-minute", "tsm-second"][i])[..])
+		sig.append(mer_of("tsm")[..])
+		if sig[..] != TSIG[..]:
+			TSIG.clear()
+			TSIG.append(sig[..])
+			time_preview()
+	if t != 0 && t == page::el("self-destruct-modal"):
+		cur := val("sd-amount")
+		if cur[..] != SDLAST[..]:
+			SDLAST.clear()
+			SDLAST.append(cur[..])
+			shows("sd-error", false)
+			fuse_preview()
+	if LOOK == 0: return
+	LOOKIN -= 1
+	if LOOKIN > 0: return
+	hin::focus(LOOK, false)
+	pick::reveal(view::classed(page::el("rename-modal"), "modal"), LOOK, true)
+	LOOK = 0
+```
