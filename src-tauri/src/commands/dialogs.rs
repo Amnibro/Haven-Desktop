@@ -42,7 +42,10 @@ pub(crate) async fn off_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + '
 }
 
 #[tauri::command]
-pub async fn dialog_alert(app: AppHandle, message: String) -> Result<bool, String> {
+pub async fn dialog_alert(app: AppHandle, webview: tauri::Webview, message: String) -> Result<bool, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     off_main(move || {
         app.dialog()
             .message(message)
@@ -56,7 +59,10 @@ pub async fn dialog_alert(app: AppHandle, message: String) -> Result<bool, Strin
 }
 
 #[tauri::command]
-pub async fn dialog_confirm(app: AppHandle, message: String) -> Result<bool, String> {
+pub async fn dialog_confirm(app: AppHandle, webview: tauri::Webview, message: String) -> Result<bool, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     off_main(move || {
         app.dialog()
             .message(message)
@@ -71,9 +77,13 @@ pub async fn dialog_confirm(app: AppHandle, message: String) -> Result<bool, Str
 #[tauri::command]
 pub async fn dialog_prompt(
     app: AppHandle,
+    webview: tauri::Webview,
     message: String,
     default_value: Option<String>,
 ) -> Result<Option<String>, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     off_main(move || {
         let default_value = default_value.unwrap_or_default();
         let ok = app
@@ -100,7 +110,10 @@ pub async fn dialog_prompt(
 }
 
 #[tauri::command]
-pub fn clipboard_write_text(app: AppHandle, text: String) -> Result<serde_json::Value, String> {
+pub fn clipboard_write_text(app: AppHandle, webview: tauri::Webview, text: String) -> Result<serde_json::Value, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     match app.clipboard().write_text(text) {
         Ok(()) => Ok(serde_json::json!({ "ok": true })),
         Err(e) => Ok(serde_json::json!({ "ok": false, "reason": e.to_string() })),
@@ -108,7 +121,10 @@ pub fn clipboard_write_text(app: AppHandle, text: String) -> Result<serde_json::
 }
 
 #[tauri::command]
-pub fn clipboard_write_image(app: AppHandle, payload: String) -> Result<serde_json::Value, String> {
+pub fn clipboard_write_image(app: AppHandle, webview: tauri::Webview, payload: String) -> Result<serde_json::Value, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     if payload.is_empty() {
         return Ok(serde_json::json!({ "ok": false, "reason": "no-payload" }));
     }
@@ -238,7 +254,10 @@ fn get_linux_clipboard_image() -> Option<(Vec<u8>, &'static str, Option<String>)
 /// page a paste event with an empty DataTransfer for a bitmap (WebKit bug
 /// 218519), so the bridge asks here and queues or re-dispatches with a File.
 #[tauri::command]
-pub async fn clipboard_read_image(app: AppHandle) -> Result<serde_json::Value, String> {
+pub async fn clipboard_read_image(app: AppHandle, webview: tauri::Webview) -> Result<serde_json::Value, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     off_main(move || {
         let err_reason = match app.clipboard().read_image() {
             Ok(image) => {
@@ -293,9 +312,13 @@ pub async fn clipboard_read_image(app: AppHandle) -> Result<serde_json::Value, S
 #[tauri::command]
 pub async fn save_image(
     app: AppHandle,
+    webview: tauri::Webview,
     payload: String,
     filename: Option<String>,
 ) -> Result<serde_json::Value, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     if payload.is_empty() {
         return Ok(json!({ "ok": false, "reason": "no-payload" }));
     }
@@ -389,7 +412,10 @@ fn read_single_file_payload(clean_path: std::path::PathBuf) -> Result<serde_json
 }
 
 #[tauri::command]
-pub async fn read_file_for_upload(app: AppHandle, path: String) -> Result<serde_json::Value, String> {
+pub async fn read_file_for_upload(app: AppHandle, webview: tauri::Webview, path: String) -> Result<serde_json::Value, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     off_main(move || {
         let trimmed = path.trim();
         let clean_path = if let Ok(url) = url::Url::parse(trimmed) {
@@ -402,14 +428,17 @@ pub async fn read_file_for_upload(app: AppHandle, path: String) -> Result<serde_
             std::path::PathBuf::from(trimmed)
         };
         let wanted = clean_path.canonicalize().map_err(|e| e.to_string())?;
-        clipboard_paths(&app).iter().any(|p| p.canonicalize().ok().as_ref() == Some(&wanted)).then_some(()).ok_or_else(|| "not-on-clipboard".to_string())?;
+        clipboard_paths().iter().any(|p| p.canonicalize().ok().as_ref() == Some(&wanted)).then_some(()).ok_or_else(|| "not-on-clipboard".to_string())?;
         read_single_file_payload(wanted)
     })
     .await?
 }
 
 #[tauri::command]
-pub async fn pick_files_for_upload(app: AppHandle) -> Result<Vec<serde_json::Value>, String> {
+pub async fn pick_files_for_upload(app: AppHandle, webview: tauri::Webview) -> Result<Vec<serde_json::Value>, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     off_main(move || {
         let files = app.dialog().file().blocking_pick_files();
         let Some(files) = files else {
@@ -428,11 +457,20 @@ pub async fn pick_files_for_upload(app: AppHandle) -> Result<Vec<serde_json::Val
     .await?
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn parse_file_uri_lines(text: &str) -> Vec<String> {
+    let mut uris = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("file://") && !uris.iter().any(|u| u == trimmed) {
+            uris.push(trimmed.to_string());
+        }
+    }
+    uris
+}
+
 #[cfg(target_os = "linux")]
 fn get_linux_clipboard_uris() -> Vec<String> {
-    let mut uris = Vec::new();
-
-    // 1. Wayland clipboard via wl-paste
     let wl_targets = [
         "text/uri-list",
         "x-special/nautilus-clipboard",
@@ -444,19 +482,7 @@ fn get_linux_clipboard_uris() -> Vec<String> {
             .output()
         {
             if output.status.success() {
-                let s = String::from_utf8_lossy(&output.stdout);
-                for line in s.lines() {
-                    let trimmed = line.trim();
-                    if trimmed.starts_with("file://")
-                        || (!trimmed.starts_with('#')
-                            && trimmed.starts_with('/')
-                            && !trimmed.contains('\n'))
-                    {
-                        if !uris.contains(&trimmed.to_string()) {
-                            uris.push(trimmed.to_string());
-                        }
-                    }
-                }
+                let uris = parse_file_uri_lines(&String::from_utf8_lossy(&output.stdout));
                 if !uris.is_empty() {
                     return uris;
                 }
@@ -464,7 +490,6 @@ fn get_linux_clipboard_uris() -> Vec<String> {
         }
     }
 
-    // 2. X11 clipboard via xclip
     let x11_targets = [
         "text/uri-list",
         "x-special/nautilus-clipboard",
@@ -476,19 +501,7 @@ fn get_linux_clipboard_uris() -> Vec<String> {
             .output()
         {
             if output.status.success() {
-                let s = String::from_utf8_lossy(&output.stdout);
-                for line in s.lines() {
-                    let trimmed = line.trim();
-                    if trimmed.starts_with("file://")
-                        || (!trimmed.starts_with('#')
-                            && trimmed.starts_with('/')
-                            && !trimmed.contains('\n'))
-                    {
-                        if !uris.contains(&trimmed.to_string()) {
-                            uris.push(trimmed.to_string());
-                        }
-                    }
-                }
+                let uris = parse_file_uri_lines(&String::from_utf8_lossy(&output.stdout));
                 if !uris.is_empty() {
                     return uris;
                 }
@@ -496,7 +509,7 @@ fn get_linux_clipboard_uris() -> Vec<String> {
         }
     }
 
-    uris
+    Vec::new()
 }
 
 #[cfg(target_os = "macos")]
@@ -528,7 +541,8 @@ fn get_macos_clipboard_paths() -> Vec<std::path::PathBuf> {
     paths
 }
 
-fn clipboard_paths(app: &AppHandle) -> Vec<std::path::PathBuf> {
+fn clipboard_paths() -> Vec<std::path::PathBuf> {
+    #[allow(unused_mut)]
     let mut candidate_paths: Vec<std::path::PathBuf> = Vec::new();
 
     #[cfg(target_os = "macos")]
@@ -552,34 +566,6 @@ fn clipboard_paths(app: &AppHandle) -> Vec<std::path::PathBuf> {
                         }
                     }
                 }
-            } else {
-                let path = std::path::PathBuf::from(&uri);
-                if path.is_file() && !candidate_paths.contains(&path) {
-                    candidate_paths.push(path);
-                }
-            }
-        }
-    }
-
-    // If no paths found from native uri-list, check clipboard text
-    if candidate_paths.is_empty() {
-        if let Ok(text) = app.clipboard().read_text() {
-            for line in text.lines() {
-                let trimmed = line.trim();
-                if trimmed.starts_with("file://") {
-                    if let Ok(url) = url::Url::parse(trimmed) {
-                        if let Ok(path) = url.to_file_path() {
-                            if path.is_file() && !candidate_paths.contains(&path) {
-                                candidate_paths.push(path);
-                            }
-                        }
-                    }
-                } else if trimmed.starts_with('/') && !trimmed.contains('\n') {
-                    let path = std::path::PathBuf::from(trimmed);
-                    if path.is_file() && !candidate_paths.contains(&path) {
-                        candidate_paths.push(path);
-                    }
-                }
             }
         }
     }
@@ -588,9 +574,12 @@ fn clipboard_paths(app: &AppHandle) -> Vec<std::path::PathBuf> {
 }
 
 #[tauri::command]
-pub async fn clipboard_read_files(app: AppHandle) -> Result<serde_json::Value, String> {
+pub async fn clipboard_read_files(app: AppHandle, webview: tauri::Webview) -> Result<serde_json::Value, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     off_main(move || {
-        let candidate_paths = clipboard_paths(&app);
+        let candidate_paths = clipboard_paths();
         if candidate_paths.is_empty() {
             return Ok(json!({ "ok": false, "reason": "no-files" }));
         }
@@ -609,4 +598,13 @@ pub async fn clipboard_read_files(app: AppHandle) -> Result<serde_json::Value, S
         Ok(json!({ "ok": true, "files": files }))
     })
     .await?
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn uri_list_rejects_plain_paths() {
+        let input = "copy\n/etc/passwd\n#file:///ignored\nfile:///tmp/demo.txt\nfile:///tmp/demo.txt\n";
+        assert_eq!(parse_file_uri_lines(input), vec!["file:///tmp/demo.txt".to_string()]);
+    }
 }

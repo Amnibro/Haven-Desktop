@@ -38,7 +38,9 @@ pub fn server_tcp_reachable_with_timeout(server_url: &str, timeout_ms: u64) -> b
 }
 
 pub fn is_local_ui(url: &Url) -> bool {
-    url.scheme() == "tauri" || matches!(url.host_str(), Some("tauri.localhost") | Some("tauri.localhost.")) || (cfg!(debug_assertions) && matches!(url.host_str(), Some("localhost") | Some("127.0.0.1")) && url.port() == Some(14370))
+    (url.scheme() == "tauri" && matches!(url.host_str(), Some("localhost") | None))
+        || (matches!(url.scheme(), "http" | "https") && matches!(url.host_str(), Some("tauri.localhost") | Some("tauri.localhost.")))
+        || (cfg!(debug_assertions) && url.scheme() == "http" && matches!(url.host_str(), Some("localhost") | Some("127.0.0.1")) && url.port() == Some(14370))
 }
 pub fn https_upgrade(server_url: &str) -> String {
     use std::io::{Read, Write};
@@ -55,20 +57,11 @@ pub fn https_upgrade(server_url: &str) -> String {
     if got == head.len() && &head == b"HTTP/" { server_url.to_string() } else { format!("https://{rest}") }
 }
 pub fn is_desktop_asset_url(url: &Url) -> bool {
-    if url.scheme() == "data" || url.scheme() == "tauri" {
-        return true;
-    }
-    if url.scheme() == "about" && url.as_str().contains("blank") {
-        return true;
-    }
-    if url.path().contains("connection-error.html") || url.path().contains("splash.html") {
-        return true;
-    }
-    is_local_ui(url) || (matches!(url.host_str(), Some("localhost") | Some("127.0.0.1")) && url.port() == Some(14370))
+    is_local_ui(url) || (url.scheme() == "about" && url.path() == "blank")
 }
 
 pub fn looks_like_browser_error(url: &Url) -> bool {
-    if url.scheme() == "about" && url.as_str().contains("blank") {
+    if url.scheme() == "about" && url.path() == "blank" {
         return false;
     }
     matches!(
@@ -78,17 +71,45 @@ pub fn looks_like_browser_error(url: &Url) -> bool {
         || url.as_str().contains("chromewebdata")
 }
 
+fn allowed_nav_action(action: &str) -> Option<String> {
+    matches!(action, "welcome" | "retry" | "server" | "signin").then(|| action.to_string())
+}
 /// Connection-error buttons navigate here so WebView2 starts a real load
 /// `allow_navigation` can cancel. Same origin as the desktop UI, not `.invalid`.
 pub fn haven_nav_action(url: &Url) -> Option<String> {
-    if url.host_str() == Some("haven.invalid") {
-        let action = url.path().trim_start_matches('/');
-        return (!action.is_empty()).then(|| action.to_string());
+    if matches!(url.scheme(), "http" | "https") && url.host_str() == Some("haven.invalid") {
+        return allowed_nav_action(url.path().trim_start_matches('/'));
     }
-    url.path()
-        .strip_prefix("/__haven_nav__/")
-        .filter(|action| !action.is_empty())
-        .map(|action| action.to_string())
+    if is_local_ui(url) {
+        return url.path().strip_prefix("/__haven_nav__/").and_then(allowed_nav_action);
+    }
+    None
+}
+pub fn is_haven_nav_url(url: &Url) -> bool {
+    (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("haven.invalid"))
+        || url.path().starts_with("/__haven_nav__/")
+}
+pub fn haven_nav_action_for(url: &Url, current: Option<&Url>, trusted_origins: &[String]) -> Option<String> {
+    let cur_local = current.is_some_and(is_local_ui);
+    let cur_origin = current
+        .filter(|c| matches!(c.scheme(), "http" | "https"))
+        .map(|c| c.origin().ascii_serialization());
+    let cur_trusted_srv = cur_origin
+        .as_deref()
+        .is_some_and(|o| trusted_origins.iter().any(|t| t == o));
+    if matches!(url.scheme(), "http" | "https") && url.host_str() == Some("haven.invalid") {
+        return cur_local.then(|| haven_nav_action(url)).flatten();
+    }
+    if is_local_ui(url) {
+        return (cur_local || cur_trusted_srv).then(|| haven_nav_action(url)).flatten();
+    }
+    if matches!(url.scheme(), "http" | "https") && url.path().starts_with("/__haven_nav__/") {
+        let target_origin = url.origin().ascii_serialization();
+        if cur_trusted_srv && cur_origin.as_deref() == Some(target_origin.as_str()) {
+            return url.path().strip_prefix("/__haven_nav__/").and_then(allowed_nav_action);
+        }
+    }
+    None
 }
 
 /// Where the bundled desktop pages are served. Tauri uses
@@ -264,7 +285,7 @@ pub fn vpn_active() -> bool {
 }
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn vpn_active() -> bool { false }
-fn on_error_page(app: &AppHandle) -> bool { app.get_webview_window("main").and_then(|m| m.url().ok()).map(|c| c.path().contains("connection-error.html")).unwrap_or(false) }
+fn on_error_page(app: &AppHandle) -> bool { app.get_webview_window("main").and_then(|m| m.url().ok()).map(|c| is_local_ui(&c) && c.path() == "/connection-error.html").unwrap_or(false) }
 pub fn show_problem(app: &AppHandle, server_url: &str, p: Problem) {
     let Some(main) = app.get_webview_window("main") else { return };
     let changed = app.state::<AppState>().net_problem.lock().replace(p.clone()).as_ref() != Some(&p);
@@ -537,6 +558,18 @@ mod tests {
         assert_eq!(haven_nav_action(&nav).as_deref(), Some("welcome"));
         let reserved = Url::parse("https://haven.invalid/server").unwrap();
         assert_eq!(haven_nav_action(&reserved).as_deref(), Some("server"));
+        assert!(!is_desktop_asset_url(&Url::parse("data:text/html,<h1>hi</h1>").unwrap()));
+        assert!(!is_desktop_asset_url(&Url::parse("https://evil.example/splash.html").unwrap()));
+        assert!(!is_desktop_asset_url(&Url::parse("https://evil.example/connection-error.html").unwrap()));
+        assert_eq!(haven_nav_action(&Url::parse("https://evil.example/__haven_nav__/welcome").unwrap()), None);
+        let err_page = Url::parse("http://tauri.localhost/connection-error.html").unwrap();
+        let idp_page = Url::parse("https://idp.example/login").unwrap();
+        let srv_page = Url::parse("https://chat.example/app").unwrap();
+        let trusted = vec!["https://chat.example".to_string()];
+        assert_eq!(haven_nav_action_for(&reserved, Some(&err_page), &trusted).as_deref(), Some("server"));
+        assert_eq!(haven_nav_action_for(&reserved, Some(&idp_page), &trusted), None);
+        assert_eq!(haven_nav_action_for(&Url::parse("https://chat.example/__haven_nav__/retry").unwrap(), Some(&srv_page), &trusted).as_deref(), Some("retry"));
+        assert_eq!(haven_nav_action_for(&Url::parse("https://evil.example/__haven_nav__/retry").unwrap(), Some(&idp_page), &trusted), None);
     }
 
     #[test]

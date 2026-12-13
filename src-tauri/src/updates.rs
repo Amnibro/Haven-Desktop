@@ -150,13 +150,20 @@ pub fn update_state(app: AppHandle) -> Value {
     json!({ "state": page, "labels": labels })
 }
 #[tauri::command]
-pub async fn update_download(app: AppHandle) -> Value {
+pub async fn update_download(app: AppHandle, webview: tauri::Webview) -> Value {
+    if !crate::commands::is_trusted_caller(&app, &webview) { return json!({ "error": "not allowed" }) }
     match download(&app).await { Ok(()) => json!({ "success": true }), Err(e) => json!({ "error": e }) }
 }
 #[tauri::command]
-pub fn update_install(app: AppHandle) { install(&app) }
+pub fn update_install(app: AppHandle, webview: tauri::Webview) {
+    if !crate::commands::is_trusted_caller(&app, &webview) { return }
+    install(&app)
+}
 #[tauri::command]
-pub fn update_dismiss(app: AppHandle) { with(&app, |s| s.dismissed = s.found.is_some()) }
+pub fn update_dismiss(app: AppHandle, webview: tauri::Webview) {
+    if !crate::commands::is_trusted_caller(&app, &webview) { return }
+    with(&app, |s| s.dismissed = s.found.is_some())
+}
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;

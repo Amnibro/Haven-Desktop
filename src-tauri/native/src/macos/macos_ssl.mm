@@ -42,18 +42,86 @@ static void ask_rust(WKWebView* webView, NSURLAuthenticationChallenge* challenge
     g_decide((__bridge void*)webView, challenge.protectionSpace.host.UTF8String ?: "", ptrs.data(), lens.data(), ptrs.size(), page ?: "", webView.isLoading ? 1 : 0, request);
 }
 
+static bool macos_error_overridable(SecTrustRef trust, CFErrorRef err) {
+    if (!trust || !err) return false;
+    CFIndex code = CFErrorGetCode(err);
+    if (code != errSecNotTrusted
+        && code != errSecCreateChainFailed
+        && code != errSecHostNameMismatch) {
+        return false;
+    }
+    CFDictionaryRef result = SecTrustCopyResult(trust);
+    if (!result) return false;
+    bool ok = false;
+    @autoreleasepool {
+        NSDictionary* dict = (__bridge NSDictionary*)result;
+        NSNumber* val = dict[(__bridge NSString*)kSecTrustResultValue];
+        if (val && [val integerValue] == kSecTrustResultRecoverableTrustFailure
+            && dict[(__bridge NSString*)kSecTrustRevocationReason] == nil) {
+            ok = true;
+            NSArray* details = dict[(__bridge NSString*)kSecTrustResultDetails];
+            if ([details isKindOfClass:[NSArray class]]) {
+                NSArray<NSString*>* positiveFailKeys = @[
+                    @"Revocation",
+                    @"TemporalValidity",
+                    @"ValidPeriod",
+                    @"SignatureHashAlgorithms",
+                    @"KeySize",
+                    @"ValidityPeriodMaximums"
+                ];
+                NSArray<NSString*>* negativeFailKeys = @[
+                    @"WeakKeySize",
+                    @"WeakSignature",
+                    @"WeakLeaf",
+                    @"WeakIntermediates",
+                    @"BlackListedLeaf",
+                    @"BlackListedKey",
+                    @"GrayListedLeaf",
+                    @"GrayListedKey"
+                ];
+                for (id entry in details) {
+                    if (![entry isKindOfClass:[NSDictionary class]]) continue;
+                    NSDictionary* d = (NSDictionary*)entry;
+                    for (NSString* key in positiveFailKeys) {
+                        id v = d[key];
+                        if (v && ![v isEqual:@YES]) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (!ok) break;
+                    for (NSString* key in negativeFailKeys) {
+                        if (d[key] != nil) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (!ok) break;
+                }
+            }
+        }
+    }
+    CFRelease(result);
+    return ok;
+}
 static void custom_challenge_handler(id self, SEL _cmd, WKWebView* webView, NSURLAuthenticationChallenge* challenge, ChallengeCompletionHandler completionHandler) {
     if ([challenge.protectionSpace.authenticationMethod isEqualToString:NSURLAuthenticationMethodServerTrust] && challenge.protectionSpace.serverTrust && g_decide) {
         // The system's own verdict first (keychain roots, user and company CAs,
         // missing intermediates fetched by the system). It can touch the
         // network, so it runs off the main thread.
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            bool trusted = SecTrustEvaluateWithError(challenge.protectionSpace.serverTrust, NULL);
+            SecTrustRef trust = challenge.protectionSpace.serverTrust;
+            CFErrorRef cfError = NULL;
+            bool trusted = SecTrustEvaluateWithError(trust, &cfError);
+            bool overridable = !trusted && macos_error_overridable(trust, cfError);
+            if (cfError) CFRelease(cfError);
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (trusted) {
                     completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, nil);
-                } else {
+                } else if (overridable) {
                     ask_rust(webView, challenge, completionHandler);
+                } else {
+                    completionHandler(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
                 }
             });
         });

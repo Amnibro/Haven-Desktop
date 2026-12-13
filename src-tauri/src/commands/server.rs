@@ -81,13 +81,19 @@ pub struct HealthCheckResult {
 }
 
 #[tauri::command]
-pub async fn server_check_health(server_url: String) -> Result<HealthCheckResult, String> {
+pub async fn server_check_health(app: AppHandle, webview: tauri::Webview, server_url: String) -> Result<HealthCheckResult, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     let target = server_url.trim().to_string();
     tauri::async_runtime::spawn_blocking(move || {
-        let normalized = if !target.starts_with("http://") && !target.starts_with("https://") {
+        let lower = target.to_ascii_lowercase();
+        let normalized = if lower.starts_with("http://") || lower.starts_with("https://") {
+            target
+        } else if !target.contains("://") && !target.is_empty() {
             format!("https://{target}")
         } else {
-            target
+            return HealthCheckResult { reachable: false, url: target };
         };
 
         // Try the normalized URL first

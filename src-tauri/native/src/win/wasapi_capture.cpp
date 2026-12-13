@@ -471,9 +471,10 @@ void WasapiCapture::captureLoop() {
     fmt.nBlockAlign     = fmt.nChannels * (fmt.wBitsPerSample / 8);
     fmt.nAvgBytesPerSec = fmt.nSamplesPerSec * fmt.nBlockAlign;
 
-    int captureChannels    = 2;
-    bool captureIsFloat    = true;
+    int captureChannels       = 2;
+    bool captureIsFloat       = true;
     int  captureBitsPerSample = 32;
+    int  captureBlockAlign    = fmt.nBlockAlign;
 
     hr = client->Initialize(
         AUDCLNT_SHAREMODE_SHARED,
@@ -489,6 +490,7 @@ void WasapiCapture::captureLoop() {
         if (mixFmt) {
             captureChannels       = mixFmt->nChannels;
             captureBitsPerSample  = mixFmt->wBitsPerSample;
+            captureBlockAlign     = mixFmt->nBlockAlign;
             captureIsFloat        = (mixFmt->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) ||
                                     (mixFmt->wFormatTag == 0xFFFE
                                      && mixFmt->wBitsPerSample == 32);
@@ -515,6 +517,14 @@ void WasapiCapture::captureLoop() {
         }
     }
 
+    const int bytesPerSample = captureBitsPerSample / 8;
+    if (captureChannels <= 0 || captureBitsPerSample <= 0 || (captureBitsPerSample % 8) != 0
+        || captureBlockAlign < captureChannels * bytesPerSample) {
+        failStart(E_INVALIDARG, "Unsupported or invalid WASAPI audio format");
+        client->Release();
+        CoUninitialize();
+        return;
+    }
     // ── Get capture client and start ──────────────────────
     IAudioCaptureClient* capture = nullptr;
     hr = client->GetService(__uuidof(IAudioCaptureClient), (void**)&capture);
@@ -603,34 +613,59 @@ void WasapiCapture::captureLoop() {
             }
 
             if (frames > 0) {
-                const float* fdata = reinterpret_cast<const float*>(data);
+                const size_t frameStride = static_cast<size_t>(captureBlockAlign);
                 monoBuffer.clear();
 
                 if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) || !data) {
                     monoBuffer.resize(frames, 0.0f);
                 } else if (captureIsFloat && captureBitsPerSample == 32) {
                     for (UINT32 f = 0; f < frames; f++) {
+                        const BYTE* framePtr = data + static_cast<size_t>(f) * frameStride;
                         float sum = 0.0f;
                         for (int ch = 0; ch < captureChannels; ch++) {
-                            sum += fdata[f * captureChannels + ch];
+                            float sample = 0.0f;
+                            std::memcpy(&sample, framePtr + static_cast<size_t>(ch) * sizeof(float), sizeof(float));
+                            sum += sample;
                         }
                         monoBuffer.push_back(sum / (float)captureChannels);
                     }
                 } else if (!captureIsFloat && captureBitsPerSample == 16) {
-                    const int16_t* idata = reinterpret_cast<const int16_t*>(data);
                     for (UINT32 f = 0; f < frames; f++) {
+                        const BYTE* framePtr = data + static_cast<size_t>(f) * frameStride;
                         float sum = 0.0f;
                         for (int ch = 0; ch < captureChannels; ch++) {
-                            sum += idata[f * captureChannels + ch] / 32768.0f;
+                            int16_t sample = 0;
+                            std::memcpy(&sample, framePtr + static_cast<size_t>(ch) * sizeof(int16_t), sizeof(int16_t));
+                            sum += sample / 32768.0f;
+                        }
+                        monoBuffer.push_back(sum / (float)captureChannels);
+                    }
+                } else if (!captureIsFloat && captureBitsPerSample == 24) {
+                    for (UINT32 f = 0; f < frames; f++) {
+                        const BYTE* framePtr = data + static_cast<size_t>(f) * frameStride;
+                        float sum = 0.0f;
+                        for (int ch = 0; ch < captureChannels; ch++) {
+                            const BYTE* p = framePtr + static_cast<size_t>(ch) * 3;
+                            int32_t raw = static_cast<int32_t>(p[0])
+                                | (static_cast<int32_t>(p[1]) << 8)
+                                | (static_cast<int32_t>(static_cast<int8_t>(p[2])) << 16);
+                            sum += raw / 8388608.0f;
+                        }
+                        monoBuffer.push_back(sum / (float)captureChannels);
+                    }
+                } else if (!captureIsFloat && captureBitsPerSample == 32) {
+                    for (UINT32 f = 0; f < frames; f++) {
+                        const BYTE* framePtr = data + static_cast<size_t>(f) * frameStride;
+                        float sum = 0.0f;
+                        for (int ch = 0; ch < captureChannels; ch++) {
+                            int32_t sample = 0;
+                            std::memcpy(&sample, framePtr + static_cast<size_t>(ch) * sizeof(int32_t), sizeof(int32_t));
+                            sum += static_cast<float>(sample / 2147483648.0);
                         }
                         monoBuffer.push_back(sum / (float)captureChannels);
                     }
                 } else {
-                    for (UINT32 f = 0; f < frames; f++) {
-                        float left  = fdata[f * 2];
-                        float right = fdata[f * 2 + 1];
-                        monoBuffer.push_back((left + right) * 0.5f);
-                    }
+                    monoBuffer.resize(frames, 0.0f);
                 }
 
                 std::lock_guard<std::mutex> lock(m_mutex);

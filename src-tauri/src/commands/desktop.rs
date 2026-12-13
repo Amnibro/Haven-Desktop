@@ -40,7 +40,10 @@ pub fn set_autostart(app: &AppHandle, enabled: bool, only_create: bool) -> Resul
     if enabled { launcher.enable() } else { launcher.disable() }.map_err(|e| e.to_string())
 }
 #[tauri::command]
-pub fn desktop_set_start_on_login(app: AppHandle, enabled: bool) -> Result<bool, String> {
+pub fn desktop_set_start_on_login(app: AppHandle, webview: tauri::Webview, enabled: bool) -> Result<bool, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     set_autostart(&app, enabled, false)?;
     state::set_value(&app, "startOnLogin", json!(enabled))?;
     Ok(true)

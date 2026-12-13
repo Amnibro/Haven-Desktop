@@ -1,10 +1,57 @@
 use crate::state::{self, AppState};
+use once_cell::sync::Lazy;
+use parking_lot::Mutex;
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
+#[derive(Clone, Debug)]
+struct SignInState {
+    started: Instant,
+    until: Instant,
+    provider_origin: Option<String>,
+}
+static SIGN_IN: Lazy<Mutex<Option<SignInState>>> = Lazy::new(|| Mutex::new(None));
+const SIGN_IN_WINDOW: Duration = Duration::from_secs(300);
+const SIGN_IN_REDIRECT_WINDOW: Duration = Duration::from_secs(30);
+fn clear_sign_in() {
+    *SIGN_IN.lock() = None;
+}
+fn begin_sign_in(now: Instant) {
+    *SIGN_IN.lock() = Some(SignInState {
+        started: now,
+        until: now + SIGN_IN_WINDOW,
+        provider_origin: None,
+    });
+}
+fn check_sign_in_navigation(state: &mut Option<SignInState>, url: &Url, now: Instant) -> bool {
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(s) = state.as_mut() else {
+        return false;
+    };
+    if now > s.until {
+        *state = None;
+        return false;
+    }
+    let origin = url.origin().ascii_serialization();
+    match &s.provider_origin {
+        None => {
+            if now.saturating_duration_since(s.started) <= SIGN_IN_REDIRECT_WINDOW {
+                s.provider_origin = Some(origin);
+                true
+            } else {
+                *state = None;
+                false
+            }
+        }
+        Some(pinned) => pinned == &origin,
+    }
+}
 const INJECT_SCRIPT: &str = include_str!("../../inject/app-bridge.js");
 const POPUP_CLOSE_TITLE: &str = "\u{2063}haven-popup-close";
 const POPUP_CLOSE_SCRIPT: &str = "(()=>{const c=window.close.bind(window);window.close=function(){if(window.top===window)document.title='\\u2063haven-popup-close';c();};})();";
@@ -117,24 +164,21 @@ fn same_origin(url: &Url, server: &str) -> bool {
 /// Keep the main webview on the active Haven server (or a known embed);
 /// anything else opens in the system browser, like the Electron `will-navigate`.
 pub fn allow_navigation(app: &AppHandle, url: &Url) -> bool {
-    if let Some(action) = crate::nav_fail::haven_nav_action(url) {
-        handle_error_nav(app, &action);
+    if crate::nav_fail::is_haven_nav_url(url) {
+        let current = app.get_webview_window("main").and_then(|w| w.url().ok());
+        let trusted = super::trusted_server_origins(app);
+        if let Some(action) = crate::nav_fail::haven_nav_action_for(url, current.as_ref(), &trusted) {
+            handle_error_nav(app, &action);
+        }
         return false;
     }
-    if url.scheme() == "tauri"
-        || url.host_str() == Some("tauri.localhost")
-        || crate::nav_fail::is_desktop_asset_url(url)
-    {
+    if crate::nav_fail::is_desktop_asset_url(url) {
+        clear_sign_in();
         return true;
     }
     let state = app.state::<AppState>();
     let active = state.active_server_url.lock().clone();
-    let known: Vec<String> = state
-        .known_server_urls
-        .lock()
-        .values()
-        .flat_map(|set| set.iter().cloned())
-        .collect();
+    let primary = state.primary_server_url.lock().clone();
     // Servers the user has visited (serverHistory) count too, so a redirect
     // on the way into one of them never bounces to the system browser.
     let history: Vec<String> = state::get_value(app, "serverHistory")
@@ -144,16 +188,22 @@ pub fn allow_navigation(app: &AppHandle, url: &Url) -> bool {
         .iter()
         .filter_map(|h| h.get("url").and_then(|u| u.as_str()).map(String::from))
         .collect();
-    static SIGN_IN: AtomicBool = AtomicBool::new(false);
     if active.as_deref().map(|a| same_origin(url, a)).unwrap_or(false)
-        || known.iter().any(|k| same_origin(url, k))
+        || primary.as_deref().map(|p| same_origin(url, p)).unwrap_or(false)
         || history.iter().any(|k| same_origin(url, k))
     {
-        SIGN_IN.store(url.path().starts_with("/api/auth/oidc/start"), Ordering::Relaxed);
+        if url.path().starts_with("/api/auth/oidc/start") {
+            begin_sign_in(Instant::now());
+        } else {
+            clear_sign_in();
+        }
         let _ = cfg!(not(target_os = "linux")).then(|| *state.nav_inflight.lock() = Some(std::time::Instant::now()));
         return true;
     }
-    if EMBED_ORIGINS.iter().any(|e| same_origin(url, e)) || is_cloudflare_embed(url) || (SIGN_IN.load(Ordering::Relaxed) && matches!(url.scheme(), "http" | "https")) {
+    if EMBED_ORIGINS.iter().any(|e| same_origin(url, e))
+        || is_cloudflare_embed(url)
+        || check_sign_in_navigation(&mut SIGN_IN.lock(), url, Instant::now())
+    {
         return true;
     }
     let redirect = state.nav_inflight.lock().map(|t| t.elapsed() < std::time::Duration::from_secs(30)).unwrap_or(false) && matches!(url.scheme(), "http" | "https");
@@ -184,6 +234,7 @@ fn mark_connected(app: &AppHandle, url: &str) {
     crate::server_list::save(app, &current, &before);
 }
 pub fn open_app_window(app: &AppHandle, server_url: &str) -> Result<(), String> {
+    clear_sign_in();
     let asked = state::normalize_server_url(server_url)
         .ok_or_else(|| "invalid server URL".to_string())?;
     let normalized = state::normalize_server_url(&crate::nav_fail::https_upgrade(&asked)).unwrap_or(asked.clone());
@@ -326,17 +377,124 @@ fn on_download(app: &AppHandle, event: tauri::webview::DownloadEvent<'_>) -> boo
     }
     true
 }
+#[cfg(target_os = "linux")]
+fn media_permission_granted(app: &AppHandle, origin: &str, key: &str) -> bool {
+    let Ok(val) = state::get_value(app, "mediaPermissions") else {
+        return false;
+    };
+    let Some(perms) = val.get(origin).and_then(|v| v.as_object()) else {
+        return false;
+    };
+    let has = |k: &str| perms.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    if has(key) {
+        return true;
+    }
+    match key {
+        "media:audio" | "media:video" => has("media:av"),
+        "device-info" => has("media:av") || has("media:audio") || has("media:video"),
+        _ => false,
+    }
+}
+#[cfg(target_os = "linux")]
+fn remember_media_permission(app: &AppHandle, origin: &str, key: &str) {
+    let mut root = state::get_value(app, "mediaPermissions")
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let mut entry = root
+        .get(origin)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    entry.insert(key.to_string(), json!(true));
+    root.insert(origin.to_string(), serde_json::Value::Object(entry));
+    let _ = state::set_value(app, "mediaPermissions", serde_json::Value::Object(root));
+}
 fn allow_media_permissions(window: &tauri::WebviewWindow) {
     #[cfg(target_os = "linux")]
-    let _ = window.with_webview(|w| {
-        use gtk::glib::prelude::*;
-        use webkit2gtk::{PermissionRequestExt, WebViewExt};
-        w.inner().connect_permission_request(|_, request| {
-            let geo = request.is::<webkit2gtk::GeolocationPermissionRequest>();
-            let _ = if geo { request.deny() } else { request.allow() };
-            true
+    {
+        let app = window.app_handle().clone();
+        let _ = window.with_webview(move |w| {
+            use gtk::prelude::*;
+            use std::cell::Cell;
+            use std::rc::Rc;
+            use webkit2gtk::{
+                DeviceInfoPermissionRequest, NotificationPermissionRequest, PermissionRequestExt,
+                UserMediaPermissionRequest, UserMediaPermissionRequestExt, WebViewExt,
+            };
+            w.inner().connect_permission_request(move |view, request| {
+                let origin = view
+                    .uri()
+                    .and_then(|u| Url::parse(u.as_str()).ok())
+                    .filter(|u| matches!(u.scheme(), "http" | "https"))
+                    .map(|u| u.origin().ascii_serialization());
+                let Some(origin) = origin.filter(|o| super::trusted_server_origins(&app).iter().any(|t| t == o)) else {
+                    request.deny();
+                    return true;
+                };
+                let (perm_key, prompt_label) = if let Some(um) = request.downcast_ref::<UserMediaPermissionRequest>() {
+                    match (um.is_for_audio_device(), um.is_for_video_device()) {
+                        (true, true) => ("media:av", "microphone and camera"),
+                        (true, false) => ("media:audio", "microphone"),
+                        (false, true) => ("media:video", "camera"),
+                        (false, false) => {
+                            request.deny();
+                            return true;
+                        }
+                    }
+                } else if request.is::<DeviceInfoPermissionRequest>() {
+                    ("device-info", "audio and video device list")
+                } else if request.is::<NotificationPermissionRequest>() {
+                    ("notifications", "desktop notifications")
+                } else {
+                    request.deny();
+                    return true;
+                };
+                if media_permission_granted(&app, &origin, perm_key) {
+                    request.allow();
+                    return true;
+                }
+                let parent = view.toplevel().and_then(|t| t.downcast::<gtk::Window>().ok());
+                let msg = format!("Allow {origin} to access your {prompt_label}?");
+                let md = gtk::MessageDialog::new(
+                    parent.as_ref(),
+                    gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT,
+                    gtk::MessageType::Question,
+                    gtk::ButtonsType::None,
+                    &msg,
+                );
+                md.set_title("Haven");
+                md.add_button("Deny", gtk::ResponseType::Cancel);
+                md.add_button("Allow", gtk::ResponseType::Accept);
+                md.set_default_response(gtk::ResponseType::Cancel);
+                let answered = Rc::new(Cell::new(false));
+                let a1 = answered.clone();
+                let req1 = request.clone();
+                let app1 = app.clone();
+                let origin1 = origin.clone();
+                let key1 = perm_key.to_string();
+                md.connect_response(move |d, resp| {
+                    if !a1.replace(true) {
+                        if resp == gtk::ResponseType::Accept {
+                            remember_media_permission(&app1, &origin1, &key1);
+                            req1.allow();
+                        } else {
+                            req1.deny();
+                        }
+                    }
+                    unsafe { d.destroy() };
+                });
+                let a2 = answered.clone();
+                let req2 = request.clone();
+                md.connect_destroy(move |_| {
+                    if !a2.replace(true) {
+                        req2.deny();
+                    }
+                });
+                md.show_all();
+                true
+            });
         });
-    });
+    }
     #[cfg(not(target_os = "linux"))]
     let _ = window;
 }
@@ -389,7 +547,11 @@ fn handle_error_nav(app: &AppHandle, action: &str) {
             }
         }
         "signin" => {
-            let _ = crate::nav_fail::sign_in_href(&app).map(|href| tauri_plugin_opener::open_url(href, None::<&str>));
+            if let Some(href) = crate::nav_fail::sign_in_href(&app) {
+                if let Ok(parsed) = super::settings::validate_external_url(&href) {
+                    let _ = tauri_plugin_opener::open_url(parsed.as_str(), None::<&str>);
+                }
+            }
         }
         _ => {}
     });
@@ -431,6 +593,7 @@ fn show_welcome(app: &AppHandle) -> Result<(), String> {
 }
 
 fn go_back_to_welcome(app: &AppHandle) -> Result<(), String> {
+    clear_sign_in();
     let state = app.state::<AppState>();
     *state.active_server_url.lock() = None;
     show_welcome(app)?;
@@ -455,7 +618,10 @@ async fn page_may_open(app: &AppHandle, webview: &tauri::Webview, server_url: &s
 }
 
 #[tauri::command]
-pub fn nav_back_to_welcome(app: AppHandle, _state: State<AppState>) -> Result<(), String> {
+pub fn nav_back_to_welcome(app: AppHandle, webview: tauri::Webview, _state: State<AppState>) -> Result<(), String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     go_back_to_welcome(&app)
 }
 
@@ -466,6 +632,7 @@ pub async fn nav_switch_server(app: AppHandle, webview: tauri::Webview, server_u
 }
 
 fn switch_server(app: &AppHandle, server_url: &str) -> Result<(), String> {
+    clear_sign_in();
     let normalized = state::normalize_server_url(server_url)
         .ok_or_else(|| "invalid server URL".to_string())?;
     *app.state::<AppState>().active_server_url.lock() = Some(normalized.clone());
@@ -510,5 +677,31 @@ mod tests {
         assert!(is_cloudflare_embed(&Url::parse("https://static.cloudflareinsights.com/beacon.min.js").unwrap()));
         assert!(!is_cloudflare_embed(&Url::parse("http://challenges.cloudflare.com/").unwrap()));
         assert!(!is_cloudflare_embed(&Url::parse("https://evilcloudflare.com/").unwrap()));
+    }
+    #[test]
+    fn sign_in_window_pins_provider_and_expires() {
+        let t0 = Instant::now();
+        let mut st = Some(SignInState {
+            started: t0,
+            until: t0 + SIGN_IN_WINDOW,
+            provider_origin: None,
+        });
+        let idp_login = Url::parse("https://idp.example.com/authorize").unwrap();
+        let idp_mfa = Url::parse("https://idp.example.com/mfa").unwrap();
+        let other = Url::parse("https://evil.example.net/phish").unwrap();
+        let file_url = Url::parse("file:///etc/passwd").unwrap();
+        assert!(!check_sign_in_navigation(&mut st, &file_url, t0 + Duration::from_secs(1)));
+        assert!(check_sign_in_navigation(&mut st, &idp_login, t0 + Duration::from_secs(2)));
+        assert!(check_sign_in_navigation(&mut st, &idp_mfa, t0 + Duration::from_secs(50)));
+        assert!(!check_sign_in_navigation(&mut st, &other, t0 + Duration::from_secs(55)));
+        assert!(!check_sign_in_navigation(&mut st, &idp_mfa, t0 + Duration::from_secs(301)));
+        assert!(st.is_none());
+        let mut stale = Some(SignInState {
+            started: t0,
+            until: t0 + SIGN_IN_WINDOW,
+            provider_origin: None,
+        });
+        assert!(!check_sign_in_navigation(&mut stale, &idp_login, t0 + Duration::from_secs(35)));
+        assert!(stale.is_none());
     }
 }

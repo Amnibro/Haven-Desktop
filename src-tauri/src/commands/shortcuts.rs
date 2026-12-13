@@ -10,9 +10,26 @@ static MEDIA_WANTED: AtomicBool = AtomicBool::new(false);
 const MEDIA_KEYS: [(&str, &str); 3] = [(if cfg!(target_os = "linux") { "MediaPlay" } else { "MediaPlayPause" }, "playpause"), ("MediaTrackNext", "nexttrack"), ("MediaTrackPrevious", "previoustrack")];
 pub fn types_text(accel: &str) -> bool {
     const MODS: [&str; 12] = ["commandorcontrol", "cmdorctrl", "control", "ctrl", "alt", "option", "altgr", "shift", "meta", "cmd", "command", "super"];
-    const KEYS: [&str; 21] = ["space", "tab", "enter", "return", "backspace", "plus", "num0", "num1", "num2", "num3", "num4", "num5", "num6", "num7", "num8", "num9", "numdec", "numadd", "numsub", "nummult", "numdiv"];
+    const KEYS: &[&str] = &[
+        "space", "spacebar", "tab", "enter", "return", "backspace", "plus",
+        "minus", "equal", "comma", "period", "slash", "semicolon", "quote",
+        "bracketleft", "bracketright", "backslash", "backquote", "intlbackslash",
+        "delete", "del", "insert", "ins", "home", "end", "pageup", "pagedown",
+        "up", "down", "left", "right", "arrowup", "arrowdown", "arrowleft", "arrowright",
+        "escape", "esc",
+        "num0", "num1", "num2", "num3", "num4", "num5", "num6", "num7", "num8", "num9",
+        "numdec", "numadd", "numsub", "nummult", "numdiv",
+        "numpaddecimal", "numpadadd", "numpadsubtract", "numpadmultiply", "numpaddivide", "numpadenter",
+    ];
     let parts: Vec<String> = accel.split('+').map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty()).collect();
-    parts.split_last().is_some_and(|(key, mods)| mods.iter().all(|m| m == "shift") && !MODS.contains(&key.as_str()) && (key.chars().count() == 1 || KEYS.contains(&key.as_str())))
+    parts.split_last().is_some_and(|(key, mods)| {
+        let is_key_alias = key.strip_prefix("key").is_some_and(|r| r.len() == 1 && r.bytes().all(|b| b.is_ascii_alphabetic()))
+            || key.strip_prefix("digit").is_some_and(|r| r.len() == 1 && r.bytes().all(|b| b.is_ascii_digit()))
+            || key.strip_prefix("numpad").is_some_and(|r| r.len() == 1 && r.bytes().all(|b| b.is_ascii_digit()));
+        mods.iter().all(|m| m == "shift")
+            && !MODS.contains(&key.as_str())
+            && (key.chars().count() == 1 || is_key_alias || KEYS.contains(&key.as_str()))
+    })
 }
 fn held(key: &str, cfg: &serde_json::Map<String, Value>) -> bool {
     key == "ptm" || (key == "ptt" && cfg.get("pttMode").and_then(Value::as_str) != Some("toggle"))
@@ -35,7 +52,7 @@ pub fn set_media_keys(app: &AppHandle, wanted: Option<bool>) {
 }
 #[tauri::command]
 pub fn music_media_keys(app: AppHandle, webview: tauri::Webview, wanted: bool) {
-    let _ = (webview.label() == "main").then(|| set_media_keys(&app, Some(wanted)));
+    let _ = (webview.label() == "main" && super::is_trusted_caller(&app, &webview)).then(|| set_media_keys(&app, Some(wanted)));
 }
 
 #[tauri::command]
@@ -46,8 +63,14 @@ pub fn shortcuts_get(app: AppHandle) -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub fn shortcuts_register(app: AppHandle, updates: Value) -> Result<Value, String> {
-    let mut cfg = state::get_value(&app, "desktopShortcuts")?
+pub fn shortcuts_register(app: AppHandle, webview: tauri::Webview, updates: Value) -> Result<Value, String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
+    apply_shortcuts(&app, updates)
+}
+pub fn apply_shortcuts(app: &AppHandle, updates: Value) -> Result<Value, String> {
+    let mut cfg = state::get_value(app, "desktopShortcuts")?
         .as_object()
         .cloned()
         .unwrap_or_default();
@@ -56,11 +79,11 @@ pub fn shortcuts_register(app: AppHandle, updates: Value) -> Result<Value, Strin
         let _ = obj.get("pttMode").filter(|m| matches!(m.as_str(), Some("toggle" | "hold"))).map(|m| cfg.insert("pttMode".into(), m.clone()));
         for (k, v) in obj.iter().filter(|(k, _)| matches!(k.as_str(), "mute" | "deafen" | "ptt" | "ptm")) {
             let accel = v.as_str().filter(|a| a.len() <= 50);
-            let refused = accel.is_some_and(|a| types_text(a) && !held(k, &cfg));
+            let refused = accel.is_some_and(types_text);
             let _ = match accel { Some(a) if refused => result.insert(k.clone(), json!({ "ok": false, "reason": "typing-key", "accel": a })), Some(_) => cfg.insert(k.clone(), v.clone()), None => None };
         }
     }
-    state::set_value(&app, "desktopShortcuts", Value::Object(cfg.clone()))?;
+    state::set_value(app, "desktopShortcuts", Value::Object(cfg.clone()))?;
 
     // Best-effort: unregister all then register known shortcuts.
     let _ = app.global_shortcut().unregister_all();
@@ -71,7 +94,7 @@ pub fn shortcuts_register(app: AppHandle, updates: Value) -> Result<Value, Strin
         let hold = held(key, &cfg);
         let outcome = match accel.parse::<Shortcut>() {
             _ if accel.is_empty() => json!({ "ok": true, "reason": "ok" }),
-            _ if types_text(accel) && !hold => json!({ "ok": false, "reason": "typing-key", "accel": accel }),
+            _ if types_text(accel) => json!({ "ok": false, "reason": "typing-key", "accel": accel }),
             Ok(shortcut) => {
                 // The handler was empty, so mute, deafen and push-to-talk did
                 // nothing in the Tauri build. The plugin reports press and
@@ -102,7 +125,7 @@ pub fn shortcuts_register(app: AppHandle, updates: Value) -> Result<Value, Strin
     if let Some(mode) = cfg.get("pttMode") {
         result.insert("pttMode".into(), json!({ "ok": true, "reason": "ok", "mode": mode }));
     }
-    set_media_keys(&app, None);
+    set_media_keys(app, None);
     Ok(Value::Object(result))
 }
 #[cfg(test)]
@@ -110,7 +133,7 @@ mod tests {
     use super::*;
     #[test]
     fn typing_keys() {
-        for a in ["M", "Shift+M", "Space", "shift+space", "Num5", "7", "Plus"] { assert!(types_text(a), "{a}") }
+        for a in ["M", "Shift+M", "Space", "shift+space", "Num5", "7", "Plus", "KeyA", "Digit1", "Numpad3", "Comma", "Enter", "ArrowUp"] { assert!(types_text(a), "{a}") }
         for a in ["CommandOrControl+Shift+M", "Alt+V", "F7", "Shift", "Alt", "MediaPlayPause", "", "Capslock"] { assert!(!types_text(a), "{a}") }
         let toggle = json!({ "pttMode": "toggle" }).as_object().cloned().unwrap();
         assert!(held("ptm", &toggle) && !held("ptt", &toggle) && !held("mute", &toggle) && held("ptt", &Default::default()));

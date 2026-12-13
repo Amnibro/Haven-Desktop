@@ -111,14 +111,26 @@ pub fn get_server_badges(state: State<AppState>) -> Result<serde_json::Value, St
 
 #[tauri::command]
 pub fn report_known_server_urls(
+    app: AppHandle,
+    webview: tauri::Webview,
     state: State<AppState>,
     urls: Vec<String>,
 ) -> Result<(), String> {
+    if !super::is_trusted_caller(&app, &webview) {
+        return Err("not allowed".into());
+    }
     let active = state.active_server_url.lock().clone();
+    let trusted_origins: std::collections::HashSet<String> = super::trusted_server_origins(&app).into_iter().collect();
     if let Some(active) = active {
         let set = urls
             .into_iter()
+            .take(200)
             .filter_map(|u| state::normalize_server_url(&u))
+            .filter(|u| {
+                super::history::origin_of(u)
+                    .map(|o| trusted_origins.contains(&o))
+                    .unwrap_or(false)
+            })
             .collect();
         state.known_server_urls.lock().insert(active, set);
     }

@@ -1,10 +1,14 @@
-use super::history::{action_flag, origin_of, sender, Sender};
+use super::history::{origin_of, sender, Sender};
 use crate::state;
+use once_cell::sync::Lazy;
+use parking_lot::Mutex;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use tauri::{AppHandle, Manager, Webview};
 const MAX_SERVERS: usize = 200;
 static ASKING: AtomicBool = AtomicBool::new(false);
+static DECLINED: Lazy<Mutex<HashSet<String>>> = Lazy::new(Default::default);
 pub fn clean_allowed(list: &Value) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     list.as_array().into_iter().flatten().filter_map(|v| v.as_str().and_then(origin_of)).filter(|o| seen.insert(o.clone())).take(MAX_SERVERS).collect()
@@ -67,13 +71,16 @@ pub async fn app_activity_status(app: AppHandle, webview: Webview) -> Value {
     json!({ "supported": true, "enabled": enabled })
 }
 #[tauri::command]
-pub async fn app_activity_enable(app: AppHandle, webview: Webview, action: Option<Value>) -> Value {
+pub async fn app_activity_enable(app: AppHandle, webview: Webview, _action: Option<Value>) -> Value {
     let Some(origin) = page(&app, &webview).filter(|_| cfg!(unix)) else { return json!({ "enabled": false }) };
     if !allowed(&app).contains(&origin) {
-        if !action_flag(&action, "fresh") || ASKING.swap(true, SeqCst) { return json!({ "enabled": false }) }
+        if DECLINED.lock().contains(&origin) || ASKING.swap(true, SeqCst) { return json!({ "enabled": false }) }
         let yes = ask(&app, &origin).await;
         ASKING.store(false, SeqCst);
-        if !yes { return json!({ "enabled": false }) }
+        if !yes {
+            DECLINED.lock().insert(origin);
+            return json!({ "enabled": false });
+        }
         let _ = state::set_value(&app, "appActivityServers", json!(allowed(&app).into_iter().chain([origin.clone()]).collect::<Vec<_>>()));
     }
     let still = page(&app, &webview).as_deref() == Some(origin.as_str());

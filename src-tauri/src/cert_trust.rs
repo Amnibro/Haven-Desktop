@@ -6,8 +6,6 @@ use once_cell::sync::Lazy;
 use parking_lot::RwLock;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::net::ToSocketAddrs;
-use std::time::Duration;
 use tauri::{AppHandle, Manager};
 #[derive(Debug, PartialEq)]
 pub enum Verdict { Local, LocalFirst, Pinned, Changed, Grandfathered, Unknown }
@@ -15,7 +13,6 @@ pub enum Verdict { Local, LocalFirst, Pinned, Changed, Grandfathered, Unknown }
 pub enum Kind { Retry, Foreign, Captive, Trust }
 const BUNDLE: &str = include_str!("../certs/tls_intermediates.pem");
 static POOL: Lazy<RwLock<Vec<Vec<u8>>>> = Lazy::new(|| RwLock::new(ders(BUNDLE)));
-static AIA_DIR: Lazy<RwLock<Option<std::path::PathBuf>>> = Lazy::new(|| RwLock::new(None));
 pub fn normalize_host(h: &str) -> String { h.trim().to_lowercase().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_string() }
 pub fn is_local_host(raw: &str) -> bool { host_scope(raw) > 0 }
 pub fn host_scope(raw: &str) -> u8 {
@@ -117,10 +114,6 @@ pub fn completions(chain: &[Vec<u8>], pool: &[Vec<u8>], depth: usize) -> Vec<Vec
     let Some(last) = chain.last().filter(|l| depth > 0 && !self_signed(l)) else { return vec![] };
     issuers(last, pool).into_iter().filter(|p| !chain.contains(p)).flat_map(|p| { let next = [chain, std::slice::from_ref(p)].concat(); let deeper = completions(&next, pool, depth - 1); std::iter::once(next).chain(deeper) }).collect()
 }
-pub fn aia_urls(der: &[u8]) -> Vec<String> {
-    const OID: [u8; 10] = [0x06, 0x08, 0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x02];
-    der.windows(OID.len()).enumerate().filter(|(_, w)| *w == OID).filter_map(|(i, _)| { let j = i + OID.len(); let n = *der.get(j + 1)? as usize; (der.get(j) == Some(&0x86) && n < 0x80).then(|| der.get(j + 2..j + 2 + n)).flatten().map(|u| String::from_utf8_lossy(u).to_string()) }).filter(|u| u.starts_with("http://")).collect()
-}
 pub fn dn_field(dn: &str, key: &str) -> Option<String> {
     let (mut parts, mut esc) = (vec![String::new()], false);
     for c in dn.chars() { match (esc, c) { (false, '\\') => esc = true, (false, ',') => parts.push(String::new()), _ => { esc = false; parts.last_mut()?.push(c) } } }
@@ -130,38 +123,6 @@ pub fn issuer_label(dn: &str) -> String {
     match (dn_field(dn, "O"), dn_field(dn, "CN")) { (Some(o), Some(c)) if o != c => format!("{o} ({c})"), (o, c) => o.or(c).unwrap_or_else(|| if dn.is_empty() { "?".into() } else { dn.to_string() }) }
 }
 fn pool() -> Vec<Vec<u8>> { POOL.read().clone() }
-pub fn needs_fetch(chain: &[Vec<u8>]) -> bool { chain.first().map(|l| !self_signed(l) && issuers(l, &[pool(), chain[1..].to_vec()].concat()).is_empty() && !aia_urls(l).is_empty()).unwrap_or(false) }
-fn http_get(u: &str) -> Option<Vec<u8>> {
-    use std::io::{Read, Write};
-    let u = url::Url::parse(u).ok().filter(|u| u.scheme() == "http")?;
-    let (host, port) = (u.host_str()?.to_string(), u.port_or_known_default()?);
-    let addr = (host.as_str(), port).to_socket_addrs().ok()?.next()?;
-    let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(4)).ok()?;
-    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-    s.write_all(format!("GET {} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: Haven-Desktop\r\nAccept: */*\r\nConnection: close\r\n\r\n", &u[url::Position::BeforePath..]).as_bytes()).ok()?;
-    let mut buf = Vec::new();
-    s.take(256 * 1024).read_to_end(&mut buf).ok()?;
-    let at = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
-    (String::from_utf8_lossy(&buf[..at]).split_whitespace().nth(1) == Some("200")).then(|| buf[at + 4..].to_vec())
-}
-fn der_or_pem(b: &[u8]) -> Option<Vec<u8>> { if b.first() == Some(&0x30) { Some(b.to_vec()).filter(|d| cert_parts(d).is_some()) } else { ders(&String::from_utf8_lossy(b)).into_iter().next() } }
-pub fn fetch_issuers(leaf: &[u8]) {
-    let mut cur = leaf.to_vec();
-    for _ in 0..3 {
-        if self_signed(&cur) || !issuers(&cur, &pool()).is_empty() { return }
-        let want = cert_parts(&cur).map(|(i, _, _)| i.to_vec());
-        let Some((u, next)) = aia_urls(&cur).into_iter().find_map(|u| http_get(&u).and_then(|b| der_or_pem(&b)).filter(|d| cert_parts(d).map(|(_, s, _)| s.to_vec()) == want).map(|d| (u, d))) else { return };
-        let _ = AIA_DIR.read().as_ref().map(|d| std::fs::write(d.join(Sha256::digest(u.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>()), &next));
-        POOL.write().push(next.clone());
-        cur = next;
-    }
-}
-pub fn init(app: &AppHandle) {
-    let Some(dir) = app.path().app_cache_dir().ok().map(|d| d.join("aia")).filter(|d| std::fs::create_dir_all(d).is_ok()) else { return };
-    let cached: Vec<Vec<u8>> = std::fs::read_dir(&dir).map(|r| r.flatten().filter_map(|e| std::fs::read(e.path()).ok()).filter(|d| cert_parts(d).is_some()).collect()).unwrap_or_default();
-    POOL.write().extend(cached);
-    *AIA_DIR.write() = Some(dir);
-}
 fn host_of(url: &str) -> Option<String> { url::Url::parse(url).ok().and_then(|u| u.host_str().map(normalize_host)) }
 pub fn chosen(app: &AppHandle, host: &str) -> bool {
     let st = app.state::<AppState>();
@@ -190,11 +151,12 @@ fn verdict_for(app: &AppHandle, host: &str, presented: &[&str]) -> Verdict {
     let get = |k: &str| state::get_value(app, k).unwrap_or(Value::Null);
     decision(host, presented, &get("trustedCertificates"), &get("certTrustGrandfathered"))
 }
+pub fn auto_trust_verdict(v: &Verdict) -> bool {
+    matches!(v, Verdict::Local | Verdict::Pinned)
+}
 fn auto_trusted(app: &AppHandle, host: &str, leaf: &[u8]) -> bool {
     let (fp, pin) = (fingerprint(leaf), spki_pin(leaf).unwrap_or_default());
-    let v = verdict_for(app, host, &[&fp, &pin]);
-    let _ = matches!(v, Verdict::Grandfathered | Verdict::LocalFirst).then(|| remember(app, host, &pin));
-    matches!(v, Verdict::Local | Verdict::LocalFirst | Verdict::Pinned | Verdict::Grandfathered)
+    auto_trust_verdict(&verdict_for(app, host, &[&fp, &pin]))
 }
 pub fn question_pending(app: &AppHandle) -> bool { !app.state::<AppState>().cert_questions.lock().is_empty() }
 pub struct Question { pub title: String, pub heading: String, pub body: String, pub details: String, pub more: String, pub trust: String, pub cancel: String }
@@ -271,19 +233,27 @@ mod linux {
         let _ = nav.map(|(v, u)| v.load_uri(&u));
         true
     }
+    fn overridable_tls_errors(errors: gtk::gio::TlsCertificateFlags) -> bool {
+        let allowed = gtk::gio::TlsCertificateFlags::UNKNOWN_CA | gtk::gio::TlsCertificateFlags::BAD_IDENTITY;
+        !errors.is_empty() && errors.difference(allowed).is_empty()
+    }
     pub fn attach(view: &WebView, app: AppHandle, label: String) {
         let _ = view.website_data_manager().map(|m| m.set_tls_errors_policy(webkit2gtk::TLSErrorsPolicy::Fail));
-        view.connect_load_failed_with_tls_errors(move |view, uri, cert, _| check(view, &app, &label, uri, cert, true));
+        view.connect_load_failed_with_tls_errors(move |view, uri, cert, errors| check(view, &app, &label, uri, cert, errors));
     }
-    fn check(view: &WebView, app: &AppHandle, label: &str, uri: &str, cert: &TlsCertificate, fetch: bool) -> bool {
+    fn check(view: &WebView, app: &AppHandle, label: &str, uri: &str, cert: &TlsCertificate, errors: gtk::gio::TlsCertificateFlags) -> bool {
         let Some((host, port)) = url::Url::parse(uri).ok().and_then(|u| Some((normalize_host(u.host_str()?), u.port_or_known_default()?))) else { return false };
+        if !overridable_tls_errors(errors) {
+            if label == "main" {
+                crate::nav_fail::show_problem(app, &active_or(app, uri), Problem::Untrusted);
+                return true;
+            }
+            return false;
+        }
         let (Some(ctx), chain) = (view.web_context(), presented(cert)) else { return false };
         if chain.is_empty() { return false }
-        if completes(&chain, &host, port) { return allow(&ctx, cert, &host, Some((view.clone(), uri.to_string()))) }
-        if fetch && needs_fetch(&chain) {
-            let (view, app, label, uri, cert, leaf) = (view.clone(), app.clone(), label.to_string(), uri.to_string(), cert.clone(), chain[0].clone());
-            glib::MainContext::default().spawn_local(async move { let _ = gtk::gio::spawn_blocking(move || fetch_issuers(&leaf)).await; check(&view, &app, &label, &uri, &cert, false); });
-            return true;
+        if errors == gtk::gio::TlsCertificateFlags::UNKNOWN_CA && completes(&chain, &host, port) {
+            return allow(&ctx, cert, &host, Some((view.clone(), uri.to_string())));
         }
         settle_on(app, view, &ctx, cert, &host, &chain, Some(uri.to_string()), label == "main")
     }
@@ -324,9 +294,14 @@ mod linux {
             client.connect_event(move |_, ev, _, conn| {
                 let Some(tls) = conn.filter(|_| ev == gtk::gio::SocketClientEvent::TlsHandshaking).and_then(|c| c.downcast_ref::<gtk::gio::TlsClientConnection>()) else { return };
                 let (ctx, app, h, view) = (ctx.clone(), app.clone(), h.clone(), view.clone());
-                tls.connect_accept_certificate(move |_, cert, _| {
+                tls.connect_accept_certificate(move |_, cert, errors| {
+                    if !overridable_tls_errors(errors) {
+                        return false;
+                    }
                     let chain = presented(cert);
-                    let ok = !chain.is_empty() && (completes(&chain, &h, port) || auto_trusted(&app, &h, &chain[0]));
+                    let ok = !chain.is_empty()
+                        && ((errors == gtk::gio::TlsCertificateFlags::UNKNOWN_CA && completes(&chain, &h, port))
+                            || auto_trusted(&app, &h, &chain[0]));
                     if ok { ctx.allow_tls_certificate_for_host(cert, &h) } else if ask && !chain.is_empty() {
                         let (ctx, app, h, view, cert) = (ctx.clone(), app.clone(), h.clone(), view.clone(), cert.clone());
                         glib::idle_add_local_once(move || { settle_on(&app, &view, &ctx, &cert, &h, &chain, None, true); });
@@ -340,7 +315,7 @@ mod linux {
     }
     fn https_target(u: &str) -> Option<(String, u16)> { url::Url::parse(u).ok().filter(|u| u.scheme() == "https").and_then(|u| Some((normalize_host(u.host_str()?), u.port_or_known_default()?))) }
     pub fn prewarm(view: &WebView, app: &AppHandle) {
-        let targets = crate::server_list::read(app).history.iter().filter_map(|e| https_target(crate::server_list::url_of(e))).filter(|(h, _)| is_local_host(h) || verdict_for(app, h, &[]) != Verdict::Unknown).collect();
+        let targets = crate::server_list::read(app).history.iter().filter_map(|e| https_target(crate::server_list::url_of(e))).filter(|(h, _)| host_scope(h) == 2 || verdict_for(app, h, &[]) == Verdict::Changed).collect();
         probe(view, app, targets, false);
     }
     pub fn recheck(view: &WebView, app: &AppHandle) {
@@ -366,6 +341,21 @@ mod linux {
             assert!(!completes_in(&db, &[mitm], &[int], "haven.test", 443));
             let _ = std::fs::remove_dir_all(dir);
         }
+        #[test]
+        fn linux_tls_error_filter_rejects_fatal_flags() {
+            use gtk::gio::TlsCertificateFlags as F;
+            assert!(overridable_tls_errors(F::UNKNOWN_CA));
+            assert!(overridable_tls_errors(F::BAD_IDENTITY));
+            assert!(overridable_tls_errors(F::UNKNOWN_CA | F::BAD_IDENTITY));
+            assert!(!overridable_tls_errors(F::empty()));
+            assert!(!overridable_tls_errors(F::EXPIRED));
+            assert!(!overridable_tls_errors(F::REVOKED));
+            assert!(!overridable_tls_errors(F::INSECURE));
+            assert!(!overridable_tls_errors(F::NOT_ACTIVATED));
+            assert!(!overridable_tls_errors(F::GENERIC_ERROR));
+            assert!(!overridable_tls_errors(F::UNKNOWN_CA | F::EXPIRED));
+            assert!(!overridable_tls_errors(F::UNKNOWN_CA | F::REVOKED));
+        }
     }
 }
 #[cfg(target_os = "linux")]
@@ -373,7 +363,13 @@ pub use linux::{attach, prewarm, recheck};
 #[cfg(windows)]
 mod webview2 {
     use super::*;
-    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_14, ICoreWebView2ServerCertificateErrorDetectedEventArgs, COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW, COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_14, ICoreWebView2ServerCertificateErrorDetectedEventArgs,
+        COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW,
+        COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL, COREWEBVIEW2_WEB_ERROR_STATUS,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID,
+    };
     use webview2_com::{take_pwstr, NavigationStartingEventHandler, ServerCertificateErrorDetectedEventHandler};
     use windows_core::{Interface, PWSTR};
     thread_local! { static NAVS: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default(); }
@@ -399,6 +395,22 @@ mod webview2 {
     fn detected(app: &AppHandle, label: &str, args: ICoreWebView2ServerCertificateErrorDetectedEventArgs) {
         let text = |f: &dyn Fn(*mut PWSTR) -> windows_core::Result<()>| { let mut p = PWSTR::null(); f(&mut p).ok().map(|_| take_pwstr(p)).unwrap_or_default() };
         let uri = text(&|p| unsafe { args.RequestUri(p) });
+        let mut status = COREWEBVIEW2_WEB_ERROR_STATUS(0);
+        let overridable = unsafe { args.ErrorStatus(&mut status) }.is_ok()
+            && (status == COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT
+                || status == COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID);
+        if !overridable {
+            let nav = NAVS.with(|n| n.borrow().get(label).cloned()).filter(|n| *n == bare(&uri)).map(|_| uri.clone());
+            let ours = nav.is_some() && label == "main";
+            unsafe {
+                let _ = ours.then(|| crate::nav_fail::CERT_CANCELLED.store(true, std::sync::atomic::Ordering::Relaxed));
+                let _ = args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL);
+            }
+            if let Some(u) = nav.filter(|_| label == "main") {
+                crate::nav_fail::show_problem(app, &active_or(app, &u), Problem::Untrusted);
+            }
+            return;
+        }
         let pems = unsafe { args.ServerCertificate() }.ok().map(|c| {
             let rest = unsafe { c.PemEncodedIssuerCertificateChain() }.ok().map(|s| { let mut n = 0; let _ = unsafe { s.Count(&mut n) }; (0..n).map(|i| text(&|p| unsafe { s.GetValueAtIndex(i, p) })).collect::<String>() }).unwrap_or_default();
             text(&|p| unsafe { c.ToPemEncoding(p) }) + &rest
@@ -505,6 +517,15 @@ mod tests {
         assert_eq!(decision("c.example.com", &[""], &json!({ "c.example.com": [""] }), &old), Verdict::Changed);
     }
     #[test]
+    fn auto_trust_requires_loopback_or_pin() {
+        assert!(auto_trust_verdict(&Verdict::Local));
+        assert!(auto_trust_verdict(&Verdict::Pinned));
+        assert!(!auto_trust_verdict(&Verdict::LocalFirst));
+        assert!(!auto_trust_verdict(&Verdict::Grandfathered));
+        assert!(!auto_trust_verdict(&Verdict::Changed));
+        assert!(!auto_trust_verdict(&Verdict::Unknown));
+    }
+    #[test]
     fn kinds() {
         assert_eq!(kind(false, false, false, "portal.example.net"), Kind::Foreign);
         assert_eq!(kind(false, false, true, "portal.example.net"), Kind::Captive);
@@ -546,8 +567,6 @@ mod tests {
         assert_eq!(issuers(&leaf, &pool), vec![ye1]);
         let chains = completions(&[leaf.clone()], &pool, 4);
         assert!(chains.iter().any(|c| c.len() == 3 && &c[1] == ye1), "{}", chains.len());
-        assert!(needs_fetch(&[leaf.clone()]) == false);
-        assert_eq!(aia_urls(&leaf), vec!["http://ye1.i.lencr.org/".to_string()]);
         assert!(spki_pin(&leaf).unwrap().starts_with("sha256/"));
         assert_eq!(fingerprint(&leaf).len(), 95);
         assert_eq!(fp_lines(&fingerprint(&leaf)).lines().map(str::len).collect::<Vec<_>>(), vec![47, 47]);

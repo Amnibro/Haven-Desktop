@@ -4,16 +4,55 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, Webview};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 pub enum Sender { Local, Page(String) }
+pub fn trusted_server_origins(app: &AppHandle) -> Vec<String> {
+    let st = app.state::<AppState>();
+    let mut urls = Vec::new();
+    if let Some(a) = st.active_server_url.lock().clone() {
+        urls.push(a);
+    }
+    if let Some(p) = st.primary_server_url.lock().clone() {
+        urls.push(p);
+    }
+    if let Ok(prefs) = state::get_user_prefs(app) {
+        if let Some(u) = prefs.get("serverUrl").and_then(Value::as_str) {
+            urls.push(u.to_string());
+        }
+    }
+    for e in list::read(app).history {
+        let u = list::url_of(&e);
+        if !u.is_empty() {
+            urls.push(u.to_string());
+        }
+    }
+    urls.into_iter().filter_map(|u| origin_of(&u)).collect()
+}
+pub fn is_trusted_origin(app: &AppHandle, url: &url::Url) -> bool {
+    if crate::nav_fail::is_local_ui(url) {
+        return true;
+    }
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    let orig = url.origin().ascii_serialization();
+    trusted_server_origins(app).iter().any(|o| o == &orig)
+}
+pub fn is_trusted_caller(app: &AppHandle, webview: &Webview) -> bool {
+    let Ok(url) = webview.url() else { return false };
+    match webview.label() {
+        "welcome" => crate::nav_fail::is_local_ui(&url),
+        "main" => is_trusted_origin(app, &url),
+        _ => false,
+    }
+}
 pub fn sender(app: &AppHandle, webview: &Webview) -> Option<Sender> {
     let url = webview.url().ok()?;
     match webview.label() {
-        "welcome" => Some(Sender::Local),
+        "welcome" if crate::nav_fail::is_local_ui(&url) => Some(Sender::Local),
         "main" if crate::nav_fail::is_local_ui(&url) => Some(Sender::Local),
-        "main" => state::normalize_server_url(url.as_str()).or_else(|| app.state::<AppState>().active_server_url.lock().clone()).map(Sender::Page),
+        "main" if is_trusted_origin(app, &url) => state::normalize_server_url(url.as_str()).map(Sender::Page),
         _ => None,
     }
 }
-pub(super) fn action_flag(action: &Option<Value>, key: &str) -> bool { action.as_ref().and_then(|a| a.get(key)).and_then(Value::as_bool).unwrap_or(false) }
 async fn ask(app: &AppHandle, text: PromptText) -> (bool, bool) {
     let app = app.clone();
     let (confirm, block) = (text.confirm.clone(), text.block.clone());
@@ -26,13 +65,12 @@ async fn ask(app: &AppHandle, text: PromptText) -> (bool, bool) {
     }).await.unwrap_or(MessageDialogResult::Cancel);
     match answer { MessageDialogResult::Custom(s) if s == confirm => (true, false), MessageDialogResult::Yes | MessageDialogResult::Ok => (true, false), MessageDialogResult::Custom(s) => (false, s == block), _ => (false, false) }
 }
-async fn gate(app: &AppHandle, requester: &str, key: &str, text: PromptText, fresh: bool) -> &'static str {
+async fn gate(app: &AppHandle, requester: &str, key: &str, text: PromptText) -> &'static str {
     let id = format!("{requester}\n{key}");
     {
         let st = app.state::<AppState>();
         let mut g = st.list_gate.lock();
         if g.blocked.contains(requester) { return "blocked" }
-        let _ = fresh.then(|| g.declined.remove(&id));
         if g.declined.contains(&id) { return "declined" }
         if g.asking.contains(requester) || g.waiting >= 4 { return "busy" }
         g.asking.insert(requester.to_string());
@@ -54,9 +92,9 @@ async fn gate(app: &AppHandle, requester: &str, key: &str, text: PromptText, fre
     g.waiting -= 1;
     answer
 }
-pub async fn request_change(app: &AppHandle, webview: &Webview, mut r: Request, action: &Option<Value>) -> (bool, Value, bool) {
-    r.user = action_flag(action, "user");
+pub async fn request_change(app: &AppHandle, webview: &Webview, mut r: Request, _action: &Option<Value>) -> (bool, Value, bool) {
     let Some(who) = sender(app, webview) else { return (false, json!("denied"), false) };
+    r.user = matches!(who, Sender::Local);
     let mut current = list::read(app);
     if let Sender::Page(requester) = &who {
         let open: Vec<String> = app.state::<AppState>().active_server_url.lock().clone().into_iter().collect();
@@ -66,7 +104,7 @@ pub async fn request_change(app: &AppHandle, webview: &Webview, mut r: Request, 
             Plan::Ask(key, prompt) => {
                 let asker = current.history.iter().find(|e| list::url_of(e) == requester).map(|e| list::name_of(e).to_string()).unwrap_or_default();
                 let text = list::prompt_text(app, &prompt, &asker, requester);
-                let answer = gate(app, requester, &key, text, action_flag(action, "fresh")).await;
+                let answer = gate(app, requester, &key, text).await;
                 if answer != "confirmed" { return (false, json!(answer), false) }
                 current = list::read(app);
                 if let Plan::Ignore(v) = list::plan(&current, &r, requester, &open) { return (false, v, false) }

@@ -132,13 +132,12 @@ pub fn run() {
                 theme_icon::apply(app.handle(), bg, fg);
             }
             cert_trust::migrate(app.handle());
-            cert_trust::init(app.handle());
             #[cfg(target_os = "linux")]
             nav_fail::watch_network(app.handle());
             updates::start(app.handle().clone());
             // Saved mute / deafen / push-to-talk keys were only registered when
             // the settings page re-saved them, so after a restart they did nothing.
-            let _ = commands::shortcuts_register(app.handle().clone(), serde_json::json!({}));
+            let _ = commands::apply_shortcuts(app.handle(), serde_json::json!({}));
             if let Some(welcome) = app.get_webview_window("welcome") {
                 commands::attach_cert_trust(&welcome);
             }

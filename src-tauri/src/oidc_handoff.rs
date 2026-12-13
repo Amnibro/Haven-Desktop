@@ -13,27 +13,10 @@ struct CallbackBody {
 fn ct_eq(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
-fn random_hex() -> String {
-    #[cfg(unix)]
-    let buf = {
-        use std::io::Read;
-        let mut b = [0u8; 32];
-        let _ = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b));
-        b
-    };
-    #[cfg(not(unix))]
-    let buf = {
-        use sha2::{Digest, Sha256};
-        use std::hash::{BuildHasher, Hasher};
-        let mut h = Sha256::new();
-        let mut r = std::collections::hash_map::RandomState::new().build_hasher();
-        r.write_u64(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0));
-        h.update(r.finish().to_le_bytes());
-        h.update(std::process::id().to_le_bytes());
-        let out: [u8; 32] = h.finalize().into();
-        out
-    };
-    buf.iter().map(|b| format!("{b:02x}")).collect()
+fn random_hex() -> Result<String, String> {
+    let mut buf = [0u8; 32];
+    getrandom::getrandom(&mut buf).map_err(|e| format!("CSPRNG error: {e}"))?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 pub fn build_start_url(origin: &str, port: u16, nonce: &str) -> String {
     format!("{}/api/auth/oidc/start?desktop_port={port}&desktop_nonce={nonce}", origin.trim_end_matches('/'))
@@ -41,9 +24,10 @@ pub fn build_start_url(origin: &str, port: u16, nonce: &str) -> String {
 pub fn verify_origin(header_origin: Option<&str>, expected_origin: &str) -> bool {
     header_origin.and_then(|h| Url::parse(h).ok()).zip(Url::parse(expected_origin).ok()).map(|(a, b)| a.origin() == b.origin()).unwrap_or(false)
 }
-pub fn handoff_script(handoff: &str) -> Result<String, String> {
+pub fn handoff_script(handoff: &str, expected_origin: &str) -> Result<String, String> {
     let encoded = serde_json::to_string(handoff).map_err(|e| e.to_string())?.replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
-    Ok(format!("try{{sessionStorage.setItem('haven_oidc_handoff',{encoded});}}catch(e){{}}location.replace('/?oidc=1');"))
+    let expected = serde_json::to_string(expected_origin).map_err(|e| e.to_string())?.replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
+    Ok(format!("if(location.origin!=={expected})return;try{{sessionStorage.setItem('haven_oidc_handoff',{encoded});}}catch(e){{}}location.replace('/?oidc=1');"))
 }
 async fn read_http(stream: &mut TcpStream) -> Option<(String, String, Option<String>, String)> {
     let mut buf = Vec::with_capacity(4096);
@@ -84,7 +68,8 @@ async fn reply(stream: &mut TcpStream, status: &str, origin: &str, body: &str) {
     let _ = stream.write_all(resp.as_bytes()).await;
 }
 #[tauri::command]
-pub async fn oidc_start_browser(app: AppHandle, server_url: String) -> Result<bool, String> {
+pub async fn oidc_start_browser(app: AppHandle, webview: tauri::Webview, server_url: String) -> Result<bool, String> {
+    if !crate::commands::is_trusted_caller(&app, &webview) { return Err("not allowed".into()); }
     let active = app.state::<AppState>().active_server_url.lock().clone().ok_or("no active server")?;
     let parsed = Url::parse(&server_url).map_err(|e| e.to_string())?;
     let active_parsed = Url::parse(&active).map_err(|e| e.to_string())?;
@@ -92,7 +77,7 @@ pub async fn oidc_start_browser(app: AppHandle, server_url: String) -> Result<bo
     let origin = parsed.origin().ascii_serialization();
     let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let nonce = random_hex();
+    let nonce = random_hex()?;
     let start_url = build_start_url(&origin, port, &nonce);
     tauri_plugin_opener::open_url(&start_url, None::<&str>).map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn(async move {
@@ -106,14 +91,26 @@ pub async fn oidc_start_browser(app: AppHandle, server_url: String) -> Result<bo
             if method != "POST" { reply(&mut stream, "405 Method Not Allowed", &origin, "{}").await; continue; }
             let Ok(parsed_body) = serde_json::from_str::<CallbackBody>(&body) else { reply(&mut stream, "400 Bad Request", &origin, "{}").await; continue };
             if !ct_eq(&parsed_body.nonce, &nonce) || parsed_body.handoff.is_empty() { reply(&mut stream, "403 Forbidden", &origin, "{}").await; continue; }
-            let Ok(script) = handoff_script(&parsed_body.handoff) else { reply(&mut stream, "500 Internal Server Error", &origin, "{}").await; break };
+            let active_now = app.state::<AppState>().active_server_url.lock().clone();
+            if !verify_origin(active_now.as_deref(), &origin) { reply(&mut stream, "409 Conflict", &origin, "{}").await; break; }
+            let Ok(script) = handoff_script(&parsed_body.handoff, &origin) else { reply(&mut stream, "500 Internal Server Error", &origin, "{}").await; break };
+            let eval_app = app.clone();
+            let eval_origin = origin.clone();
+            let main_matches = app.get_webview_window("main")
+                .and_then(|m| m.url().ok())
+                .is_some_and(|u| verify_origin(Some(u.as_str()), &origin));
+            if !main_matches { reply(&mut stream, "409 Conflict", &origin, "{}").await; break; }
             reply(&mut stream, "200 OK", &origin, "{\"ok\":true}").await;
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.eval(&script);
-                let _ = main.show();
-                let _ = main.unminimize();
-                let _ = main.set_focus();
-            }
+            let _ = app.run_on_main_thread(move || {
+                if let Some(main) = eval_app.get_webview_window("main") {
+                    if main.url().ok().is_some_and(|u| verify_origin(Some(u.as_str()), &eval_origin)) {
+                        let _ = main.eval(&format!("(()=>{{{script}}})()"));
+                        let _ = main.show();
+                        let _ = main.unminimize();
+                        let _ = main.set_focus();
+                    }
+                }
+            });
             break;
         }
     });
@@ -130,13 +127,18 @@ mod tests {
         assert!(ct_eq("abc123", "abc123"));
         assert!(!ct_eq("abc123", "abc124"));
         assert!(!ct_eq("abc", "abcd"));
+        let a = random_hex().unwrap();
+        let b = random_hex().unwrap();
+        assert_eq!(a.len(), 64);
+        assert_ne!(a, b);
     }
     #[test]
     fn start_url_and_script_escape() {
         assert_eq!(build_start_url("https://chat.example.com/", 41234, "deadbeef"), "https://chat.example.com/api/auth/oidc/start?desktop_port=41234&desktop_nonce=deadbeef");
-        let s = handoff_script("{\"token\":\"a</script>b\"}").unwrap();
+        let s = handoff_script("{\"token\":\"a</script>b\"}", "https://chat.example.com").unwrap();
         assert!(!s.contains("</script>"));
         assert!(s.contains("\\u003c/script>"));
+        assert!(s.contains("location.origin!==\"https://chat.example.com\""));
         assert!(s.contains("location.replace('/?oidc=1')"));
     }
 }
