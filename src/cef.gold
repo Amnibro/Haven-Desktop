@@ -148,6 +148,7 @@ RQ_CERT := 72
 RQ_UNRESP := 96
 RQ_RESP := 104
 RQ_TERM := 112
+SSL_STATUS := 40
 SSL_X509 := 48
 X509_DER := 80
 BIN_RAW := 80
@@ -308,6 +309,10 @@ var APP_ID byte[>..] = []
 var LOCALE byte[>..] = []
 var SNAP byte[>..] = []
 var INIT_SNAP byte[>..] = []
+var ORIGINS byte[>..] = []
+var DIST_PFX byte[>..] = []
+var INIT_ORIGINS byte[>..] = []
+var INIT_DIST byte[>..] = []
 var HAVEN_BIDS int[>..] = []
 var WIN_W int = 1280
 var WIN_H int = 800
@@ -467,6 +472,12 @@ rph_created(obj uint, browser uint, extra uint):
 			if c_call<i32>(vt(extra, DICT_HAS), extra, slot(0, "snap")) != 0:
 				INIT_SNAP.clear()
 				INIT_SNAP.append(read_free(c_call<uint>(vt(extra, DICT_GET_STR), extra, slot(0, "snap")))[..])
+			if c_call<i32>(vt(extra, DICT_HAS), extra, slot(0, "origins")) != 0:
+				INIT_ORIGINS.clear()
+				INIT_ORIGINS.append(read_free(c_call<uint>(vt(extra, DICT_GET_STR), extra, slot(0, "origins")))[..])
+			if c_call<i32>(vt(extra, DICT_HAS), extra, slot(0, "dist")) != 0:
+				INIT_DIST.clear()
+				INIT_DIST.append(read_free(c_call<uint>(vt(extra, DICT_GET_STR), extra, slot(0, "dist")))[..])
 		rel(extra)
 	rel(browser);
 rph_destroyed(obj uint, browser uint):
@@ -478,17 +489,51 @@ rph_destroyed(obj uint, browser uint):
 			rel(browser)
 			return
 	rel(browser);
+ctx_origin(u const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i := find(u, "://", 0)
+	if i <= 0 { return o }
+	sch := lower(u[..i])
+	if sch[..] != "http" && sch[..] != "https" { return o }
+	j ~= i + 3
+	while j < u.len && u[j] != '/' && u[j] != '?' && u[j] != '#':
+		j += 1
+	h ~= i + 3
+	for c, k in u[i + 3..j] { if c == '@' { h = i + 3 + k + 1 } }
+	host := lower(u[h..j])
+	n ~= host.len
+	if sch[..] == "https" && ends_with(host[..], ":443") { n -= 4 } else if sch[..] == "http" && ends_with(host[..], ":80") { n -= 3 }
+	if n == 0 || find(host[..n], "|", 0) >= 0 { return o }
+	o.append(sch[..])
+	o.append("://")
+	o.append(host[..n])
+	o
+ctx_is_dist(u const byte[:]) bool:
+	d := if INIT_DIST.len > 0 { str(INIT_DIST) } else { str("file://", exe_dir(), "/res/dist/") }
+	if !starts_with(u, d[..]) { return false }
+	r := u[d.len..]
+	e ~= 0
+	while e < r.len && r[e] != '?' && r[e] != '#':
+		e += 1
+	lp := lower(r[..e])
+	!contains(lp[..], "..") && !contains(lp[..], "%2e") && !contains(lp[..], "\\") && !contains(lp[..], "%5c")
+ctx_trusted_web(u const byte[:]) bool:
+	o := ctx_origin(u)
+	o.len > 0 && INIT_ORIGINS.len > 0 && contains(INIT_ORIGINS[..], str("|", o, "|")[..])
 context_created(obj uint, browser uint, frame uint, context uint):
 	if PRELOAD.len > 0 && c_call<i32>(vt(frame, FR_IS_MAIN), frame) != 0 && is_haven_bid(browser_id(browser)):
-		g := c_call<uint>(vt(context, CX_GLOBAL), context)
-		if g != 0:
-			f := cef_v8_function(slot(0, "__havenPost"), at(V8H))
-			c_call<i32>(vt(g, V8_SET_KEY), g, slot(0, "__havenPost"), f, 0 as i32)
-			rel(g)
-		if INIT_SNAP.len > 0 { ctx_eval(context, str("window.__HAVEN_INIT__=", INIT_SNAP, ";")[..], "haven-desktop://init.js") }
-		ctx_eval(context, PRELOAD[..], "haven-desktop://preload.js")
 		u := frame_url(frame)
-		if PRELOAD_WEB.len > 0 && u.len > 4 && u[..4] == "http" { ctx_eval(context, PRELOAD_WEB[..], "haven-desktop://app-bridge.js") }
+		loc := ctx_is_dist(u[..])
+		web := !loc && ctx_trusted_web(u[..])
+		if loc || web:
+			g := c_call<uint>(vt(context, CX_GLOBAL), context)
+			if g != 0:
+				f := cef_v8_function(slot(0, "__havenPost"), at(V8H))
+				c_call<i32>(vt(g, V8_SET_KEY), g, slot(0, "__havenPost"), f, 0 as i32)
+				rel(g)
+			if INIT_SNAP.len > 0 { ctx_eval(context, str("window.__HAVEN_INIT__=", INIT_SNAP, ";")[..], "haven-desktop://init.js") }
+			ctx_eval(context, PRELOAD[..], "haven-desktop://preload.js")
+			if web && PRELOAD_WEB.len > 0 { ctx_eval(context, PRELOAD_WEB[..], "haven-desktop://app-bridge.js") }
 	rel(browser)
 	rel(frame)
 	rel(context);
@@ -625,6 +670,11 @@ set_locale(loc const byte[:]):
 set_snap(s const byte[:]):
 	SNAP.clear()
 	SNAP.append(s);
+set_origins(o const byte[:], d const byte[:]):
+	ORIGINS.clear()
+	ORIGINS.append(o)
+	DIST_PFX.clear()
+	DIST_PFX.append(d);
 set_spellcheck(loc const byte[:]):
 	rc := cef_rc_global()
 	if rc == 0 { return }
@@ -710,6 +760,8 @@ make_extra() uint:
 	if d == 0 { return 0 as uint }
 	c_call<i32>(vt(d, DICT_SET_INT), d, slot(8, "haven_view"), 1 as i32)
 	if SNAP.len > 0 { c_call<i32>(vt(d, DICT_SET_STR), d, slot(8, "snap"), slot(9, SNAP[..])) }
+	if ORIGINS.len > 0 { c_call<i32>(vt(d, DICT_SET_STR), d, slot(8, "origins"), slot(9, ORIGINS[..])) }
+	if DIST_PFX.len > 0 { c_call<i32>(vt(d, DICT_SET_STR), d, slot(8, "dist"), slot(9, DIST_PFX[..])) }
 	d
 view_add(url const byte[:], active bool) int:
 	if WINDOW == 0 { return -1 }

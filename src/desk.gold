@@ -1776,6 +1776,15 @@ wr(f int, d const byte[:]) bool:
 		if n <= 0 && !(n < 0 && errno() == 4) { return false }
 		o += if n > 0 { n } else { 0 }
 	true
+write_private(p const byte[:], d const byte[:]) bool:
+	CS.clear()
+	f := c_call<i32>(fp("open"), cs(p), 0xA00C1 as i32, 384 as i32) as int
+	if f < 0 { return false }
+	c_call<i32>(fp("fchmod"), f as i32, 384 as i32)
+	ok := wr(f, d)
+	c_call<i32>(fp("close"), f as i32)
+	if !ok { delete_file(p) }
+	ok
 sink_open(p const byte[:]) bool:
 	CS.clear()
 	UFD = c_call<i32>(fp("open"), cs(p), 524865 as i32, 420 as i32) as int
