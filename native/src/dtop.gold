@@ -1,8 +1,7 @@
 into dtop.he
 lang he
 namespace dtop
-use std, ffi, gfx, os
-
+use std, ffi, gfx, os, net.http, json
 ```he
 use core
 use app
@@ -14,7 +13,7 @@ use modals
 use panels
 use input_hook
 use vfmt
-VERSION := "3.0.2"
+VERSION := "3.1.1"
 extern "libSDL3.so.0" {
 	w_flash(w uint, op i32) bool = "SDL_FlashWindow";
 }
@@ -33,6 +32,9 @@ LAST ~= 0.0
 OPEN ~= false
 DONE ~= 0
 SEEN ~= 0
+UPH net::Http[>..] ~= []
+UPST ~= 0
+UPVER byte[>..] ~= []
 name(i int) const byte[:]:
 	if i == 0: return "mute"
 	if i == 1: return "deafen"
@@ -205,8 +207,33 @@ sync(a app::App&):
 	sel := page::el("ptt-mode-select")
 	if sel != 0: hin::setvalue(sel, CFG[4][..])
 	ver := page::el("desktop-version-info")
-	if ver != 0: page::text(ver, str("Haven Desktop v", VERSION)[..])
+	vt := if UPVER.len > 0 { str("Haven Desktop v", VERSION, " (v", UPVER[..], " available)") } else { str("Haven Desktop v", VERSION) }
+	if ver != 0: page::text(ver, vt[..])
 	paint()
+up_newer(a const byte[:], b const byte[:]) bool:
+	pa := split(a, '.' as byte); pb := split(b, '.' as byte)
+	for i 3:
+		va ~= 0; vb ~= 0
+		if i < pa.len: v, ok := parse_int(pa[i]); va = v
+		if i < pb.len: v, ok := parse_int(pb[i]); vb = v
+		if va != vb: return va > vb
+	false
+up_step():
+	if UPST == 0 && app::envs("HN_SHOT").len == 0 && app::envs("HN_NO_UPDATE").len == 0:
+		UPST = 1
+		UPH.push(net::http_start("GET", "https://github.com/Amnibro/Haven-Desktop/releases/latest/download/latest.json", "", ""))
+		return
+	if UPST != 1 || UPH.len == 0: return
+	if net::http_pump(UPH[0]) == net::HTTP_PENDING: return
+	UPST = 2
+	if UPH[0].status == 200:
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(UPH[0].body[..], d)
+		v := if r >= 0 { core::gs(d, r, "version") } else { str("") }
+		if v.len > 0 && up_newer(v[..], VERSION):
+			UPVER = copy(v)
+			panels::toast(str("Haven Desktop v", UPVER[..], " is available")[..], "info")
+	UPH.clear()
 click(a app::App&, n int) bool:
 	load()
 	rec := dom::up_cls(n, "shortcut-record-btn")
@@ -251,6 +278,7 @@ click(a app::App&, n int) bool:
 	true
 step(a app::App&):
 	load()
+	up_step()
 	if STALE: wire()
 	if HOOK == 1: input_hook::pump()
 	else if !gfx::focused() && FED.len > 0: release()

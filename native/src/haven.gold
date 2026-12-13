@@ -9,16 +9,23 @@ use ctl
 use page
 use shell
 main():
-	av := args(); word := if av.len > 1 { av[1] } else { "" }
-	if word == "--version" || word == "-V": write_stdout("haven-desktop 3.1.0\n"); exit(0)
+	av := args(); word byte[>..] ~= []; hid ~= false; i ~= 1
+	while i < av.len:
+		cur := av[i]
+		if cur == "--version" || cur == "-V": write_stdout("haven-desktop 3.1.1\n"); exit(0)
+		else if cur == "--hidden": hid = true
+		else if starts_with(cur, "--user-data-dir="): app::DIR_OV = str(cur[16..cur.len])
+		else if cur == "--user-data-dir" && i + 1 < av.len: i += 1; app::DIR_OV = str(av[i])
+		else if word.len == 0: word = app::norm_url(cur)
+		i += 1
 	a app::App ~= app::App{}; tu := app::envs("HN_URL"); shot := app::envs("HN_SHOT"); frames := if shot.len > 0 { if app::envs("HN_CALL").len > 0 { 700 } else { 240 } } else { 0 }; n ~= 0; t0 := clock(); lt ~= 0.0; cj ~= false
 	app::prepare()
-	a.all = shot.len > 0; a.hstart = word == "--hidden"
-	if tu.len == 0 && shot.len == 0 && !shell::only(app::dir()[..], if a.hstart { "" } else { word }): exit(0)
-	if starts_with(word, "http"): write_file_atomic(str(app::dir(), "/wake")[..], word)
+	a.all = shot.len > 0; a.hstart = hid
+	if tu.len == 0 && shot.len == 0 && !shell::only(app::dir()[..], word[..]): exit(0)
+	if word.len > 0: write_file_atomic(str(app::dir(), "/wake")[..], word[..])
 	if tu.len == 0: app::load(a)
 	if tu.len > 0: a.keep = false; a.srv.push(core::Srv{}); a.srv[0].kdir = app::dir(); core::sign_in(a.srv[0], tu[..], app::envs("HN_USER")[..], app::envs("HN_PASS")[..])
-	if !gfx::open("Haven", 1280, 800, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int): print("no window: ", gfx::error()[..]); exit(1)
+	if !gfx::open("Haven", app::WINW, app::WINH, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int): print("no window: ", gfx::error()[..]); exit(1)
 	g app::Art ~= app::Art{}; old := app::envs("HN_OLD").len > 0; c := app::start(a, g)
 	if !old: page::begin(1.0)
 	while app::alive(a) && (frames == 0 || n < frames):
@@ -28,5 +35,7 @@ main():
 		if frames > 240 && !cj && lt > 0.0 && n > 60: core::call_join(a.srv[0], 440.0, true); cj = true
 		if frames > 0 && lt == 0.0 && a.srv.len > 0 && a.srv[0].st == core::S_LIVE && a.srv[0].msgs.len > 0: lt = clock() - t0; print("live after ms ", (lt * 1000.0) as int); flush_stdout()
 		if frames > 0 && n == frames - 2: gfx::save_png(gfx::screen(), shot[..]); app::rss("rss")
+	sz := gfx::screen_size()
+	if tu.len == 0 && shot.len == 0 && sz.x >= 640 && sz.y >= 480 && (sz.x != app::WINW || sz.y != app::WINH): app::WINW = sz.x; app::WINH = sz.y; app::prefs(a, true)
 	shell::drop(); gfx::close()
 ```

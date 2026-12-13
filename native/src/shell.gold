@@ -65,8 +65,7 @@ drop():
 	if TR != 0: t_free(TR as uint)
 	TR = 0
 only(dir const byte[:], word const byte[:]) bool:
-	if os_kind() == 2: make_dir(dir); return true
-	p := cz(str(dir, "/lock")[..]); make_dir(dir); fl := if os_kind() == 1 { 514 } else { 66 }; fd := c_open(ffi::ptr(p[..]), fl as i32, 384 as i32) as int
+	p := cz(str(dir, "/lock")[..]); make_dir(dir); fl := if os_kind() == 1 { 514 } else if os_kind() == 2 { 258 } else { 66 }; fd := if os_kind() == 2 { 0 } else { c_open(ffi::ptr(p[..]), fl as i32, 384 as i32) as int }
 	if fd < 0 || c_flock(fd as i32, (2 | 4) as i32) == 0: return true
 	write_file_atomic(str(dir, "/wake")[..], if word.len > 0 { word } else { "show" }); false
 woke(dir const byte[:]) byte[>..]:
@@ -84,11 +83,18 @@ exe() byte[>..]:
 	resource_dir(b); b
 auto_path() byte[>..]:
 	h byte[>..] ~= []; env("HOME", h)
-	if os_kind() == 1 { str(h, "/Library/LaunchAgents/com.haven.desktop.plist") } else { str(h, "/.config/autostart/haven-desktop.desktop") }
+	if os_kind() == 1: return str(h, "/Library/LaunchAgents/com.haven.desktop.plist")
+	if os_kind() == 2: ap byte[>..] ~= []; env("APPDATA", ap); return str(if ap.len > 0 { ap[..] } else { h[..] }, "/Haven/autostart")
+	str(h, "/.config/autostart/haven-desktop.desktop")
 auto_on() bool: b byte[>..] ~= []; read_file(auto_path()[..], b)
 auto_set(on bool, hidden bool = true):
-	if os_kind() == 2: return
 	h byte[>..] ~= []; env("HOME", h); p := auto_path()
+	if os_kind() == 2:
+		if !on: delete_file(p[..]); run_command("reg delete HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v HavenDesktop /f >nul 2>&1"); return
+		ex := exe(); cmd := str("\\\"", ex[..], "\\\"", if hidden { " --hidden" } else { "" })
+		write_file_atomic(p[..], str(cmd[..], "\n")[..])
+		run_command(str("reg add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v HavenDesktop /t REG_SZ /d \"", cmd[..], "\" /f >nul 2>&1")[..])
+		return
 	if !on: delete_file(p[..]); return
 	if os_kind() == 1:
 		make_dir(str(h, "/Library")[..]); make_dir(str(h, "/Library/LaunchAgents")[..])

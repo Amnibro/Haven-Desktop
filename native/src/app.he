@@ -92,15 +92,34 @@ cue(a App&, ev const byte[:]):
 	if name.len == 0: return
 	if a.sst == 0: rtc::a_init(0x10 as! u32); a.sst = rtc::speaker()
 	snd::play(a.sst, name, (a.svol as f32) / 100.0); a.slast = clock()
+DIR_OV byte[>..] ~= []
+WINW ~= 1280
+WINH ~= 800
+norm_url(raw const byte[:]) byte[>..]:
+	t := trim(raw)
+	for i t.len:
+		if t[i] <= 32 || t[i] >= 127: return str("")
+	if starts_with(t, "http://") || starts_with(t, "https://"): return str(t)
+	if !starts_with(t, "haven://"): return str("")
+	rest := t[8..t.len]
+	if rest.len == 0: return str("")
+	q := find(rest, "?")
+	host := if q < 0 { rest } else { rest[0..q] }
+	if host.len == 0: return str("")
+	qs := if q < 0 { "" } else { rest[q + 1..rest.len] }
+	plain := find(qs, "ssl=0") >= 0 || find(qs, "ssl=false") >= 0
+	str(if plain { "http://" } else { "https://" }, host)
 prefs(a App&, put bool):
 	p := str(dir(), "/settings.json"); b byte[>..] ~= []; d json::Doc ~= json::Doc{}; o byte[>..] ~= []
 	if put:
-		o.append(str("{\"skin\":", skin, ",\"hue\":", HUE, ",\"sall\":", b01(a.sall), ",\"scue\":", b01(a.scue), ",\"svol\":", a.svol, ",\"sn\":[", snl(a), "],\"lang\":\"", a.lang, "\",\"tray\":", b01(a.tray), ",\"rping\":", b01(a.rping), ",\"sat\":", SAT, ",\"val\":", VAL, ",\"quiet\":", b01(a.quiet), ",\"ptt\":", b01(a.vptt), ",\"noise\":", a.vmode, ",\"sens\":", a.vsens, ",\"vol\":", a.vout, ",\"echo\":", b01(a.vec), ",\"listen\":", b01(a.vlis), ",\"mutejoin\":", b01(a.vmj), ",\"key\":")[..]); json::format_string(o, a.vkey[..]); o.append(",\"mic\":"); json::format_string(o, a.vdin[..]); o.append(",\"speaker\":"); json::format_string(o, a.vdout[..]); o.append(",\"fold\":"); json::format_string(o, a.fold[0..a.fdn]); o.push('}')
+		o.append(str("{\"skin\":", skin, ",\"hue\":", HUE, ",\"sall\":", b01(a.sall), ",\"scue\":", b01(a.scue), ",\"svol\":", a.svol, ",\"sn\":[", snl(a), "],\"lang\":\"", a.lang, "\",\"tray\":", b01(a.tray), ",\"rping\":", b01(a.rping), ",\"sat\":", SAT, ",\"val\":", VAL, ",\"quiet\":", b01(a.quiet), ",\"ptt\":", b01(a.vptt), ",\"noise\":", a.vmode, ",\"sens\":", a.vsens, ",\"vol\":", a.vout, ",\"echo\":", b01(a.vec), ",\"listen\":", b01(a.vlis), ",\"mutejoin\":", b01(a.vmj), ",\"winw\":", WINW, ",\"winh\":", WINH, ",\"key\":")[..]); json::format_string(o, a.vkey[..]); o.append(",\"mic\":"); json::format_string(o, a.vdin[..]); o.append(",\"speaker\":"); json::format_string(o, a.vdout[..]); o.append(",\"fold\":"); json::format_string(o, a.fold[0..a.fdn]); o.push('}')
 		make_dir(dir()[..]); write_file_atomic(p[..], o[..]); return
 	if !read_file(p[..], b): return
 	root, e := json::parse(b[..], d)
 	if root < 0: return
 	skin = clamp(core::gi(d, root, "skin"), 0, SKN - 1); HUE = if json::member(d, root, "hue") >= 0 { clamp(core::gi(d, root, "hue"), 0, 359) } else { HUE }; SAT = if json::member(d, root, "sat") >= 0 { clamp(core::gi(d, root, "sat"), 0, 100) } else { SAT }; VAL = if json::member(d, root, "val") >= 0 { clamp(core::gi(d, root, "val"), 20, 100) } else { VAL }; a.quiet = core::gi(d, root, "quiet") == 1; a.vptt = core::gi(d, root, "ptt") == 1; a.vec = core::gi(d, root, "echo") == 1; a.vlis = core::gi(d, root, "listen") == 1; a.vmj = core::gi(d, root, "mutejoin") == 1
+	if json::member(d, root, "winw") >= 0: WINW = clamp(core::gi(d, root, "winw"), 640, 3840)
+	if json::member(d, root, "winh") >= 0: WINH = clamp(core::gi(d, root, "winh"), 480, 2160)
 	fs := core::gs(d, root, "fold"); a.fdn = min(fs.len, a.fold.len)
 	for z a.fdn { a.fold[z] = fs[z] }
 	if json::member(d, root, "noise") >= 0: a.vmode = clamp(core::gi(d, root, "noise"), 0, 2); a.vsens = clamp(core::gi(d, root, "sens"), 0, 100); a.vout = clamp(core::gi(d, root, "vol"), 0, 200)
@@ -109,6 +128,7 @@ prefs(a App&, put bool):
 	a.tray = core::gi(d, root, "tray") == 1; a.rping = json::member(d, root, "rping") < 0 || core::gi(d, root, "rping") == 1; a.lang = core::gs(d, root, "lang"); lang::load(langs::table(a.lang[..]))
 	a.vkey = core::gs(d, root, "key"); a.vdin = core::gs(d, root, "mic"); a.vdout = core::gs(d, root, "speaker")
 dir() byte[>..]:
+	if DIR_OV.len > 0: return copy(DIR_OV)
 	d := envs("HN_DIR")
 	if d.len > 0: return d
 	if os_kind() == 1: return str(envs("HOME"), "/Library/Application Support/Haven")
@@ -1132,6 +1152,11 @@ pick_file(a App&, many bool = false):
 	proc::spawn(["sh", "-c", sh, "_", p[..]], ""); a.pick = true
 paste(a App&):
 	p := str(dir(), "/pick"); a.pickfor = 0; a.pick = true; delete_file(p[..]); delete_file(str(p, ".ok")[..])
+	if os_kind() == 1:
+		proc::spawn(["sh", "-c", "HV_P=\"$1.png\" osascript -e 'try' -e 'set d to the clipboard as «class PNGf»' -e 'set f to open for access POSIX file (system attribute \"HV_P\") with write permission' -e 'set eof f to 0' -e 'write d to f' -e 'close access f' -e 'return \"ok\"' -e 'end try' >/dev/null 2>&1; [ -s \"$1.png\" ] && printf '%s.png\n' \"$1\" > \"$1\"; touch \"$1.ok\"", "_", p[..]], ""); return
+	if os_kind() == 2:
+		ps := str("Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$i=[System.Windows.Forms.Clipboard]::GetImage();if($i){$i.Save('", p[..], ".png',[Drawing.Imaging.ImageFormat]::Png);$i.Dispose();Set-Content -NoNewline -Encoding UTF8 '", p[..], "' '", p[..], ".png'};Set-Content '", p[..], ".ok' '1'")
+		run_command(str("powershell -WindowStyle Hidden -NoProfile -STA -Command \"", ps[..], "\"")[..]); return
 	proc::spawn(["sh", "-c", "if wl-paste -l 2>/dev/null | grep -qx image/png; then wl-paste -t image/png > \"$1.png\" && printf '%s.png\n' \"$1\" > \"$1\"; elif xclip -selection clipboard -t TARGETS -o 2>/dev/null | grep -qx image/png; then xclip -selection clipboard -t TARGETS -o >/dev/null && xclip -selection clipboard -t image/png -o > \"$1.png\" && printf '%s.png\n' \"$1\" > \"$1\"; fi; touch \"$1.ok\"", "_", p[..]], "")
 picked(a App&, s core::Srv&):
 	b byte[>..] ~= []; p := str(dir(), "/pick"); n ~= 0
@@ -1332,6 +1357,8 @@ alive(a App&) bool:
 	if a.hstart && shell::TR != 0: a.hstart = false; shell::hide(); a.hid = true
 	if clock() - a.wake > 1.0: a.wake = clock(); w = shell::woke(dir()[..])
 	if act == 1 || w.len > 0: shell::show(); a.hid = false; a.idle = 3
+	wn := norm_url(w[..])
+	if wn.len > 0: w = copy(wn)
 	wk ~= -1
 	for i a.srv.len { if wk < 0 && core::follow(a.srv[i], w[..]) { wk = i } }
 	if wk >= 0: a.at = wk
@@ -1478,6 +1505,13 @@ prepare():
 	else: make_dir(str(hm, "/.config")[..]); make_dir(str(hm, "/.cache")[..])
 	make_dir(d[..])
 	if os_kind() != 2: proc::capture_simple(["chmod", "700", d[..]], 2000)
+	net::tls_system_roots()
+	cd := str(d[..], "/certs"); ls byte[>..] ~= []; pem byte[>..] ~= []
+	if list_dir(cd[..], ls):
+		for nm in split(ls[..], '\n' as byte):
+			if ends_with(nm, ".pem") || ends_with(nm, ".crt"):
+				pem.clear()
+				if read_file(str(cd[..], "/", nm)[..], pem): net::tls_add_roots(pem[..])
 start(a App&, g Art&) ui::Context:
 	prepare()
 	a.mbox.resize(512, 0); a.url.resize(256, 0); a.user.resize(64, 0); a.pass.resize(128, 0); a.mask.resize(128, 0); a.p2.resize(128, 0); a.m2.resize(128, 0); a.p3.resize(128, 0); a.m3.resize(128, 0); a.x1.resize(128, 0); a.fold.resize(700, 0); a.x2.resize(128, 0); a.box.resize(CAP, 0); a.find.resize(200, 0); a.tbox.resize(CAP, 0); a.pq.resize(96, 0); a.out.resize(700, 0); a.quiet = a.quiet || envs("HN_QUIET").len > 0; at := ui::create_font_atlas(); keep byte[>..][>..] ~= []; e := envs("HN_EMOJI"); h := envs("XDG_CACHE_HOME")

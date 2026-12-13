@@ -2,6 +2,15 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
+## v3.1.1 (2026-12-13)
+
+Cross-platform parity polish across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64, plus full hosted repository rollout (APT, Flatpak, Arch pacman, and Amni OS).
+
+- **Windows HTTPS TLS trust store & single-instance lock.** Exports trusted roots from the Windows `ROOT` store (`Crypt32`) into `SSL_CERT_FILE` at startup so HTTPS servers verify natively on Windows, backs single-instance locking with a Win32 named mutex (`Local\HavenDesktopSingleInstance`), and supports Windows Start on Login via `HKCU\...\Run`.
+- **Cross-OS screen sharing, clipboard image paste, and media presence.** Native macOS `screencapture` and Windows screen capture in `cam.gold`, macOS `osascript` and Windows clipboard image paste in `app.gold`, and macOS Spotify/Apple Music presence alongside Linux MPRIS.
+- **`haven://` deep links, custom certs, CLI flags, and update checks.** Supports `haven://host[:port][?ssl=0]` links, `--user-data-dir`, `--hidden`, saved window bounds, custom trusted CA certs in `<config>/certs/*.pem|*.crt`, synchronized `v3.1.1` About version, and non-blocking startup checks against `latest.json`.
+- **Complete ARM64 & Debian APT parity.** Adds pure Helium native `Haven-Desktop-aarch64.AppImage` and GPG-signed `Haven-Desktop-aarch64.flatpak`, and aligns Debian `.deb` metadata to `Package: haven` (`Provides/Replaces: haven-desktop`) for seamless `apt upgrade`.
+
 ## v3.1.0 (2026-12-13)
 
 Replaces Tauri and CEF entirely with the pure native Helium desktop client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64.

@@ -29,6 +29,11 @@ bars(s Src&):
 			o := (y * s.w + x) * 4; k := ((x + s.n * 4) * 4 / s.w) % 4; s.px[o] = (if k == 0 { 220 } else if k == 1 { 30 } else { 40 }) as! byte; s.px[o + 1] = (if k == 1 { 200 } else if k == 2 { 40 } else { 30 }) as! byte; s.px[o + 2] = (if k == 2 { 230 } else if k == 3 { 200 } else { 30 }) as! byte
 shoot(s Src&):
 	t := str(s.dir, "/shot.tmp.jpg"); p := str(s.dir, "/shot.jpg")
+	if os_kind() == 1: proc::spawn(["sh", "-c", "screencapture -x -t jpg \"$1\" >/dev/null 2>&1 && mv -f \"$1\" \"$2\" 2>/dev/null", "_", t[..], p[..]], ""); return
+	if os_kind() == 2:
+		ps := str("Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;$m=New-Object Drawing.Bitmap($b.Width,$b.Height);$g=[Drawing.Graphics]::FromImage($m);$g.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size);$m.Save('", t[..], "',[Drawing.Imaging.ImageFormat]::Jpeg);$g.Dispose();$m.Dispose();Move-Item -Force '", t[..], "' '", p[..], "'")
+		run_command(str("powershell -WindowStyle Hidden -NoProfile -Command \"", ps[..], "\"")[..])
+		return
 	proc::spawn(["sh", "-c", "spectacle -b -n -m -o \"$1\" >/dev/null 2>&1 || grim \"$1\" 2>/dev/null || gnome-screenshot -f \"$1\" 2>/dev/null || import -silent -window root \"$1\" 2>/dev/null; mv -f \"$1\" \"$2\" 2>/dev/null", "_", t[..], p[..]], "")
 open(s Src&, kind int, dir const byte[:]) bool:
 	cnt byte[>..] ~= []; cnt.resize(8, 0); id byte[>..] ~= []; id.resize(4, 0); s.kind = kind; s.n = 0; s.bad = 0; s.cam = 0 as uint; s.dir.clear(); s.dir.append(dir); s.at = 0.0

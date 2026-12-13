@@ -170,10 +170,10 @@ save_oidc(s core::Srv&):
 		v := hin::value(page::el(pair[k + 1..pair.len]))
 		set_srv(s, pair[0..k], v[..])
 sync_activity(s core::Srv&):
-	if prefs::get(s, "ctl.desktop-app-activity", "0")[..] != "1": return
+	if prefs::get(s, "ctl.desktop-app-activity", "0")[..] != "1" || os_kind() == 2: return
 	if clock() - ACT_AT < 15.0: return
 	ACT_AT = clock()
-	pr := proc::capture_simple(["playerctl", "metadata", "--format", "{{playerName}}: {{title}}"], 1200)
+	pr := if os_kind() == 1 { proc::capture_simple(["osascript", "-e", "if application \"Spotify\" is running then tell application \"Spotify\" to if player state is playing then return \"Spotify: \" & name of current track\nif application \"Music\" is running then tell application \"Music\" to if player state is playing then return \"Music: \" & name of current track\nreturn \"\""], 1200) } else { proc::capture_simple(["playerctl", "metadata", "--format", "{{playerName}}: {{title}}"], 1200) }
 	cur := vfmt::trim(pr.stdout[..])
 	if cur == LAST_ACT[..]: return
 	LAST_ACT = vfmt::cp(cur)

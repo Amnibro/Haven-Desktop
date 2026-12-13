@@ -2,13 +2,42 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <wincrypt.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 #include <io.h>
+static void haven_win_roots(void) {
+	if (getenv("SSL_CERT_FILE")) return;
+	char td[MAX_PATH], path[MAX_PATH], env[MAX_PATH + 32];
+	DWORD n = GetTempPathA(MAX_PATH, td);
+	if (!n || n >= MAX_PATH - 24) return;
+	snprintf(path, sizeof(path), "%shaven-win-roots.pem", td);
+	HCERTSTORE st = CertOpenSystemStoreA(0, "ROOT");
+	if (!st) return;
+	FILE *fp = fopen(path, "wb");
+	if (!fp) { CertCloseStore(st, 0); return; }
+	PCCERT_CONTEXT c = NULL;
+	int cnt = 0;
+	while ((c = CertEnumCertificatesInStore(st, c)) != NULL) {
+		DWORD bl = 0;
+		if (CryptBinaryToStringA(c->pbCertEncoded, c->cbCertEncoded, CRYPT_STRING_BASE64HEADER, NULL, &bl) && bl > 0) {
+			char *buf = (char *)malloc(bl + 1);
+			if (buf) {
+				if (CryptBinaryToStringA(c->pbCertEncoded, c->cbCertEncoded, CRYPT_STRING_BASE64HEADER, buf, &bl)) { fwrite(buf, 1, bl, fp); cnt++; }
+				free(buf);
+			}
+		}
+	}
+	fclose(fp);
+	CertCloseStore(st, 0);
+	if (cnt > 0) { snprintf(env, sizeof(env), "SSL_CERT_FILE=%s", path); _putenv(env); }
+}
 __attribute__((constructor)) static void haven_win_boot(void) {
 	WSADATA wd;
 	WSAStartup(MAKEWORD(2, 2), &wd);
+	haven_win_roots();
 	HMODULE vk = getenv("SDL_GPU_DRIVER") ? NULL : LoadLibraryA("vulkan-1.dll");
 	if (vk) { _putenv("SDL_GPU_DRIVER=vulkan"); FreeLibrary(vk); }
 	if (!getenv("SDL_WINDOWS_INTRESOURCE_ICON")) _putenv("SDL_WINDOWS_INTRESOURCE_ICON=1");
@@ -25,14 +54,14 @@ int32_t hr_win_socket(int32_t d, int32_t t, int32_t p) {
 int32_t hr_win_bind(int32_t fd, uint64_t a, uint32_t l) { return bind((SOCKET)(intptr_t)fd, (const struct sockaddr *)(uintptr_t)a, (int)l); }
 int32_t hr_win_connect(int32_t fd, uint64_t a, uint32_t l) { return connect((SOCKET)(intptr_t)fd, (const struct sockaddr *)(uintptr_t)a, (int)l); }
 int64_t hr_win_sendto(int32_t fd, uint64_t b, uint64_t n, int32_t f, uint64_t a, uint32_t l) { return (int64_t)sendto((SOCKET)(intptr_t)fd, (const char *)(uintptr_t)b, (int)n, f & ~64, (const struct sockaddr *)(uintptr_t)a, (int)l); }
-int64_t hr_win_recvfrom(int32_t fd, uint64_t b, uint64_t n, int32_t f, uint64_t a, uint64_t l) {
+int64_t hr_win_recvfrom(int32_t fd, uint64_t b, uint64_t n, int32_t f, uint64_t a, uint32_t l) {
 	uint32_t *lp = (uint32_t *)(uintptr_t)l;
 	int sl = lp ? (int)*lp : 0;
 	int r = recvfrom((SOCKET)(intptr_t)fd, (char *)(uintptr_t)b, (int)n, f & ~64, (struct sockaddr *)(uintptr_t)a, lp ? &sl : NULL);
 	if (lp) *lp = (uint32_t)sl;
 	return (int64_t)r;
 }
-int32_t hr_win_getsockname(int32_t fd, uint64_t a, uint64_t l) {
+int32_t hr_win_getsockname(int32_t fd, uint64_t a, uint32_t l) {
 	uint32_t *lp = (uint32_t *)(uintptr_t)l;
 	int sl = lp ? (int)*lp : 0;
 	int r = getsockname((SOCKET)(intptr_t)fd, (struct sockaddr *)(uintptr_t)a, lp ? &sl : NULL);
@@ -46,7 +75,15 @@ int32_t hr_win_close_or_sock(int32_t fd) {
 }
 int __errno_location(void) { return 0; }
 int fcntl(int a, int b, int c) { (void)a; (void)b; (void)c; return -1; }
-int flock(int a, int b) { (void)a; (void)b; return 0; }
+int flock(int a, int b) {
+	(void)a; (void)b;
+	static HANDLE mx = NULL;
+	if (!mx) {
+		mx = CreateMutexA(NULL, TRUE, "Local\\HavenDesktopSingleInstance");
+		if (mx && GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(mx); mx = NULL; return -1; }
+	}
+	return 0;
+}
 int ioctl(int a, unsigned long b, void *c) { (void)a; (void)b; (void)c; return -1; }
 int kill(int a, int b) { (void)a; (void)b; return -1; }
 void *localtime_r(const void *a, void *b) { (void)a; (void)b; return NULL; }
