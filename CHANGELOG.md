@@ -2,6 +2,12 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
+## v3.1.2 (2026-12-14)
+
+Fixes the blank window on launch in v3.1.1.
+
+- **Welcome screen failed to load.** `gate::root()` returned a pointer into a temporary buffer, so the resource path was invalid, the welcome files could not be read, no frame was drawn, and compositors such as KWin never showed the window. It now returns an owned copy of the path.
+
 ## v3.1.1 (2026-12-13)
 
 Cross-platform parity polish across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64, plus full hosted repository rollout (APT, Flatpak, Arch pacman, and Amni OS).
