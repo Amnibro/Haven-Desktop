@@ -1,6 +1,6 @@
-# Haven Desktop (Helium Native)
+# Haven Desktop
 
-Haven's pure native desktop client written in Gold/Helium on SDL3 GPU (Vulkan on Linux and Windows, Metal on macOS) with FreeType + HarfBuzz text shaping and native WebRTC media (Opus, VP8, SpeexDSP). Zero Tauri, zero CEF, zero Chromium, zero WebKitGTK, zero WebView2.
+Join your Haven server from Windows, Linux or macOS. The Helium client uses SDL3 with Vulkan or Metal for graphics and WebRTC for calls.
 
 ## Platforms
 
@@ -17,11 +17,11 @@ Haven's pure native desktop client written in Gold/Helium on SDL3 GPU (Vulkan on
 - `tools/pack.gold` -> `tools/pack.he`: release archive packager & minisign signer.
 - `tools/haven-release.gold` -> `tools/haven-release.he`: updater feed (`latest.json`), Amni OS, AUR, and pacman publisher.
 
-## Status
+## Desktop features
 
-v3.1.0 replaces both Tauri 2.7 (`legacy/tauri-2.7`) and the Linux CEF shell (`v3.0.x`) entirely with the pure native Helium desktop client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64:
+The native Helium client ships on Linux x86-64 and ARM64, Windows x64 and Apple silicon Macs.
 
-- Full desktop control parity across channels, threads, DMs, E2E encryption, voice/video calls, screen share, custom emojis/stickers, themes, plugins, moderation, server settings, tray icon, notifications, and multi-server switching.
+- Follow threads, send encrypted direct messages, share a screen or join a voice or video call.
 - ~117 MB live GPU PSS on Linux Vulkan (~6x lower RAM than CEF) and 4–8 MB downloads across all platforms (down from 106–140 MB CEF archives).
 - Native security hardening verified by `native/src/t_sec.he` (22/22 pass): constant-time/authenticated E2E key & file cleanup, path-traversal guards, URL/music host validation, bounded Ogg/GIF/CSS parsers, and shell injection protection.
 
