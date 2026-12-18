@@ -2,6 +2,12 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
+## v3.1.3 (2026-12-18)
+
+Fixes a crash on pages that draw only flat colors.
+
+- **App closed right after opening.** The animation step read the first background layer even when the page had none, so the app exited with `index 0 out of bounds (hv_anim.he:158)`. It now skips that step when a page has no layers.
+
 ## v3.1.2 (2026-12-14)
 
 Fixes the blank window on launch in v3.1.1.
