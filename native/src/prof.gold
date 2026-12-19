@@ -137,15 +137,60 @@ open_manage_groups(s core::Srv&):
 open_donors(s core::Srv&):
 	modal::open("donors-modal")
 	DONQ = net::sio_call(s.ss[0], "get-donors", "{}")
-open_activities(s core::Srv&):
-	modal::open("activities-modal")
+FLR net::Http[>..] ~= []
+FLKIND ~= 0
+FLAT real ~= 0.0
+FLALL ~= false
+FLOFF byte[>..] ~= []
+gamelist() const byte[:]: "flappy|🚢|Shippy Container|/games/arcade/index.html?game=shippy|flappy|\narcade-pool|🎱|Pool|/games/arcade/index.html?game=pool|arcade_pool|\narcade-minigolf|⛳|Minigolf|/games/arcade/index.html?game=minigolf|arcade_minigolf|\nearthborne|🌍|Earthborne|/games/earthborne/index.html|earthborne|\nflight|✈️|Flight|/games/flash.html?swf=/games/roms/flight-759879f9.swf&title=Flight|flight|flight-759879f9.swf\nlearn-to-fly-3|🐧|Learn to Fly 3|/games/flash.html?swf=/games/roms/learn-to-fly-3.swf&title=Learn%20to%20Fly%203|learn_to_fly|learn-to-fly-3.swf\nbubble-tanks-3|🫧|Bubble Tanks 3|/games/flash.html?swf=/games/roms/Bubble%20Tanks%203.swf&title=Bubble%20Tanks%203|bubble_tanks|Bubble Tanks 3.swf\ntanks|🪖|Tanks|/games/flash.html?swf=/games/roms/tanks.swf&title=Tanks|tanks|tanks.swf\nsuper-smash-flash-2|⚔️|Super Smash Flash 2|/games/flash.html?swf=/games/roms/SuperSmash.swf&title=Super%20Smash%20Flash%202|super_smash|SuperSmash.swf\nio-games|🌐|.io Games|/games/io-games.html|io_games|"
+ask(s core::Srv&, how const byte[:], path const byte[:]):
+	FLR.clear()
+	FLR.push(net::http_start(how, str(s.base[..], path)[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+games(s core::Srv&):
 	g := page::el("activities-grid")
 	if g == 0: return
 	o byte[>..] ~= []
-	for item split("flappy|🚢 Flappy Shippy|/games/flappy/\npool|🎱 Pool|/games/arcade/?game=pool\nminigolf|⛳ Minigolf|/games/arcade/?game=minigolf\ncontainer|📦 3D Container|/games/arcade/?game=container", '\n'):
-		o.append(str("<button type=\"button\" class=\"activity-card\" data-game-path=\"", look::fld(item, 2), "\"><strong>", look::fld(item, 1), "</strong><span class=\"muted-text\">↗ Open in browser</span></button>")[..])
+	if !FLALL: o.append(str("<div class=\"flash-install-banner\"><span>🎮 ", vfmt::e(page::tr("context.flash_not_installed")[..])[..], "</span>", if thm::admin(s) { str("<button class=\"btn-sm btn-accent\" id=\"install-flash-btn\"", if FLKIND >= 2 { " disabled" } else { "" }, ">", vfmt::e(page::tr(if FLKIND >= 2 { "context.flash_downloading" } else { "context.flash_download_btn" })[..])[..], "</button>") } else { str("<span class=\"flash-install-note\">", vfmt::e(page::tr("context.flash_ask_admin")[..])[..], "</span>") }, "</div>")[..])
+	for item split(gamelist(), '\n'):
+		rom := look::fld(item, 5)
+		off := rom.len > 0 && find(FLOFF[..], str(rom, "\n")[..]) >= 0
+		o.append(str("<div class=\"activity-card", if off { " activity-card-disabled" } else { "" }, "\" data-game-id=\"", look::fld(item, 0), "\"><div class=\"activity-card-icon\">", look::fld(item, 1), "</div><div class=\"activity-card-name\">", look::fld(item, 2), "</div><div class=\"activity-card-desc\">", vfmt::e(page::tr(str("activities_registry.", look::fld(item, 4))[..])[..])[..], if off { str("<br><em style=\"color:var(--text-muted)\">", vfmt::e(page::tr("context.flash_not_installed_label")[..])[..], "</em>") } else { str("") }, "</div></div>")[..])
 	page::fill(g, o[..])
 	dom::DIRTY = 1
+flash(s core::Srv&, body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	if FLKIND == 1:
+		FLOFF.clear()
+		FLALL = r >= 0 && core::gb(d, r, "allInstalled")
+		k ~= if r >= 0 { core::kids(d, json::member(d, r, "roms")) } else { -1 }
+		while k >= 0:
+			if !core::gb(d, k, "installed"): FLOFF.append(core::gs(d, k, "file")[..]); FLOFF.push('\n')
+			k = d.nodes[k].next
+		FLKIND = 0
+		games(s)
+		return
+	fault := if r >= 0 { core::gs(d, r, "error") } else { str("The server did not answer.") }
+	if r < 0 || fault.len > 0: FLKIND = 0; panels::toast(fault[..], "error"); games(s); return
+	if core::gb(d, r, "running"): FLKIND = 3; FLAT = clock() + 3.0; return
+	done ~= 0; had ~= 0; bad ~= 0
+	why byte[>..] ~= []
+	k ~= core::kids(d, json::member(d, r, "results"))
+	while k >= 0:
+		st := core::gs(d, k, "status")
+		done += if st[..] == "installed" { 1 } else { 0 }; had += if st[..] == "already-installed" { 1 } else { 0 }; bad += if st[..] == "error" { 1 } else { 0 }
+		if st[..] == "error" && why.len == 0: why = core::gs(d, k, "error")
+		k = d.nodes[k].next
+	msg ~= page::tr(if bad > 0 { "context.flash_install_failed" } else { "context.flash_install_result" })
+	msg = page::sub(msg[..], "installed", str(done)[..]); msg = page::sub(msg[..], "already", str(had)[..]); msg = page::sub(msg[..], "errors", str(bad)[..]); msg = page::sub(msg[..], "reason", why[..])
+	panels::toast(msg[..], if bad > 0 { "error" } else { "success" })
+	FLKIND = 1
+	ask(s, "GET", "/api/flash-rom-status")
+open_activities(s core::Srv&):
+	modal::open("activities-modal")
+	page::fill(page::el("activities-grid"), "")
+	FLKIND = 1
+	ask(s, "GET", "/api/flash-rom-status")
 wizard_show(step int):
 	WSTEP = clamp(step, 1, 4)
 	for i 1..5: show(str("wizard-step-", i)[..], i == WSTEP, "block")
@@ -336,9 +381,14 @@ click_s(s core::Srv&, n int) bool:
 	if modal::named(n, "donors-close-btn"): modal::close("donors-modal"); return true
 	if modal::named(n, "activities-btn"): open_activities(s); return true
 	if modal::named(n, "close-activities-btn"): modal::close("activities-modal"); return true
-	gp := modal::owner(n, "data-game-path")
-	if gp != 0:
-		app::open_url(s, dom::attrv(gp, "data-game-path"))
+	if modal::named(n, "install-flash-btn"):
+		if FLKIND == 0: FLKIND = 2; ask(s, "POST", "/api/install-flash-roms"); games(s)
+		return true
+	gp := modal::owner(n, "data-game-id")
+	if gp != 0 && dom::iscls(gp, "activity-card"):
+		if dom::iscls(gp, "activity-card-disabled"): return true
+		for item split(gamelist(), '\n'):
+			if look::fld(item, 0) == dom::attrv(gp, "data-game-id"): app::open_url(s, look::fld(item, 3))
 		modal::close("activities-modal")
 		return true
 	if modal::named(n, "game-iframe-popout"):
@@ -464,4 +514,9 @@ step(s core::Srv&):
 			DONQ = -1
 			g := page::el("donors-grid")
 			if g != 0: page::fill(g, str("<div class=\"muted-text\">", vfmt::e(b[0..min(b.len, 1500)])[..], "</div>")[..])
+	if FLR.len > 0 && net::http_pump(FLR[0]) != net::HTTP_PENDING:
+		body := str(FLR[0].body)
+		FLR.clear()
+		flash(s, body[..])
+	if FLKIND == 3 && clock() >= FLAT: FLKIND = 2; ask(s, "GET", "/api/install-flash-roms")
 ```
