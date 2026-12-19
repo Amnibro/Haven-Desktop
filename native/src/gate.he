@@ -16,6 +16,8 @@ REQ net::Http[>..] ~= []
 WHAT int[>..] ~= []
 SEEN byte[>..] ~= []
 JOINING ~= false
+struct Past { url byte[>..] = [], name byte[>..] = [], last int = 0 }
+HIST Past[>..] ~= []
 env_or(k const byte[:], d byte[>..]) byte[>..]:
 	v := app::envs(k)
 	if v.len > 0 { copy(v) } else { d }
@@ -47,11 +49,50 @@ pref(key const byte[:]) byte[>..]:
 	d json::Doc ~= json::Doc{}
 	r, e := json::parse(s[..], d)
 	core::gs(d, r, key)
-keep(url const byte[:], skip bool):
+past():
+	HIST.clear()
+	s byte[>..] ~= []
+	read_file(prefs()[..], s)
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s[..], d)
+	k ~= core::kids(d, json::member(d, r, "history"))
+	while k >= 0:
+		HIST.push(Past{url: core::gs(d, k, "url"), name: core::gs(d, k, "name"), last: core::gi(d, k, "last")})
+		k = d.nodes[k].next
+flush(url const byte[:], skip const byte[:]):
 	b byte[>..] ~= []
-	b.append("{\"serverUrl\":"); json::format_string(b, url)
-	b.append(str(",\"skip\":\"", if skip { "1" } else { "" }, "\"}")[..])
-	write_file(prefs()[..], b[..])
+	b.append("{\"serverUrl\":"); json::format_string(b, url); b.append(",\"skip\":"); json::format_string(b, skip); b.append(",\"history\":[")
+	for i HIST.len:
+		if i > 0: b.push(',')
+		b.append("{\"url\":"); json::format_string(b, HIST[i].url[..]); b.append(",\"name\":"); json::format_string(b, HIST[i].name[..]); b.append(str(",\"last\":", HIST[i].last, "}")[..])
+	b.append("]}"); make_dir(app::dir()[..]); write_file(prefs()[..], b[..])
+visit(url const byte[:], name const byte[:]):
+	past()
+	at ~= -1
+	for i HIST.len:
+		if HIST[i].url[..] == url: at = i
+	if at < 0: HIST.push(Past{url: str(url)}); at = HIST.len - 1
+	if name.len > 0: HIST[at].name = str(name)
+	HIST[at].last = time() as int
+keep(url const byte[:], skip bool):
+	visit(url, "")
+	flush(url, if skip { "1" } else { "" })
+legacy():
+	if file_exists(prefs()[..]): return
+	h := app::envs("HOME"); x := app::envs("XDG_DATA_HOME"); ap := app::envs("APPDATA")
+	base := if os_kind() == 1 { str(h, "/Library/Application Support") } else if os_kind() == 2 { if ap.len > 0 { copy(ap) } else { str(h, "/AppData/Roaming") } } else if x.len > 0 { copy(x) } else { str(h, "/.local/share") }
+	s byte[>..] ~= []
+	if !read_file(str(base, "/com.haven.desktop/haven-desktop.json")[..], s): return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s[..], d)
+	u := json::member(d, r, "userPrefs")
+	k ~= core::kids(d, json::member(d, r, "serverHistory"))
+	HIST.clear()
+	while k >= 0:
+		HIST.push(Past{url: core::gs(d, k, "url"), name: core::gs(d, k, "name"), last: core::gi(d, k, "lastConnected") / 1000})
+		k = d.nodes[k].next
+	url := if u >= 0 { core::gs(d, u, "serverUrl") } else { str("") }
+	flush(url[..], if u >= 0 && url.len > 0 && core::gb(d, u, "skipWelcome") { "1" } else { "" })
 reset():
 	BOUND = false
 	REQ.clear(); WHAT.clear(); SEEN.clear()
@@ -74,6 +115,7 @@ login(url const byte[:]):
 		REQ.push(net::http_start("GET", str(url, p)[..], "", "")); WHAT.push(k)
 		k += 1
 start(a app::App&):
+	legacy()
 	if a.srv.len > 0 && a.srv[a.at].base.len > 0: login(a.srv[a.at].base[..]); return
 	skip := pref("skip")
 	url := pref("serverUrl")
@@ -183,12 +225,29 @@ address(a app::App&):
 	login(origin[..])
 recent(a app::App&):
 	list := page::el("join-recent-list")
-	url := pref("serverUrl")
 	sec := page::el("join-recent-section")
 	if list == 0 || sec == 0: return
-	if url.len == 0: return
+	past()
+	if HIST.len == 0: return
+	ord int[>..] ~= []
+	for i HIST.len:
+		at ~= ord.len
+		ord.push(i)
+		while at > 0 && HIST[ord[at - 1]].last < HIST[i].last: ord[at] = ord[at - 1]; at -= 1
+		ord[at] = i
+	h byte[>..] ~= []
+	own := page::tr("serverPicker.connect")
+	go := if own[..] == "serverPicker.connect" { page::tr("welcome.connect") } else { copy(own) }
+	for j ord.len:
+		u := copy(HIST[ord[j]].url); nm ~= copy(HIST[ord[j]].name)
+		c := find(u[..], "://")
+		from := if c >= 0 { c + 3 } else { 0 }
+		e ~= from
+		while e < u.len && u[e] != ':' && u[e] != '/': e += 1
+		if nm.len == 0 || nm[..] == u[..]: nm = str(u[from..e])
+		h.append(str("<button type=\"button\" class=\"recent-server-item\" data-url=\"", dom::esc(u[..]), "\"><span class=\"recent-server-info\"><span class=\"recent-server-name\">", dom::esc(nm[..]), "</span><span class=\"recent-server-url\">", dom::esc(u[..]), "</span></span><span class=\"recent-server-action\">", go, " →</span></button>")[..])
 	dom::unset(sec, "hidden")
-	page::fill(list, str("<button type=\"button\" class=\"recent-server\" data-url=\"", url[..], "\"><span class=\"recent-server-name\">", url[..], "</span></button>")[..])
+	page::fill(list, h[..])
 connectable():
 	b := page::el("btn-connect")
 	if b == 0: return
@@ -207,8 +266,8 @@ click(a app::App&, n int):
 		else if held(n, "join-back") || held(n, "host-back"): panel("page-choose")
 		else if held(n, "btn-connect"): address(a)
 		else if held(n, "btn-setup-new"): web("https://github.com/ancsemi/Haven#one-click-setup")
-		else if near(n, "recent-server") != 0:
-			hin::setvalue(page::el("server-url"), dom::attrv(near(n, "recent-server"), "data-url"))
+		else if near(n, "recent-server-item") != 0:
+			hin::setvalue(page::el("server-url"), dom::attrv(near(n, "recent-server-item"), "data-url"))
 			address(a)
 		return
 	if near(n, "auth-tab") != 0: tab(near(n, "auth-tab"))
@@ -260,6 +319,9 @@ apply(k int, body const byte[:]):
 	if k == 0:
 		t := core::gs(d, r, "server_title")
 		if t.len > 0 && page::el("server-title") != 0: page::text(page::el("server-title"), t[..])
+		lead := pref("serverUrl"); skip := pref("skip")
+		visit(URL[..], t[..])
+		flush(lead[..], skip[..])
 	else if k == 1:
 		v := core::gs(d, r, "version")
 		if v.len > 0 && page::el("auth-version") != 0: page::text(page::el("auth-version"), str("v", v)[..])
