@@ -14,7 +14,7 @@ struct View { vp float4 }
 struct Batch { first i32, count i32, tex i32, target i32, fresh bool }
 struct Ctx { clip float4, rclip float4, cradii float4, m float4, ox f32, oy f32, alpha f32, bright f32, gray f32, poly f32 }
 struct Slot { x i32, y i32, w i32, h i32, left i32, top i32, color bool }
-struct Img { tex gfx::Texture, w i32, h i32 }
+struct Img { tex gfx::Texture, w i32, h i32, at int }
 struct Hit { node i32, kind i32, r float4 }
 struct Later { box i32, x f32, y f32, ctx i32, z i32, ctxroot bool }
 INSTS Inst[>..<] ~= []
@@ -53,6 +53,7 @@ LROW ~= 0
 S ~= 1.0
 WIDTH ~= 0
 HEIGHT ~= 0
+STAMP ~= 0
 FULL ~= false
 HITS Hit[>..] ~= []
 EDITBOX ~= 0
@@ -108,9 +109,12 @@ image(url int, rgba byte[:], w int, h int):
 		return
 	t := gfx::texture(gfx::TextureDesc{width: w as i32, height: h as i32})
 	gfx::update_texture(t, px[..])
-	IMGS.push(Img{t, w as i32, h as i32})
+	IMGS.push(Img{t, w as i32, h as i32, 0})
 	IKEYS.insert(url as i32, IMGS.len as i32);
 hasimage(url int) bool: IKEYS.get(url as i32, 0 as i32) > 0
+shown(url int) bool:
+	k := IKEYS.get(url as i32, 0 as i32)
+	k > 0 && IMGS[k - 1].at == STAMP
 stash(key int, out byte[>..]&, dw int, dh int) int:
 	k ~= 0
 	if dw <= 256 && dh <= 256:
@@ -122,7 +126,7 @@ stash(key int, out byte[>..]&, dw int, dh int) int:
 	else:
 		t := gfx::texture(gfx::TextureDesc{width: dw as i32, height: dh as i32})
 		gfx::update_texture(t, out[..])
-		IMGS.push(Img{t, dw as i32, dh as i32})
+		IMGS.push(Img{t, dw as i32, dh as i32, 0})
 		k = -IMGS.len
 	VKEYS.insert(key, k as i32)
 	k
@@ -446,6 +450,7 @@ layers(s style::Style, x real, y real, w real, h real, bt real, br real, bb real
 					dh = if L.sy.k != value::AUTO { value::solve(L.sy, h) } else if L.sx.k != value::AUTO { dw * nh / nw } else { nh }
 				vector(0, L.url, ax + value::solve(L.posx, aw - dw), ay + value::solve(L.posy, ah - dh), dw, dh, 0xff000000, ctx)
 			if k == 0: continue
+			IMGS[k - 1].at = STAMP
 			m := IMGS[k - 1]
 			nw := m.w as real; nh := m.h as real
 			dw ~= nw; dh ~= nh
@@ -904,6 +909,7 @@ replaced(b int, x real, y real, ctx int):
 		else:
 			nw = IMGS[k - 1].w
 			nh = IMGS[k - 1].h
+			if (cy as real + chh as real) * S as real > 0.0 && cy as real * S as real < HEIGHT as real: IMGS[k - 1].at = STAMP
 		dw ~= cw as real; dh ~= chh as real
 		if s.ofit > 0:
 			fit := min(cw / nw, chh / nh)
@@ -1060,7 +1066,7 @@ canvas(root int) u32:
 	if c != 0 && alpha(style::STY[c].bg) > 0: return style::STY[c].bg
 	0xffffffff as u32
 begin(w int, h int):
-	WIDTH = w; HEIGHT = h
+	WIDTH = w; HEIGHT = h; STAMP += 1
 	INSTS.clear(); POLYS.clear(); BATCHES.clear(); CTXS.clear(); LATER.clear(); HITS.clear()
 	CUR = 0; DEPTH = 0; FRESH = false; BLURRED = false
 	if w != LW || h != LH: surfaces(w, h)

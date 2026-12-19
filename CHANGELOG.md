@@ -7,6 +7,7 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 Host My Server on the welcome page, a closer match with the web client and on-device 3D avatar animation for camera calls using Google's Apache-2.0 GNM v4 head suite.
 
 - **Host My Server.** The welcome page finds a Haven server folder on this computer or lets you browse for one. It starts the server, shows the log while it boots and connects when it is ready. The folder is remembered and the server stops when Haven Desktop quits.
+- **Animated GIFs play.** Pictures and emoji in GIF form run frame by frame at their own speed while they are on screen, with partial frames and both clearing modes handled.
 - **Channel list matches the web client.** Every row carries the tree arrow slot and sub-channels indent by depth.
 - **Short link labels.** A bare link shows its site and page in up to 50 characters. The full address stays in the link and the hover title.
 - **Theme picker.** The theme you wear stays in the list while it is unpublished.

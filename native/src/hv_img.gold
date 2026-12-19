@@ -11,6 +11,11 @@ use hv_layout
 use hv_paint
 use hv_svg
 WANT i32[>..<] ~= []
+struct Anim { url int = 0, w int = 0, h int = 0, gn int = 0, p int = 0, disp int = 0, x int = 0, y int = 0, fw int = 0, fh int = 0, due real = 0.0 }
+ANIMS Anim[>..] ~= []
+DATA byte[>..][>..] ~= []
+CV byte[>..][>..] ~= []
+KEEP byte[>..][>..] ~= []
 decode(b const byte[:], px byte[>..]&) int, int, bool:
 	if b.len < 16: return 0, 0, false
 	if (b[0] as int) == 137: w, h, ok := codec_png::decode(b, px); return w, h, ok
@@ -54,7 +59,44 @@ admit(url const byte[:], data const byte[:]) bool:
 	if !ok: return false
 	paint::image(a, px[..], w, h)
 	layout::image(url, w, h)
+	if data[0] == 'G': animate(a, data, px[..], w, h)
 	true
+animate(a int, data const byte[:], px const byte[:], w int, h int):
+	if w * h > 2097152: return
+	W, H, gn := gif::head(data)
+	none byte[>..] ~= []
+	spare byte[>..] ~= []
+	f := gif::next(data, 13 + gn * 3, w, h, gn, none, spare, false)
+	if !f.ok || !gif::next(data, f.p, w, h, gn, none, spare, false).ok: return
+	at ~= -1
+	for i ANIMS.len:
+		if ANIMS[i].url == a: at = i
+	if at < 0 && ANIMS.len >= 77:
+		for i ANIMS.len:
+			if at < 0 && !paint::shown(ANIMS[i].url): at = i
+	if at < 0: ANIMS.push(Anim{}); DATA.push(str("")); CV.push(str("")); KEEP.push(str("")); at = ANIMS.len - 1
+	ANIMS[at] = Anim{a, w, h, gn, f.p, f.disp, f.x, f.y, f.w, f.h, clock() + f.ms as real / 1000.0}
+	DATA[at].clear(); DATA[at].append(data); CV[at].clear(); CV[at].append(px); KEEP[at].clear()
+play(now real) bool:
+	hit ~= false
+	for i ANIMS.len:
+		m := ANIMS[i]
+		if now < m.due || !paint::shown(m.url): continue
+		if m.disp == 2:
+			for y m.y..m.y + m.fh:
+				o := (y * m.w + m.x) * 4
+				for k m.fw * 4: CV[i][o + k] = 0
+		else if m.disp == 3 && KEEP[i].len == CV[i].len: CV[i].clear(); CV[i].append(KEEP[i][..])
+		f ~= gif::next(DATA[i][..], m.p, m.w, m.h, m.gn, CV[i], KEEP[i])
+		if !f.ok:
+			for k CV[i].len: CV[i][k] = 0
+			f = gif::next(DATA[i][..], 13 + m.gn * 3, m.w, m.h, m.gn, CV[i], KEEP[i])
+		if !f.ok: ANIMS[i].due = now + 3600.0; continue
+		base := if now - m.due > 0.5 { now } else { m.due }
+		ANIMS[i] = Anim{m.url, m.w, m.h, m.gn, f.p, f.disp, f.x, f.y, f.w, f.h, base + f.ms as real / 1000.0}
+		paint::image(m.url, CV[i][..], m.w, m.h)
+		hit = true
+	hit
 want(url const byte[:]):
 	if url.len == 0: return
 	a := dom::atom(url)

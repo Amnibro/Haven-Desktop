@@ -4,6 +4,7 @@ namespace gif
 use std
 
 ```he
+struct Frame { p int = 0, ms int = 0, disp int = 0, x int = 0, y int = 0, w int = 0, h int = 0, ok bool = false }
 w2(b const byte[:], i int) int: (b[i] as int) | ((b[i + 1] as int) << 8)
 lzw(d const byte[:], mc int, want int, out byte[>..]&):
 	if mc < 2 || mc > 8: return
@@ -26,14 +27,17 @@ lzw(d const byte[:], mc int, want int, out byte[>..]&):
 		old = cur
 		while sp > 0: sp -= 1; out.push(stk[sp])
 row(r int, h int) int: a := (h + 7) / 8; b := (h + 3) / 8; c := (h + 1) / 4; if r < a { r * 8 } else if r < a + b { (r - a) * 8 + 4 } else if r < a + b + c { (r - a - b) * 4 + 2 } else { (r - a - b - c) * 2 + 1 }
-decode(b const byte[:], px byte[>..]&) int, int, bool:
-	if b.len < 14 || b[0] != 'G' || b[1] != 'I' || b[2] != 'F': return 0, 0, false
-	W := w2(b, 6); H := w2(b, 8); fl := b[10] as int; gn := if (fl & 128) != 0 { 1 << ((fl & 7) + 1) } else { 0 }; p ~= 13 + gn * 3; tr ~= -1
-	if W <= 0 || H <= 0 || W > 4096 || H > 4096: return 0, 0, false
+head(b const byte[:]) int, int, int:
+	if b.len < 14 || b[0] != 'G' || b[1] != 'I' || b[2] != 'F': return 0, 0, 0
+	W := w2(b, 6); H := w2(b, 8); fl := b[10] as int
+	if W <= 0 || H <= 0 || W > 4096 || H > 4096: return 0, 0, 0
+	return W, H, if (fl & 128) != 0 { 1 << ((fl & 7) + 1) } else { 0 }
+next(b const byte[:], at int, W int, H int, gn int, px byte[>..]&, keep byte[>..]&, draw bool = true) Frame:
+	p ~= at; tr ~= -1; ms ~= 0; disp ~= 0
 	while p + 1 < b.len:
 		t := b[p] as int; p += 1
 		if t == 0x21:
-			if b[p] as int == 0xF9 && p + 5 < b.len && ((b[p + 2] as int) & 1) != 0: tr = b[p + 5] as int
+			if b[p] as int == 0xF9 && p + 5 < b.len: tr = if ((b[p + 2] as int) & 1) != 0 { b[p + 5] as int } else { -1 }; disp = ((b[p + 2] as int) >> 2) & 7; ms = w2(b, p + 3) * 10
 			p += 1
 			while p < b.len && b[p] as int != 0: p += (b[p] as int) + 1
 			p += 1; continue
@@ -44,11 +48,21 @@ decode(b const byte[:], px byte[>..]&) int, int, bool:
 		data byte[>..] ~= []; idx byte[>..] ~= []; mc := b[p] as int; p += 1
 		while p < b.len && b[p] as int != 0 && data.len < 16777216: n := b[p] as int; data.append(b[p + 1..min(b.len, p + 1 + n)]); p += n + 1
 		if data.len >= 16777216: break
-		lzw(data[..], mc, fw * fh, idx); px.resize(W * H * 4, 0)
+		if !draw: return Frame{p + 1, if ms < 20 { 100 } else { ms }, disp, fx, fy, fw, fh, data.len > 0}
+		lzw(data[..], mc, fw * fh, idx)
+		if px.len < W * H * 4: px.resize(W * H * 4, 0)
+		if disp == 3: keep.clear(); keep.append(px[..])
 		for i idx.len:
 			v := idx[i] as int; x := fx + i % fw; y := fy + (if (lf & 64) != 0 { row(i / fw, fh) } else { i / fw }); o := (y * W + x) * 4
 			if v == tr || v >= cn || x >= W || y >= H: continue
 			px[o] = b[ct + v * 3]; px[o + 1] = b[ct + v * 3 + 1]; px[o + 2] = b[ct + v * 3 + 2]; px[o + 3] = 255
-		return W, H, idx.len > 0
-	return 0, 0, false
+		return Frame{p + 1, if ms < 20 { 100 } else { ms }, disp, fx, fy, fw, fh, idx.len > 0}
+	Frame{}
+decode(b const byte[:], px byte[>..]&) int, int, bool:
+	W, H, gn := head(b)
+	if W == 0: return 0, 0, false
+	keep byte[>..] ~= []
+	px.resize(W * H * 4, 0)
+	f := next(b, 13 + gn * 3, W, H, gn, px, keep)
+	return if f.ok { W } else { 0 }, if f.ok { H } else { 0 }, f.ok
 ```
