@@ -249,10 +249,26 @@ inlinecode(s const byte[:]) byte[>..]:
 				continue
 		o.push(s[i]); i += 1
 	o
+brief(url const byte[:]) byte[>..]:
+	a := find(url, "://")
+	if a < 0: return str(url)
+	r := url[a + 3..url.len]
+	he ~= r.len
+	for i r.len: if he == r.len && (r[i] == '/' || r[i] == '?' || r[i] == '#'): he = i
+	pe ~= r.len
+	for i he..r.len: if pe == r.len && (r[i] == '?' || r[i] == '#'): pe = i
+	at ~= -1
+	for i he: if r[i] == '@': at = i
+	host := lower(r[at + 1..he])
+	pz := if pe > he && r[pe - 1] == '/' { pe - 1 } else { pe }
+	label := str(host[if starts_with(host[..], "www.") { 4 } else { 0 }..host.len], r[he..pz])
+	if label.len > 50: return str(label[0..49], "…")
+	if pe < r.len: return str(label[..], "…")
+	label
 link(url const byte[:], text const byte[:], masked bool) byte[>..]:
 	u := e(unesc(url)[..])
 	if masked: return str("<a href=\"", u[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" title=\"", u[..], "\" data-masked-link=\"true\">", text, "</a>")
-	str("<a href=\"", u[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">", u[..], "</a>")
+	str("<a href=\"", u[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" title=\"", u[..], "\">", e(brief(unesc(url)[..])[..])[..], "</a>")
 image(url const byte[:], alt const byte[:]) byte[>..]: str("<img src=\"", e(unesc(url)[..])[..], "\" class=\"chat-image\" alt=\"", alt, "\">")
 links(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []

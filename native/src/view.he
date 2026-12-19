@@ -128,7 +128,7 @@ item(s core::Srv&, k int, sub bool, parent int, w vmsg::Me&, kids bool, hide boo
 	o.append(" draggable=\"true\"")
 	if hide: o.append(" style=\"display:none\"")
 	o.push('>')
-	if kids: o.append(str("<span class=\"channel-collapse-arrow", if folded(str("sub:", c.code)[..]) { " collapsed" } else { "" }, "\" title=\"", tr("channels.expand_collapse")[..], "\">▾</span>")[..])
+	o.append(str("<span class=\"channel-tree-slot\">", if kids { str("<span class=\"channel-collapse-arrow", if folded(str("sub:", c.code)[..]) { " collapsed" } else { "" }, "\" title=\"", tr("channels.expand_collapse")[..], "\">▾</span>") } else { str("") }, "</span>", if sub { str("<span class=\"channel-tree-indent tree-depth-", if tag.len > 0 { "2" } else { "1" }, "\"></span>") } else { str("") })[..])
 	o.append(str("<span class=\"channel-hash\">", mark, "</span><span class=\"channel-name\">", vfmt::e(c.name[..])[..], "</span>")[..])
 	if badges.len > 0: o.append(str("<span class=\"channel-indicators\" style=\"margin-left:auto;display:flex;gap:2px;align-items:center;flex-shrink:0\">", badges[..], "</span>")[..])
 	live := core::in_call(s) && s.call[0].code[..] == c.code[..]
@@ -203,7 +203,7 @@ channels(s core::Srv&) byte[>..]:
 				tkey := str("tag:", p.code, ":", tag)
 				gone := shut || folded(str("sub:", p.code)[..])
 				if tagged && (x == 0 || vfmt::lower(kids[x].cat[..])[..] != vfmt::lower(last[..])[..]):
-					o.append(str("<div class=\"sub-channel-item sub-tag-label\" data-parent-id=\"", parents[i].id, "\" data-parent-code=\"", vfmt::e(p.code[..])[..], "\" data-tag-name=\"", vfmt::e(tag[..])[..], "\" style=\"padding:4px 12px 2px 28px;font-size:0.65rem;text-transform:uppercase;letter-spacing:0.05em;opacity:0.35;user-select:none;font-weight:600;cursor:pointer;display:", if gone { "none" } else { "flex" }, ";align-items:center;gap:4px\"><span class=\"cat-collapse-arrow", if folded(tkey[..]) { " collapsed" } else { "" }, "\">▾</span><span>", vfmt::e(tag[..])[..], "</span></div>")[..])
+					o.append(str("<div class=\"sub-channel-item sub-tag-label\" data-parent-id=\"", parents[i].id, "\" data-parent-code=\"", vfmt::e(p.code[..])[..], "\" data-tag-name=\"", vfmt::e(tag[..])[..], "\"", if gone { " style=\"display:none\"" } else { "" }, "><span class=\"channel-tree-slot\"></span><span class=\"channel-tree-indent tree-depth-1\"></span><span class=\"cat-collapse-arrow", if folded(tkey[..]) { " collapsed" } else { "" }, "\">▾</span><span>", vfmt::e(tag[..])[..], "</span></div>")[..])
 				last = vfmt::cp(kids[x].cat[..])
 				o.append(item(s, kids[x].k, true, parents[i].id, w, false, gone || (tagged && folded(tkey[..])), if tagged { tag[..] } else { none[..] }, cats[c][..], p.code[..])[..])
 	if tabs && heads.len > 0: o = str("<div class=\"category-tabs\">", heads[..], "</div>", o[..])
