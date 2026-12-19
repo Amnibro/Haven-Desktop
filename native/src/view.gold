@@ -528,6 +528,57 @@ made(tag const byte[:], id const byte[:], class const byte[:], html const byte[:
 	if class.len > 0: page::attr(n, "class", class)
 	page::fill(n, html)
 	n
+LMOVES int[>..] ~= []
+LMADE int[>..] ~= []
+LCLS int[>..] ~= []
+LCLSN byte[>..][>..] ~= []
+LATTR byte[>..][>..] ~= []
+LSTY int[>..] ~= []
+LSTYN byte[>..][>..] ~= []
+LNOW byte[>..] ~= []
+LTXT byte[>..] ~= []
+LCAN ~= false
+LCANT ~= false
+laykey(s core::Srv&) byte[>..]: prefs::get(s, "layout", "CompactLayout")
+layfile(s core::Srv&) byte[>..]:
+	k := laykey(s)
+	if k.len == 0 { str("") } else { str("/plugins/", k[..], ".plugin.js") }
+within(n int, e int) bool:
+	m ~= n
+	while m != 0 && m != e: m = dom::NODES[m].up as int
+	e != 0 && m == e
+trf(k const byte[:], def const byte[:]) byte[>..]:
+	v := page::tr(k)
+	if v[..] == k { vfmt::e(def) } else { vfmt::e(v[..]) }
+laymove(n int, parent int, at int):
+	if n == 0 || parent == 0: return
+	LMOVES.push(n); LMOVES.push(dom::NODES[n].up as int); LMOVES.push(dom::NODES[n].next as int)
+	move(n, parent, at)
+laymade(tag const byte[:], id const byte[:], class const byte[:], html const byte[:]) int:
+	n := made(tag, id, class, html)
+	LMADE.push(n)
+	n
+laycls(n int, c const byte[:]):
+	if n == 0 || dom::iscls(n, c): return
+	page::cls(n, c, true); LCLS.push(n); LCLSN.push(vfmt::cp(c))
+layattr(k const byte[:], v const byte[:]):
+	page::attr(htmlel(), k, v); LATTR.push(vfmt::cp(k))
+laysty(n int, k const byte[:], v const byte[:]):
+	page::setstyle(n, k, v); LSTY.push(n); LSTYN.push(vfmt::cp(k))
+layoff():
+	i ~= LMOVES.len - 3
+	while i >= 0:
+		at := LMOVES[i + 2]
+		move(LMOVES[i], LMOVES[i + 1], if at != 0 && dom::NODES[at].up as int == LMOVES[i + 1] { at } else { 0 })
+		i -= 3
+	for n LMADE: dom::detach(n)
+	for i LCLS.len: page::cls(LCLS[i], LCLSN[i][..], false)
+	for i LSTY.len: page::setstyle(LSTY[i], LSTYN[i][..], "")
+	for k LATTR: page::noattr(htmlel(), k[..])
+	if LTXT.len > 0: page::text(page::el("create-channel-btn"), "+")
+	for c ["dms-open"]: page::cls(htmlel(), c, false); page::cls(classed(page::ROOT, "sidebar"), c, false)
+	for id ["channels-pane", "dm-pane"]: page::cls(page::el(id), "pane-hidden", false)
+	LMOVES.clear(); LMADE.clear(); LCLS.clear(); LCLSN.clear(); LATTR.clear(); LSTY.clear(); LSTYN.clear(); LTXT.clear()
 compact():
 	rail := region(page::ROOT, "server-rail")
 	nav := region(page::ROOT, "navigation-sidebar")
@@ -537,15 +588,187 @@ compact():
 	vs := region(page::ROOT, "voice-settings")
 	vc := region(page::ROOT, "voice-controls")
 	if rail == 0 || nav == 0 || acct == 0 || foot == 0 || acts == 0: return
-	move(rail, nav, dom::NODES[nav].first as int)
-	move(acct, foot, acts)
-	move(vs, foot, acct)
-	move(vc, foot, acct)
+	layattr("data-compact-layout", "1"); layattr("data-compact-layout-desktop", "1")
+	laymove(rail, nav, dom::NODES[nav].first as int)
+	laymove(acct, foot, acts)
+	laymove(vs, foot, acct)
+	laymove(vc, foot, acct)
 	if vc != 0:
 		for pair ["position=static !important", "top=auto !important", "right=auto !important", "bottom=auto !important", "left=auto !important", "width=auto !important", "max-width=none !important", "transform=none !important", "z-index=auto !important", "border=0 !important", "border-radius=0 !important", "box-shadow=none !important", "overflow=auto hidden !important", "resize=none !important"]:
 			k := find(pair, "=")
-			page::setstyle(vc, pair[0..k], pair[k + 1..pair.len])
+			laysty(vc, pair[0..k], pair[k + 1..pair.len])
+tabpick(s core::Srv&, tab const byte[:]):
+	t := page::el("channel-dm-select")
+	if t == 0: return
+	if prefs::get(s, "ChannelTabsLayout.activeTab", "channels")[..] != tab: prefs::set(s, "ChannelTabsLayout.activeTab", tab)
+	m ~= dom::step(t, t)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::hasattr(m, "data-channel-tab"):
+			on := dom::attrv(m, "data-channel-tab") == tab
+			page::cls(m, "active", on); page::attr(m, "aria-selected", if on { "true" } else { "false" })
+		m = dom::step(m, t)
+	page::cls(page::el("channels-pane"), "pane-hidden", tab != "channels")
+	page::cls(page::el("dm-pane"), "pane-hidden", tab != "DMs")
 	dom::DIRTY = 1
+tabmodal(on bool):
+	show("join-create-modal", on, "flex")
+	if on: hin::focus(page::el("channel-code-input"), false)
+	dom::DIRTY = 1
+tabs(s core::Srv&):
+	split := page::el("sidebar-split")
+	if split == 0 || page::el("channels-pane") == 0 || page::el("dm-pane") == 0: return
+	layattr("data-sidebar-tabs-layout", "1")
+	dot := "<span class=\"channel-tab-notify-dot-indicator\"></span> </span> </button>"
+	t := laymade("div", "channel-dm-select", "sidebar-section channel-tabs", str("<button type=\"button\" class=\"channel-tab settings-tab\" data-channel-tab=\"channels\"> # <span class=\"channel-tab-label\">", trf("app.sidebar.channels", "Channels")[..], "</span> <span class=\"channel-tab-notify-dot settings-tab\" id=\"channels-channel-tab-notify-dot\" style=\"display:none\"> ", dot, " <button type=\"button\" class=\"channel-tab settings-tab\" data-channel-tab=\"DMs\"> 👥 <span class=\"channel-tab-label\">DMs</span> <span class=\"channel-tab-notify-dot settings-tab\" id=\"DMs-channel-tab-notify-dot\" style=\"display:none\"> ", dot, " <button type=\"button\" class=\"join-create-btn\" id=\"join-create-btn\" title=\"Join or create channels\" aria-label=\"Join or create channels\">➕</button>")[..])
+	page::attr(t, "data-mod-id", "channel-dm-select")
+	dom::before(dom::NODES[split].up as int, t, split)
+	m := laymade("div", "join-create-modal", "modal-overlay", str("<div class=\"modal modal-wide channel-tabs-modal\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"channel-tabs-modal-title\"> <h3 id=\"channel-tabs-modal-title\"> ➕ Join or Create Channel </h3> <div class=\"channel-tabs-modal-content\"></div> <div class=\"modal-actions\"> <button type=\"button\" class=\"btn-sm\" id=\"close-join-create-btn\">", trf("modals.common.close", "Close")[..], "</button> </div> </div>")[..])
+	page::setstyle(m, "display", "none")
+	dom::before(body(), m, 0)
+	box := classed(m, "channel-tabs-modal-content")
+	laymove(region(page::ROOT, "join-channel"), box, 0)
+	laymove(page::el("admin-controls"), box, 0)
+	cb := page::el("create-channel-btn")
+	if cb != 0: LTXT = vfmt::cp("1"); page::text(cb, page::tr("modals.create_sub.create_btn")[..])
+	tabpick(s, prefs::get(s, "ChannelTabsLayout.activeTab", "channels")[..])
+tabclick(s core::Srv&, n int) int:
+	m := page::el("join-create-modal")
+	tb := dom::up_attr(n, "data-channel-tab")
+	if tb != 0 && within(tb, page::el("channel-dm-select")): tabpick(s, dom::attrv(tb, "data-channel-tab")); return -1
+	if within(n, page::el("join-create-btn")): tabmodal(true); return -1
+	if within(n, page::el("close-join-create-btn")) || n == m: tabmodal(false); return -1
+	if dom::up_cls(n, "temp-channel-create-btn") != 0 && within(n, page::el("channel-list")): tabmodal(true); return 0
+	if dom::up_cls(n, "channel-item") != 0: tabpick(s, if within(n, page::el("dm-list")) { "DMs" } else { "channels" })
+	ji := page::el("channel-code-input"); ci := page::el("new-channel-name")
+	if (within(n, page::el("join-channel-btn")) && ji != 0 && trim(hin::value(ji)[..]).len > 0) || (within(n, page::el("create-channel-btn")) && ci != 0 && trim(hin::value(ci)[..]).len > 0): tabmodal(false); tabpick(s, "channels")
+	0
+chromemenu(open bool):
+	page::flag(page::el("channel-actions-menu"), "hidden", !open)
+	page::attr(page::el("channel-actions-btn"), "aria-expanded", if open { "true" } else { "false" })
+	dom::DIRTY = 1
+chromedms(open bool):
+	page::cls(htmlel(), "dms-open", open); page::cls(classed(page::ROOT, "sidebar"), "dms-open", open)
+	page::attr(page::el("dm-dock-btn"), "aria-pressed", if open { "true" } else { "false" })
+	dom::DIRTY = 1
+chromehome(open bool):
+	hm := page::el("home-server-menu"); home := page::el("home-server")
+	if hm == 0 || home == 0: return
+	page::flag(hm, "hidden", !open); page::attr(home, "aria-expanded", if open { "true" } else { "false" })
+	if open:
+		r := modal::rectof(home)
+		wide := page::WIDE as real / page::SCALE as real
+		page::setstyle(hm, "left", str(max(8.0, min(r[0], wide - 200.0)) as int, "px")[..])
+		page::setstyle(hm, "top", str((r[1] + r[3] + 7.0) as int, "px")[..])
+	dom::DIRTY = 1
+chrome(s core::Srv&):
+	layattr("data-chrome-layout", "1")
+	tog ~= page::el("channels-toggle")
+	if tog == 0: tog = classed(page::ROOT, "channels-toggle")
+	if tog != 0:
+		for id ["sub-channel-panel-btn", "organize-channels-btn"]: laycls(page::el(id), "channel-header-util")
+		add := laymade("button", "channel-actions-btn", "icon-btn small channel-actions-add-btn chrome-chip", "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M12 5v14M5 12h14\"/></svg>")
+		for pair ["type=button", "title=Join or create a channel", "aria-haspopup=menu", "aria-expanded=false", "style=position:relative;z-index:2"]:
+			k := find(pair, "=")
+			page::attr(add, pair[0..k], pair[k + 1..pair.len])
+		dom::before(tog, add, 0)
+		menu := laymade("span", "channel-actions-menu", "channel-actions-menu", str("<button type=\"button\" role=\"menuitem\" data-action=\"join\">", trf("app.sidebar.join_channel", "Join channel")[..], "</button><button type=\"button\" role=\"menuitem\" data-action=\"create\"", if LCAN { "" } else { " class=\"is-disabled\"" }, " aria-disabled=\"", if LCAN { "false" } else { "true" }, "\">", trf("app.sidebar.create_channel", "Create channel")[..], "</button><button type=\"button\" role=\"menuitem\" data-action=\"temp\"", if LCANT { "" } else { " class=\"is-disabled\"" }, " aria-disabled=\"", if LCANT { "false" } else { "true" }, "\">", trf("channels.create_temp_channel", "Temporary channel")[..], "</button>")[..])
+		page::attr(menu, "role", "menu"); page::flag(menu, "hidden", true)
+		dom::before(tog, menu, 0)
+	bar ~= classed(page::ROOT, "sidebar-bottom-bar")
+	if bar == 0: bar = region(page::ROOT, "sidebar-actions")
+	if bar != 0:
+		dm := laymade("button", "dm-dock-btn", "sidebar-bottom-btn chrome-chip", "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 15a3.2 3.2 0 0 1-3.2 3.2H8.4L4 21.5V6.2A3.2 3.2 0 0 1 7.2 3h10.6A3.2 3.2 0 0 1 21 6.2Z\"/></svg>")
+		page::attr(dm, "type", "button"); page::attr(dm, "title", trf("app.sidebar.direct_messages", "Direct messages")[..]); page::attr(dm, "aria-pressed", "false")
+		dom::before(bar, dm, dom::NODES[bar].first as int)
+		pb := laymade("button", "people-dock-btn", "sidebar-bottom-btn chrome-chip", "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M23 21v-2a4 4 0 0 0-3-3.87\"/><path d=\"M16 3.13a4 4 0 0 1 0 7.75\"/></svg>")
+		rs := page::el("right-sidebar")
+		page::attr(pb, "type", "button"); page::attr(pb, "title", "People"); page::attr(pb, "aria-pressed", if rs != 0 && !dom::iscls(rs, "collapsed") { "true" } else { "false" })
+		dom::before(bar, pb, dm)
+		laymove(page::el("dm-unread-badge"), dm, 0)
+	if page::el("home-server") != 0:
+		hm := laymade("div", "home-server-menu", "home-server-menu", str("<button type=\"button\" data-home-action=\"add-server\">➕ ", trf("app.sidebar.add_server", "Add Server")[..], "</button><button type=\"button\" data-home-action=\"manage-servers\">⚙️ ", trf("app.sidebar.manage_servers", "Manage Servers")[..], "</button><button type=\"button\" data-home-action=\"sync-servers\">🔄 ", trf("app.sidebar.sync_servers", "Sync Servers")[..], "</button><button type=\"button\" data-home-action=\"server-settings\">🛠️ Server Settings</button><button type=\"button\" data-home-action=\"app-settings\">🔧 App Settings</button>")[..])
+		page::flag(hm, "hidden", true)
+		dom::before(body(), hm, 0)
+	tb := page::el("threads-toggle-btn")
+	if tb != 0:
+		laycls(tb, "header-icon-with-badge")
+		bd := laymade("span", "threads-toggle-badge", "header-icon-badge", "")
+		page::flag(bd, "hidden", true)
+		dom::before(tb, bd, 0)
+chromeact(s core::Srv&, act const byte[:]) int:
+	which := if act == "join" { "join" } else { "create" }
+	if act == "temp" && !LCAN: return max(classed(page::el("channel-list"), "temp-channel-create-btn"), 0) - (if classed(page::el("channel-list"), "temp-channel-create-btn") == 0 { 1 } else { 0 })
+	if dom::iscls(page::el(str(which, "-section-body")[..]), "collapsed"): section(s, which, true)
+	hin::focus(page::el(if act == "join" { "channel-code-input" } else { "new-channel-name" }), false)
+	tmp := page::el("new-channel-temporary")
+	if act != "join" && tmp != 0 && ((dom::NODES[tmp].flags & dom::CHECKED) != 0) != (act == "temp"): return tmp
+	-1
+chromeclick(s core::Srv&, n int) int:
+	menu := page::el("channel-actions-menu"); hm := page::el("home-server-menu")
+	if within(n, page::el("channel-actions-btn")): chromemenu(menu != 0 && dom::hasattr(menu, "hidden")); return -1
+	if within(n, menu):
+		it := dom::up_attr(n, "data-action")
+		if it == 0 || dom::iscls(it, "is-disabled"): return -1
+		chromemenu(false)
+		return chromeact(s, dom::attrv(it, "data-action"))
+	if menu != 0 && !dom::hasattr(menu, "hidden"): chromemenu(false)
+	pb := page::el("people-dock-btn"); rs := page::el("right-sidebar")
+	if within(n, pb):
+		page::attr(pb, "aria-pressed", if rs != 0 && dom::iscls(rs, "collapsed") { "true" } else { "false" })
+		return max(page::el("sidebar-toggle-btn"), 0) - (if page::el("sidebar-toggle-btn") == 0 { 1 } else { 0 })
+	if within(n, page::el("dm-dock-btn")): chromedms(!dom::iscls(htmlel(), "dms-open")); return -1
+	if dom::iscls(htmlel(), "dms-open"):
+		if !within(n, page::el("dm-pane")): chromedms(false)
+		else if within(n, page::el("dm-toggle-header")):
+			b ~= n
+			while b != 0 && dom::NODES[b].tag != 0 && dom::tagname(b) != "button" && b != page::el("dm-toggle-header"): b = dom::NODES[b].up as int
+			if b == page::el("dm-toggle-header"): chromedms(false); return -1
+	if within(n, hm):
+		it := dom::up_attr(n, "data-home-action")
+		if it == 0: return -1
+		chromehome(false)
+		act := dom::attrv(it, "data-home-action")
+		to := page::el(if act == "add-server" { "add-server-btn" } else if act == "manage-servers" { "manage-servers-btn" } else if act == "sync-servers" { "sync-servers-btn" } else { "open-settings-btn" })
+		return if to != 0 { to } else { -1 }
+	if within(n, page::el("home-server")): chromehome(hm != 0 && dom::hasattr(hm, "hidden")); return -1
+	if hm != 0 && !dom::hasattr(hm, "hidden"): chromehome(false)
+	0
+laywear(s core::Srv&):
+	layoff()
+	k := laykey(s)
+	LNOW = vfmt::cp(k[..])
+	page::layout(layfile(s)[..])
+	page::flag(htmlel(), "data-haven-original-layout", k.len == 0)
+	if k.len > 0: layattr("data-haven-layout-owner", k[..])
+	if k[..] == "CompactLayout": compact()
+	else if k[..] == "ChannelTabsLayout": tabs(s)
+	else if k[..] == "ChromeLayout": chrome(s)
+	laydots(s)
+	s.rev += 1
+	dom::DIRTY = 1
+layset(s core::Srv&, key const byte[:]):
+	if LNOW[..] == key: return
+	k := vfmt::cp(key)
+	prefs::set(s, "layout", k[..])
+	laywear(s)
+layclick(s core::Srv&, n int) int:
+	lb := dom::up_cls(n, "layout-opt")
+	if lb != 0: layset(s, dom::attrv(lb, "data-layout")); return 0
+	if LNOW[..] == "ChannelTabsLayout": return tabclick(s, n)
+	if LNOW[..] == "ChromeLayout": return chromeclick(s, n)
+	0
+layesc() bool:
+	m := page::el("join-create-modal"); menu := page::el("channel-actions-menu"); hm := page::el("home-server-menu")
+	if m != 0 && dom::attrv(m, "style") != "display:none" && find(dom::attrv(m, "style"), "none") < 0: tabmodal(false); return true
+	if menu != 0 && !dom::hasattr(menu, "hidden"): chromemenu(false); return true
+	if hm != 0 && !dom::hasattr(hm, "hidden"): chromehome(false); return true
+	if LNOW[..] == "ChromeLayout" && dom::iscls(htmlel(), "dms-open"): chromedms(false); return true
+	false
+laydots(s core::Srv&):
+	if LNOW[..] != "ChannelTabsLayout": return
+	cu ~= false
+	for i s.chans.len: if !s.chans[i].dm && s.chans[i].unread > 0 && s.chans[i].code[..] != s.cur[..]: cu = true
+	show("channels-channel-tab-notify-dot", cu, ""); show("DMs-channel-tab-notify-dot", dmunread(s) > 0, "")
 account(s core::Srv&):
 	acct := region(page::ROOT, "account")
 	names := classed(acct, "user-names")
@@ -581,7 +804,7 @@ scheme():
 		dom::DIRTY = 1
 rootel(s core::Srv&):
 	root := htmlel()
-	for pair ["data-toggle-style=switch", "data-density=cozy", "data-haven-density=cozy", "data-channel-scroll=separate", "data-text-size=100", "data-emoji-style=system", "data-toolbaricons=mono", "data-icon-pack=mono", "data-desktop-app=1", "data-roledisplay=colored-name", "data-official-style=text", "data-color-scheme=dark", "data-compact-layout=1", "data-compact-layout-desktop=1"]:
+	for pair ["data-toggle-style=switch", "data-density=cozy", "data-haven-density=cozy", "data-channel-scroll=separate", "data-text-size=100", "data-emoji-style=system", "data-toolbaricons=mono", "data-icon-pack=mono", "data-desktop-app=1", "data-roledisplay=colored-name", "data-official-style=text", "data-color-scheme=dark"]:
 		k := find(pair, "=")
 		page::attr(root, pair[0..k], pair[k + 1..pair.len])
 theme(s core::Srv&):
@@ -615,7 +838,8 @@ startup(s core::Srv&, w vmsg::Me&):
 	if bar != 0: page::setstyle(bar, "display", "flex")
 	show("admin-controls", w.admin || vmsg::has(w, "create_channel"), "block")
 	show("organize-channels-btn", w.admin || vmsg::has(w, "manage_channels"), "")
-	compact()
+	LCAN = w.admin || vmsg::has(w, "create_channel"); LCANT = LCAN || vmsg::has(w, "create_temp_channel")
+	laywear(s)
 	account(s)
 	templates()
 	tog := page::el("sidebar-toggle-btn")
@@ -742,6 +966,7 @@ sync(s core::Srv&):
 		n := dmunread(s)
 		page::text(badge, str(n)[..])
 		page::setstyle(badge, "display", if n > 0 { "" } else { "none" })
+	laydots(s)
 	put(2, "online-users", members(s)[..])
 	header(s, w)
 	typing(s)

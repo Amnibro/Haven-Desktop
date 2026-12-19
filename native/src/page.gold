@@ -37,6 +37,7 @@ KEEP ~= -1.0
 STICK ~= 0
 STUCK ~= true
 PLUGINS byte[>..][>..] ~= []
+LAYOUT byte[>..] ~= []
 PAINTED ~= 0
 copyof(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []
@@ -288,21 +289,32 @@ drop(g int):
 	dom::DIRTY = 1
 sheets():
 	css::sheet(ALLCSS[..]); css::sheet(dom::STYLES[..])
-	for p PLUGINS:
-		src := body(p[..])
-		k := find(src, ".CSS = `")
-		if k < 0: continue
-		rest := src[k + 8..src.len]
-		z := find(rest, "`")
-		if z > 0: css::sheet(rest[0..z])
+	src := if LAYOUT.len > 0 { body(LAYOUT[..]) } else { "" }
+	for mark ["CSS = `", "textContent = `"]:
+		at ~= 0
+		while at < src.len:
+			rest := src[at..src.len]
+			k := find(rest, mark)
+			if k < 0: break
+			tail := rest[k + mark.len..rest.len]
+			z := find(tail, "`")
+			if z < 0: break
+			css::sheet(tail[0..z])
+			at += k + mark.len + z + 1
 	if OWN.len > 0: css::sheet(OWN[..])
 	if EXTRA.len > 0: css::sheet(EXTRA[..])
-extra(text const byte[:]):
-	if EXTRA[..] == text: return
-	EXTRA = vfmt::cp(text)
+resheet():
 	css::reset(); style::flush(); ua::load(); sheets()
 	css::viewport(WIDE as real / SCALE, TALL as real / SCALE)
 	dom::DIRTY = 1
+extra(text const byte[:]):
+	if EXTRA[..] == text: return
+	EXTRA = vfmt::cp(text)
+	resheet()
+layout(p const byte[:]):
+	if LAYOUT[..] == p: return
+	LAYOUT = vfmt::cp(p)
+	resheet()
 build():
 	css::reset(); dom::reset(); layout::reset(); hin::reset()
 	ROOT = dom::document(body(PAGE[..]))

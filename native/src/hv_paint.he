@@ -22,6 +22,7 @@ POLYS float4[>..] ~= []
 BATCHES Batch[>..<] ~= []
 CTXS Ctx[>..<] ~= []
 LATER Later[>..<] ~= []
+BACK ~= 0
 SLOTS Slot[>..<] ~= []
 IMGS Img[>..<] ~= []
 GKEYS ~= dictionary<int, i32>{}
@@ -443,12 +444,24 @@ layers(s style::Style, x real, y real, w real, h real, bt real, br real, bb real
 				nw, nh := svg::extent(L.url)
 				dw ~= nw; dh ~= nh
 				if L.size == 1 || L.size == 2:
-					sc := if L.size == 1 { max(w / nw, h / nh) } else { min(w / nw, h / nh) }
+					sc := if L.size == 1 { max(aw / nw, ah / nh) } else { min(aw / nw, ah / nh) }
 					dw = nw * sc; dh = nh * sc
 				else if L.size == 3:
-					dw = if L.sx.k != value::AUTO { value::solve(L.sx, w) } else { nw }
-					dh = if L.sy.k != value::AUTO { value::solve(L.sy, h) } else if L.sx.k != value::AUTO { dw * nh / nw } else { nh }
-				vector(0, L.url, ax + value::solve(L.posx, aw - dw), ay + value::solve(L.posy, ah - dh), dw, dh, 0xff000000, ctx)
+					dh = if L.sy.k != value::AUTO { value::solve(L.sy, ah) } else if L.sx.k != value::AUTO { value::solve(L.sx, aw) * nh / nw } else { nh }
+					dw = if L.sx.k != value::AUTO { value::solve(L.sx, aw) } else if L.sy.k != value::AUTO { dh * nw / nh } else { nw }
+				if dw < 1.0 || dh < 1.0: continue
+				px := ax + value::solve(L.posx, aw - dw); py := ay + value::solve(L.posy, ah - dh)
+				wide := L.repeat == 0 || L.repeat == 2; tall := L.repeat == 0 || L.repeat == 3
+				cc := cliprect(device(x, y, w, h), ctx)
+				ty ~= if tall { py - ceil((py - y) / dh) * dh } else { py }; rows ~= 0
+				while ty < y + h && rows < 77:
+					tx ~= if wide { px - ceil((px - x) / dw) * dw } else { px }; cols ~= 0
+					while tx < x + w && cols < 77:
+						vector(0, L.url, tx, ty, dw, dh, 0xff000000, cc)
+						tx += dw; cols += 1
+						if !wide: break
+					ty += dh; rows += 1
+					if !tall: break
 			if k == 0: continue
 			IMGS[k - 1].at = STAMP
 			m := IMGS[k - 1]
@@ -461,9 +474,12 @@ layers(s style::Style, x real, y real, w real, h real, bt real, br real, bb real
 				dw = if L.sx.k != value::AUTO { value::solve(L.sx, aw) } else { nw }
 				dh = if L.sy.k != value::AUTO { value::solve(L.sy, ah) } else if L.sx.k != value::AUTO { dw * nh / nw } else { nh }
 			ix := ax + value::solve(L.posx, aw - dw); iy := ay + value::solve(L.posy, ah - dh)
-			q := device(x, y, w, h)
+			qx := if L.repeat == 3 { max(x, ix) } else { x }; qy := if L.repeat == 2 { max(y, iy) } else { y }
+			qw := (if L.repeat == 3 { min(x + w, ix + dw) } else { x + w }) - qx; qh := (if L.repeat == 2 { min(y + h, iy + dh) } else { y + h }) - qy
+			if qw <= 0.0 || qh <= 0.0: continue
+			q := device(qx, qy, qw, qh)
 			tile := L.repeat != 1 && L.repeat != 7 && (dw < w - 0.5 || dh < h - 0.5)
-			uv := float4{((x - ix) / dw) as f32, ((y - iy) / dh) as f32, ((x + w - ix) / dw) as f32, ((y + h - iy) / dh) as f32}
+			uv := float4{((qx - ix) / dw) as f32, ((qy - iy) / dh) as f32, ((qx + qw - ix) / dw) as f32, ((qy + qh - iy) / dh) as f32}
 			push(8, if tile { 1 } else { 0 }, q, r, float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{0.0, 0.0, q.z, q.w}, uv, ctx, k)
 border(x real, y real, w real, h real, r float4, t real, rt real, b real, l real, ct u32, cr u32, cb u32, cl u32, dashed int, ctx int):
 	if t <= 0.0 && rt <= 0.0 && b <= 0.0 && l <= 0.0: return
@@ -510,7 +526,7 @@ decorate(b int, x real, y real, ctx int):
 	if B.kind == layout::TEXT || B.kind == layout::INLINE || B.kind == layout::BR: return
 	let s .= layout::st(b)
 	if s.pe == 0 && s.vis != 1: hit(B.node, 0, x, y, B.w, B.h, ctx)
-	box(s, x, y, B.w, B.h, B.bt, B.br, B.bb, B.bl, ctx)
+	if B.node != BACK || s.nlayers > 0: box(s, x, y, B.w, B.h, B.bt, B.br, B.bb, B.bl, ctx)
 atlasput(w int, h int) int, int:
 	if AX + w + 1 > ASIZE:
 		AY += ASH + 1; AX = 1; ASH = 0
@@ -1059,11 +1075,12 @@ recursive stacking(b int, x real, y real, ctx int):
 canvas(root int) u32:
 	h ~= dom::NODES[root].first as int
 	while h != 0 && dom::tagname(h) != "html": h = dom::NODES[h].next
+	BACK = 0
 	if h == 0: return 0xff000000 as u32
-	if alpha(style::STY[h].bg) > 0: return style::STY[h].bg
+	if alpha(style::STY[h].bg) > 0: BACK = h; return style::STY[h].bg
 	c ~= dom::NODES[h].first as int
 	while c != 0 && dom::tagname(c) != "body": c = dom::NODES[c].next
-	if c != 0 && alpha(style::STY[c].bg) > 0: return style::STY[c].bg
+	if c != 0 && alpha(style::STY[c].bg) > 0: BACK = c; return style::STY[c].bg
 	0xffffffff as u32
 begin(w int, h int):
 	WIDTH = w; HEIGHT = h; STAMP += 1

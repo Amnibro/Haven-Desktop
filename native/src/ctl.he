@@ -557,7 +557,7 @@ dm_open(a app::App&, row int, twice bool):
 	if isdm: dmpip::close(a.srv[a.at])
 	enter(a, code[..])
 	if composer() != 0: hin::focus(composer(), false)
-click(a app::App&, n int):
+recursive click(a app::App&, n int):
 	if selpop::click(n): return
 	if colorpop::click(n): return
 	if suggest::click(n): return
@@ -566,6 +566,9 @@ click(a app::App&, n int):
 		else if named(n, "confirm-modal-ok") || named(n, "prompt-modal-ok"): answer(a.srv[a.at])
 		else if named(n, "confirm-modal-cancel") || named(n, "prompt-modal-cancel") || n == OVER: close()
 		return
+	lr := view::layclick(a.srv[a.at], n)
+	if lr < 0: return
+	if lr > 0: click(a, lr); return
 	if usr::click(a.srv[a.at], n): return
 	if dock(a, n): return
 	for which ["join", "create"]:
@@ -712,6 +715,7 @@ click(a app::App&, n int):
 		dm_open(a, row, false); return
 escape(a app::App&):
 	if close(): return
+	if view::layesc(): return
 	if acct::cancel(): return
 	if lprev::close(): return
 	if pick::close(): return
@@ -805,7 +809,8 @@ scrolling(s core::Srv&):
 open_page(a app::App&):
 	BASE = vfmt::cp(a.srv[a.at].base[..]); SERVER = a.at
 	page::PLUGINS.clear()
-	page::PLUGINS.push(vfmt::cp("/plugins/CompactLayout.plugin.js"))
+	for f ["Compact", "ChannelTabs", "Chrome", "FocusClassic", "Braid"]: page::PLUGINS.push(str("/plugins/", f, "Layout.plugin.js"))
+	page::LAYOUT = view::layfile(a.srv[a.at])
 	page::open(a.srv[a.at].base[..], a.srv[a.at].token[..], "/app.html", "/css/style.css", "en", str(app::dir(), "/web-cache")[..])
 	STAGED = false; REV = -1; OVER = 0; PICKER = 0; EDITID = 0; FIRSTID = 0; CURRENT.clear(); FLASH = 0
 	panels::reset()

@@ -207,21 +207,38 @@ direction(t const byte[:]) real, bool:
 	if t == "to top left" || t == "to left top": return 315.0, true
 	if t.len > 3 && (ends_with(t, "deg") || ends_with(t, "turn") || ends_with(t, "rad")): return value::argnum(t, 360.0), true
 	return 180.0, false
+edge(w const byte[:]) int: if w == "left" { 1 } else if w == "right" { 2 } else if w == "top" { 3 } else if w == "bottom" { 4 } else if w == "center" { 5 } else { 0 }
+far(l value::Len) value::Len: if l.k == 1 { value::Len{0.0 - l.px, 100.0 - l.pct, l.ex, 1} } else { value::pc(100.0) }
 position(t const byte[:], fs real, x value::Len&, y value::Len&):
-	a ~= 0; n ~= 0
-	while a < t.len && n < 2:
+	ts int[>..] ~= []; a ~= 0
+	while a < t.len && ts.len < 8:
+		s, e := value::token(t, a)
+		if e <= s: break
+		ts.push(s); ts.push(e); a = e
+	n := ts.len / 2
+	if n == 0: return
+	hx ~= false; hy ~= false; i ~= 0; part ~= 0
+	while i < n:
+		k := edge(t[ts[i * 2]..ts[i * 2 + 1]])
+		ok := n > 2 && k > 0 && k < 5 && i + 1 < n && edge(t[ts[i * 2 + 2]..ts[i * 2 + 3]]) == 0
+		l := if ok { value::length(t[ts[i * 2 + 2]..ts[i * 2 + 3]], fs) } else if k == 0 { value::length(t[ts[i * 2]..ts[i * 2 + 1]], fs) } else { value::pc(if k == 2 || k == 4 { 100.0 } else { 0.0 }) }
+		v := if ok && (k == 2 || k == 4) { far(l) } else { l }
+		if k == 1 || k == 2 || (k == 0 && part == 0): x = v; hx = true
+		else if k == 3 || k == 4 || k == 0: y = v; hy = true
+		part += 1
+		i += if ok { 2 } else { 1 }
+	if !hx: x = value::pc(50.0)
+	if !hy: y = value::pc(50.0)
+rep(w const byte[:]) int: if w == "no-repeat" { 1 } else if w == "repeat-x" { 2 } else if w == "repeat-y" { 3 } else { 0 }
+bare(t const byte[:], L Layer&) byte[>..]:
+	o byte[>..] ~= []; a ~= 0
+	while a < t.len:
 		s, e := value::token(t, a)
 		if e <= s: break
 		w := t[s..e]; a = e
-		if w == "left": x = value::pc(0.0)
-		else if w == "right": x = value::pc(100.0)
-		else if w == "top": y = value::pc(0.0)
-		else if w == "bottom": y = value::pc(100.0)
-		else if w == "center":
-			if n == 1: y = value::pc(50.0)
-		else if n == 0: x = value::length(w, fs)
-		else: y = value::length(w, fs)
-		n += 1
+		if w == "repeat" || rep(w) != 0: L.repeat = rep(w) as byte
+		else if w != "scroll" && w != "fixed" && w != "local" && w != "!important": o.append(w); o.push(' ')
+	o
 stop(t const byte[:], fs real, cur u32):
 	x, y := value::token(t, 0)
 	c, ok := value::color(t[x..y], cur)
@@ -436,12 +453,12 @@ addlayer(v const byte[:], fs real, cur u32, bg u32&) bool:
 		L.kind = 3; L.url = dom::atom(css::unquote(trim(part[u + 4..e])))
 		L.sx = value::auto(); L.sy = value::auto(); L.posx = value::pc(0.0); L.posy = value::pc(0.0)
 		rest := part[min(e + 1, part.len)..]
-		slash := find(rest, "/")
-		posn := if slash >= 0 { rest[..slash] } else { rest }
-		position(trim(posn), fs, L.posx, L.posy)
-		if find(rest, "cover") >= 0: L.size = 1
-		if find(rest, "contain") >= 0: L.size = 2
-		if find(rest, "no-repeat") >= 0: L.repeat = 1
+		slash := css::topsplit(rest, '/', 0)
+		pp := bare(rest[..min(slash, rest.len)], L)
+		if trim(pp[..]).len > 0: position(trim(pp[..]), fs, L.posx, L.posy)
+		if slash < rest.len:
+			sz := bare(rest[slash + 1..], L)
+			if trim(sz[..]).len > 0: sizeone(L, trim(sz[..]), fs)
 		LAYERS.push(L)
 		return true
 	a ~= 0
@@ -498,7 +515,7 @@ longhands(s Style&):
 		let L .= LAYERS[s.layers + i]
 		if PSIZE.len > 0: sizeone(L, nth(PSIZE[..], i), s.fsize)
 		if PPOS.len > 0: position(nth(PPOS[..], i), s.fsize, L.posx, L.posy)
-		if PREP.len > 0 && L.repeat != 7: L.repeat = if nth(PREP[..], i) == "no-repeat" { 1 } else { 0 }
+		if PREP.len > 0 && L.repeat != 7: L.repeat = rep(nth(PREP[..], i)) as byte
 held(box byte[>..]&, v const byte[:]):
 	box.clear()
 	box.append(v)
