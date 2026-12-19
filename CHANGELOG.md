@@ -2,10 +2,17 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
-## v3.1.5 (unreleased)
+## v3.1.5 (2026-12-19)
 
-On-device 3D avatar animation for camera calls, using Google's Apache-2.0 GNM v4 head suite.
+Host My Server on the welcome page, a closer match with the web client and on-device 3D avatar animation for camera calls using Google's Apache-2.0 GNM v4 head suite.
 
+- **Host My Server.** The welcome page finds a Haven server folder on this computer or lets you browse for one. It starts the server, shows the log while it boots and connects when it is ready. The folder is remembered and the server stops when Haven Desktop quits.
+- **Channel list matches the web client.** Every row carries the tree arrow slot and sub-channels indent by depth.
+- **Short link labels.** A bare link shows its site and page in up to 50 characters. The full address stays in the link and the hover title.
+- **Theme picker.** The theme you wear stays in the list while it is unpublished.
+- **Name color.** Settings > Role Display offers "Your name color" when you hold more than one colored role.
+- **Voice buttons follow the Compact layout.** Join Voice sits on the channel row.
+- **Fixed** a crash after a server answered the login request with a near-empty page.
 - **OpenXR face on calls.** While the camera is on, Haven tracks expression on device and sends a 100-byte OpenXR blendshape packet (68 face and tongue weights plus neck, head, and eyeball joints) so a peer can pose a GNM OpenXR head without a video stream. The camera picture is still sent.
 - **Gaze from the eyeball joints.** The expression mapper's eight `eyes_look_*` outputs stay at 0. Haven fills them from the `left_eye` and `right_eye` joint rotations.
 - **Weights stay off git.** GLR-Small, the OpenXR expression mapper, and `gnm_openxr_head.npz` load from a local cache when their SHA-256 matches the v4 release. With no weights, no camera, or no TFLite hook, the avatar falls back to a geometric expression estimate or a still face. Nothing in the packet is an identity code.

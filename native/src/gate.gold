@@ -11,6 +11,7 @@ use view
 use shell
 use hv_dom
 use hv_input
+use proc
 MODE ~= 0
 URL byte[>..] ~= []
 BOUND ~= false
@@ -20,6 +21,12 @@ SEEN byte[>..] ~= []
 JOINING ~= false
 struct Past { url byte[>..] = [], name byte[>..] = [], last int = 0 }
 HIST Past[>..] ~= []
+HDIR byte[>..] ~= []
+HLOG byte[>..] ~= []
+HPICK byte[>..] ~= []
+HPID ~= 0
+HUP ~= false
+HAT real ~= 0.0
 env_or(k const byte[:], d byte[>..]) byte[>..]:
 	v := app::envs(k)
 	if v.len > 0 { copy(v) } else { d }
@@ -67,7 +74,7 @@ flush(url const byte[:], skip const byte[:]):
 	for i HIST.len:
 		if i > 0: b.push(',')
 		b.append("{\"url\":"); json::format_string(b, HIST[i].url[..]); b.append(",\"name\":"); json::format_string(b, HIST[i].name[..]); b.append(str(",\"last\":", HIST[i].last, "}")[..])
-	b.append("]}"); make_dir(app::dir()[..]); write_file(prefs()[..], b[..])
+	b.append("],\"serverPath\":"); json::format_string(b, HDIR[..]); b.push('}'); make_dir(app::dir()[..]); write_file(prefs()[..], b[..])
 visit(url const byte[:], name const byte[:]):
 	past()
 	at ~= -1
@@ -94,6 +101,7 @@ legacy():
 		HIST.push(Past{url: core::gs(d, k, "url"), name: core::gs(d, k, "name"), last: core::gi(d, k, "lastConnected") / 1000})
 		k = d.nodes[k].next
 	url := if u >= 0 { core::gs(d, u, "serverUrl") } else { str("") }
+	if u >= 0: HDIR = core::gs(d, u, "serverPath")
 	flush(url[..], if u >= 0 && url.len > 0 && core::gb(d, u, "skipWelcome") { "1" } else { "" })
 reset():
 	BOUND = false
@@ -118,6 +126,7 @@ login(url const byte[:]):
 		k += 1
 start(a app::App&):
 	legacy()
+	if HDIR.len == 0: HDIR = pref("serverPath")
 	if a.srv.len > 0 && a.srv[a.at].base.len > 0: login(a.srv[a.at].base[..]); return
 	skip := pref("skip")
 	url := pref("serverUrl")
@@ -265,6 +274,9 @@ click(a app::App&, n int):
 			hin::focus(page::el("server-url"), false)
 			recent(a)
 		else if held(n, "card-host"): panel("page-host"); host()
+		else if held(n, "btn-start-server"): launch()
+		else if held(n, "btn-browse-server"): browse()
+		else if held(n, "btn-retry"): HDIR.clear(); host()
 		else if held(n, "join-back") || held(n, "host-back"): panel("page-choose")
 		else if held(n, "btn-connect"): address(a)
 		else if held(n, "btn-setup-new"): web("https://github.com/ancsemi/Haven#one-click-setup")
@@ -297,9 +309,88 @@ tagged(n int, tag const byte[:]) int:
 	m ~= n
 	while m != 0 && !(dom::NODES[m].tag != 0 && dom::tagname(m) == tag): m = dom::NODES[m].up as int
 	m
+serverat(p const byte[:]) byte[>..]:
+	t byte[>..] ~= []
+	if p.len == 0 || !file_exists(str(p, "/server.js")[..]) || !read_file(str(p, "/package.json")[..], t): return str("")
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(t[if t.len >= 3 && t[0] == 239 as! byte { 3 } else { 0 }..t.len], d)
+	if r < 0 || core::gs(d, r, "name")[..] != "haven": return str("")
+	v := core::gs(d, r, "version")
+	if v.len > 0 { v } else { str("?") }
+hostview(id const byte[:]):
+	for x ["host-detect", "host-found", "host-missing", "host-starting", "host-error"]: show(x, x == id, "block")
+	dom::DIRTY = 1
+found(p const byte[:], v const byte[:]):
+	HDIR = str(p)
+	page::text(page::el("host-path"), p)
+	page::text(page::el("host-version"), str("v", v)[..])
+	hostview("host-found")
+fail(msg const byte[:]):
+	page::text(page::el("host-error-msg"), msg)
+	hostview("host-error")
 host():
-	for id ["host-detect", "host-found", "host-starting", "host-error"]: show(id, false)
-	show("host-missing", true, "block")
+	if HPID > 0: hostview("host-starting"); return
+	h := if app::envs("HOME").len > 0 { app::envs("HOME") } else { app::envs("USERPROFILE") }
+	cand byte[>..][>..] ~= []
+	cand.push(copy(HDIR))
+	for tail ["/Haven", "/haven", "/Desktop/Haven", "/Documents/Haven", "/.config/HavenServer", "/.config/Haven", "/.local/share/HavenServer", "/.local/share/Programs/Haven", "/AppData/Local/Programs/Haven", "/AppData/Roaming/HavenServer"]: cand.push(str(h, tail))
+	for i cand.len:
+		v := serverat(cand[i][..])
+		if v.len > 0: found(cand[i][..], v[..]); return
+	hostview("host-missing")
+browse():
+	HPICK = str(app::dir(), "/hostpick")
+	delete_file(HPICK[..]); delete_file(str(HPICK, ".ok")[..])
+	if os_kind() == 2: run_command(str("powershell -NoProfile -STA -Command \"Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.FolderBrowserDialog;if($d.ShowDialog()-eq'OK'){$d.SelectedPath|Set-Content -NoNewline -Encoding UTF8 '", HPICK[..], "'};Set-Content '", HPICK[..], ".ok' '1'\"")[..])
+	else: proc::spawn(["sh", "-c", if os_kind() == 1 { "osascript -e 'POSIX path of (choose folder)' > \"$1\" 2>/dev/null; touch \"$1.ok\"" } else { "(kdialog --getexistingdirectory \"$HOME\" 2>/dev/null || zenity --file-selection --directory 2>/dev/null) > \"$1\"; touch \"$1.ok\"" }, "_", HPICK[..]], "")
+launch():
+	if serverat(HDIR[..]).len == 0: fail("That folder has no Haven server. Pick the folder that holds server.js."); return
+	make_dir(app::dir()[..])
+	HLOG = str(app::dir(), "/host.log")
+	write_file(HLOG[..], "")
+	HPID = if os_kind() == 2 { proc::spawn(["cmd", "/c", str("set PORT=3000&& node --max-old-space-size=512 --expose-gc server.js > \"", HLOG[..], "\" 2>&1")[..]], HDIR[..]) } else { proc::spawn(["bash", "-c", "p=3000; while [ $p -lt 3100 ] && (exec 3<>/dev/tcp/127.0.0.1/$p) 2>/dev/null; do p=$((p+1)); done; echo \"PORT $p\" > \"$1\"; for n in node \"$HOME/.volta/bin/node\" \"$HOME/.local/share/fnm/current/bin/node\" \"$HOME/.asdf/shims/node\" /usr/local/bin/node /opt/homebrew/bin/node \"$HOME\"/.nvm/versions/node/*/bin/node; do command -v \"$n\" >/dev/null 2>&1 && break; done; PORT=$p exec \"$n\" --max-old-space-size=512 --expose-gc server.js >> \"$1\" 2>&1", "_", HLOG[..]], HDIR[..]) }
+	HUP = false
+	HAT = clock()
+	hostview("host-starting")
+bye():
+	if HPID > 0: proc::kill(HPID)
+	HPID = 0
+hosting(a app::App&):
+	if HPICK.len > 0 && file_exists(str(HPICK, ".ok")[..]):
+		t byte[>..] ~= []
+		read_file(HPICK[..], t)
+		while t.len > 0 && (t[t.len - 1] == '\n' || t[t.len - 1] == '\r' || t[t.len - 1] == '/' && t.len > 1): t.pop()
+		delete_file(HPICK[..]); delete_file(str(HPICK, ".ok")[..])
+		HPICK.clear()
+		v := serverat(t[..])
+		if v.len > 0: found(t[..], v[..]) else if t.len > 0: fail("That folder is not a Haven server. Pick the folder that holds server.js.")
+	if HPID <= 0 || HUP: return
+	t byte[>..] ~= []
+	read_file(HLOG[..], t)
+	page::text(page::el("host-log"), t[max(0, t.len - 1500)..t.len])
+	dom::DIRTY = 1
+	code, gone := proc::wait(HPID, false)
+	if gone:
+		HPID = 0
+		fail(if t.len > 6 { t[max(0, t.len - 400)..t.len] } else { "The server stopped before it was ready. Is Node.js installed?" })
+		return
+	tls := find(t[..], "HTTPS enabled") >= 0 || find(t[..], "https enabled") >= 0
+	up ~= tls
+	for w ["listening", "Listening", "running", "Running", "started", "Started"]: if find(t[..], w) >= 0: up = true
+	if !up && clock() - HAT < 15.0: return
+	port ~= 3000
+	if starts_with(t[..], "PORT "):
+		port = 0
+		for i 5..t.len:
+			if t[i] < '0' || t[i] > '9': break
+			port = port * 10 + (t[i] - '0') as int
+	HUP = true
+	lead := pref("serverUrl"); skip := pref("skip")
+	past()
+	flush(lead[..], skip[..])
+	panel("page-join")
+	hin::setvalue(page::el("server-url"), str(if tls { "https" } else { "http" }, "://localhost:", port)[..])
+	address(a)
 bind():
 	BOUND = true
 	if MODE == 1:
@@ -368,4 +459,5 @@ tick(a app::App&):
 		watch(a)
 	fetched()
 	failed(a)
+	hosting(a)
 ```
