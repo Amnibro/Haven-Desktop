@@ -562,7 +562,7 @@ click(a app::App&, n int):
 	if colorpop::click(n): return
 	if suggest::click(n): return
 	if OVER != 0:
-		if named(n, "confirm-modal-ok") && OVERKIND == 9: rail::drop(a, OVERID); close()
+		if named(n, "confirm-modal-ok") && OVERKIND == 9: gate::forget(a, OVERID); rail::drop(a, OVERID); close()
 		else if named(n, "confirm-modal-ok") || named(n, "prompt-modal-ok"): answer(a.srv[a.at])
 		else if named(n, "confirm-modal-cancel") || named(n, "prompt-modal-cancel") || n == OVER: close()
 		return
@@ -657,6 +657,7 @@ click(a app::App&, n int):
 			tool(a, pk[..], modal::PICKI, modal::PICKN)
 		return
 	if rail::click(a, n):
+		gate::bar(a)
 		if rail::REMOVE >= 0: ask(9, rail::REMOVE, rail::confirm(a, rail::REMOVE)[..], "", page::tr("modals.common.remove")[..], true)
 		rail::REMOVE = -1
 		return
@@ -838,7 +839,7 @@ sync(a app::App&):
 front(a app::App&, g app::Art&) bool:
 	SERVER = -1
 	ev := gfx::events()
-	if page::STAGE == 3 { for i ev.len { hin::feed(ev[i], page::ROOT) } }
+	if page::STAGE == 3 { for i ev.len { if !gate::key(ev[i]) { hin::feed(ev[i], page::ROOT) } } }
 	gate::tick(a)
 	app::tail(a, g)
 	moved := page::loadstep()

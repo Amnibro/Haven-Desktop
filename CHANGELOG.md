@@ -2,6 +2,13 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
+## v3.1.6 (2026-12-19)
+
+- **Crash when changing servers fixed.** Moving the mouse after the page changed could close the app (3.1.0 to 3.1.5).
+- **Your servers carry over.** Every server from the old desktop app's list shows in the server bar. Servers you add or remove stay in step with that list.
+- **Switch Server on the sign-in page.** The button at the bottom opens the picker with your recent servers, an address box and the Welcome Screen button. Ctrl+Shift+S opens it too.
+- Signing in from the Welcome page no longer replaces another server's entry.
+
 ## v3.1.5 (2026-12-19)
 
 Host My Server on the welcome page, a closer match with the web client and on-device 3D avatar animation for camera calls using Google's Apache-2.0 GNM v4 head suite.

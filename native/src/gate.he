@@ -7,9 +7,12 @@ use shell
 use hv_dom
 use hv_input
 use proc
+use rail
+use lang
 use net.http
 use json
 use os
+use gfx
 MODE ~= 0
 URL byte[>..] ~= []
 BOUND ~= false
@@ -25,6 +28,10 @@ HPICK byte[>..] ~= []
 HPID ~= 0
 HUP ~= false
 HAT real ~= 0.0
+GONE Past[>..] ~= []
+BOOTED ~= false
+FRESH ~= false
+PICK ~= false
 env_or(k const byte[:], d byte[>..]) byte[>..]:
 	v := app::envs(k)
 	if v.len > 0 { copy(v) } else { d }
@@ -57,7 +64,7 @@ pref(key const byte[:]) byte[>..]:
 	r, e := json::parse(s[..], d)
 	core::gs(d, r, key)
 past():
-	HIST.clear()
+	HIST.clear(); GONE.clear()
 	s byte[>..] ~= []
 	read_file(prefs()[..], s)
 	d json::Doc ~= json::Doc{}
@@ -66,15 +73,77 @@ past():
 	while k >= 0:
 		HIST.push(Past{url: core::gs(d, k, "url"), name: core::gs(d, k, "name"), last: core::gi(d, k, "last")})
 		k = d.nodes[k].next
+	k = core::kids(d, json::member(d, r, "removed"))
+	while k >= 0:
+		GONE.push(Past{url: core::gs(d, k, "url"), last: core::gi(d, k, "at")})
+		k = d.nodes[k].next
 flush(url const byte[:], skip const byte[:]):
 	b byte[>..] ~= []
 	b.append("{\"serverUrl\":"); json::format_string(b, url); b.append(",\"skip\":"); json::format_string(b, skip); b.append(",\"history\":[")
 	for i HIST.len:
 		if i > 0: b.push(',')
 		b.append("{\"url\":"); json::format_string(b, HIST[i].url[..]); b.append(",\"name\":"); json::format_string(b, HIST[i].name[..]); b.append(str(",\"last\":", HIST[i].last, "}")[..])
+	b.append("],\"removed\":[")
+	for i GONE.len:
+		if i > 0: b.push(',')
+		b.append("{\"url\":"); json::format_string(b, GONE[i].url[..]); b.append(str(",\"at\":", GONE[i].last, "}")[..])
 	b.append("],\"serverPath\":"); json::format_string(b, HDIR[..]); b.push('}'); make_dir(app::dir()[..]); write_file(prefs()[..], b[..])
+tidy(u const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i u.len: o.push(if u[i] >= 'A' && u[i] <= 'Z' { (u[i] as int + 32) as! byte } else { u[i] })
+	while o.len > 0 && o[o.len - 1] == '/': o.pop()
+	o
+same(x const byte[:], y const byte[:]) bool:
+	p := tidy(x); q := tidy(y)
+	p[..] == q[..]
+listed(a app::App&, url const byte[:]) int:
+	for j a.srv.len:
+		if a.srv[j].base.len > 0 && same(a.srv[j].base[..], url): return j
+	-1
+back(url const byte[:]):
+	i ~= 0
+	while i < GONE.len:
+		if same(GONE[i].url[..], url): remove_at(GONE, i) else: i += 1
+bar(a app::App&):
+	past()
+	n := HIST.len; g := GONE.len
+	for i n:
+		if HIST[i].url.len == 0 || listed(a, HIST[i].url[..]) >= 0: continue
+		b ~= copy(HIST[i].url)
+		while b.len > 0 && b[b.len - 1] == '/': b.pop()
+		a.srv.push(core::Srv{alias: if HIST[i].name[..] == HIST[i].url[..] { str("") } else { copy(HIST[i].name) }, base: b}); a.srv[a.srv.len - 1].kdir = app::dir()
+	for j a.srv.len:
+		if a.srv[j].base.len == 0: continue
+		k ~= -1
+		for i HIST.len:
+			if same(HIST[i].url[..], a.srv[j].base[..]): k = i
+		back(a.srv[j].base[..])
+		if k < 0: HIST.push(Past{url: copy(a.srv[j].base), name: copy(a.srv[j].alias)})
+	if HIST.len == n && GONE.len == g: return
+	u := pref("serverUrl"); s := pref("skip")
+	flush(u[..], s[..])
+seed(a app::App&):
+	legacy()
+	FRESH = a.srv.len == 0
+	BOOTED = app::signed(a)
+	bar(a)
+unlist(url const byte[:]):
+	past()
+	k ~= 0
+	while k < HIST.len:
+		if same(HIST[k].url[..], url): remove_at(HIST, k) else: k += 1
+	back(url)
+	GONE.push(Past{url: str(url), last: time() as int})
+	u ~= pref("serverUrl"); s := pref("skip")
+	if same(u[..], url): u.clear()
+	flush(u[..], s[..])
+forget(a app::App&, i int):
+	if i < 0 || i >= a.srv.len || a.srv[i].base.len == 0: return
+	url := copy(a.srv[i].base)
+	unlist(url[..])
 visit(url const byte[:], name const byte[:]):
 	past()
+	back(url)
 	at ~= -1
 	for i HIST.len:
 		if HIST[i].url[..] == url: at = i
@@ -102,7 +171,7 @@ legacy():
 	if u >= 0: HDIR = core::gs(d, u, "serverPath")
 	flush(url[..], if u >= 0 && url.len > 0 && core::gb(d, u, "skipWelcome") { "1" } else { "" })
 reset():
-	BOUND = false
+	BOUND = false; PICK = false
 	REQ.clear(); WHAT.clear(); SEEN.clear()
 welcome():
 	MODE = 1; JOINING = false
@@ -115,6 +184,7 @@ login(url const byte[:]):
 	MODE = 2
 	reset()
 	URL = str(url)
+	page::OWN = str(pickcss())
 	page::PLUGINS.clear()
 	page::open(url, "", "/index.html", "/css/style.css", "en", str(app::dir(), "/web-cache")[..])
 	view::reset()
@@ -125,9 +195,10 @@ login(url const byte[:]):
 start(a app::App&):
 	legacy()
 	if HDIR.len == 0: HDIR = pref("serverPath")
-	if a.srv.len > 0 && a.srv[a.at].base.len > 0: login(a.srv[a.at].base[..]); return
+	first := !BOOTED; BOOTED = true
 	skip := pref("skip")
 	url := pref("serverUrl")
+	if a.srv.len > 0 && a.srv[a.at].base.len > 0 && (!first || (url.len == 0 && !FRESH)): login(a.srv[a.at].base[..]); return
 	if skip.len > 0 && url.len > 0: login(url[..]) else: welcome()
 show(id const byte[:], on bool, how const byte[:] = "flex"):
 	n := page::el(id)
@@ -169,7 +240,11 @@ agreed() bool:
 	if !ticked("eula-checkbox"): say("auth.errors.must_accept_tos"); return false
 	true
 auth(a app::App&, mode int, user const byte[:], pass const byte[:], extra const byte[:]):
-	if a.srv.len == 0 || (mode < 4 && a.srv[a.at].token.len > 0):
+	at ~= -1
+	for i a.srv.len:
+		if mode < 4 && a.srv[i].token.len == 0 && same(a.srv[i].base[..], URL[..]): at = i
+	if at >= 0: a.at = at
+	else if a.srv.len == 0 || (mode < 4 && (a.srv[a.at].token.len > 0 || a.srv[a.at].base.len > 0)):
 		a.srv.push(core::Srv{}); a.at = a.srv.len - 1; a.srv[a.at].kdir = app::dir()
 	SEEN.clear()
 	error("")
@@ -219,41 +294,102 @@ formof(n int) byte[>..]:
 		if dom::NODES[m].tag != 0 && dom::tagname(m) == "form": return str(dom::attrv(m, "id"))
 		m = dom::NODES[m].up as int
 	str("")
-address(a app::App&):
-	box := page::el("server-url")
-	t ~= hin::value(box)
-	while t.len > 0 && t[t.len - 1] == ' ': t.pop()
-	if t.len == 0: return
+origin(raw const byte[:]) byte[>..]:
+	t ~= str(trim(raw))
+	if t.len == 0: return t
 	if !starts_with(t[..], "http://") && !starts_with(t[..], "https://"): t = str("https://", t)
 	h := find(t[..], "://") + 3
 	e := find(t[h..t.len], "/")
-	origin := str(t[0..if e < 0 { t.len } else { h + e }])
-	if origin.len <= h || find(origin[..], " ") >= 0: say("welcome.error.invalidUrl"); return
-	keep(origin[..], ticked("chk-remember"))
+	o := str(t[0..if e < 0 { t.len } else { h + e }])
+	if o.len <= h || find(o[..], " ") >= 0: return str("")
+	o
+address(a app::App&):
+	t := hin::value(page::el("server-url"))
+	o := origin(t[..])
+	if o.len == 0:
+		if trim(t[..]).len > 0: say("welcome.error.invalidUrl")
+		return
+	keep(o[..], ticked("chk-remember"))
 	JOINING = true
-	login(origin[..])
+	login(o[..])
+pickcss() const byte[:]: "#haven-switch-server-btn{position:fixed;bottom:32px;left:50%;transform:translateX(-50%);z-index:9998;padding:8px 24px;background:var(--bg-card,#1a1a2e);border:1px solid var(--border,#444);border-radius:8px;color:var(--text-secondary,#aaa);font-size:13px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3)}#haven-switch-server-btn:hover{background:var(--bg-hover,rgba(255,255,255,.08));color:var(--text-primary,#fff);border-color:var(--accent,#6b4fdb)}#haven-server-picker-overlay{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:99999;display:flex;align-items:center;justify-content:center}#haven-server-picker{background:var(--bg-card,#1a1a2e);border:1px solid var(--border,#444);border-radius:12px;padding:24px;width:400px;max-width:90vw;max-height:80vh;overflow-y:auto;box-shadow:0 8px 32px rgba(0,0,0,.5)}#haven-server-picker h3{margin:0 0 16px;color:var(--text-primary,#fff);font-size:18px;text-align:center}.hsp-form{display:flex;gap:8px}.hsp-form input{flex:1;padding:8px 12px;border-radius:6px;border:1px solid var(--border,#444);background:var(--bg-primary,#0d0d1a);color:var(--text-primary,#fff);font-size:13px}.hsp-form button{padding:8px 16px;border-radius:6px;border:none;background:var(--accent,#6b4fdb);color:#fff;font-size:13px;cursor:pointer}.hsp-error{color:#ef4444;font-size:12px;margin-top:8px;text-align:center}.hsp-divider-label{color:var(--text-muted,#666);font-size:11px;text-transform:uppercase;margin:16px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--border,#333)}.hsp-server-item{display:flex;align-items:center;padding:8px 10px;border-radius:6px;cursor:pointer}.hsp-server-item:hover{background:var(--bg-hover,rgba(255,255,255,.05))}.hsp-server-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.hsp-server-name{color:var(--text-primary,#fff);font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hsp-server-url-label{color:var(--text-muted,#666);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hsp-remove-btn{background:transparent;border:none;color:var(--text-muted,#666);font-size:18px;cursor:pointer;padding:4px 8px}.hsp-cancel{display:block;width:100%;margin-top:16px;padding:8px;background:transparent;border:1px solid var(--border,#444);border-radius:6px;color:var(--text-secondary,#aaa);font-size:13px;cursor:pointer}"
+switcher():
+	w := dom::element("div")
+	page::attr(w, "id", "native-switch")
+	dom::before(view::body(), w, 0)
+	page::fill(w, str("<button id=\"haven-switch-server-btn\">⬡ ", lang::t("Switch Server"), "</button><div id=\"haven-server-picker-overlay\" style=\"display:none\"><div id=\"haven-server-picker\"><h3 id=\"hsp-title\">", lang::t("Switch Server"), "</h3><div class=\"hsp-form\"><input type=\"text\" id=\"hsp-url-input\" placeholder=\"https://haven.example.com\" spellcheck=\"false\" autocomplete=\"off\" data-submit=\"1\"><button id=\"hsp-connect-btn\">", lang::t("Connect"), "</button></div><div id=\"hsp-error\" class=\"hsp-error\" style=\"display:none\"></div><div id=\"hsp-recent-section\" style=\"display:none\"><div class=\"hsp-divider-label\" id=\"hsp-recent-label\">", lang::t("Recent Servers"), "</div><div id=\"hsp-recent-list\"></div></div><div style=\"display:flex;gap:8px;margin-top:16px;\"><button id=\"hsp-cancel-btn\" class=\"hsp-cancel\" style=\"margin-top:0;flex:1\">", lang::t("Cancel"), "</button><button id=\"hsp-welcome-btn\" class=\"hsp-cancel\" style=\"margin-top:0;flex:1\">", lang::t("Welcome Screen"), "</button></div></div></div>")[..])
+	dom::DIRTY = 1
+order(skip const byte[:]) int[>..]:
+	ord int[>..] ~= []
+	for i HIST.len:
+		if skip.len > 0 && same(HIST[i].url[..], skip): continue
+		at ~= ord.len
+		ord.push(i)
+		while at > 0 && HIST[ord[at - 1]].last < HIST[i].last: ord[at] = ord[at - 1]; at -= 1
+		ord[at] = i
+	ord
+shown(i int) byte[>..]:
+	u := copy(HIST[i].url); nm ~= copy(HIST[i].name)
+	c := find(u[..], "://")
+	from := if c >= 0 { c + 3 } else { 0 }
+	e ~= from
+	while e < u.len && u[e] != ':' && u[e] != '/': e += 1
+	if nm.len == 0 || nm[..] == u[..]: nm = str(u[from..e])
+	nm
+picks():
+	list := page::el("hsp-recent-list")
+	if list == 0: return
+	past()
+	ord := order(URL[..])
+	h byte[>..] ~= []
+	for j ord.len:
+		nm := shown(ord[j])
+		h.append(str("<div class=\"hsp-server-item\" data-url=\"", dom::esc(HIST[ord[j]].url[..]), "\"><div class=\"hsp-server-info\"><span class=\"hsp-server-name\">", dom::esc(nm[..]), "</span><span class=\"hsp-server-url-label\">", dom::esc(HIST[ord[j]].url[..]), "</span></div><button class=\"hsp-remove-btn\" title=\"", lang::t("Remove from history"), "\">×</button></div>")[..])
+	page::fill(list, h[..])
+	show("hsp-recent-section", ord.len > 0, "block")
+	dom::DIRTY = 1
+picker(on bool):
+	PICK = on
+	show("haven-server-picker-overlay", on, "flex")
+	dom::DIRTY = 1
+	if !on: return
+	hin::setvalue(page::el("hsp-url-input"), "")
+	show("hsp-error", false, "block")
+	hin::focus(page::el("hsp-url-input"), false)
+	picks()
+hop(a app::App&, raw const byte[:]):
+	o := origin(raw)
+	if o.len == 0:
+		er := page::el("hsp-error")
+		if er != 0 && trim(raw).len > 0: page::text(er, lang::t("Please enter a valid server URL.")); page::setstyle(er, "display", "block"); dom::DIRTY = 1
+		return
+	sk := pref("skip")
+	visit(o[..], "")
+	flush(o[..], sk[..])
+	j := listed(a, o[..])
+	if j >= 0: a.at = j
+	if j >= 0 && a.srv[j].token.len > 0: return
+	login(o[..])
+key(e gfx::Event) bool:
+	if MODE != 2 || e.kind != gfx::EVENT_KEY || !e.down: return false
+	m := e.mods as int
+	kn := gfx::key_name(e.scancode as int)
+	if PICK && kn[..] == "Escape": picker(false); return true
+	if kn[..] != "S" || (m & ((gfx::MOD_CTRL | gfx::MOD_GUI) as int)) == 0 || (m & (gfx::MOD_SHIFT as int)) == 0: return false
+	picker(true)
+	true
 recent(a app::App&):
 	list := page::el("join-recent-list")
 	sec := page::el("join-recent-section")
 	if list == 0 || sec == 0: return
 	past()
 	if HIST.len == 0: return
-	ord int[>..] ~= []
-	for i HIST.len:
-		at ~= ord.len
-		ord.push(i)
-		while at > 0 && HIST[ord[at - 1]].last < HIST[i].last: ord[at] = ord[at - 1]; at -= 1
-		ord[at] = i
+	ord := order("")
 	h byte[>..] ~= []
 	own := page::tr("serverPicker.connect")
 	go := if own[..] == "serverPicker.connect" { page::tr("welcome.connect") } else { copy(own) }
 	for j ord.len:
-		u := copy(HIST[ord[j]].url); nm ~= copy(HIST[ord[j]].name)
-		c := find(u[..], "://")
-		from := if c >= 0 { c + 3 } else { 0 }
-		e ~= from
-		while e < u.len && u[e] != ':' && u[e] != '/': e += 1
-		if nm.len == 0 || nm[..] == u[..]: nm = str(u[from..e])
+		u := copy(HIST[ord[j]].url); nm := shown(ord[j])
 		h.append(str("<button type=\"button\" class=\"recent-server-item\" data-url=\"", dom::esc(u[..]), "\"><span class=\"recent-server-info\"><span class=\"recent-server-name\">", dom::esc(nm[..]), "</span><span class=\"recent-server-url\">", dom::esc(u[..]), "</span></span><span class=\"recent-server-action\">", go, " →</span></button>")[..])
 	dom::unset(sec, "hidden")
 	page::fill(list, h[..])
@@ -282,7 +418,22 @@ click(a app::App&, n int):
 			hin::setvalue(page::el("server-url"), dom::attrv(near(n, "recent-server-item"), "data-url"))
 			address(a)
 		return
-	if near(n, "auth-tab") != 0: tab(near(n, "auth-tab"))
+	if held(n, "haven-switch-server-btn"): picker(true)
+	else if held(n, "hsp-cancel-btn") || (PICK && n == page::el("haven-server-picker-overlay")): picker(false)
+	else if held(n, "hsp-welcome-btn"): welcome()
+	else if held(n, "hsp-connect-btn"):
+		v := hin::value(page::el("hsp-url-input"))
+		hop(a, v[..])
+	else if near(n, "hsp-remove-btn") != 0:
+		u := str(dom::attrv(near(n, "hsp-server-item"), "data-url"))
+		j := listed(a, u[..])
+		unlist(u[..])
+		if j >= 0 && j != a.at: rail::drop(a, j)
+		picks()
+	else if near(n, "hsp-server-info") != 0:
+		u := str(dom::attrv(near(n, "hsp-server-item"), "data-url"))
+		hop(a, u[..])
+	else if near(n, "auth-tab") != 0: tab(near(n, "auth-tab"))
 	else if held(n, "forgot-password-show"): form("recover-form")
 	else if held(n, "recover-back-btn") || held(n, "totp-back-btn") || held(n, "guest-back-btn") || held(n, "ban-appeal-back-btn") || held(n, "sso-back-btn"): form("login-form")
 	else if held(n, "guest-login-show-btn"): form("guest-form")
@@ -404,6 +555,7 @@ bind():
 	for id ["login-username", "login-password", "reg-username", "reg-password", "reg-confirm", "reg-token", "guest-username", "recover-username", "recover-code", "recover-new-password", "recover-confirm-password", "totp-code", "forced-new-password", "forced-confirm-password", "forced-old-password"]:
 		if page::el(id) != 0: page::attr(page::el(id), "data-submit", "1")
 	form("login-form")
+	switcher()
 apply(k int, body const byte[:]):
 	d json::Doc ~= json::Doc{}
 	r, e := json::parse(body, d)
@@ -442,7 +594,11 @@ events(a app::App&):
 		n := o.node as int
 		if o.kind == hin::CLICK: click(a, n)
 		else if o.kind == hin::SUBMIT:
-			if MODE == 1: address(a) else: submit(a, formof(n)[..])
+			if MODE == 1: address(a)
+			else if held(n, "hsp-url-input"):
+				v := hin::value(page::el("hsp-url-input"))
+				hop(a, v[..])
+			else: submit(a, formof(n)[..])
 		else if o.kind == hin::CHANGE && MODE == 1: connectable()
 	hin::OUT.clear()
 failed(a app::App&):
