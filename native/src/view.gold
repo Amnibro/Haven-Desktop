@@ -578,6 +578,9 @@ layoff():
 	if LTXT.len > 0: page::text(page::el("create-channel-btn"), "+")
 	for c ["dms-open"]: page::cls(htmlel(), c, false); page::cls(classed(page::ROOT, "sidebar"), c, false)
 	for id ["channels-pane", "dm-pane"]: page::cls(page::el(id), "pane-hidden", false)
+	if FCED != 0: dom::detach(FCED); FCED = 0
+	for k ["data-focus-tab", "data-focus-pane-hidden", "data-focus-add", "data-focus-people", "data-fc-voice"]: page::noattr(htmlel(), k)
+	FCH.clear(); FCA.clear(); FCL.clear()
 	LMOVES.clear(); LMADE.clear(); LCLS.clear(); LCLSN.clear(); LATTR.clear(); LSTY.clear(); LSTYN.clear(); LTXT.clear()
 compact():
 	rail := region(page::ROOT, "server-rail")
@@ -733,6 +736,492 @@ chromeclick(s core::Srv&, n int) int:
 	if within(n, page::el("home-server")): chromehome(hm != 0 && dom::hasattr(hm, "hidden")); return -1
 	if hm != 0 && !dom::hasattr(hm, "hidden"): chromehome(false)
 	0
+FCTAB byte[>..] ~= []
+FCCHIP byte[>..] ~= []
+FCCUR byte[>..] ~= []
+FCJCODE byte[>..] ~= []
+FCBACK byte[>..][>..] ~= []
+FCJUMP ~= 0
+FCED ~= 0
+FCH byte[>..] ~= []
+FCA byte[>..] ~= []
+FCL byte[>..] ~= []
+struct Fi { k byte[>..] = [], kind byte[>..] = [], code byte[>..] = [], id int = 0, who byte[>..] = [], text byte[>..] = [], at int = 0, read bool = false, n int = 0 }
+fcitems() const byte[:]: "server|status_bar.server|Server||<path d=\"M3 10.5 12 3l9 7.5\"/><path d=\"M5 9v11h14V9\"/><path d=\"M10 20v-6h4v6\"/>\ndms|focus.dms|DMs||<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.7A8 8 0 1 1 21 12Z\"/>\nactivity|users.activity|Activity||<path d=\"M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9\"/><path d=\"M10.3 21a1.9 1.9 0 0 0 3.4 0\"/>\nyou|voice_runtime.you|You||<circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21a8 8 0 0 1 16 0\"/>\ngames|focus.games|Games|activities-btn|<path d=\"M6 11h4M8 9v4M15 12h.01M18 10h.01\"/><path d=\"M17.3 5H6.7a4 4 0 0 0-4 3.6C2.6 9.4 2 14.5 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.4-1.4A2 2 0 0 1 9.8 16h4.4a2 2 0 0 1 1.4.6L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.5-.6-6.6-.7-7.3a4 4 0 0 0-4-3.7Z\"/>\nsearch|focus.search|Search|search-toggle-btn|<circle cx=\"11\" cy=\"11\" r=\"7.5\"/><path d=\"m21 21-4.3-4.3\"/>\npinned|focus.pinned|Pinned|pinned-toggle-btn|<path d=\"M12 17v5\"/><path d=\"M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z\"/>\nthreads|focus.threads|Threads|threads-toggle-btn|<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z\"/><path d=\"M7 8h10M7 12h7\"/>\nmedia|focus.media|Media|gallery-toggle-btn|<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21\"/>\nmembers|settings.nav.members|Members|sidebar-members-btn|<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8\"/>\nthemes|settings.plugins_section.themes_label|Themes|theme-popup-toggle|<path d=\"M12 2a10 10 0 0 0 0 20c.9 0 1.7-.8 1.7-1.7 0-.4-.2-.8-.5-1.1-.3-.3-.4-.7-.4-1.1a1.6 1.6 0 0 1 1.7-1.7h2c3 0 5.5-2.5 5.5-5.6C22 6 17.5 2 12 2Z\"/><path d=\"M7.5 11.5h.01M10 7.5h.01M15 7.5h.01M17.5 11h.01\"/>\nsettings|settings.title|Settings|open-settings-btn|<path d=\"M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4\"/>\nsupport|focus.support_short|Support|donors-btn|<path d=\"M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z\"/>"
+fcf(id const byte[:], k int) byte[>..]:
+	for ln split(fcitems(), '\n'):
+		if starts_with(ln, str(id, "|")[..]):
+			i ~= 0
+			for p split(ln, '|'):
+				if i == k: return str(p)
+				i += 1
+	str("")
+fctr(k const byte[:], def const byte[:]) byte[>..]:
+	v := page::tr(k)
+	if v[..] == k { str(def) } else { v }
+fcname(id const byte[:]) byte[>..]:
+	k := fcf(id, 1); d := fcf(id, 2)
+	fctr(k[..], d[..])
+fcsvg(path const byte[:], z int) byte[>..]: str("<svg viewBox=\"0 0 24 24\" width=\"", z, "\" height=\"", z, "\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">", path, "</svg>")
+fcin(list byte[>..][>..]&, id const byte[:]) bool:
+	for x list: if x[..] == id: return true
+	false
+fcorder(s core::Srv&) byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	saved := prefs::get(s, "FocusLayout.rail", "")
+	for p split(saved[..], ','):
+		if p.len > 0 && fcf(p, 0).len > 0 && !fcin(o, p): o.push(str(p))
+	if o.len == 0:
+		for id ["server", "dms", "activity", "you"]: o.push(str(id))
+	if fcin(o, "server"): return o
+	r byte[>..][>..] ~= []
+	r.push(str("server"))
+	for x o: r.push(copy(x))
+	r
+fcavail(go const byte[:]) bool:
+	n := page::el(go)
+	if n == 0: return false
+	st := dom::attrv(n, "style")
+	find(st, "display:none") < 0 && find(st, "display: none") < 0
+fcsrv(s core::Srv&) byte[>..]:
+	src := if s.settings.len > 0 { copy(s.settings) } else { str("{}") }
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(src[..], d)
+	name ~= core::gs(d, r, "server_name")
+	if name.len == 0: name = core::gs(d, r, "server_name_effective")
+	if name.len == 0 || name[..] == "HAVEN": name = str("Haven")
+	name
+fckeyof(s core::Srv&) byte[>..]: str("FocusLayout.inbox:", s.base[..])
+fcstore(s core::Srv&) Fi[>..]:
+	o Fi[>..] ~= []
+	key := fckeyof(s)
+	v := prefs::get(s, key[..], "[]")
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(v[..], d)
+	k ~= if r >= 0 { core::kids(d, r) } else { -1 }
+	while k >= 0:
+		o.push(Fi{k: core::gs(d, k, "k"), kind: core::gs(d, k, "kind"), code: core::gs(d, k, "code"), id: core::gi(d, k, "id"), who: core::gs(d, k, "who"), text: core::gs(d, k, "text"), at: core::gi(d, k, "at"), read: core::gb(d, k, "read")})
+		k = d.nodes[k].next
+	o
+fckeep(s core::Srv&, items Fi[>..]&):
+	for i 1..items.len:
+		j ~= i
+		while j > 0 && items[j - 1].at < items[j].at:
+			t := copy(items[j - 1]); items[j - 1] = copy(items[j]); items[j] = t
+			j -= 1
+	b byte[>..] ~= []
+	b.push('[')
+	for i min(items.len, 150):
+		if i > 0: b.push(',')
+		b.append("{\"k\":"); json::format_string(b, items[i].k[..]); b.append(",\"kind\":"); json::format_string(b, items[i].kind[..]); b.append(",\"code\":"); json::format_string(b, items[i].code[..])
+		b.append(str(",\"id\":", items[i].id, ",\"who\":")[..]); json::format_string(b, items[i].who[..]); b.append(",\"text\":"); json::format_string(b, items[i].text[..])
+		b.append(str(",\"at\":", items[i].at, ",\"read\":", if items[i].read { "true" } else { "false" }, "}")[..])
+	b.push(']')
+	key := fckeyof(s)
+	prefs::set(s, key[..], b[..])
+fclow(x const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c x: o.push(if c >= 'A' && c <= 'Z' { (c as int + 32) as! byte } else { c })
+	o
+fcword(c byte) bool: (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+fchit(low const byte[:], w const byte[:], strict bool) bool:
+	if w.len == 0: return false
+	for p low.len:
+		e := p + 1 + w.len
+		if low[p] == '@' && e <= low.len && low[p + 1..e] == w && (e == low.len || !fcword(low[e])) && (!strict || p == 0 || (!fcword(low[p - 1]) && low[p - 1] != '@')): return true
+	false
+fcping(t const byte[:], me const byte[:]) bool:
+	low := fclow(t); mine := fclow(me)
+	fchit(low[..], mine[..], false) || fchit(low[..], "everyone", true) || fchit(low[..], "here", true)
+fctext(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	gap ~= false
+	for c t:
+		if c == '*' || c == '_' || c == '~' || c == '`' || c == '>' || c == '#' || c == '|': continue
+		if c == ' ' || c == '\n' || c == '\t' || c == '\r':
+			gap = o.len > 0
+			continue
+		if gap: o.push(' ')
+		gap = false
+		o.push(c)
+	if o.len > 160:
+		e ~= 160
+		while e > 0 && ((o[e] as int) & 0xc0) == 0x80: e -= 1
+		o.resize(e, 0)
+	o
+fckind(s core::Srv&, code const byte[:], d json::Doc&, r int) byte[>..]:
+	k := core::find_chan(s, code)
+	if k < 0 || s.chans[k].dm || core::gi(d, r, "user_id") == s.uid || core::coded(s, 0, code): return str("")
+	t := core::gs(d, r, "content")
+	me := copy(s.me)
+	if fcping(t[..], me[..]): return str("mention")
+	rc := json::member(d, r, "replyContext")
+	if rc >= 0 && s.uid != 0 && core::gi(d, rc, "user_id") == s.uid: return str("reply")
+	str("")
+fcdrain(s core::Srv&):
+	if core::NOTES.len == 0: return
+	items ~= fcstore(s)
+	got ~= false
+	notes := core::NOTES
+	core::NOTES.clear()
+	for nt notes:
+		tab := find(nt[..], "\t")
+		if tab < 1: continue
+		back := nt[0] == 'B'
+		code := str(nt[1..tab])
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(nt[tab + 1..nt.len], d)
+		if r < 0: continue
+		kind := fckind(s, code[..], d, r)
+		if kind.len == 0 || (back && kind[..] != "mention"): continue
+		id := core::gi(d, r, "id")
+		key := str(kind[..], ":", code[..], ":", id)
+		have ~= false
+		for it items: if it.k[..] == key[..]: have = true
+		if have: continue
+		who ~= core::gs(d, r, "display_name")
+		if who.len == 0: who = core::gs(d, r, "username")
+		ca := core::gs(d, r, "created_at")
+		at ~= core::iso(ca[..]) * 1000
+		if at <= 0: at = (time() as int) * 1000
+		body := core::gs(d, r, "content")
+		items.push(Fi{k: key, kind: kind, code: copy(code), id: id, who: who, text: fctext(body[..]), at: at, read: back || code[..] == s.cur[..]})
+		got = true
+	if got: fckeep(s, items)
+fcread(s core::Srv&, code const byte[:], key const byte[:]):
+	items ~= fcstore(s)
+	ch ~= false
+	for i items.len:
+		if !items[i].read && ((key.len > 0 && items[i].k[..] == key) || items[i].code[..] == code): items[i].read = true; ch = true
+	if ch: fckeep(s, items)
+fcrows(s core::Srv&) Fi[>..]:
+	o := fcstore(s)
+	for i s.chans.len:
+		if s.chans[i].unread <= 0 || s.chans[i].code[..] == s.cur[..]: continue
+		code := copy(s.chans[i].code); dm := s.chans[i].dm; nm := copy(s.chans[i].name); n := s.chans[i].unread
+		if !dm && core::coded(s, 0, code[..]): continue
+		o.push(Fi{k: str("u:", code[..]), kind: str(if dm { "dm" } else { "unread" }), code: code, who: if dm { nm } else { str("#", nm[..]) }, n: n})
+	o
+fcwhen(at int) byte[>..]:
+	if at <= 0: return str("")
+	ls := tstamp::localsecs(at / 1000); now := tstamp::localsecs(time() as int)
+	a := tstamp::civil(ls); b := tstamp::civil(now)
+	if a.y == b.y && a.m == b.m && a.d == b.d: return tstamp::clock(ls, false)
+	m := tstamp::month(a.m, false)
+	str(m[..], " ", a.d)
+fcrow(s core::Srv&, x Fi&) byte[>..]:
+	k := core::find_chan(s, x.code[..])
+	place := if k >= 0 && !s.chans[k].dm { str("#", s.chans[k].name[..]) } else { str("") }
+	who := if x.who.len > 0 && x.who[0] == '#' { str(x.who[1..x.who.len]) } else { copy(x.who) }
+	e ~= min(1, who.len)
+	while e < who.len && ((who[e] as int) & 0xc0) == 0x80: e += 1
+	av := if x.kind[..] == "unread" { str("#") } else if who.len == 0 { str("?") } else { fcup(who[0..e]) }
+	sub ~= str("")
+	if x.n > 0: sub = if x.n == 1 { fctr("focus.new_message", "1 new message") } else { str(x.n, " ", fctr("focus.new_messages", "new messages")[..]) }
+	else:
+		lab := if x.kind[..] == "mention" { fctr("focus.mentioned", "Mentioned you") } else if x.kind[..] == "reply" { fctr("focus.replied", "Replied to you") } else { str("") }
+		sub = str(lab[..], if lab.len > 0 && place.len > 0 { " · " } else { "" }, place[..])
+	tm := fcwhen(x.at)
+	str("<button type=\"button\" class=\"fa-row", if x.read { "" } else { " unread" }, "\" data-fk=\"", vfmt::e(x.k[..])[..], "\" data-code=\"", vfmt::e(x.code[..])[..], "\" data-mid=\"", x.id, "\"><span class=\"fa-avatar\" data-kind=\"", vfmt::e(x.kind[..])[..], "\">", vfmt::e(av[..])[..], "</span><span class=\"fa-main\"><span class=\"fa-top\"><span class=\"fa-who\">", vfmt::e(x.who[..])[..], "</span><span class=\"fa-time\">", tm[..], "</span></span><span class=\"fa-sub\">", vfmt::e(sub[..])[..], "</span>", if x.text.len > 0 { str("<span class=\"fa-text\">", vfmt::e(x.text[..])[..], "</span>") } else { str("") }, "</span>", if x.read { "" } else { "<span class=\"fa-dot\"></span>" }, "</button>")
+fcup(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c t: o.push(if c >= 'a' && c <= 'z' { (c as int - 32) as! byte } else { c })
+	o
+fcact(s core::Srv&):
+	act := classed(page::ROOT, "focus-activity")
+	if act == 0: return
+	all ~= fcrows(s)
+	chip := if FCCHIP.len > 0 { copy(FCCHIP) } else { str("all") }
+	h byte[>..] ~= []
+	for c ["all|modals.all_members.filter_all|All", "mention|focus.mentions|Mentions", "reply|settings.sounds_section.replies|Replies", "dm|focus.dms|DMs", "unread|focus.unread|Unread"]:
+		f byte[>..][>..] ~= []
+		for p split(c, '|'): f.push(str(p))
+		n ~= 0
+		for x all: if !x.read && (f[0][..] == "all" || x.kind[..] == f[0][..]): n += 1
+		lab := fctr(f[1][..], f[2][..])
+		on := f[0][..] == chip[..]
+		h.append(str("<button type=\"button\" class=\"fa-chip", if on { " active" } else { "" }, "\" data-chip=\"", f[0][..], "\" aria-pressed=\"", if on { "true" } else { "false" }, "\">", vfmt::e(lab[..])[..], if n > 0 { " " } else { "" }, if n > 99 { str("99+") } else if n > 0 { str(n) } else { str("") }, "</button>")[..])
+	l byte[>..] ~= []
+	fresh ~= 0; old ~= 0
+	for x all: if (chip[..] == "all" || x.kind[..] == chip[..]) && !x.read: fresh += 1
+	if fresh > 0:
+		nw := fctr("focus.new", "New")
+		l.append(str("<div class=\"fa-section\">", vfmt::e(nw[..])[..], "</div>")[..])
+		for i all.len: if (chip[..] == "all" || all[i].kind[..] == chip[..]) && !all[i].read: l.append(fcrow(s, all[i])[..])
+	for x all: if (chip[..] == "all" || x.kind[..] == chip[..]) && x.read: old += 1
+	if old > 0:
+		er := fctr("focus.earlier", "Earlier")
+		l.append(str("<div class=\"fa-section\">", vfmt::e(er[..])[..], "</div>")[..])
+		shown ~= 0
+		for i all.len:
+			if shown < 40 && (chip[..] == "all" || all[i].kind[..] == chip[..]) && all[i].read: l.append(fcrow(s, all[i])[..]); shown += 1
+	if fresh == 0 && old == 0:
+		em := fctr("media_gallery.empty", "Nothing here yet")
+		l.append(str("<div class=\"fa-empty\">", vfmt::e(em[..])[..], "</div>")[..])
+	if h[..] != FCA[..]: FCA = copy(h); page::fill(classed(act, "fa-chips"), h[..])
+	if l[..] != FCL[..]: FCL = copy(l); page::fill(classed(act, "fa-list"), l[..])
+fctabs(s core::Srv&):
+	t := classed(page::ROOT, "fr-tabs")
+	if t == 0: return
+	h byte[>..] ~= []
+	ord := fcorder(s)
+	for id ord:
+		go := fcf(id[..], 3); nm := vfmt::e(fcname(id[..])[..]); ic := fcf(id[..], 4)
+		extra := if go.len > 0 { str(" data-go=\"", go[..], "\"") } else { str(" role=\"tab\"") }
+		h.append(str("<button type=\"button\" class=\"fr-tab\" data-tab=\"", id[..], "\" data-name=\"", nm[..], "\"", extra[..], ">", fcsvg(ic[..], 22)[..], "<span class=\"fr-label\">", nm[..], "</span><b class=\"fr-badge\"></b></button>")[..])
+	page::fill(t, h[..])
+fcrender(s core::Srv&):
+	rail := page::el("focus-rail")
+	if rail == 0: return
+	ord := fcorder(s)
+	tab := if fcin(ord, FCTAB[..]) && fcf(FCTAB[..], 3).len == 0 && FCTAB.len > 0 { copy(FCTAB) } else { str("server") }
+	root := htmlel()
+	page::attr(root, "data-focus-tab", tab[..])
+	dot ~= false; dm ~= 0
+	for i s.chans.len:
+		if s.chans[i].code[..] == s.cur[..] || s.chans[i].unread <= 0: continue
+		code := copy(s.chans[i].code)
+		if s.chans[i].dm: dm += s.chans[i].unread
+		else if !core::coded(s, 0, code[..]): dot = true
+	act ~= 0
+	st := fcstore(s)
+	for x st: if !x.read: act += 1
+	hint := fctr("focus.hide_hint", "Click again to hide the list")
+	t := classed(rail, "fr-tabs")
+	n ~= 0
+	b ~= if t != 0 { dom::NODES[t].first as int } else { 0 }
+	while b != 0:
+		if dom::NODES[b].tag != 0 && dom::iscls(b, "fr-tab"):
+			id := vfmt::cp(dom::attrv(b, "data-tab")); go := vfmt::cp(dom::attrv(b, "data-go")); nm := vfmt::cp(dom::attrv(b, "data-name"))
+			hid := go.len > 0 && !fcavail(go[..])
+			page::flag(b, "hidden", hid)
+			if !hid: n += 1
+			on := id[..] == tab[..]
+			ttl := str(nm[..], if !hid && n <= 9 { str(" (Alt+", n, ")") } else { str("") }, if go.len == 0 { str(". ", hint[..]) } else { str("") })
+			page::attr(b, "title", ttl[..])
+			page::cls(b, "active", on)
+			if go.len == 0: page::attr(b, "aria-selected", if on { "true" } else { "false" })
+			c := if id[..] == "server" { if dot { -1 } else { 0 } } else if id[..] == "dms" { dm } else if id[..] == "activity" { act } else { 0 }
+			bd := dom::firstcls(b, "fr-badge")
+			page::text(bd, if c > 99 { str("99+") } else if c > 0 { str(c) } else { str("") })
+			page::cls(bd, "dot", c == -1)
+		b = dom::NODES[b].next as int
+	ti := if tab[..] == "server" { fcsrv(s) } else if tab[..] == "dms" { fctr("app.sidebar.direct_messages", "Direct Messages") } else { fcname(tab[..]) }
+	page::text(classed(page::ROOT, "fh-title"), ti[..])
+	ppl := vfmt::e(fctr("app.sidebar.people", "People")[..])
+	pp := str("<button type=\"button\" class=\"fh-btn\" data-fh=\"people\" title=\"", ppl[..], "\" aria-pressed=\"", if dom::hasattr(root, "data-focus-people") { "true" } else { "false" }, "\">", ppl[..], "</button>")
+	jn := fctr("app.sidebar.join_channel", "Join a Channel"); cr := fctr("app.sidebar.create_channel", "Create Channel"); mk := vfmt::e(fctr("forum.mark_all_read", "Mark all read")[..])
+	ah := if tab[..] == "server" { str("<button type=\"button\" class=\"fh-btn\" data-fh=\"add\" title=\"", vfmt::e(jn[..])[..], " / ", vfmt::e(cr[..])[..], "\" aria-pressed=\"", if dom::hasattr(root, "data-focus-add") { "true" } else { "false" }, "\">+</button>", pp[..]) } else if tab[..] == "activity" { str("<button type=\"button\" class=\"fh-btn\" data-fh=\"markall\" title=\"", mk[..], "\">", mk[..], "</button>") } else { str("") }
+	if ah[..] != FCH[..]: FCH = copy(ah); page::fill(classed(page::ROOT, "fh-actions"), ah[..])
+	if tab[..] == "activity": fcact(s)
+	page::flag(root, "data-fc-voice", core::in_call(s))
+	dom::DIRTY = 1
+fcselect(s core::Srv&, id const byte[:], click bool):
+	root := htmlel()
+	same := id == FCTAB[..] && dom::hasattr(root, "data-focus-tab")
+	page::flag(root, "data-focus-pane-hidden", click && same && !dom::hasattr(root, "data-focus-pane-hidden"))
+	FCTAB = vfmt::cp(id)
+	prefs::set(s, "FocusLayout.tab", id)
+	if id != "server": page::noattr(root, "data-focus-add")
+	fcrender(s)
+fcwear(s core::Srv&):
+	side := region(page::ROOT, "navigation-sidebar"); bar := region(page::ROOT, "server-rail"); content := region(page::ROOT, "sidebar-content"); acct := region(page::ROOT, "account")
+	if side == 0 || bar == 0 || content == 0 || acct == 0: return
+	layattr("data-focus-layout", "classic")
+	FCTAB = prefs::get(s, "FocusLayout.tab", "server")
+	FCH.clear(); FCA.clear(); FCL.clear()
+	er := vfmt::e(fctr("focus.edit_rail", "Edit rail")[..])
+	pen := fcsvg("<path d=\"M12 20h9\"/><path d=\"M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z\"/>", 16)
+	rail := laymade("nav", "focus-rail", "focus-rail", str("<div class=\"fr-servers\"></div><div class=\"fr-tabs\" role=\"tablist\"></div><button type=\"button\" class=\"fr-edit\" title=\"", er[..], "\" aria-label=\"", er[..], "\" aria-expanded=\"false\">", pen[..], "</button>")[..])
+	page::attr(rail, "aria-label", "Focus")
+	dom::before(dom::NODES[side].up as int, rail, side)
+	laymove(bar, classed(rail, "fr-servers"), 0)
+	head := laymade("div", "", "focus-head", "<h2 class=\"fh-title\"></h2><div class=\"fh-actions\"></div>")
+	act := laymade("div", "", "focus-pane focus-activity", "<div class=\"fa-chips\" role=\"tablist\"></div><div class=\"fa-list\"></div>")
+	you := laymade("div", "", "focus-pane focus-you", "<div class=\"fy-card\"></div><div class=\"fy-rows\"></div>")
+	for p [head, act, you]: dom::before(side, p, content)
+	bottom ~= dom::NODES[side].first as int
+	while bottom != 0 && !dom::iscls(bottom, "sidebar-bottom"): bottom = dom::NODES[bottom].next as int
+	call := laymade("div", "", "focus-call", "")
+	dom::before(side, call, bottom)
+	for r ["voice-roster", "voice-controls", "voice-settings"]: laymove(region(page::ROOT, r), call, 0)
+	laymove(acct, classed(you, "fy-card"), 0)
+	rows byte[>..] ~= []
+	for y ["open-settings-btn|settings.title|Settings", "theme-popup-toggle|settings.plugins_section.themes_label|Themes", "activities-btn|modals.activities.title|Activities", "sidebar-members-btn|settings.nav.members|Members", "donors-btn|focus.support|Support Haven"]:
+		f byte[>..][>..] ~= []
+		for p split(y, '|'): f.push(str(p))
+		if page::el(f[0][..]) == 0: continue
+		lab := fctr(f[1][..], f[2][..])
+		rows.append(str("<button type=\"button\" class=\"fy-row\" data-go=\"", f[0][..], "\">", vfmt::e(lab[..])[..], "</button>")[..])
+	page::fill(classed(you, "fy-rows"), rows[..])
+	layattr("data-focus-desktop", "classic")
+	fctabs(s)
+	fcrender(s)
+fcedit(s core::Srv&, open bool):
+	if FCED != 0: dom::detach(FCED); FCED = 0
+	page::attr(classed(page::ROOT, "fr-edit"), "aria-expanded", if open { "true" } else { "false" })
+	dom::DIRTY = 1
+	if !open: return
+	rail := page::el("focus-rail")
+	if rail == 0: return
+	r := modal::rectof(rail)
+	tall := page::TALL as real / page::SCALE as real
+	FCED = made("div", "", "fr-editor", "")
+	er := fctr("focus.edit_rail", "Edit rail")
+	page::attr(FCED, "role", "dialog"); page::attr(FCED, "aria-label", er[..])
+	page::setstyle(FCED, "left", str((r[0] + r[2]) as int + 7, "px")[..])
+	page::setstyle(FCED, "bottom", str(max(7, (tall - r[1] - r[3]) as int + 7), "px")[..])
+	dom::before(body(), FCED, 0)
+	fcedraw(s)
+fcbtn(cls const byte[:], text const byte[:], label const byte[:], key const byte[:], off bool) byte[>..]:
+	l := vfmt::e(label)
+	str("<button type=\"button\" class=\"", cls, "\" title=\"", l[..], "\" aria-label=\"", l[..], "\" data-fe=\"", key, "\"", if off { " disabled" } else { "" }, ">", vfmt::e(text)[..], "</button>")
+fcedrow(id const byte[:], btns const byte[:]) byte[>..]:
+	ic := fcf(id, 4); nm := fcname(id)
+	str("<div class=\"fe-row\"><span class=\"fe-icon\">", fcsvg(ic[..], 18)[..], "</span><span class=\"fe-name\">", vfmt::e(nm[..])[..], "</span>", btns, "</div>")
+fcedraw(s core::Srv&):
+	if FCED == 0: return
+	o := fcorder(s)
+	h byte[>..] ~= []
+	er := fctr("focus.edit_rail", "Edit rail"); hn := fctr("focus.edit_hint", "You can also drag icons on the rail to move them.")
+	h.append(str("<div class=\"fe-title\">", vfmt::e(er[..])[..], "</div><div class=\"fe-hint\">", vfmt::e(hn[..])[..], "</div>")[..])
+	up := fctr("focus.move_up", "Move up"); dn := fctr("focus.move_down", "Move down"); rm := fctr("focus.remove", "Remove"); stays := fctr("focus.server_stays", "Server always stays on the rail"); ad := fctr("focus.add", "Add to the rail")
+	for i o.len:
+		nm := fcname(o[i][..])
+		b byte[>..] ~= []
+		b.append(fcbtn("fe-btn", "↑", str(up[..], ": ", nm[..])[..], str("up:", o[i][..])[..], i == 0)[..])
+		b.append(fcbtn("fe-btn", "↓", str(dn[..], ": ", nm[..])[..], str("down:", o[i][..])[..], i == o.len - 1)[..])
+		xl := if o[i][..] == "server" { copy(stays) } else { str(rm[..], ": ", nm[..]) }
+		b.append(fcbtn("fe-btn", "✕", xl[..], str("x:", o[i][..])[..], o[i][..] == "server")[..])
+		h.append(fcedrow(o[i][..], b[..])[..])
+	adds byte[>..] ~= []
+	for ln split(fcitems(), '\n'):
+		f byte[>..][>..] ~= []
+		for p split(ln, '|'): f.push(str(p))
+		if f.len < 5 || fcin(o, f[0][..]) || (f[3].len > 0 && !fcavail(f[3][..])): continue
+		nm := fcname(f[0][..])
+		adds.append(fcedrow(f[0][..], fcbtn("fe-btn", "+", str(ad[..], ": ", nm[..])[..], str("add:", f[0][..])[..], false)[..])[..])
+	if adds.len > 0: h.append(str("<div class=\"fe-section\">", vfmt::e(ad[..])[..], "</div>")[..]); h.append(adds[..])
+	rs := fctr("focus.reset", "Reset"); rh := fctr("focus.reset_hint", "Back to Server, DMs, Activity and You"); dd := fctr("focus.done", "Done")
+	h.append(str("<div class=\"fe-foot\">", fcbtn("fe-reset", rs[..], rh[..], "reset", false)[..], fcbtn("fe-done", dd[..], dd[..], "done", false)[..], "</div>")[..])
+	page::fill(FCED, h[..])
+fcsetrail(s core::Srv&, ids byte[>..][>..]&):
+	b byte[>..] ~= []
+	for i ids.len:
+		if i > 0: b.push(',')
+		b.append(ids[i][..])
+	prefs::set(s, "FocusLayout.rail", b[..])
+	FCH.clear()
+	fctabs(s); fcrender(s); fcedraw(s)
+fcmoveto(s core::Srv&, id const byte[:], step int):
+	o := fcorder(s)
+	ia ~= -1
+	for i o.len: if o[i][..] == id: ia = i
+	ib := ia + step
+	if ia < 0 || ib < 0 || ib >= o.len: return
+	r byte[>..][>..] ~= []
+	for i o.len: r.push(copy(o[if i == ia { ib } else if i == ib { ia } else { i }]))
+	fcsetrail(s, r)
+fcnode(code const byte[:]) int:
+	m ~= dom::step(page::ROOT, page::ROOT)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::iscls(m, "channel-item") && dom::attrv(m, "data-code") == code: return m
+		m = dom::step(m, page::ROOT)
+	0
+fcmark() int:
+	m ~= dom::step(page::ROOT, page::ROOT)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::attrv(m, "data-action") == "mark-all-read": return m
+		m = dom::step(m, page::ROOT)
+	0
+fcclick(s core::Srv&, n int) int:
+	if FCED != 0 && !within(n, FCED) && dom::up_cls(n, "fr-edit") == 0 && dom::up_cls(n, "fr-tabs") == 0: fcedit(s, false)
+	if dom::up_cls(n, "fr-edit") != 0: fcedit(s, FCED == 0); return -1
+	fe := dom::up_attr(n, "data-fe")
+	if fe != 0 && FCED != 0 && within(fe, FCED):
+		if dom::hasattr(fe, "disabled"): return -1
+		v := vfmt::cp(dom::attrv(fe, "data-fe"))
+		c := find(v[..], ":")
+		id := if c >= 0 { str(v[c + 1..v.len]) } else { str("") }
+		if v[..] == "done": fcedit(s, false)
+		else if v[..] == "reset":
+			r byte[>..][>..] ~= []
+			for x ["server", "dms", "activity", "you"]: r.push(str(x))
+			fcsetrail(s, r)
+		else if starts_with(v[..], "up:"): fcmoveto(s, id[..], -1)
+		else if starts_with(v[..], "down:"): fcmoveto(s, id[..], 1)
+		else:
+			o := fcorder(s)
+			r byte[>..][>..] ~= []
+			for x o: if !(starts_with(v[..], "x:") && x[..] == id[..]): r.push(copy(x))
+			if starts_with(v[..], "add:"): r.push(copy(id))
+			fcsetrail(s, r)
+		return -1
+	tb := dom::up_cls(n, "fr-tab")
+	if tb != 0:
+		go := vfmt::cp(dom::attrv(tb, "data-go")); id := vfmt::cp(dom::attrv(tb, "data-tab"))
+		if go.len > 0: return max(page::el(go[..]), 0) - (if page::el(go[..]) == 0 { 1 } else { 0 })
+		fcselect(s, id[..], true)
+		return -1
+	fh := dom::up_attr(n, "data-fh")
+	if fh != 0:
+		v := vfmt::cp(dom::attrv(fh, "data-fh"))
+		root := htmlel()
+		if v[..] == "add": page::flag(root, "data-focus-add", !dom::hasattr(root, "data-focus-add"))
+		else if v[..] == "people": page::flag(root, "data-focus-people", !dom::hasattr(root, "data-focus-people"))
+		else:
+			items ~= fcstore(s)
+			for i items.len: items[i].read = true
+			fckeep(s, items)
+			FCH.clear(); fcrender(s)
+			m := fcmark()
+			return if m != 0 { m } else { -1 }
+		FCH.clear(); fcrender(s)
+		return -1
+	ch := dom::up_attr(n, "data-chip")
+	if ch != 0 && within(ch, classed(page::ROOT, "focus-activity")): FCCHIP = vfmt::cp(dom::attrv(ch, "data-chip")); fcact(s); return -1
+	row := dom::up_cls(n, "fa-row")
+	if row != 0:
+		code := vfmt::cp(dom::attrv(row, "data-code")); key := vfmt::cp(dom::attrv(row, "data-fk"))
+		mid, ok := parse_int(dom::attrv(row, "data-mid"))
+		fcread(s, code[..], key[..])
+		if code[..] == s.cur[..]:
+			if ok && mid > 0: core::jump(s, mid)
+			fcrender(s)
+			return -1
+		FCJUMP = if ok { mid } else { 0 }; FCJCODE = copy(code)
+		t := fcnode(code[..])
+		return if t != 0 { t } else { -1 }
+	fy := dom::up_cls(n, "fy-row")
+	if fy != 0:
+		go := vfmt::cp(dom::attrv(fy, "data-go"))
+		t := page::el(go[..])
+		return if t != 0 { t } else { -1 }
+	0
+fcalt(s core::Srv&, kn const byte[:]) int:
+	if LNOW[..] != "FocusClassicLayout" || kn.len != 1 || kn[0] < '1' || kn[0] > '9': return 0
+	want := (kn[0] as int) - 48
+	t := classed(page::ROOT, "fr-tabs")
+	b ~= if t != 0 { dom::NODES[t].first as int } else { 0 }
+	n ~= 0
+	while b != 0:
+		if dom::NODES[b].tag != 0 && dom::iscls(b, "fr-tab") && !dom::hasattr(b, "hidden"):
+			n += 1
+			if n == want:
+				go := vfmt::cp(dom::attrv(b, "data-go")); id := vfmt::cp(dom::attrv(b, "data-tab"))
+				if go.len > 0: return max(page::el(go[..]), 0) - (if page::el(go[..]) == 0 { 1 } else { 0 })
+				fcselect(s, id[..], false)
+				return -1
+		b = dom::NODES[b].next as int
+	0
+fcsync(s core::Srv&):
+	fcdrain(s)
+	if FCCUR[..] != s.cur[..]:
+		FCCUR = copy(s.cur)
+		if FCCUR.len > 0: fcread(s, FCCUR[..], "")
+	if FCJUMP != 0 && s.cur[..] == FCJCODE[..] && s.msgs.len > 0: core::jump(s, FCJUMP); FCJUMP = 0
+	if s.st == core::S_LIVE && s.me.len >= 3 && !fcin(FCBACK, s.base[..]): FCBACK.push(copy(s.base)); core::focusfill(s)
+	if LNOW[..] == "FocusClassicLayout": fcrender(s)
 laywear(s core::Srv&):
 	layoff()
 	k := laykey(s)
@@ -743,6 +1232,7 @@ laywear(s core::Srv&):
 	if k[..] == "CompactLayout": compact()
 	else if k[..] == "ChannelTabsLayout": tabs(s)
 	else if k[..] == "ChromeLayout": chrome(s)
+	else if k[..] == "FocusClassicLayout": fcwear(s)
 	laydots(s)
 	s.rev += 1
 	dom::DIRTY = 1
@@ -756,8 +1246,10 @@ layclick(s core::Srv&, n int) int:
 	if lb != 0: layset(s, dom::attrv(lb, "data-layout")); return 0
 	if LNOW[..] == "ChannelTabsLayout": return tabclick(s, n)
 	if LNOW[..] == "ChromeLayout": return chromeclick(s, n)
+	if LNOW[..] == "FocusClassicLayout": return fcclick(s, n)
 	0
 layesc() bool:
+	if FCED != 0: dom::detach(FCED); FCED = 0; page::attr(classed(page::ROOT, "fr-edit"), "aria-expanded", "false"); dom::DIRTY = 1; return true
 	m := page::el("join-create-modal"); menu := page::el("channel-actions-menu"); hm := page::el("home-server-menu")
 	if m != 0 && dom::attrv(m, "style") != "display:none" && find(dom::attrv(m, "style"), "none") < 0: tabmodal(false); return true
 	if menu != 0 && !dom::hasattr(menu, "hidden"): chromemenu(false); return true
@@ -765,6 +1257,7 @@ layesc() bool:
 	if LNOW[..] == "ChromeLayout" && dom::iscls(htmlel(), "dms-open"): chromedms(false); return true
 	false
 laydots(s core::Srv&):
+	fcsync(s)
 	if LNOW[..] != "ChannelTabsLayout": return
 	cu ~= false
 	for i s.chans.len: if !s.chans[i].dm && s.chans[i].unread > 0 && s.chans[i].code[..] != s.cur[..]: cu = true

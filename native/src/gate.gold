@@ -1,7 +1,7 @@
 into gate.he
 lang he
 namespace gate
-use std, net.http, json, os, gfx
+use std, net.http, json, os, gfx, crypto.hash, crypto.aead, crypto.rand
 
 ```he
 use app
@@ -14,6 +14,8 @@ use hv_input
 use proc
 use rail
 use lang
+use e2e
+use panels
 MODE ~= 0
 URL byte[>..] ~= []
 BOUND ~= false
@@ -76,7 +78,8 @@ past():
 		k = d.nodes[k].next
 	k = core::kids(d, json::member(d, r, "removed"))
 	while k >= 0:
-		GONE.push(Past{url: core::gs(d, k, "url"), last: core::gi(d, k, "at")})
+		at := core::gi(d, k, "at")
+		GONE.push(Past{url: core::gs(d, k, "url"), last: if at < 100000000000 { at * 1000 } else { at }})
 		k = d.nodes[k].next
 flush(url const byte[:], skip const byte[:]):
 	b byte[>..] ~= []
@@ -123,6 +126,168 @@ bar(a app::App&):
 	if HIST.len == n && GONE.len == g: return
 	u := pref("serverUrl"); s := pref("skip")
 	flush(u[..], s[..])
+SYNC net::Http[>..] ~= []
+SSTEP ~= 0
+SLOUD ~= false
+SAT ~= -1
+SDONE byte[>..][>..] ~= []
+unhex(h const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i + 1 < h.len:
+		x := h[i] as int; y := h[i + 1] as int
+		o.push((((if x > 96 { x - 87 } else if x > 64 { x - 55 } else { x - 48 }) << 4) | (if y > 96 { y - 87 } else if y > 64 { y - 55 } else { y - 48 })) as! byte)
+		i += 2
+	o
+neat(raw const byte[:]) byte[>..]:
+	u ~= str(trim(raw))
+	if u.len == 0: return u
+	low := tidy(u[..])
+	if !starts_with(low[..], "http://") && !starts_with(low[..], "https://"): u = str("https://", u[..])
+	for c ["#", "?"]:
+		k := find(u[..], c)
+		if k >= 0: u.resize(k, 0)
+	p := find(u[..], "://") + 3
+	e ~= p
+	while e < u.len && u[e] != '/': e += 1
+	for i e: u[i] = if u[i] >= 'A' && u[i] <= 'Z' { (u[i] as int + 32) as! byte } else { u[i] }
+	while u.len > e && u[u.len - 1] == '/': u.pop()
+	t := tidy(u[..])
+	cut := if ends_with(t[..], "/app.html") { 9 } else if ends_with(t[..], "/app") { 4 } else { 0 }
+	if cut > 0 && u.len - cut >= e: u.resize(u.len - cut, 0)
+	while u.len > e && u[u.len - 1] == '/': u.pop()
+	u
+mine(url const byte[:]) bool:
+	u := neat(url)
+	p := find(u[..], "://") + 3
+	e ~= p
+	while e < u.len && u[e] != '/' && (u[e] != ':' || u[p] == '['): e += 1
+	h := u[p..e]
+	h == "localhost" || ends_with(h, ".localhost") || starts_with(h, "[::1]") || starts_with(h, "127.")
+among(list byte[>..][>..]&, url const byte[:]) int:
+	for i list.len:
+		if same(list[i][..], url): return i
+	-1
+sync(a app::App&, loud bool):
+	if SSTEP != 0 || a.srv.len == 0: return
+	let s .= a.srv[a.at]
+	if s.token.len == 0 || s.wrap.len == 0:
+		if loud: panels::toast("Sign in with your password once to sync your server list.", "info")
+		return
+	SYNC.clear(); SYNC.push(net::http_start("GET", str(s.base, "/api/auth/user-servers")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	SSTEP = 1; SLOUD = loud; SAT = a.at; SADD = 0
+merge(a app::App&, body const byte[:]):
+	wrap := copy(a.srv[SAT].wrap); base := copy(a.srv[SAT].base); token := copy(a.srv[SAT].token)
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	blob := core::gs(d, r, "blob")
+	pt byte[>..] ~= []
+	if blob.len > 0:
+		raw := e2e::unb(blob[..])
+		good ~= false
+		if raw.len > 28:
+			wk := unhex(wrap[..])
+			key, ok := crypto::pbkdf2(crypto::SHA256, wk[..], raw[0..16], 100000, 32)
+			p, ok2 := crypto::aead_open(crypto::AES_GCM, key[..], raw[16..28], "", raw[28..raw.len])
+			if ok && ok2: pt.append(p[..]); good = true
+		if !good:
+			if SLOUD: panels::toast("This account's synced server list could not be read with this password.", "error")
+			return
+	rd json::Doc ~= json::Doc{}
+	rr, re := json::parse(if pt.len > 0 { pt[..] } else { "[]" }, rd)
+	ru byte[>..][>..] ~= []; rn int[>..] ~= []; rk int[>..] ~= []; gu byte[>..][>..] ~= []; ga int[>..] ~= []
+	k ~= if rr >= 0 { core::kids(rd, rr) } else { -1 }
+	while k >= 0:
+		url := core::gs(rd, k, "url"); gone := core::gs(rd, k, "removed"); at := core::gi(rd, k, "at")
+		if url.len > 0: ru.push(neat(url[..])); rn.push(k); rk.push(core::gi(rd, k, "keptAt"))
+		else if gone.len > 0 && at > 0:
+			g := among(gu, neat(gone[..])[..])
+			if g < 0: gu.push(neat(gone[..])); ga.push(at)
+			else if ga[g] < at: ga[g] = at
+		k = rd.nodes[k].next
+	past()
+	add ~= 0
+	for i gu.len:
+		if mine(gu[i][..]) || listed(a, gu[i][..]) >= 0: continue
+		g ~= -1
+		for j GONE.len: if same(GONE[j].url[..], gu[i][..]): g = j
+		if g < 0: GONE.push(Past{url: copy(gu[i]), last: ga[i]})
+		else if GONE[g].last < ga[i]: GONE[g].last = ga[i]
+	for i ru.len:
+		if ru[i].len == 0 || mine(ru[i][..]) || listed(a, ru[i][..]) >= 0: continue
+		g := among(gu, ru[i][..])
+		if g >= 0 && rk[i] <= ga[g]: continue
+		l ~= -1
+		for j GONE.len: if same(GONE[j].url[..], ru[i][..]): l = j
+		if l >= 0 && rk[i] <= GONE[l].last: continue
+		if l >= 0: remove_at(GONE, l)
+		h ~= -1
+		for j HIST.len: if same(HIST[j].url[..], ru[i][..]): h = j
+		name := core::gs(rd, rn[i], "name")
+		if h < 0: HIST.push(Past{url: copy(ru[i]), name: if trim(name[..]).len > 0 { str(trim(name[..])) } else { copy(ru[i]) }})
+		add += 1
+	u := pref("serverUrl"); sk := pref("skip")
+	flush(u[..], sk[..])
+	bar(a)
+	SADD = add
+	if add > 0: app::save(a)
+	ou byte[>..][>..] ~= []; oa int[>..] ~= []
+	for i gu.len: ou.push(copy(gu[i])); oa.push(ga[i])
+	for j GONE.len:
+		if mine(GONE[j].url[..]) || GONE[j].last <= 0: continue
+		g := among(ou, GONE[j].url[..])
+		if g < 0: ou.push(neat(GONE[j].url[..])); oa.push(GONE[j].last)
+		else if oa[g] < GONE[j].last: oa[g] = GONE[j].last
+	differs ~= blob.len == 0 || ou.len != gu.len
+	for i gu.len: if oa[i] != ga[i]: differs = true
+	for i ru.len: if mine(ru[i][..]): differs = true
+	for j a.srv.len: if a.srv[j].base.len > 0 && !mine(a.srv[j].base[..]) && among(ru, a.srv[j].base[..]) < 0: differs = true
+	if !differs:
+		msg := sumsg()
+		if SLOUD: panels::toast(msg[..], "success")
+		return
+	o byte[>..] ~= []
+	o.push('[')
+	for j a.srv.len:
+		if a.srv[j].base.len == 0 || mine(a.srv[j].base[..]): continue
+		if o.len > 1: o.push(',')
+		g := among(ru, a.srv[j].base[..])
+		if g >= 0: o.append(core::node(rd, rn[g])[..])
+		else:
+			o.append("{\"url\":"); json::format_string(o, neat(a.srv[j].base[..])[..]); o.append(",\"name\":"); json::format_string(o, rail::label(a.srv[j])[..]); o.append(str(",\"icon\":null,\"iconData\":null,\"addedAt\":", (time() as int) * 1000, "}")[..])
+	sent ~= 0
+	while sent < 200 && sent < ou.len:
+		top ~= -1
+		for i ou.len: if oa[i] > 0 && (top < 0 || oa[i] > oa[top]): top = i
+		if top < 0: break
+		if o.len > 1: o.push(',')
+		o.append("{\"removed\":"); json::format_string(o, ou[top][..]); o.append(str(",\"at\":", oa[top], "}")[..])
+		oa[top] = 0; sent += 1
+	o.push(']')
+	salt := crypto::random_bytes(16); iv := crypto::random_bytes(12)
+	wk := unhex(wrap[..])
+	key, ok := crypto::pbkdf2(crypto::SHA256, wk[..], salt[..], 100000, 32)
+	ct, ok2 := crypto::aead_seal(crypto::AES_GCM, key[..], iv[..], "", o[..])
+	if !ok || !ok2: return
+	all byte[>..] ~= []
+	all.append(salt[..]); all.append(iv[..]); all.append(ct[..])
+	SYNC.clear(); SYNC.push(net::http_start("PUT", str(base[..], "/api/auth/user-servers")[..], str("Authorization: Bearer ", token[..], "\r\nContent-Type: application/json\r\n")[..], str("{\"blob\":\"", e2e::b64(all[..])[..], "\"}")[..]))
+	SSTEP = 2
+SADD ~= 0
+sumsg() byte[>..]:
+	if SADD <= 0: return page::tr("servers.sync_up_to_date")
+	t := page::tr("servers.sync_updated"); n := str(SADD)
+	x := page::sub(t[..], "added", n[..]); y := page::sub(x[..], "removed", "0")
+	page::sub(y[..], "renamed", "0")
+synced(a app::App&):
+	if a.srv.len > 0 && SSTEP == 0 && a.srv[a.at].token.len > 0 && a.srv[a.at].wrap.len > 0 && among(SDONE, a.srv[a.at].base[..]) < 0: SDONE.push(copy(a.srv[a.at].base)); sync(a, false)
+	if SSTEP == 0 || net::http_pump(SYNC[0]) == net::HTTP_PENDING: return
+	st := SYNC[0].status; step := SSTEP
+	body := copy(SYNC[0].body)
+	SSTEP = 0
+	if step == 1 && st == 200 && SAT < a.srv.len: merge(a, body[..]); return
+	msg := if st == 200 { sumsg() } else { page::tr("servers.sync_failed") }
+	if SLOUD: panels::toast(msg[..], if st == 200 { "success" } else { "error" })
 seed(a app::App&):
 	legacy()
 	FRESH = a.srv.len == 0
@@ -134,7 +299,7 @@ unlist(url const byte[:]):
 	while k < HIST.len:
 		if same(HIST[k].url[..], url): remove_at(HIST, k) else: k += 1
 	back(url)
-	GONE.push(Past{url: str(url), last: time() as int})
+	GONE.push(Past{url: str(url), last: (time() as int) * 1000})
 	u ~= pref("serverUrl"); s := pref("skip")
 	if same(u[..], url): u.clear()
 	flush(u[..], s[..])

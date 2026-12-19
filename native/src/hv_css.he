@@ -8,7 +8,7 @@ struct Selector { at i32, n i32, spec i32, pseudo i32 }
 struct Decl { prop i32, val dom::Sp, important bool, hasvar bool, custom bool }
 struct Rule { sel i32, at i32, n i32, media i32, order i32 }
 struct Media { q dom::Sp, parent i32, on bool }
-struct Face { fam dom::Sp, url dom::Sp, weight i32, italic bool, adjust f32, range dom::Sp }
+struct Face { fam dom::Sp, url dom::Sp, weight i32, italic bool, adjust f32, range dom::Sp, wmax i32 }
 SIMPLES Simple[>..] ~= []
 COMPOUNDS Compound[>..] ~= []
 SELS Selector[>..] ~= []
@@ -264,8 +264,12 @@ fontface(body const byte[:]):
 		if key == "font-family": f.fam = dom::pool(unquote(v))
 		if key == "font-style": f.italic = v == "italic"
 		if key == "font-weight":
-			w, ok := parse_int(v, 10)
+			t := trim(v); q := find(t, " ")
+			w, ok := parse_int(if q > 0 { t[..q] } else { t }, 10)
 			f.weight = if ok { w } else if v == "bold" { 700 } else { 400 }
+			if q > 0:
+				w2, ok2 := parse_int(trim(t[q + 1..]), 10)
+				if ok2 && ok && w2 > w: f.wmax = w2
 		if key == "size-adjust":
 			pc, ok := parse_flt(v[..max(v.len - 1, 0)])
 			if ok: f.adjust = (pc / 100.0) as f32

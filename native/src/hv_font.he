@@ -5,6 +5,7 @@ use math
 use ffi
 use dictionary
 use os
+use binary
 extern "libfreetype.so.6" {
 	FT_Init_FreeType(lib uint) i32;
 	FT_New_Face(lib uint, path uint, index int, face uint) i32;
@@ -16,10 +17,14 @@ extern "libfreetype.so.6" {
 	FT_Outline_Embolden(outline uint, strength int) i32;
 	FT_Outline_Transform(outline uint, matrix uint);
 	FT_Get_Char_Index(face uint, code uint) u32;
+	FT_Get_MM_Var(face uint, amaster uint) i32;
+	FT_Done_MM_Var(lib uint, mm uint) i32;
+	FT_Set_Var_Design_Coordinates(face uint, n u32, coords uint) i32;
 }
 extern "libharfbuzz.so.0" {
 	hb_ft_face_create_referenced(face uint) uint;
 	hb_font_create(face uint) uint;
+	hb_font_set_variations(f uint, vars uint, n u32);
 	hb_face_get_upem(face uint) u32;
 	hb_buffer_create() uint;
 	hb_buffer_reset(b uint);
@@ -98,16 +103,36 @@ init() bool:
 	LIB = upeek(ffi::ptr(h[..]))
 	BUF = hb_buffer_create()
 	true
-load(path const byte[:], index int, bold bool, italic bool) int:
+vary(ft uint, wght int) bool:
+	win := os_kind() == 2
+	if (peek(ft + (if win { 8 } else { 16 }) as uint, if win { 4 } else { 8 }) & 256) == 0: return false
+	h byte[8] ~= [0; 8]
+	if FT_Get_MM_Var(ft, ffi::ptr(h[..])) != 0: return false
+	mm := upeek(ffi::ptr(h[..]))
+	fx := if win { 4 } else { 8 }
+	n := peek(mm, 4)
+	ax := upeek(mm + 16 as uint)
+	c byte[>..] ~= []
+	hit ~= false
+	for i n:
+		a := ax + (i * (if win { 32 } else { 48 })) as uint
+		tag := peek(a + (8 + 3 * fx) as uint, 4)
+		if tag == 0x77676874: hit = true
+		v := if tag == 0x77676874 { max(peek(a + 8 as uint, fx), min(peek(a + (8 + 2 * fx) as uint, fx), wght * 65536)) } else { peek(a + (8 + fx) as uint, fx) }
+		for k fx: c.push(((v >> (8 * k)) & 255) as! byte)
+	FT_Done_MM_Var(LIB, mm)
+	hit && FT_Set_Var_Design_Coordinates(ft, n as u32, ffi::ptr(c[..])) == 0
+load(path const byte[:], index int, bold bool, italic bool, wght int = 0) int:
 	init()
 	key byte[>..] ~= []
-	format(key, path, "#", index, if bold { "b" } else { "" }, if italic { "i" } else { "" })
+	format(key, path, "#", index, if bold { "b" } else { "" }, if italic { "i" } else { "" }, "w", wght)
 	got := FILES.get(key[..], -1 as i32)
 	if got >= 0: return got
 	z := zterm(path)
 	h byte[8] ~= [0; 8]
 	if FT_New_Face(LIB, ffi::ptr(z[..]), index, ffi::ptr(h[..])) != 0: return -1
 	ft := upeek(ffi::ptr(h[..]))
+	vv := wght > 0 && vary(ft, wght)
 	F ~= Face{..}
 	F.ft = ft
 	win := os_kind() == 2
@@ -120,7 +145,7 @@ load(path const byte[:], index int, bold bool, italic bool) int:
 	F.ulpos = peek(ft + (if win { 116 } else { 148 }) as uint, 2) as real
 	F.ulth = peek(ft + (if win { 118 } else { 150 }) as uint, 2) as real
 	F.adjust = 1.0
-	F.boldfake = bold; F.italfake = italic
+	F.boldfake = bold && !vv; F.italfake = italic
 	if F.color:
 		count := peek(ft + (if win { 40 } else { 56 }) as uint, 4)
 		if count > 0:
@@ -129,6 +154,10 @@ load(path const byte[:], index int, bold bool, italic bool) int:
 			FT_Select_Size(ft, 0)
 	hf := hb_ft_face_create_referenced(ft)
 	F.hb = hb_font_create(hf)
+	if vv:
+		vb byte[>..] ~= []
+		binary::put_u32le(vb, 0x77676874 as u32); binary::put_f32le(vb, wght as f32)
+		hb_font_set_variations(F.hb, ffi::ptr(vb[..]), 1)
 	F.upem = hb_face_get_upem(hf) as real
 	if F.color && F.ppem > 0.0:
 		sz := upeek(ft + (if win { 128 } else { 160 }) as uint)
@@ -282,13 +311,13 @@ webface(family const byte[:], weight int, italic bool) int:
 		if url < 0 || !WEB.contains(url as i32): continue
 		range := dom::view(f.range)
 		if range.len > 0 && find(range, "U+0000-00FF") < 0 && find(range, "U+0-") < 0: continue
-		d := abs(f.weight - weight) + (if f.italic != italic { 1000 } else { 0 })
+		d := (if f.wmax > 0 && weight >= f.weight as int && weight <= f.wmax as int { 0 } else { abs(f.weight - weight) }) + (if f.italic != italic { 1000 } else { 0 })
 		if d < score: score = d; best = i
 	if best < 0: return -1
 	f := css::FACES[best]
 	g := WEB.get(dom::known(dom::view(f.url)) as i32)
 	if !g: return -1
-	id := load(dom::view(g), 0, weight >= 600 && f.weight <= 500, italic && !f.italic)
+	id := load(dom::view(g), 0, weight >= 600 && f.weight <= 500 && f.wmax == 0, italic && !f.italic, if f.wmax > 0 { max(f.weight as int, min(f.wmax as int, weight)) } else { 0 })
 	if id >= 0: FACES[id].adjust = f.adjust
 	id
 unquote(s const byte[:]) const byte[:]:

@@ -568,6 +568,7 @@ recursive click(a app::App&, n int):
 		else if named(n, "confirm-modal-ok") || named(n, "prompt-modal-ok"): answer(a.srv[a.at])
 		else if named(n, "confirm-modal-cancel") || named(n, "prompt-modal-cancel") || n == OVER: close()
 		return
+	if page::el("sync-servers-btn") != 0 && view::within(n, page::el("sync-servers-btn")): gate::sync(a, true); return
 	lr := view::layclick(a.srv[a.at], n)
 	if lr < 0: return
 	if lr > 0: click(a, lr); return
@@ -730,6 +731,10 @@ keys(a app::App&, e gfx::Event) bool:
 	if e.kind != gfx::EVENT_KEY || !e.down: return false
 	kn := gfx::key_name(e.scancode as int)
 	ctrl := ((e.mods as int) & ((gfx::MOD_CTRL | gfx::MOD_GUI) as int)) != 0
+	if ((e.mods as int) & (gfx::MOD_ALT as int)) != 0 && !ctrl:
+		fr := view::fcalt(a.srv[a.at], kn[..])
+		if fr > 0: click(a, fr)
+		if fr != 0: return true
 	if cview::key(a.srv[a.at], kn[..], ctrl, ((e.mods as int) & (gfx::MOD_SHIFT as int)) != 0, ((e.mods as int) & (gfx::MOD_ALT as int)) != 0): return true
 	if mgr::key(a.srv[a.at], kn[..], ctrl, ((e.mods as int) & (gfx::MOD_ALT as int)) != 0, ((e.mods as int) & (gfx::MOD_SHIFT as int)) != 0): return true
 	if colorpop::key(kn[..]): return true
@@ -870,6 +875,7 @@ fit():
 tick(a app::App&, g app::Art&, n int) bool:
 	app::step(a, g, n)
 	if !app::signed(a) || a.srv[a.at].st == core::S_AUTH: return front(a, g)
+	gate::synced(a)
 	if gate::MODE != 0: gate::MODE = 0; SERVER = -1
 	dtop::step(a)
 	if a.at != SERVER || a.srv[a.at].base[..] != BASE[..]: open_page(a)

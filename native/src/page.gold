@@ -303,9 +303,14 @@ sheets():
 			at += k + mark.len + z + 1
 	if OWN.len > 0: css::sheet(OWN[..])
 	if EXTRA.len > 0: css::sheet(EXTRA[..])
+LATEFONT ~= 0
 resheet():
 	css::reset(); style::flush(); ua::load(); sheets()
 	css::viewport(WIDE as real / SCALE, TALL as real / SCALE)
+	if STAGE >= 3:
+		for f css::FACES:
+			u := copyof(dom::view(f.url))
+			if !starts_with(u[..], "data:") && !done(resolve(u[..], parent(SHEET[..]))[..]): want(resolve(u[..], parent(SHEET[..]))[..]); LATEFONT = 1
 	dom::DIRTY = 1
 extra(text const byte[:]):
 	if EXTRA[..] == text: return
@@ -355,6 +360,9 @@ loadstep() bool:
 		build(); STAGE = 2; return true
 	if STAGE == 2 && fontsready():
 		register(); glyphs(ROOT); STAGE = 3; dom::DIRTY = 1
+		return true
+	if STAGE == 3 && LATEFONT != 0 && fontsready():
+		LATEFONT = 0; register(); font::SPECS.clear(); style::flush(); dom::DIRTY = 1; hin::RELAYOUT = true
 		return true
 	got
 images():

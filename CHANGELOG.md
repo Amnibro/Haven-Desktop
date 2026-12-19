@@ -2,6 +2,13 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
+## v3.1.7 (2026-12-19)
+
+- **Themes draw like the web client.** Layered theme backgrounds (Christmas garland, forest, cabin, moon, tree and snow) position, size and repeat correctly, and the page background no longer covers decorations placed behind content.
+- **Layouts switch live.** Settings > Layout & Density now changes the layout on the spot: Original, Compact, Channel Tabs, Chrome and Focus Classic, with the same structure, menus and controls as the web client. Focus Classic brings its rail, Activity inbox, You pane and rail editor.
+- **Server list sync.** Your server list syncs through your account, encrypted with your password, the same way the web client does it. Sync Server List runs it on demand.
+- **Variable fonts.** Fonts with a weight range draw at the real weight instead of a faked bold.
+
 ## v3.1.6 (2026-12-19)
 
 - **Crash when changing servers fixed.** Moving the mouse after the page changed could close the app (3.1.0 to 3.1.5).
