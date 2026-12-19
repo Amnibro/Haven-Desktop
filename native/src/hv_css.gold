@@ -179,13 +179,15 @@ recursive selector(s const byte[:], depth int = 0) int:
 					e := closer(s, i)
 					args := s[i + 1..e]
 					i = e + 1
-					if code == 11 || code == 19: nth(args, sm); spec += 100
-					else if code >= 15 && code <= 17:
+					cut := if code == 11 || code == 19 { find(args, " of ") } else { -1 }
+					lst := if cut >= 0 { args[cut + 4..] } else { args }
+					if code == 11 || code == 19: nth(if cut >= 0 { args[..cut] } else { args }, sm); spec += 100
+					if code >= 15 && code <= 17 || cut >= 0:
 						base := TL.len
 						best ~= 0; p ~= 0
-						while p <= args.len:
-							q := topsplit(args, ',', p)
-							part := trim(args[p..q])
+						while p <= lst.len:
+							q := topsplit(lst, ',', p)
+							part := trim(lst[p..q])
 							if part.len > 0:
 								id := selector(part, depth + 1)
 								best = max(best, SELS[id].spec as int)
@@ -194,8 +196,8 @@ recursive selector(s const byte[:], depth int = 0) int:
 						sm.list = LISTS.len; sm.n = TL.len - base
 						for t base..TL.len: LISTS.push(TL[t])
 						TL.resize(base, 0 as i32)
-						if !where: spec += best
-					else: spec += 100
+						if !where && cut < 0: spec += best
+					else if code != 11 && code != 19: spec += 100
 				else: spec += 100
 			else:
 				k := readname(s, i, NMB)
@@ -473,6 +475,17 @@ recursive matches(sel int, k int, n int) bool:
 			else if code == 8: ok = (d.flags & dom::CHECKED) != 0
 			else if code == 9: ok = prevel(n) == 0
 			else if code == 10: ok = nextel(n) == 0
+			else if (code == 11 || code == 19) && sm.n > 0:
+				ok = false
+				for q sm.list..sm.list + sm.n:
+					if SELS[LISTS[q] as int].n > 0 && matches(LISTS[q] as int, SELS[LISTS[q] as int].n - 1, n): ok = true
+				pos ~= 1
+				p ~= if code == 19 { nextel(n) } else { prevel(n) }
+				while ok && p != 0:
+					for q sm.list..sm.list + sm.n:
+						if SELS[LISTS[q] as int].n > 0 && matches(LISTS[q] as int, SELS[LISTS[q] as int].n - 1, p): pos += 1; break
+					p = if code == 19 { nextel(p) } else { prevel(p) }
+				ok = ok && nthfits(sm.a, sm.b, pos)
 			else if code == 11: ok = nthfits(sm.a, sm.b, position(n, false))
 			else if code == 19: ok = nthfits(sm.a, sm.b, position(n, true))
 			else if code == 12: ok = prevel(n) == 0 && nextel(n) == 0

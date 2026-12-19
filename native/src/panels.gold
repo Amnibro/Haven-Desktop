@@ -44,7 +44,21 @@ display(id const byte[:], how const byte[:]):
 	if n != 0: page::setstyle(n, "display", how)
 reset():
 	GEN = -1; SEARCH = false; PINS = false; WAIT = 0.0; QUERY.clear(); TOASTS.clear(); UNTIL.clear(); PROFILE = 0; ANCHOR = 0; CARD = 0; PLACE = false
-who(m core::Msg&, class const byte[:]) byte[>..]: str("<span class=\"", class, "\" style=\"color:", vmsg::tint(m.user[..]), "\">", vfmt::e(m.user[..])[..], "</span>")
+who(m core::Msg&, name const byte[:], class const byte[:]) byte[>..]: str("<span class=\"", class, "\" style=\"color:", vmsg::tint(m.user[..]), "\">", vfmt::e(name)[..], "</span>")
+called(s core::Srv&, i int) byte[>..]:
+	login := str(s.side[i].user)
+	usr::nick(s, s.side[i].uid, login[..])
+tagof(q const byte[:], key const byte[:]) byte[>..]:
+	i ~= 0
+	while i + key.len < q.len:
+		if (i == 0 || q[i - 1] == ' ') && q[i + key.len] == ':' && vfmt::lower(q[i..i + key.len])[..] == key:
+			quoted := i + key.len + 1 < q.len && q[i + key.len + 1] == '"'
+			a := i + key.len + (if quoted { 2 } else { 1 })
+			e ~= a
+			while e < q.len && q[e] != (if quoted { '"' } else { ' ' }): e += 1
+			return str(q[a..e])
+		i += 1
+	str("")
 pins(s core::Srv&):
 	w ~= vmsg::me(s)
 	n := s.side.len
@@ -55,9 +69,10 @@ pins(s core::Srv&):
 	o byte[>..] ~= []
 	if n == 0: o.append(str("<p class=\"muted-text\" style=\"padding:12px\">", vfmt::e(page::tr("pinned_panel.no_messages")[..])[..], "</p>")[..])
 	for i n:
+		name := called(s, i)
 		let m .= s.side[i]
 		by := page::tr("pinned_panel.pinned_by")
-		o.append(str("<div class=\"pinned-item\" data-msg-id=\"", m.id, "\"><div class=\"pinned-item-header\">", who(m, "pinned-item-author")[..], "<span class=\"pinned-item-time\">", vmsg::stamp(m.at)[..], "</span></div><div class=\"pinned-item-content\">", vfmt::format(m.text[..], copylabel[..], spoiler[..])[..], "</div><div class=\"pinned-item-footer\" style=\"display:flex;align-items:center;justify-content:space-between\"><span>", page::sub(by[..], "user", vfmt::e(word(m.js[..], "pinned_by")[..])[..])[..], "</span>")[..])
+		o.append(str("<div class=\"pinned-item\" data-msg-id=\"", m.id, "\"><div class=\"pinned-item-header\">", who(m, name[..], "pinned-item-author")[..], "<span class=\"pinned-item-time\">", vmsg::stamp(m.at)[..], "</span></div><div class=\"pinned-item-content\">", vfmt::format(m.text[..], copylabel[..], spoiler[..])[..], "</div><div class=\"pinned-item-footer\" style=\"display:flex;align-items:center;justify-content:space-between\"><span>", page::sub(by[..], "user", vfmt::e(word(m.js[..], "pinned_by")[..])[..])[..], "</span>")[..])
 		if vmsg::has(w, "pin_message"): o.append(str("<button class=\"pinned-unpin-btn btn-xs\" data-msg-id=\"", m.id, "\" title=\"", vfmt::e(page::tr("msg_toolbar.unpin")[..])[..], "\">", vfmt::e(page::tr("msg_toolbar.unpin")[..])[..], "</button>")[..])
 		o.append("</div></div>")
 	page::fill(page::el("pinned-list"), o[..])
@@ -68,15 +83,21 @@ results(s core::Srv&):
 	label ~= page::tr(if total == 1 { "header.search_results_one" } else { "header.search_results_other" })
 	label = page::sub(label[..], "count", str(total)[..])
 	label = page::sub(label[..], "query", vfmt::e(QUERY[..])[..])
-	page::fill(page::el("search-panel-count"), label[..])
+	tags byte[>..] ~= []
+	for k ["from", "in", "has", "pinned", "after", "before", "during", "tag", "mentions"]:
+		v := tagof(QUERY[..], k)
+		if v.len == 0 || k == "pinned" && v[..] != "true": continue
+		tags.append(str(if tags.len > 0 { " " } else { "" }, "<span class=\"search-filter-tag\">", if k == "pinned" { str("pinned") } else if k == "mentions" { str("mentions:me") } else { str(k, ":", if k == "in" { "#" } else { "" }, vfmt::e(v[if v[0] == '#' && k == "in" || v[0] == '@' && k == "from" { 1 } else { 0 }..v.len])[..]) }, "</span>")[..])
+	page::fill(page::el("search-panel-count"), str(label, if tags.len > 0 { str("<div class=\"search-filter-tags\">", tags, "</div>") } else { str("") })[..])
 	copylabel := page::tr("common.copy")
 	spoiler := page::tr("app.messages.spoiler")
 	o byte[>..] ~= []
 	for i s.side.len:
+		name := called(s, i)
 		let m .= s.side[i]
 		o.append(str("<div class=\"search-result-item\" data-msg-id=\"", m.id, "\" data-user-id=\"", m.uid, "\" data-channel-code=\"", vfmt::e(m.chan[..])[..], "\">")[..])
 		if m.chan.len > 0: o.append(str("<div class=\"search-result-channel\">#", vfmt::e(if m.cname.len > 0 { m.cname[..] } else { m.chan[..] })[..], " <span class=\"search-result-channel-code\">(", vfmt::e(m.chan[..])[..], ")</span></div>")[..])
-		o.append(str(who(m, "search-result-author")[..], "<span class=\"search-result-time\">", vmsg::stamp(m.at)[..], "</span>")[..])
+		o.append(str(who(m, name[..], "search-result-author")[..], "<span class=\"search-result-time\">", vmsg::stamp(m.at)[..], "</span>")[..])
 		replies := count(m.js[..], "thread_count")
 		if replies > 0:
 			title := page::tr("header.search_thread_replies")
