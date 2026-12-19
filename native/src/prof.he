@@ -31,7 +31,8 @@ FERQ ~= -1
 RMEMQ ~= -1
 PERSQ ~= -1
 GRPQ ~= -1
-DONQ ~= -1
+DONR net::Http[>..] ~= []
+DONS byte[>..] ~= []
 WSTEP ~= 1
 BZOOM ~= 100
 BZROT ~= 0
@@ -133,18 +134,42 @@ RMEM_DATA byte[>..] ~= []
 open_manage_groups(s core::Srv&):
 	modal::open("manage-groups-modal")
 	GRPQ = net::sio_call(s.ss[0], "get-self-roles", "{}")
+ask(q net::Http[>..]&, s core::Srv&, how const byte[:], path const byte[:]):
+	q.clear()
+	q.push(net::http_start(how, str(s.base[..], path)[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+chips(d json::Doc&, arr int, class const byte[:], skip const byte[:], names byte[>..]&) byte[>..]:
+	o byte[>..] ~= []
+	k ~= core::kids(d, arr)
+	while k >= 0:
+		nm, ok := json::as_string(d, k)
+		low := str("\n", vfmt::lower(nm)[..], "\n")
+		if ok && find(skip, low[..]) < 0: o.append(str("<span class=\"", class, "\">", vfmt::e(nm)[..], "</span>")[..])
+		names.append(low[1..])
+		k = d.nodes[k].next
+	o
+donors(sort const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(DONS[..], d)
+	if r < 0: return
+	fs := json::member(d, r, "featuredSponsors"); fd := json::member(d, r, "featuredDonors")
+	feat := sort == "featured"
+	held byte[>..] ~= []
+	held.push('\n')
+	none byte[>..] ~= []
+	sp := chips(d, if feat && fs >= 0 { fs } else { json::member(d, r, "sponsors") }, "donor-chip donor-sponsor", "", held)
+	dn := chips(d, if feat && fd >= 0 { fd } else { json::member(d, r, "donors") }, "donor-chip", held[..], none)
+	page::fill(page::el("sponsors-grid"), sp[..]); page::fill(page::el("donors-grid"), dn[..])
+	show("donors-sort-toggle", fs >= 0 || fd >= 0, "")
+	dom::DIRTY = 1
 open_donors(s core::Srv&):
 	modal::open("donors-modal")
-	DONQ = net::sio_call(s.ss[0], "get-donors", "{}")
+	if DONS.len == 0: ask(DONR, s, "GET", "/api/donors")
 FLR net::Http[>..] ~= []
 FLKIND ~= 0
 FLAT real ~= 0.0
 FLALL ~= false
 FLOFF byte[>..] ~= []
 gamelist() const byte[:]: "flappy|🚢|Shippy Container|/games/arcade/index.html?game=shippy|flappy|\narcade-pool|🎱|Pool|/games/arcade/index.html?game=pool|arcade_pool|\narcade-minigolf|⛳|Minigolf|/games/arcade/index.html?game=minigolf|arcade_minigolf|\nearthborne|🌍|Earthborne|/games/earthborne/index.html|earthborne|\nflight|✈️|Flight|/games/flash.html?swf=/games/roms/flight-759879f9.swf&title=Flight|flight|flight-759879f9.swf\nlearn-to-fly-3|🐧|Learn to Fly 3|/games/flash.html?swf=/games/roms/learn-to-fly-3.swf&title=Learn%20to%20Fly%203|learn_to_fly|learn-to-fly-3.swf\nbubble-tanks-3|🫧|Bubble Tanks 3|/games/flash.html?swf=/games/roms/Bubble%20Tanks%203.swf&title=Bubble%20Tanks%203|bubble_tanks|Bubble Tanks 3.swf\ntanks|🪖|Tanks|/games/flash.html?swf=/games/roms/tanks.swf&title=Tanks|tanks|tanks.swf\nsuper-smash-flash-2|⚔️|Super Smash Flash 2|/games/flash.html?swf=/games/roms/SuperSmash.swf&title=Super%20Smash%20Flash%202|super_smash|SuperSmash.swf\nio-games|🌐|.io Games|/games/io-games.html|io_games|"
-ask(s core::Srv&, how const byte[:], path const byte[:]):
-	FLR.clear()
-	FLR.push(net::http_start(how, str(s.base[..], path)[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
 games(s core::Srv&):
 	g := page::el("activities-grid")
 	if g == 0: return
@@ -184,12 +209,12 @@ flash(s core::Srv&, body const byte[:]):
 	msg = page::sub(msg[..], "installed", str(done)[..]); msg = page::sub(msg[..], "already", str(had)[..]); msg = page::sub(msg[..], "errors", str(bad)[..]); msg = page::sub(msg[..], "reason", why[..])
 	panels::toast(msg[..], if bad > 0 { "error" } else { "success" })
 	FLKIND = 1
-	ask(s, "GET", "/api/flash-rom-status")
+	ask(FLR, s, "GET", "/api/flash-rom-status")
 open_activities(s core::Srv&):
 	modal::open("activities-modal")
 	page::fill(page::el("activities-grid"), "")
 	FLKIND = 1
-	ask(s, "GET", "/api/flash-rom-status")
+	ask(FLR, s, "GET", "/api/flash-rom-status")
 wizard_show(step int):
 	WSTEP = clamp(step, 1, 4)
 	for i 1..5: show(str("wizard-step-", i)[..], i == WSTEP, "block")
@@ -378,10 +403,18 @@ click_s(s core::Srv&, n int) bool:
 		return true
 	if modal::named(n, "donors-btn"): open_donors(s); return true
 	if modal::named(n, "donors-close-btn"): modal::close("donors-modal"); return true
+	ds := modal::owner(n, "data-sort")
+	if ds != 0 && dom::iscls(ds, "donors-sort-btn"):
+		c ~= dom::NODES[dom::NODES[ds].up].first as int
+		while c != 0:
+			if dom::NODES[c].tag != 0: dom::cls(c, "active", c == ds)
+			c = dom::NODES[c].next
+		donors(dom::attrv(ds, "data-sort"))
+		return true
 	if modal::named(n, "activities-btn"): open_activities(s); return true
 	if modal::named(n, "close-activities-btn"): modal::close("activities-modal"); return true
 	if modal::named(n, "install-flash-btn"):
-		if FLKIND == 0: FLKIND = 2; ask(s, "POST", "/api/install-flash-roms"); games(s)
+		if FLKIND == 0: FLKIND = 2; ask(FLR, s, "POST", "/api/install-flash-roms"); games(s)
 		return true
 	gp := modal::owner(n, "data-game-id")
 	if gp != 0 && dom::iscls(gp, "activity-card"):
@@ -507,14 +540,12 @@ step(s core::Srv&):
 			RMEMQ = -1
 			RMEM_DATA = vfmt::cp(b[..])
 			render_role_members(RMEM_DATA[..], "")
-	if DONQ >= 0:
-		b byte[>..] ~= []
-		if net::sio_ack(s.ss[0], DONQ, b):
-			DONQ = -1
-			g := page::el("donors-grid")
-			if g != 0: page::fill(g, str("<div class=\"muted-text\">", vfmt::e(b[0..min(b.len, 1500)])[..], "</div>")[..])
+	if DONR.len > 0 && net::http_pump(DONR[0]) != net::HTTP_PENDING:
+		DONS = str(DONR[0].body)
+		DONR.clear()
+		donors("chronological")
 	if FLR.len > 0 && net::http_pump(FLR[0]) != net::HTTP_PENDING:
 		body := str(FLR[0].body)
 		FLR.clear()
 		flash(s, body[..])
-	if FLKIND == 3 && clock() >= FLAT: FLKIND = 2; ask(s, "GET", "/api/install-flash-roms")
+	if FLKIND == 3 && clock() >= FLAT: FLKIND = 2; ask(FLR, s, "GET", "/api/install-flash-roms")

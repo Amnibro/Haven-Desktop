@@ -8,6 +8,11 @@ Host My Server on the welcome page, a closer match with the web client and on-de
 
 - **Host My Server.** The welcome page finds a Haven server folder on this computer or lets you browse for one. It starts the server, shows the log while it boots and connects when it is ready. The folder is remembered and the server stops when Haven Desktop quits.
 - **Animated GIFs play.** Pictures and emoji in GIF form run frame by frame at their own speed while they are on screen, with partial frames and both clearing modes handled.
+- **Dialog buttons stay in view.** Save, Cancel and Done sit on the bottom edge of every dialog as they do on the web. The CSS engine now reads `:nth-child(n of selector)` and `:nth-last-child(n of selector)`.
+- **Activities.** The window lists the server's full game catalog with icons and descriptions. Admins get the Flash games download button and everyone else sees a note to ask one. A game opens in your browser.
+- **Thank You window.** Monthly supporters and donors load from the server with the Early Believers and Biggest Thanks tabs.
+- **Search panel.** Filter chips such as `mentions:me` show under the result count. Search results and pins use the nicknames you set.
+- **Manage channels.** Sub-channels sit under their parent, tags line up on the right and the Move to menu lists Top level and every parent channel. The action row stays dimmed until you tick a channel.
 - **Channel list matches the web client.** Every row carries the tree arrow slot and sub-channels indent by depth.
 - **Short link labels.** A bare link shows its site and page in up to 50 characters. The full address stays in the link and the hover title.
 - **Theme picker.** The theme you wear stays in the list while it is unpublished.

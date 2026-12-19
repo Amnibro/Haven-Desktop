@@ -458,20 +458,33 @@ CMSEL byte[>..][>..] ~= []
 cm_has(code const byte[:]) bool:
 	for c CMSEL: if c[..] == code: return true
 	false
+cm_row(s core::Srv&, i int, q const byte[:], o byte[>..]&):
+	if q.len > 0 && find(vfmt::lower(s.chans[i].name[..])[..], q) < 0 && find(vfmt::lower(s.chans[i].cat[..])[..], q) < 0: return
+	on := cm_has(s.chans[i].code[..])
+	code := vfmt::e(s.chans[i].code[..])
+	o.append(str("<div class=\"cm-row ", if s.chans[i].parent != 0 { "cm-sub" } else { "cm-top" }, if on { " cm-selected" } else { "" }, "\" data-code=\"", code[..], "\" data-cm-code=\"", code[..], "\" role=\"option\" tabindex=\"0\" aria-selected=\"", if on { "true" } else { "false" }, "\"><input type=\"checkbox\" tabindex=\"-1\"", if on { " checked" } else { "" }, "><span class=\"cm-hash\">#</span><span class=\"cm-name\">", vfmt::e(s.chans[i].name[..])[..], "</span>", if s.chans[i].cat.len > 0 { str("<span class=\"cm-tag\">", vfmt::e(s.chans[i].cat[..])[..], "</span>") } else { str("") }, "</div>")[..])
 render_cm(s core::Srv&):
 	lst := page::el("cm-list")
 	if lst == 0: return
 	qv := hin::value(page::el("cm-filter"))
 	q := vfmt::lower(vfmt::trim(qv[..]))
 	o byte[>..] ~= []
+	mv ~= str("<option value=\"\">", vfmt::e(page::tr("channel_manager.move_to")[..])[..], "</option><option value=\"__top__\">", vfmt::e(page::tr("channel_manager.top_level")[..])[..], "</option>")
 	for i s.chans.len:
-		if s.chans[i].dm: continue
-		if q.len > 0 && find(vfmt::lower(s.chans[i].name[..])[..], q[..]) < 0 && find(vfmt::lower(s.chans[i].cat[..])[..], q[..]) < 0: continue
-		on := cm_has(s.chans[i].code[..])
-		o.append(str("<div class=\"cm-row", if on { " selected" } else { "" }, "\" data-cm-code=\"", vfmt::e(s.chans[i].code[..])[..], "\"><input type=\"checkbox\"", if on { " checked" } else { "" }, "><span># ", vfmt::e(s.chans[i].name[..])[..], "</span><span class=\"muted-text\"> ", vfmt::e(s.chans[i].cat[..])[..], "</span></div>")[..])
+		if s.chans[i].dm || s.chans[i].parent != 0: continue
+		cm_row(s, i, q[..], o)
+		mv.append(str("<option value=\"", vfmt::e(s.chans[i].code[..])[..], "\">", vfmt::e(page::sub(page::tr("channel_manager.under")[..], "name", s.chans[i].name[..])[..])[..], "</option>")[..])
+		for k s.chans.len:
+			if !s.chans[k].dm && s.chans[k].parent == s.chans[i].id: cm_row(s, k, q[..], o)
+	if o.len == 0: o.append(str("<p class=\"cm-empty\">", vfmt::e(page::tr("channel_manager.none_found")[..])[..], "</p>")[..])
 	page::fill(lst, o[..])
-	ct := page::el("cm-count")
-	if ct != 0: page::text(ct, str(CMSEL.len, " selected")[..])
+	page::fill(page::el("cm-move"), mv[..])
+	said := if CMSEL.len > 0 { page::sub(page::tr("channel_manager.ticked")[..], "count", str(CMSEL.len)[..]) } else { page::tr("channel_manager.tick_some") }
+	page::text(page::el("cm-count"), said[..])
+	dom::cls(page::el("cm-actions"), "cm-disabled", CMSEL.len == 0)
+	for id ["cm-move", "cm-tag", "cm-tag-apply", "cm-tag-remove", "cm-up", "cm-down"]:
+		if CMSEL.len == 0: dom::setattr(page::el(id), "disabled", "")
+		else: dom::unset(page::el(id), "disabled")
 	dom::DIRTY = 1
 changed(s core::Srv&, n int) bool:
 	if n == 0: return false
@@ -480,7 +493,7 @@ changed(s core::Srv&, n int) bool:
 	if id == "cm-move":
 		dest := hin::value(n)
 		if dest.len > 0:
-			for c CMSEL: net::sio_emit(s.ss[0], "reparent-channel", str("{\"code\":", core::jq(c[..])[..], ",\"parentCode\":", core::jq(dest[..])[..], "}")[..])
+			for c CMSEL: net::sio_emit(s.ss[0], "reparent-channel", str("{\"code\":", core::jq(c[..])[..], ",\"parentCode\":", if dest[..] == "__top__" { str("null") } else { core::jq(dest[..]) }, "}")[..])
 		return true
 	if id == "cm-tag": return true
 	if id == "code-mode-select": sync_code_vis(); return true
