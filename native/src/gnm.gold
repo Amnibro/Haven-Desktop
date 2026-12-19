@@ -1,0 +1,274 @@
+into gnm.he
+lang he
+namespace gnm
+use std, os, ffi, math, crypto.hash
+
+# Gaze uses the eyeball joints. The eight eyes_look channels of the OpenXR
+# expression mapper stay 0, matching Google's Apache-2.0 EyeLookConverter
+# (github.com/google/GNM, gnm/shape/conversion/openxr/pca_to_openxr/eye_look_converter.py).
+
+```he
+extern "libc.so.6?" {
+	c_dlopen(p uint, f i32) uint = "dlopen";
+	c_dlsym(h uint, n uint) uint = "dlsym";
+}
+N := 68
+J := 4
+PT := 118
+PACK := 100
+EXPR := 383
+LM := 729
+struct Head { bs f32[>..] = [], aa f32[>..] = [], mode int = 0, cam int = 0, wts int = 0, seq int = 0, probed int = 0 }
+Z byte[>..] ~= []
+GLR ~= 0 as uint
+MAP ~= 0 as uint
+TRIED ~= 0
+names() const byte[:]: "brow_lowerer_l\nbrow_lowerer_r\ncheek_puff_l\ncheek_puff_r\ncheek_raiser_l\ncheek_raiser_r\ncheek_suck_l\ncheek_suck_r\nchin_raiser_b\nchin_raiser_t\ndimpler_l\ndimpler_r\neyes_closed_l\neyes_closed_r\neyes_look_down_l\neyes_look_down_r\neyes_look_left_l\neyes_look_left_r\neyes_look_right_l\neyes_look_right_r\neyes_look_up_l\neyes_look_up_r\ninner_brow_raiser_l\ninner_brow_raiser_r\njaw_drop\njaw_sideways_left\njaw_sideways_right\njaw_thrust\nlid_tightener_l\nlid_tightener_r\nlip_corner_depressor_l\nlip_corner_depressor_r\nlip_corner_puller_l\nlip_corner_puller_r\nlip_funneler_lb\nlip_funneler_lt\nlip_funneler_rb\nlip_funneler_rt\nlip_pressor_l\nlip_pressor_r\nlip_pucker_l\nlip_pucker_r\nlip_stretcher_l\nlip_stretcher_r\nlip_suck_lb\nlip_suck_lt\nlip_suck_rb\nlip_suck_rt\nlip_tightener_l\nlip_tightener_r\nlips_toward\nlower_lip_depressor_l\nlower_lip_depressor_r\nmouth_left\nmouth_right\nnose_wrinkler_l\nnose_wrinkler_r\nouter_brow_raiser_l\nouter_brow_raiser_r\nupper_lid_raiser_l\nupper_lid_raiser_r\nupper_lip_raiser_l\nupper_lip_raiser_r\ntongue_out\ntongue_left\ntongue_right\ntongue_up\ntongue_down"
+joints() const byte[:]: "neck\nhead\nleft_eye\nright_eye"
+pt() int: PT
+count() int: N
+expr_n() int: EXPR
+pack_n() int: PACK
+at(table const byte[:], i int) byte[>..]:
+	n ~= 0; s ~= 0
+	for k table.len + 1:
+		if k == table.len || table[k] == 10:
+			if n == i: return str(table[s..k])
+			n += 1; s = k + 1
+	str("")
+name(i int) byte[>..]: at(names(), i)
+joint(i int) byte[>..]: at(joints(), i)
+parent(i int) int: if i == 0 { -1 } else if i == 1 { 0 } else if i == 2 || i == 3 { 1 } else { -1 }
+clip(x real) real: if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+clamp(x real, a real, b real) real: if x < a { a } else if x > b { b } else { x }
+rad(d real) real: d * 0.017453292519943295
+ensure(h Head&):
+	if h.bs.len != N: h.bs.clear(); h.bs.resize(N, 0.0)
+	if h.aa.len != J * 3: h.aa.clear(); h.aa.resize(J * 3, 0.0)
+wipe(h Head&):
+	ensure(h)
+	for i N { h.bs[i] = 0.0 }
+	for i J * 3 { h.aa[i] = 0.0 }
+reset(h Head&):
+	wipe(h); h.mode = 0; h.cam = 0; h.seq = 0
+zp(s const byte[:]) uint:
+	Z.clear(); Z.append(s); Z.push(0); ffi::ptr(Z[..])
+hexb(d const byte[:]) byte[>..]:
+	al := "0123456789abcdef"; o byte[>..] ~= []
+	for i d.len { o.push(al[(d[i] as int) >> 4]); o.push(al[(d[i] as int) & 15]) }
+	o
+has(b const byte[:], s const byte[:]) bool:
+	if s.len == 0 || b.len < s.len: return false
+	for i b.len - s.len + 1:
+		if b[i..i + s.len] == s: return true
+	false
+accept_head(b const byte[:]) bool:
+	b.len >= 32 && b[0] == 'P' && b[1] == 'K' && (b[2] as int) == 3 && (b[3] as int) == 4 && has(b, "openxr_head") && has(b, "left_eye") && has(b, "right_eye") && has(b, "neck")
+sha_file(path const byte[:], want const byte[:]) bool:
+	b byte[>..] ~= []
+	if path.len == 0 || !file_exists(path) || !read_file(path, b) || b.len < 16: return false
+	hexb(crypto::sha256(b[..])[..])[..] == want
+first(dir const byte[:], rel const byte[:]) byte[>..]:
+	p := str(dir, "/", rel); if file_exists(p[..]) { p } else { str("") }
+glr_sha() const byte[:]: "3bc19356b095dd4973e9781c771eb0838787f7dc5c3e1544b56c7670d01cb174"
+map_sha() const byte[:]: "3ad858ea7c74dc6f01af3a76f442717d99de555d19616254a2271d0b5df97ea1"
+head_sha() const byte[:]: "92b12b276fa9612c529ff58ff68847691ba31ec3551f498f8f7e32a5dc544229"
+weights(dir const byte[:]) int:
+	g ~= 0
+	if sha_file(first(dir, "glr_head_small.tflite")[..], glr_sha()) || sha_file(first(dir, "v4_0/tflite/glr_head_small/model.tflite")[..], glr_sha()): g |= 1
+	if sha_file(first(dir, "gnm_head_pca_to_openxr.tflite")[..], map_sha()) || sha_file(first(dir, "v4_0/tflite/gnm_head_pca_to_openxr/model.tflite")[..], map_sha()): g |= 2
+	if sha_file(first(dir, "gnm_openxr_head.npz")[..], head_sha()) || sha_file(first(dir, "v4_0/gnm_openxr_head.npz")[..], head_sha()): g |= 4
+	g
+root() byte[>..]:
+	a byte[>..] ~= []; env("HAVEN_GNM_DIR", a); if a.len > 0: return a
+	b byte[>..] ~= []; env("GNM_CACHE_DIR", b); if b.len > 0: return b
+	x byte[>..] ~= []; env("XDG_CACHE_HOME", x); if x.len > 0: return str(x, "/gnm/models")
+	h byte[>..] ~= []; env("HOME", h); if h.len == 0: h.append("/tmp")
+	str(h, "/.cache/gnm/models")
+open_hook():
+	if TRIED != 0: return
+	TRIED = 1; p byte[>..] ~= []; env("HAVEN_GNM_LIB", p); h ~= 0 as uint
+	if p.len > 0: h = c_dlopen(zp(p[..]), 2 as i32)
+	if h == 0: h = c_dlopen(zp("libhaven_gnm.so"), 2 as i32)
+	if h == 0: return
+	GLR = c_dlsym(h, zp("haven_gnm_glr")); MAP = c_dlsym(h, zp("haven_gnm_map"))
+bind(h Head&):
+	h.wts = weights(root()[..]); h.probed = 1; open_hook()
+status(h Head&) const byte[:]:
+	if h.mode == 2 { "3D avatar: GNM v4" } else if h.mode == 1 { "3D avatar: camera fallback" } else { "3D avatar: camera idle" }
+rod(x real, y real, z real, R real[9]&):
+	ang := sqrt(x * x + y * y + z * z)
+	if ang < 1.0e-12:
+		R[0] = 1.0; R[1] = 0.0; R[2] = 0.0; R[3] = 0.0; R[4] = 1.0; R[5] = 0.0; R[6] = 0.0; R[7] = 0.0; R[8] = 1.0; return
+	ax := x / ang; ay := y / ang; az := z / ang; c := cos(ang); s := sin(ang); t := 1.0 - c
+	R[0] = c + ax * ax * t; R[1] = ax * ay * t - az * s; R[2] = ax * az * t + ay * s
+	R[3] = ay * ax * t + az * s; R[4] = c + ay * ay * t; R[5] = ay * az * t - ax * s
+	R[6] = az * ax * t - ay * s; R[7] = az * ay * t + ax * s; R[8] = c + az * az * t
+euler(x real, y real, z real) real, real, real:
+	R real[9] ~= [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]; rod(x, y, z, R); sy := clamp(0.0 - R[6], -1.0, 1.0); ey := asin(sy); ex ~= 0.0; ez ~= 0.0
+	if abs(cos(ey)) > 1.0e-6: ex = atan2(R[7], R[8]); ez = atan2(R[3], R[0])
+	else: ex = atan2(0.0 - R[5], R[4]); ez = 0.0
+	return ex, ey, ez
+one_eye(h Head&, base int, closed real, left bool):
+	ex, ey, ez := euler(h.aa[base] as real, h.aa[base + 1] as real, h.aa[base + 2] as real); damp := max(0.0, 1.0 - max(closed - 0.5, 0.0) / 0.5)
+	us := 1.0 / rad(15.0); ds := 1.0 / rad(30.0); ins := 1.0 / rad(30.0); os := 1.0 / rad(35.0)
+	down := clip(ex * ds * damp); up := clip((0.0 - ex) * us * damp)
+	ll := clip(ey * (if left { os } else { ins }) * damp); lr := clip((0.0 - ey) * (if left { ins } else { os }) * damp)
+	shut := max(0.0, closed - 0.5 * down); o := if left { 0 } else { 1 }
+	h.bs[14 + o] = down as f32; h.bs[20 + o] = up as f32; h.bs[16 + o] = ll as f32; h.bs[18 + o] = lr as f32; h.bs[12 + o] = shut as f32
+gaze(h Head&):
+	ensure(h); cl := h.bs[12] as real; cr := h.bs[13] as real
+	for i 8 { h.bs[14 + i] = 0.0 }
+	one_eye(h, 6, cl, true); one_eye(h, 9, cr, false)
+put_i16(o byte[>..]&, v int):
+	u ~= v; if u > 32767: u = 32767
+	if u < -32768: u = -32768
+	if u < 0: u += 65536
+	o.push((u & 255) as! byte); o.push(((u >> 8) & 255) as! byte)
+get_i16(b const byte[:], i int) int:
+	u := (b[i] as int) | ((b[i + 1] as int) << 8); if u >= 32768 { u - 65536 } else { u }
+pack(h Head&) byte[>..]:
+	ensure(h); o byte[>..] ~= []; o.append("GNM4"); o.push(1)
+	f := (if h.cam != 0 { 1 } else { 0 }) | (if h.mode == 1 { 2 } else { 0 }) | (if h.mode == 2 { 4 } else { 0 }) | (if h.wts != 0 { 8 } else { 0 })
+	o.push(f as! byte); o.push((h.seq & 255) as! byte); o.push(((h.seq >> 8) & 255) as! byte)
+	for i N:
+		v ~= (h.bs[i] as real) * 255.0 + 0.5; if v < 0.0: v = 0.0
+		if v > 255.0: v = 255.0
+		o.push((v as int) as! byte)
+	for i J * 3:
+		x := h.aa[i] as real; q := (x * 1000.0 + (if x >= 0.0 { 0.5 } else { -0.5 })) as int; put_i16(o, q)
+	o
+take(h Head&, p const byte[:]) bool:
+	if p.len != PACK || p[0] != 'G' || p[1] != 'N' || p[2] != 'M' || p[3] != '4' || (p[4] as int) != 1: return false
+	ensure(h); f := p[5] as int; h.cam = f & 1; h.mode = if (f & 4) != 0 { 2 } else if (f & 2) != 0 { 1 } else { 0 }; h.seq = (p[6] as int) | ((p[7] as int) << 8)
+	for i N { h.bs[i] = ((p[8 + i] as real) / 255.0) as f32 }
+	for i J * 3 { h.aa[i] = ((get_i16(p, 76 + i * 2) as real) / 1000.0) as f32 }
+	true
+pix(px const byte[:], w int, x int, y int) int:
+	o := (y * w + x) * 4; if o < 0 || o + 2 >= px.len: return 0
+	(px[o] as int) * 54 + (px[o + 1] as int) * 183 + (px[o + 2] as int) * 19
+bounds(w int, h int, a int, b int, c int, d int, r int[4]&):
+	r[0] = a * w / 100; r[1] = b * h / 100; r[2] = c * w / 100; r[3] = d * h / 100
+	if r[0] < 0: r[0] = 0
+	if r[1] < 0: r[1] = 0
+	if r[2] > w: r[2] = w
+	if r[3] > h: r[3] = h
+	if r[2] <= r[0]: r[2] = min(w, r[0] + 1)
+	if r[3] <= r[1]: r[3] = min(h, r[1] + 1)
+mean_box(px const byte[:], w int, r const int[:], step int) int:
+	s ~= 0; n ~= 0
+	y := r[1]
+	while y < r[3]:
+		x := r[0]
+		while x < r[2]: s += pix(px, w, x, y); n += 1; x += step
+		y += step
+	if n == 0 { 0 } else { s / n }
+iris(px const byte[:], w int, r const int[:]) real, real:
+	minl ~= 100000000; maxl ~= 0; step := 1; y := r[1]
+	while y < r[3]:
+		x := r[0]
+		while x < r[2]:
+			l := pix(px, w, x, y); if l < minl: minl = l
+			if l > maxl: maxl = l
+			x += step
+		y += step
+	if maxl - minl < 4000: return 0.0, 0.0
+	thr := minl + 2500; sx ~= 0; sy ~= 0; n ~= 0; y2 := r[1]
+	while y2 < r[3]:
+		x2 := r[0]
+		while x2 < r[2]:
+			if pix(px, w, x2, y2) <= thr: sx += x2; sy += y2; n += 1
+			x2 += step
+		y2 += step
+	if n < 1: return 0.0, 0.0
+	cx := (sx as real) / (n as real); cy := (sy as real) / (n as real)
+	mx := ((r[0] + r[2] - 1) as real) * 0.5; my := ((r[1] + r[3] - 1) as real) * 0.5
+	hw := max(((r[2] - r[0]) as real) * 0.5, 1.0); hh := max(((r[3] - r[1]) as real) * 0.5, 1.0)
+	return clamp((cx - mx) / hw, -1.0, 1.0), clamp((cy - my) / hh, -1.0, 1.0)
+eye_aa(h Head&, joint int, dx real, dy real, left bool):
+	pitch := dy; yaw := 0.0 - dx
+	ex := pitch * rad(if pitch > 0.0 { 30.0 } else { 15.0 })
+	ey := yaw * rad(if left { if yaw > 0.0 { 35.0 } else { 30.0 } } else { if yaw > 0.0 { 30.0 } else { 35.0 } })
+	b := joint * 3; h.aa[b] = ex as f32; h.aa[b + 1] = ey as f32; h.aa[b + 2] = 0.0
+anim_pixels(h Head&, px const byte[:], w int, hgt int) bool:
+	if w < 2 || hgt < 2 || px.len < w * hgt * 4: return false
+	wipe(h); el int[4] ~= [0, 0, 0, 0]; er int[4] ~= [0, 0, 0, 0]; mo int[4] ~= [0, 0, 0, 0]
+	bounds(w, hgt, 20, 25, 45, 50, el); bounds(w, hgt, 55, 25, 80, 50, er); bounds(w, hgt, 30, 55, 70, 85, mo)
+	dx, dy := iris(px, w, el[..]); eye_aa(h, 2, dx, dy, true); dx2, dy2 := iris(px, w, er[..]); eye_aa(h, 3, dx2, dy2, false)
+	inn int[4] ~= [0, 0, 0, 0]; bounds(w, hgt, 40, 62, 60, 78, inn); outer := mean_box(px, w, mo[..], 1); inner := mean_box(px, w, inn[..], 1)
+	jaw := clip(((outer - inner) as real) / 40000.0); h.bs[24] = jaw as f32; h.bs[51] = (jaw * 0.35) as f32; h.bs[52] = (jaw * 0.35) as f32
+	ml int[4] ~= [0, 0, 0, 0]; mr int[4] ~= [0, 0, 0, 0]; bounds(w, hgt, 30, 55, 50, 85, ml); bounds(w, hgt, 50, 55, 70, 85, mr)
+	shift := clip(((mean_box(px, w, mr[..], 1) - mean_box(px, w, ml[..], 1)) as real) / 40000.0)
+	if shift >= 0.0 { h.bs[53] = shift as f32 } else { h.bs[54] = (0.0 - shift) as f32 }
+	true
+anim_points(h Head&, xy const f32[:]) bool:
+	n := xy.len / 2; if n < 8: return false
+	minx ~= xy[0] as real; maxx ~= minx; miny ~= xy[1] as real; maxy ~= miny
+	for i n:
+		x := xy[i * 2] as real; y := xy[i * 2 + 1] as real
+		if x < minx: minx = x
+		if x > maxx: maxx = x
+		if y < miny: miny = y
+		if y > maxy: maxy = y
+	bw := maxx - minx; bh := maxy - miny; if bw < 1.0 || bh < 1.0: return false
+	wipe(h)
+	lx ~= 0.0; ly ~= 0.0; ln ~= 0; rx ~= 0.0; ry ~= 0.0; rn ~= 0; my ~= 0.0; mn ~= 0
+	for i n:
+		nx := (xy[i * 2] as real - minx) / bw; ny := (xy[i * 2 + 1] as real - miny) / bh
+		if nx >= 0.20 && nx < 0.45 && ny >= 0.25 && ny < 0.50: lx += nx; ly += ny; ln += 1
+		if nx >= 0.55 && nx < 0.80 && ny >= 0.25 && ny < 0.50: rx += nx; ry += ny; rn += 1
+		if nx >= 0.30 && nx < 0.70 && ny >= 0.55 && ny < 0.85: my += ny; mn += 1
+	if ln > 0: eye_aa(h, 2, clamp((lx / (ln as real) - 0.325) / 0.125, -1.0, 1.0), clamp((ly / (ln as real) - 0.375) / 0.125, -1.0, 1.0), true)
+	if rn > 0: eye_aa(h, 3, clamp((rx / (rn as real) - 0.675) / 0.125, -1.0, 1.0), clamp((ry / (rn as real) - 0.375) / 0.125, -1.0, 1.0), false)
+	if mn > 0:
+		open := clip((my / (mn as real) - 0.62) / 0.16); h.bs[24] = open as f32
+	true
+glr_call(px const byte[:], w int, hgt int, lm f32[>..]&) bool:
+	if GLR == 0 || w < 2 || hgt < 2 || px.len < w * hgt * 4: return false
+	lm.clear(); lm.resize(LM * 2, 0.0)
+	c_call<i32>(GLR, ffi::ptr(px), w as i32, hgt as i32, ffi::ptr(bytes_of(lm[..]))) == 1
+apply_expr(h Head&, expr const f32[:]) bool:
+	if expr.len != EXPR || MAP == 0: return false
+	ensure(h); out f32[>..] ~= []; out.resize(N, 0.0)
+	if c_call<i32>(MAP, ffi::ptr(bytes_of(expr)), ffi::ptr(bytes_of(out[..]))) != 1: return false
+	for i N { h.bs[i] = clip(out[i] as real) as f32 }
+	for i 8 { h.bs[14 + i] = 0.0 }
+	gaze(h); h.mode = 2; true
+drive(h Head&, px const byte[:], w int, hgt int):
+	if h.probed == 0: bind(h)
+	lm f32[>..] ~= []
+	if w < 2 || hgt < 2 || px.len < w * hgt * 4: wipe(h); h.mode = 0; h.cam = 0; return
+	h.cam = 1
+	if glr_call(px, w, hgt, lm) && anim_points(h, lm[..]): h.mode = 2
+	else if anim_pixels(h, px, w, hgt): h.mode = 1
+	else: wipe(h); h.mode = 0
+	gaze(h); h.seq += 1
+paint(h Head&, px byte[>..]&, w int, hgt int):
+	if w < 8 || hgt < 8: return
+	ensure(h); px.clear(); px.resize(w * hgt * 4, 255)
+	for i w * hgt { o := i * 4; px[o] = 232 as! byte; px[o + 1] = 196 as! byte; px[o + 2] = 174 as! byte }
+	lx := w / 3; rx := w * 2 / 3; ey := hgt * 2 / 5; radp := max(2, w / 18)
+	for eye 2:
+		cx := if eye == 0 { lx } else { rx }; ox := (h.bs[18 + eye] as real) - (h.bs[16 + eye] as real); oy := (h.bs[14 + eye] as real) - (h.bs[20 + eye] as real)
+		px0 := cx + (ox * (radp as real) * 1.4) as int; py0 := ey + (oy * (radp as real) * 1.4) as int
+		for y (ey - radp)..(ey + radp):
+			for x (cx - radp)..(cx + radp):
+				if x >= 0 && y >= 0 && x < w && y < hgt && (x - cx) * (x - cx) + (y - ey) * (y - ey) <= radp * radp:
+					q := (y * w + x) * 4; px[q] = 248 as! byte; px[q + 1] = 248 as! byte; px[q + 2] = 248 as! byte
+		for y (py0 - radp / 2)..(py0 + radp / 2 + 1):
+			for x (px0 - radp / 2)..(px0 + radp / 2 + 1):
+				if x >= 0 && y >= 0 && x < w && y < hgt:
+					q := (y * w + x) * 4; px[q] = 30 as! byte; px[q + 1] = 36 as! byte; px[q + 2] = 48 as! byte
+	jaw := h.bs[24] as real; my := hgt * 7 / 10; mh := max(1, (2.0 + jaw * (hgt as real) * 0.18) as int); mx0 := w * 3 / 8; mx1 := w * 5 / 8
+	for y my..(my + mh):
+		for x mx0..mx1:
+			if x >= 0 && y >= 0 && x < w && y < hgt:
+				q := (y * w + x) * 4; px[q] = 90 as! byte; px[q + 1] = 48 as! byte; px[q + 2] = 58 as! byte
+dark_count(px const byte[:], w int, hgt int) int:
+	n ~= 0
+	for y (hgt * 3 / 5)..hgt:
+		for x 0..w:
+			o := (y * w + x) * 4
+			if o + 2 < px.len && (px[o] as int) < 140 && (px[o + 1] as int) < 100: n += 1
+	n
+```

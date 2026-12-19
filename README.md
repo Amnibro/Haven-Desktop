@@ -24,6 +24,7 @@ The native Helium client ships on Linux x86-64 and ARM64, Windows x64 and Apple 
 - Follow threads, send encrypted direct messages, share a screen or join a voice or video call.
 - ~117 MB live GPU PSS on Linux Vulkan (~6x lower RAM than CEF) and 4–8 MB downloads across all platforms (down from 106–140 MB CEF archives).
 - Native security hardening verified by `native/src/t_sec.he` (22/22 pass): constant-time/authenticated E2E key & file cleanup, path-traversal guards, URL/music host validation, bounded Ogg/GIF/CSS parsers, and shell injection protection.
+- Camera calls can drive a 3D avatar from Google's Apache-2.0 [GNM v4](https://github.com/google/GNM) head suite (GLR-Small, the OpenXR expression mapper, and `gnm_openxr_head.npz`). Weights are cached locally and are not in git. See [docs/gnm-v4.md](docs/gnm-v4.md).
 
 The retired Tauri 2.7.4 tree remains archived only on branch `legacy/tauri-2.7`.
 

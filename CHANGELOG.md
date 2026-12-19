@@ -2,6 +2,14 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
+## v3.1.5 (unreleased)
+
+On-device 3D avatar animation for camera calls, using Google's Apache-2.0 GNM v4 head suite.
+
+- **OpenXR face on calls.** While the camera is on, Haven tracks expression on device and sends a 100-byte OpenXR blendshape packet (68 face and tongue weights plus neck, head, and eyeball joints) so a peer can pose a GNM OpenXR head without a video stream. The camera picture is still sent.
+- **Gaze from the eyeball joints.** The expression mapper's eight `eyes_look_*` outputs stay at 0. Haven fills them from the `left_eye` and `right_eye` joint rotations.
+- **Weights stay off git.** GLR-Small, the OpenXR expression mapper, and `gnm_openxr_head.npz` load from a local cache when their SHA-256 matches the v4 release. With no weights, no camera, or no TFLite hook, the avatar falls back to a geometric expression estimate or a still face. Nothing in the packet is an identity code.
+
 ## v3.1.4 (2026-12-18)
 
 Fixes typing and brings your saved servers over from the previous app.
