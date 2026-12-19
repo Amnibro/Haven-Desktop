@@ -2,6 +2,14 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
+## v3.1.4 (2026-12-18)
+
+Fixes typing and brings your saved servers over from the previous app.
+
+- **Typing did nothing.** Text fields never asked the system for text input, so the server address, sign-in and message boxes ignored the keyboard. A field now takes typing as soon as it has focus.
+- **Saved servers carry over.** On first launch the app reads the server list and the remembered server from the previous Haven Desktop install and opens your server's sign-in page.
+- **Recent servers.** The Join a Server page lists every saved server by name with the most recent first.
+
 ## v3.1.3 (2026-12-18)
 
 Fixes a crash on pages that draw only flat colors.
