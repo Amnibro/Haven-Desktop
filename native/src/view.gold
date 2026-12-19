@@ -581,6 +581,11 @@ layoff():
 	if FCED != 0: dom::detach(FCED); FCED = 0
 	for k ["data-focus-tab", "data-focus-pane-hidden", "data-focus-add", "data-focus-people", "data-fc-voice"]: page::noattr(htmlel(), k)
 	FCH.clear(); FCA.clear(); FCL.clear()
+	if BRHEX != 0: dom::detach(BRHEX); BRHEX = 0
+	for c ["braid-people-open", "braid-sound-open", "braid-status-open"]: page::cls(htmlel(), c, false)
+	for i LNA.len: page::noattr(LNA[i], LNAK[i][..])
+	LNA.clear(); LNAK.clear(); BRMENU = 0; BRHOLD = 0; BRREV = -1
+	page::laycss("")
 	LMOVES.clear(); LMADE.clear(); LCLS.clear(); LCLSN.clear(); LATTR.clear(); LSTY.clear(); LSTYN.clear(); LTXT.clear()
 compact():
 	rail := region(page::ROOT, "server-rail")
@@ -748,14 +753,7 @@ FCA byte[>..] ~= []
 FCL byte[>..] ~= []
 struct Fi { k byte[>..] = [], kind byte[>..] = [], code byte[>..] = [], id int = 0, who byte[>..] = [], text byte[>..] = [], at int = 0, read bool = false, n int = 0 }
 fcitems() const byte[:]: "server|status_bar.server|Server||<path d=\"M3 10.5 12 3l9 7.5\"/><path d=\"M5 9v11h14V9\"/><path d=\"M10 20v-6h4v6\"/>\ndms|focus.dms|DMs||<path d=\"M21 12a8 8 0 0 1-11.7 7.1L4 20l1-4.7A8 8 0 1 1 21 12Z\"/>\nactivity|users.activity|Activity||<path d=\"M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9\"/><path d=\"M10.3 21a1.9 1.9 0 0 0 3.4 0\"/>\nyou|voice_runtime.you|You||<circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21a8 8 0 0 1 16 0\"/>\ngames|focus.games|Games|activities-btn|<path d=\"M6 11h4M8 9v4M15 12h.01M18 10h.01\"/><path d=\"M17.3 5H6.7a4 4 0 0 0-4 3.6C2.6 9.4 2 14.5 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.4-1.4A2 2 0 0 1 9.8 16h4.4a2 2 0 0 1 1.4.6L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.5-.6-6.6-.7-7.3a4 4 0 0 0-4-3.7Z\"/>\nsearch|focus.search|Search|search-toggle-btn|<circle cx=\"11\" cy=\"11\" r=\"7.5\"/><path d=\"m21 21-4.3-4.3\"/>\npinned|focus.pinned|Pinned|pinned-toggle-btn|<path d=\"M12 17v5\"/><path d=\"M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z\"/>\nthreads|focus.threads|Threads|threads-toggle-btn|<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z\"/><path d=\"M7 8h10M7 12h7\"/>\nmedia|focus.media|Media|gallery-toggle-btn|<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21\"/>\nmembers|settings.nav.members|Members|sidebar-members-btn|<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8\"/>\nthemes|settings.plugins_section.themes_label|Themes|theme-popup-toggle|<path d=\"M12 2a10 10 0 0 0 0 20c.9 0 1.7-.8 1.7-1.7 0-.4-.2-.8-.5-1.1-.3-.3-.4-.7-.4-1.1a1.6 1.6 0 0 1 1.7-1.7h2c3 0 5.5-2.5 5.5-5.6C22 6 17.5 2 12 2Z\"/><path d=\"M7.5 11.5h.01M10 7.5h.01M15 7.5h.01M17.5 11h.01\"/>\nsettings|settings.title|Settings|open-settings-btn|<path d=\"M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4\"/>\nsupport|focus.support_short|Support|donors-btn|<path d=\"M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z\"/>"
-fcf(id const byte[:], k int) byte[>..]:
-	for ln split(fcitems(), '\n'):
-		if starts_with(ln, str(id, "|")[..]):
-			i ~= 0
-			for p split(ln, '|'):
-				if i == k: return str(p)
-				i += 1
-	str("")
+fcf(id const byte[:], k int) byte[>..]: rowcell(fcitems(), id, k)
 fctr(k const byte[:], def const byte[:]) byte[>..]:
 	v := page::tr(k)
 	if v[..] == k { str(def) } else { v }
@@ -1222,7 +1220,374 @@ fcsync(s core::Srv&):
 	if FCJUMP != 0 && s.cur[..] == FCJCODE[..] && s.msgs.len > 0: core::jump(s, FCJUMP); FCJUMP = 0
 	if s.st == core::S_LIVE && s.me.len >= 3 && !fcin(FCBACK, s.base[..]): FCBACK.push(copy(s.base)); core::focusfill(s)
 	if LNOW[..] == "FocusClassicLayout": fcrender(s)
+BRMENU ~= 0
+BRHEX ~= 0
+BRHEXT ~= 0.0
+BRHOLD ~= 0
+BRCHAT ~= -1
+BRUI ~= -1
+BRREV ~= -1
+BRTICK ~= 0
+LNA int[>..] ~= []
+LNAK byte[>..][>..] ~= []
+part(ln const byte[:], k int) byte[>..]:
+	i ~= 0
+	for p split(ln, '|'):
+		if i == k: return str(p)
+		i += 1
+	str("")
+rowcell(tab const byte[:], id const byte[:], k int) byte[>..]:
+	for ln split(tab, '\n'): if starts_with(ln, str(id, "|")[..]): return part(ln, k)
+	str("")
+laynattr(n int, k const byte[:], v const byte[:]):
+	if n == 0 || dom::hasattr(n, k): return
+	page::attr(n, k, v); LNA.push(n); LNAK.push(vfmt::cp(k))
+layhtml(n int, html const byte[:], at int) int:
+	tmp := made("div", "", "", html)
+	first ~= 0
+	c ~= dom::NODES[tmp].first as int
+	while c != 0:
+		nx := dom::NODES[c].next as int
+		move(c, n, at); LMADE.push(c)
+		if first == 0: first = c
+		c = nx
+	first
+brmenus() const byte[:]: "L|||Channel\nP|search-toggle-btn|<circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m20 20-3.2-3.2\"/>|Search\nP|pinned-toggle-btn|<path d=\"M12 21v-6M8 3h8l-1.5 6.5L18 12H6l3.5-2.5Z\"/>|Pinned\nP|gallery-toggle-btn|<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2.5\"/><circle cx=\"9\" cy=\"10\" r=\"1.6\"/><path d=\"m4 18 5-5 3 3 4-4 4 4\"/>|Files & media\nP|copy-code-btn|<rect x=\"9\" y=\"9\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M5 15V5a2 2 0 0 1 2-2h10\"/>|Copy code\nP|channel-code-settings-btn|<path d=\"m9 8-4 4 4 4M15 8l4 4-4 4\"/>|Code settings\nE|e2e-verify-btn|<rect x=\"4.5\" y=\"10.5\" width=\"15\" height=\"9.5\" rx=\"2.5\"/><path d=\"M8 10.5V7.5a4 4 0 0 1 8 0v3\"/>|Verify encryption\nE|e2e-recover-btn|<rect x=\"4.5\" y=\"10.5\" width=\"15\" height=\"9.5\" rx=\"2.5\"/><path d=\"M8 10.5V7.5a4 4 0 0 1 8 0v3\"/>|Recover keys\nE|e2e-reset-btn|<rect x=\"4.5\" y=\"10.5\" width=\"15\" height=\"9.5\" rx=\"2.5\"/><path d=\"M8 10.5V7.5a4 4 0 0 1 8 0v3\"/>|Reset keys\nL|||View\nA|people|<circle cx=\"9\" cy=\"8\" r=\"3.2\"/><path d=\"M3.5 19c.6-3 2.8-4.7 5.5-4.7s4.9 1.7 5.5 4.7\"/><path d=\"M16 5.4a3.2 3.2 0 0 1 0 5.9M17.8 14.6c1.5.7 2.4 2 2.7 4\"/>|People & voice\nA|sound|<path d=\"M9 18V6l10-2v11.5\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"15.5\" r=\"2.5\"/>|Soundboard\nA|status|<path d=\"M3 12h4l2.5-6 4 12L16 12h5\"/>|Status bar\nD|density|<rect x=\"3\" y=\"4\" width=\"18\" height=\"4.5\" rx=\"1.5\"/><rect x=\"3\" y=\"11\" width=\"18\" height=\"4.5\" rx=\"1.5\"/><path d=\"M3 19.5h18\"/>|Braid spacing\nA|edit|<rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2.5\"/><path d=\"M4 9h16M4 15h16M9 4v16M15 4v16\"/>|Edit layout\nL|||App\nP|theme-popup-toggle|<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 3a9 9 0 0 0 0 18c1.2 0 1.8-.9 1.8-1.8 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-7.8-9-7.8Z\"/><circle cx=\"7.5\" cy=\"11.5\" r=\".6\"/><circle cx=\"10.5\" cy=\"7.5\" r=\".6\"/><circle cx=\"15\" cy=\"7.5\" r=\".6\"/>|Themes\nP|activities-btn|<path d=\"M6 9h4M8 7v4M15 8.5h.01M17.5 11h.01\"/><path d=\"M17.3 5H6.7a4.7 4.7 0 0 0-4.6 4L1.3 14a3.2 3.2 0 0 0 5.7 2.6L8.6 14h6.8l1.6 2.6A3.2 3.2 0 0 0 22.7 14l-.8-5a4.7 4.7 0 0 0-4.6-4Z\"/>|Activities\nP|sidebar-members-btn|<circle cx=\"9\" cy=\"8\" r=\"3.2\"/><path d=\"M3.5 19c.6-3 2.8-4.7 5.5-4.7s4.9 1.7 5.5 4.7\"/><path d=\"M16 5.4a3.2 3.2 0 0 1 0 5.9M17.8 14.6c1.5.7 2.4 2 2.7 4\"/>|All members\nA|settings|<circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55h.01a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1Z\"/>|Settings\nP|donors-btn|<path d=\"M12 20.3 4.8 13a4.7 4.7 0 0 1 6.6-6.6l.6.6.6-.6a4.7 4.7 0 0 1 6.6 6.6Z\"/>|Support Haven\nB|desktop-app-banner|<rect x=\"3\" y=\"4\" width=\"18\" height=\"12\" rx=\"2\"/><path d=\"M8 20h8M12 16v4\"/>|Desktop app\nB|android-beta-banner|<rect x=\"7\" y=\"3\" width=\"10\" height=\"18\" rx=\"2.5\"/><path d=\"M11 18h2\"/>|Android app"
+bricons() const byte[:]: "theme-popup-toggle|<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 3a9 9 0 0 0 0 18c1.2 0 1.8-.9 1.8-1.8 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-7.8-9-7.8Z\"/><circle cx=\"7.5\" cy=\"11.5\" r=\".6\"/><circle cx=\"10.5\" cy=\"7.5\" r=\".6\"/><circle cx=\"15\" cy=\"7.5\" r=\".6\"/>\nactivities-btn|<path d=\"M6 9h4M8 7v4M15 8.5h.01M17.5 11h.01\"/><path d=\"M17.3 5H6.7a4.7 4.7 0 0 0-4.6 4L1.3 14a3.2 3.2 0 0 0 5.7 2.6L8.6 14h6.8l1.6 2.6A3.2 3.2 0 0 0 22.7 14l-.8-5a4.7 4.7 0 0 0-4.6-4Z\"/>\nsidebar-members-btn|<circle cx=\"9\" cy=\"8\" r=\"3.2\"/><path d=\"M3.5 19c.6-3 2.8-4.7 5.5-4.7s4.9 1.7 5.5 4.7\"/><path d=\"M16 5.4a3.2 3.2 0 0 1 0 5.9M17.8 14.6c1.5.7 2.4 2 2.7 4\"/>\nmobile-settings-btn|<circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55h.01a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1Z\"/>\ndonors-btn|<path d=\"M12 20.3 4.8 13a4.7 4.7 0 0 1 6.6-6.6l.6.6.6-.6a4.7 4.7 0 0 1 6.6 6.6Z\"/>"
+brnavs() const byte[:]: "section-language|<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3a14.5 14.5 0 0 1 0 18M12 3a14.5 14.5 0 0 0 0 18\"/>\nsection-layout|<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2.5\"/><path d=\"M9 3v18M3 9h6\"/>\nsection-zoom|<path d=\"M4 19 10 5h1.5L17.5 19M6.2 14h8.1M19 12v7M16.5 14.5 19 12l2.5 2.5\"/>\nsection-reaction-size|<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01\"/>\nsection-role-display|<path d=\"M12 2.7 20 7v10l-8 4.3L4 17V7Z\"/><circle cx=\"12\" cy=\"10\" r=\"2.2\"/><path d=\"M8.5 16.2c.7-1.8 1.9-2.7 3.5-2.7s2.8.9 3.5 2.7\"/>\nsection-toolbar-icons|<path d=\"M14.7 6.3a4 4 0 0 0-5.2 5.2L4 17l3 3 5.5-5.5a4 4 0 0 0 5.2-5.2l-2.6 2.6-2.4-2.4Z\"/>\nsection-image-display|<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2.5\"/><circle cx=\"9\" cy=\"10\" r=\"1.6\"/><path d=\"m4 18 5-5 3 3 4-4 4 4\"/>\nsection-embed-size|<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2.5\"/><path d=\"m10.5 9 4.5 3-4.5 3Z\"/>\nsection-statusbar|<path d=\"M3 12h4l2.5-6 4 12L16 12h5\"/>\nsection-chat-behavior|<path d=\"M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12Z\"/>\nsection-soundboard-mode|<path d=\"M9 18V6l10-2v11.5\"/><circle cx=\"6.5\" cy=\"18\" r=\"2.5\"/><circle cx=\"16.5\" cy=\"15.5\" r=\"2.5\"/>\nsection-sounds|<path d=\"M4 10v4h3.5L12 18V6l-4.5 4Z\"/><path d=\"M15.5 9a4.2 4.2 0 0 1 0 6M18 6.7a8 8 0 0 1 0 10.6\"/>\nsection-push|<path d=\"M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9\"/><path d=\"M10.3 20a2 2 0 0 0 3.4 0\"/>\nsection-activity|<circle cx=\"12\" cy=\"12\" r=\"2\"/><path d=\"M7.5 7.5a6.4 6.4 0 0 0 0 9M16.5 7.5a6.4 6.4 0 0 1 0 9M4.6 4.6a10.5 10.5 0 0 0 0 14.8M19.4 4.6a10.5 10.5 0 0 1 0 14.8\"/>\nsection-score-badges|<circle cx=\"12\" cy=\"9\" r=\"5.5\"/><path d=\"m8.8 13.7-1.5 6.8 4.7-2.7 4.7 2.7-1.5-6.8\"/>\nsection-password|<rect x=\"4.5\" y=\"10.5\" width=\"15\" height=\"9.5\" rx=\"2.5\"/><path d=\"M8 10.5V7.5a4 4 0 0 1 8 0v3M12 14.5v2\"/>\nsection-two-factor|<path d=\"M12 2.7 20 6.5v5.2c0 4.8-3.2 8.2-8 9.6-4.8-1.4-8-4.8-8-9.6V6.5Z\"/><path d=\"m8.8 12 2.2 2.2 4.2-4.4\"/>\nsection-recovery|<circle cx=\"8.5\" cy=\"8.5\" r=\"5\"/><path d=\"m12 12 8.5 8.5M17 17l2-2M14.5 19.5l2-2\"/>\nsection-account|<circle cx=\"12\" cy=\"8.5\" r=\"4\"/><path d=\"M4.5 20c.9-4 3.7-6 7.5-6s6.6 2 7.5 6\"/>\nsection-plugins|<path d=\"M10 3.5V6H7a2 2 0 0 0-2 2v3H2.5v2H5v3a2 2 0 0 0 2 2h3v2.5h2V18h3a2 2 0 0 0 2-2v-3h2.5v-2H19V8a2 2 0 0 0-2-2h-3V3.5Z\"/>\nsection-debug|<rect x=\"8\" y=\"7\" width=\"8\" height=\"11\" rx=\"4\"/><path d=\"M12 7V4.5M6 10H3.5M20.5 10H18M6 15H3.5M20.5 15H18M9 5.5 7.5 4M15 5.5 16.5 4\"/>\nsection-modmode|<path d=\"M4 9h16M4 15h16M9 4v16M15 4v16\"/><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2.5\"/>"
+brdens() const byte[:]: "compact|Compact|Tighter than stock, more messages on screen|3px\ncozy|Cozy|The shipped Braid spacing|5px\nspacious|Spacious|Roomier than stock, more air around each run|7px"
+brsvg(paths const byte[:], z int) byte[>..]: str("<svg width=\"", z, "\" height=\"", z, "\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">", paths, "</svg>")
+brdensity(s core::Srv&) byte[>..]:
+	v := prefs::get(s, "BraidLayout.density", "cozy")
+	if rowcell(brdens(), v[..], 0).len == 0 { str("cozy") } else { v }
+brpct(s core::Srv&, key const byte[:]) int:
+	v := prefs::get(s, key, "100")
+	n, ok := parse_int(v[..])
+	if ok && n >= 50 && n <= 200 { n } else { 100 }
+brdec(p int) byte[>..]: str(p / 100, ".", tstamp::two(p % 100)[..])
+brcss(s core::Srv&) byte[>..]:
+	b byte[>..] ~= []
+	if s.uid > 0:
+		id := str(s.uid)
+		for k 2:
+			if k == 1: b.append("{background:var(--braid-me);border-color:var(--braid-me-line)}")
+			hv := if k == 1 { ":hover" } else { "" }
+			b.append(str("html[data-braid-form=\"1\"] .message[data-user-id=\"", id[..], "\"]>.message-row>.message-body", hv, ",html[data-braid-form=\"1\"] .message-compact[data-user-id=\"", id[..], "\"]>.message-body", hv)[..])
+		b.append("{background:color-mix(in srgb,var(--accent) 18%,var(--bg-secondary))}")
+	b.append(" #braid-density-card .braid-density-hint{font-size:.75rem;color:var(--text-muted);margin:.25rem 0 0} #braid-density-card .braid-density-row{display:flex;gap:.5rem;margin-top:.625rem} #braid-density-card .braid-density-btn{flex:1;display:flex;flex-direction:column;align-items:center;gap:.25rem;padding:.625rem .5rem;border-radius:.75rem;border:1px solid var(--braid-btn-line,var(--border));background:var(--braid-btn-bg,var(--bg-tertiary));color:var(--text-secondary);cursor:pointer;font:inherit} #braid-density-card .braid-density-btn:hover{background:var(--braid-btn-bg-hover,var(--bg-hover));color:var(--text-primary)} #braid-density-card .braid-density-btn.active{background:color-mix(in srgb,var(--accent) 16%,var(--bg-tertiary));border-color:var(--accent);color:var(--accent)} #braid-density-card .braid-density-ticks{display:flex;flex-direction:column;width:1.25rem} #braid-density-card .braid-density-ticks>i{height:2px;border-radius:1px;background:currentColor} #braid-density-card .braid-density-label{font-size:.75rem} #braid-density-card .braid-density-btn[data-braid-density=\"compact\"] .braid-density-ticks{gap:3px} #braid-density-card .braid-density-btn[data-braid-density=\"cozy\"] .braid-density-ticks{gap:5px} #braid-density-card .braid-density-btn[data-braid-density=\"spacious\"] .braid-density-ticks{gap:7px}")
+	b
+brdensset(s core::Srv&):
+	v := brdensity(s)
+	page::attr(htmlel(), "data-braid-density", v[..])
+	card := page::el("braid-density-card")
+	m ~= if card != 0 { dom::step(card, card) } else { 0 }
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::iscls(m, "braid-density-btn"):
+			on := dom::attrv(m, "data-braid-density") == v[..]
+			page::cls(m, "active", on); page::attr(m, "aria-pressed", if on { "true" } else { "false" })
+		m = dom::step(m, card)
+	tag := classed(page::el("braid-density-item"), "braid-mi-tag")
+	lb := rowcell(brdens(), v[..], 1)
+	if tag != 0: page::text(tag, lb[..])
+	dom::DIRTY = 1
+brpeople(s core::Srv&, open bool):
+	page::cls(htmlel(), "braid-people-open", open)
+	right := page::el("right-sidebar")
+	if right == 0: return
+	if open: page::cls(right, "collapsed", false); page::setstyle(right, "display", "")
+	else: laycls(right, "collapsed"); laysty(right, "display", "none")
+	dom::DIRTY = 1
+brmenuopen(open bool):
+	if BRMENU == 0: return
+	page::cls(BRMENU, "open", open)
+	mb := page::el("braid-more-btn")
+	if mb != 0: page::cls(dom::NODES[mb].up as int, "open", open); page::attr(mb, "aria-expanded", if open { "true" } else { "false" })
+	if open:
+		on := fcavail("e2e-menu-wrapper")
+		m ~= dom::step(BRMENU, BRMENU)
+		while m != 0:
+			if dom::NODES[m].tag != 0 && dom::hasattr(m, "data-braid-e2e"): page::setstyle(m, "display", if on { "" } else { "none" })
+			m = dom::step(m, BRMENU)
+	dom::DIRTY = 1
+brmore(s core::Srv&):
+	bar := classed(page::ROOT, "sidebar-bottom-bar")
+	host := if bar != 0 { bar } else { classed(page::ROOT, "channel-header") }
+	if host == 0 || page::el("braid-more-btn") != 0: return
+	wrap := laymade("div", "", "braid-more-wrap", "<button type=\"button\" class=\"braid-more-btn\" id=\"braid-more-btn\" title=\"Menu\" aria-label=\"Menu\" aria-expanded=\"false\"><span class=\"braid-ham\"><span class=\"braid-ham-line\"></span><span class=\"braid-ham-line\"></span><span class=\"braid-ham-line\"></span></span><span class=\"braid-ham-label\">Menu</span></button>")
+	dom::before(host, wrap, dom::NODES[host].first as int)
+	h byte[>..] ~= []
+	i ~= 0
+	for ln split(brmenus(), '\n'):
+		k := part(ln, 0); id := part(ln, 1); ic := part(ln, 2); lab := part(ln, 3)
+		if k[..] == "L": h.append(str("<div class=\"braid-menu-label\" style=\"--i: ", i, "\">", lab[..], "</div>")[..]); i += 1; continue
+		if (k[..] == "P" || k[..] == "E" || k[..] == "B") && page::el(id[..]) == 0: continue
+		dn := k[..] == "D"
+		h.append(str("<button type=\"button\"", if dn { " id=\"braid-density-item\"" } else { "" }, " data-bm=\"", k[..], ":", id[..], "\"", if k[..] == "E" { " data-braid-e2e=\"1\"" } else { "" }, " style=\"--i: ", i, "\"><span class=\"braid-mi\">", brsvg(ic[..], 15)[..], "</span><span>", lab[..], "</span>", if dn { "<span class=\"muted braid-mi-tag\"></span>" } else { "" }, "</button>")[..])
+		i += 1
+	BRMENU = laymade("div", "braid-more-menu", "braid-more-menu", h[..])
+	page::attr(BRMENU, "role", "menu")
+	dom::before(body(), BRMENU, 0)
+brcards(s core::Srv&):
+	z := page::el("section-zoom")
+	if z == 0 || page::el("braid-density-card") != 0: return
+	up := dom::NODES[z].up as int; nx := dom::NODES[z].next as int
+	d byte[>..] ~= []
+	d.append("<h5 class=\"settings-section-subtitle\">🪢 Braid spacing</h5><p class=\"braid-density-hint\">How much room the message runs and channel rows take. The rounded cards stay the same at every level.</p><div class=\"braid-density-row\">")
+	for ln split(brdens(), '\n'):
+		id := part(ln, 0); lb := part(ln, 1); hn := part(ln, 2)
+		d.append(str("<button type=\"button\" class=\"braid-density-btn\" data-braid-density=\"", id[..], "\" aria-pressed=\"false\" title=\"", hn[..], "\"><span class=\"braid-density-ticks\" aria-hidden=\"true\"><i></i><i></i><i></i></span><span class=\"braid-density-label\">", lb[..], "</span></button>")[..])
+	d.append("</div>")
+	t byte[>..] ~= []
+	t.append("<h5 class=\"settings-section-subtitle\">🪢 Braid text size</h5><p style=\"font-size:.75rem;color:var(--text-muted);margin:.25rem 0 0\">Continuous sliders, layered on top of Zoom. Chat text and interface text scale independently.</p>")
+	for r ["braid-chat-scale|Chat text|80|160", "braid-ui-scale|Interface text|85|140"]:
+		id := part(r, 0); lb := part(r, 1); lo := part(r, 2); hi := part(r, 3)
+		t.append(str("<div style=\"display:flex;align-items:center;gap:.75rem;margin-top:.625rem\"><span style=\"flex:0 0 7.5rem;font-size:.8125rem;color:var(--text-secondary)\">", lb[..], "</span><input type=\"range\" id=\"", id[..], "\" min=\"", lo[..], "\" max=\"", hi[..], "\" step=\"5\" style=\"flex:1;accent-color:var(--accent)\"><span id=\"", id[..], "-val\" style=\"flex:0 0 3rem;text-align:right;font-size:.75rem;color:var(--text-muted)\"></span></div>")[..])
+	dc := laymade("div", "braid-density-card", "settings-section", d[..])
+	tc := laymade("div", "braid-text-sliders", "settings-section", t[..])
+	dom::before(up, dc, nx); dom::before(up, tc, nx)
+	for k 2:
+		id := if k == 0 { "braid-chat-scale" } else { "braid-ui-scale" }
+		p := brpct(s, if k == 0 { "BraidLayout.chatPct" } else { "BraidLayout.uiPct" })
+		page::attr(page::el(id), "value", str(p)[..])
+		vl := str(p, "%")
+		page::text(page::el(str(id, "-val")[..]), vl[..])
+brswap(n int, svg const byte[:], label bool):
+	if n == 0 || dom::hasattr(n, "data-braid-icon"): return
+	laynattr(n, "data-braid-icon", "1")
+	lab ~= 0
+	txt byte[>..] ~= []
+	if label:
+		m ~= dom::step(n, n)
+		while m != 0 && lab == 0:
+			if dom::NODES[m].tag != 0 && dom::tagname(m) == "span": lab = m
+			m = dom::step(m, n)
+		if lab == 0: dom::content(n, txt)
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		nx := dom::NODES[c].next as int
+		laymove(c, BRHOLD, 0)
+		c = nx
+	layhtml(n, svg, 0)
+	if lab != 0: laymove(lab, n, 0)
+	else if label:
+		i ~= 0
+		while i < txt.len && ((txt[i] < 128 && !((txt[i] >= 'a' && txt[i] <= 'z') || (txt[i] >= 'A' && txt[i] <= 'Z') || (txt[i] >= '0' && txt[i] <= '9'))) || txt[i] >= 0xe2): i += if txt[i] >= 0xf0 { 4 } else if txt[i] >= 0xe0 { 3 } else if txt[i] >= 0xc0 { 2 } else { 1 }
+		rest := trim(txt[min(i, txt.len)..txt.len])
+		layhtml(n, str("<span>", vfmt::e(rest)[..], "</span>")[..], 0)
+bricon():
+	for ln split(bricons(), '\n'):
+		id := part(ln, 0); pt := part(ln, 1)
+		b := page::el(id[..])
+		if b == 0 || dom::hasattr(b, "data-braid-icon"): continue
+		brswap(b, brsvg(pt[..], 17)[..], false)
+		if id[..] == "theme-popup-toggle" || id[..] == "activities-btn": laycls(b, "chrome-chip")
+brnav():
+	m ~= dom::step(page::ROOT, page::ROOT)
+	while m != 0:
+		nx ~= dom::step(m, page::ROOT)
+		if dom::NODES[m].tag != 0 && !dom::hasattr(m, "data-braid-icon"):
+			if dom::iscls(m, "settings-nav-item"):
+				p ~= rowcell(brnavs(), dom::attrv(m, "data-target"), 1)
+				if p.len == 0: p = str("<path d=\"M12 2.5 20.2 7.25v9.5L12 21.5 3.8 16.75v-9.5Z\"/>")
+				brswap(m, brsvg(p[..], 15)[..], true)
+				nx = dom::step(m, page::ROOT)
+			else if dom::iscls(m, "settings-tab"):
+				sp ~= 0
+				q ~= dom::step(m, m)
+				while q != 0 && sp == 0:
+					if dom::NODES[q].tag != 0 && dom::tagname(q) == "span": sp = q
+					q = dom::step(q, m)
+				if sp != 0:
+					brswap(m, brsvg(if dom::attrv(m, "data-tab") == "admin" { "<path d=\"M12 2.7 20 6.5v5.2c0 4.8-3.2 8.2-8 9.6-4.8-1.4-8-4.8-8-9.6V6.5Z\"/>" } else { "<circle cx=\"12\" cy=\"8.5\" r=\"4\"/><path d=\"M4.5 20c.9-4 3.7-6 7.5-6s6.6 2 7.5 6\"/>" }, 13)[..], true)
+					nx = dom::step(m, page::ROOT)
+		m = nx
+brfold():
+	bar := page::el("server-bar"); side := classed(page::ROOT, "sidebar")
+	if bar == 0 || side == 0: return
+	strip ~= page::el("braid-server-strip")
+	if strip == 0:
+		strip = laymade("div", "braid-server-strip", "braid-server-strip", "")
+		hd := classed(side, "sidebar-header")
+		dom::before(if hd != 0 { dom::NODES[hd].up as int } else { side }, strip, if hd != 0 { hd } else { dom::NODES[side].first as int })
+	c ~= dom::NODES[bar].first as int
+	while c != 0:
+		nx := dom::NODES[c].next as int
+		if dom::NODES[c].tag != 0 && !dom::iscls(c, "mod-panel-handle"): laymove(c, strip, 0)
+		c = nx
+	laynattr(bar, "data-braid-folded", "1"); laynattr(bar, "aria-hidden", "true")
+brdock():
+	if page::el("braid-voice-dock") != 0: return
+	bottom := classed(page::ROOT, "sidebar-bottom"); panel := page::el("voice-panel")
+	if bottom == 0 || panel == 0: return
+	dock := laymade("div", "braid-voice-dock", "", "")
+	dom::before(bottom, dock, dom::NODES[bottom].first as int)
+	for id ["voice-settings-panel", "voice-bar"]: laymove(page::el(id), dock, 0)
+	laymove(panel, dock, 0)
+	anchor := dom::NODES[panel].first as int
+	for id ["voice-mute-btn-header", "voice-deafen-btn-header", "voice-mute-btn", "voice-deafen-btn"]: laymove(page::el(id), panel, anchor)
+	pb := laymade("button", "braid-voice-people-btn", "voice-panel-btn", "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"9\" cy=\"8\" r=\"3.2\"/><path d=\"M3.5 19c.6-3 2.8-4.7 5.5-4.7s4.9 1.7 5.5 4.7\"/><path d=\"M16 5.4a3.2 3.2 0 0 1 0 5.9M17.8 14.6c1.5.7 2.4 2 2.7 4\"/></svg>")
+	page::attr(pb, "type", "button"); page::attr(pb, "title", "People & voice panel")
+	tg := page::el("voice-settings-toggle")
+	dom::before(panel, pb, if tg != 0 && dom::NODES[tg].up as int == panel { tg } else { 0 })
+brsib(n int, fwd bool) int:
+	m ~= if n == 0 { 0 } else if fwd { dom::NODES[n].next as int } else { dom::NODES[n].prev as int }
+	while m != 0 && dom::NODES[m].tag == 0: m = if fwd { dom::NODES[m].next as int } else { dom::NODES[m].prev as int }
+	m
+brfam(n int) byte[>..]:
+	if n == 0 || !dom::iscls(n, "channel-item"): return str("")
+	if dom::iscls(n, "dm-item"): return str("dm")
+	if dom::iscls(n, "sub-channel-item") { str("sub:", dom::attrv(n, "data-parent-id")) } else { str("main") }
+brjoin(a int, b int) bool:
+	fa := brfam(a); fb := brfam(b)
+	if fa.len == 0 || fb.len == 0: return false
+	if fa[..] == "dm" && fb[..] == "dm": return true
+	if !starts_with(fb[..], "sub:"): return false
+	fa[..] == fb[..] || fa[..] == "main"
+brrun(first bool, last bool) const byte[:]: if first { if last { "solo" } else { "start" } } else { if last { "end" } else { "mid" } }
+BRCHG ~= false
+brset(n int, k const byte[:], v const byte[:]): if dom::attrv(n, k) != v: page::attr(n, k, v); BRCHG = true
+brkey(n int) byte[>..]:
+	if n == 0 || dom::iscls(n, "system-message") || dom::iscls(n, "announcement"): return str("")
+	str(dom::attrv(n, "data-user-id"), "|", dom::attrv(n, "data-persona-id"), "|", dom::attrv(n, "data-username"), "|", dom::attrv(n, "data-persona-username"), "|", dom::attrv(n, "data-webhook-username"), "|", dom::attrv(n, "data-imported-from"))
+brruns():
+	BRCHG = false
+	ms := classed(page::ROOT, "messages")
+	if ms != 0:
+		ns int[>..] ~= []
+		ks byte[>..][>..] ~= []
+		c ~= dom::NODES[ms].first as int
+		while c != 0:
+			if dom::NODES[c].tag != 0 && (dom::iscls(c, "message") || dom::iscls(c, "message-compact")): ns.push(c); ks.push(brkey(c))
+			c = dom::NODES[c].next as int
+		for i ns.len:
+			first := ks[i].len == 0 || i == 0 || ks[i][..] != ks[i - 1][..] || dom::attrv(ns[i], "data-break-chain") == "1"
+			last := ks[i].len == 0 || i + 1 >= ns.len || ks[i][..] != ks[i + 1][..] || (i + 1 < ns.len && dom::attrv(ns[i + 1], "data-break-chain") == "1")
+			brset(ns[i], "data-braid-run", brrun(first, last))
+			if !first && dom::iscls(ns[i], "message"): brset(ns[i], "data-braid-cont", "1")
+			else if dom::hasattr(ns[i], "data-braid-cont"): page::noattr(ns[i], "data-braid-cont"); BRCHG = true
+	m ~= dom::step(page::ROOT, page::ROOT)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::iscls(m, "channel-item"):
+			brset(m, "data-braid-run", brrun(!brjoin(brsib(m, false), m), !brjoin(m, brsib(m, true))))
+			if dom::iscls(m, "sub-channel-item"):
+				h := classed(m, "channel-hash")
+				tx byte[>..] ~= []
+				if h != 0: dom::content(h, tx)
+				flat := dom::hasattr(m, "data-sub-tag") && h != 0 && trim(tx[..]) == "↳"
+				if flat: brset(m, "data-braid-flat", "1")
+				else if dom::hasattr(m, "data-braid-flat"): page::noattr(m, "data-braid-flat"); BRCHG = true
+		m = dom::step(m, page::ROOT)
+brapply(s core::Srv&):
+	brfold(); brdock(); bricon(); brnav(); brruns()
+	if BRCHG: style::flush()
+	dom::DIRTY = 1
+brwear(s core::Srv&):
+	layattr("data-braid-layout", "1"); layattr("data-braid-form", "1")
+	v := brdensity(s)
+	layattr("data-braid-density", v[..])
+	root := htmlel()
+	c := brpct(s, "BraidLayout.chatPct"); u := brpct(s, "BraidLayout.uiPct")
+	laysty(root, "--braid-chat-scale", brdec(c)[..]); laysty(root, "--braid-ui-scale", brdec(u)[..])
+	BRCHAT = c; BRUI = u
+	page::laycss(brcss(s)[..])
+	BRHOLD = laymade("div", "", "", "")
+	page::attr(BRHOLD, "style", "display:none")
+	dom::before(body(), BRHOLD, 0)
+	for id ["join-section-body", "create-section-body", "join-section-arrow", "create-section-arrow"]: laycls(page::el(id), "collapsed")
+	for id ["desktop-app-banner", "android-beta-banner", "update-banner", "sidebar-toggle-btn"]: laysty(page::el(id), "display", "none")
+	m ~= dom::step(page::ROOT, page::ROOT)
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::iscls(m, "sidebar-collapse-btn"): laysty(m, "display", "none")
+		m = dom::step(m, page::ROOT)
+	brpeople(s, false)
+	brmore(s); brcards(s); brdensset(s); brapply(s)
+	BRREV = s.rev
+brhex():
+	if BRHEX != 0: return
+	main := classed(page::ROOT, "main")
+	if main == 0: return
+	BRHEX = made("div", "braid-hex-overlay", "", "<span class=\"braid-hex-loader\" role=\"status\" aria-label=\"Loading\"></span>")
+	dom::before(main, BRHEX, 0)
+	BRHEXT = clock()
+	dom::DIRTY = 1
+brclick(s core::Srv&, n int) int:
+	mb := page::el("braid-more-btn")
+	open := BRMENU != 0 && dom::iscls(BRMENU, "open")
+	if mb != 0 && within(n, mb): brmenuopen(!open); return -1
+	bm := dom::up_attr(n, "data-bm")
+	if bm != 0 && within(bm, BRMENU):
+		v := vfmt::cp(dom::attrv(bm, "data-bm"))
+		k := v[0]
+		id := str(v[2..v.len])
+		if k == 'D':
+			nx := part(brdens(), 0)
+			cur := brdensity(s)
+			ids byte[>..][>..] ~= []
+			for ln split(brdens(), '\n'): ids.push(part(ln, 0))
+			at ~= 0
+			for j ids.len: if ids[j][..] == cur[..]: at = j
+			prefs::set(s, "BraidLayout.density", ids[(at + 1) % ids.len][..])
+			brdensset(s)
+			return -1
+		brmenuopen(false)
+		if k == 'P' || k == 'E': t := page::el(id[..]); return if t != 0 { t } else { -1 }
+		if k == 'B':
+			ban := page::el(id[..])
+			a ~= 0
+			q ~= if ban != 0 { dom::step(ban, ban) } else { 0 }
+			while q != 0 && a == 0:
+				if dom::NODES[q].tag != 0 && dom::tagname(q) == "a": a = q
+				q = dom::step(q, ban)
+			return if a != 0 { a } else if ban != 0 { ban } else { -1 }
+		root := htmlel()
+		if id[..] == "people": brpeople(s, !dom::iscls(root, "braid-people-open"))
+		else if id[..] == "sound": page::cls(root, "braid-sound-open", !dom::iscls(root, "braid-sound-open"))
+		else if id[..] == "status": page::cls(root, "braid-status-open", !dom::iscls(root, "braid-status-open"))
+		else:
+			t := page::el(if id[..] == "edit" { "mod-mode-settings-toggle" } else { "open-settings-btn" })
+			return if t != 0 { t } else { -1 }
+		dom::DIRTY = 1
+		return -1
+	if open && !within(n, BRMENU): brmenuopen(false)
+	pb := page::el("braid-voice-people-btn")
+	if pb != 0 && within(n, pb): brpeople(s, !dom::iscls(htmlel(), "braid-people-open")); return -1
+	db := dom::up_attr(n, "data-braid-density")
+	if db != 0 && within(db, page::el("braid-density-card")):
+		prefs::set(s, "BraidLayout.density", dom::attrv(db, "data-braid-density"))
+		brdensset(s)
+		return -1
+	if dom::up_cls(n, "channel-item") != 0: brhex()
+	0
+brframe(s core::Srv&):
+	if BRHEX != 0:
+		t := clock() - BRHEXT
+		if t > 0.52 && !dom::iscls(BRHEX, "braid-fade"): page::cls(BRHEX, "braid-fade", true); dom::DIRTY = 1
+		if t > 0.74: dom::detach(BRHEX); BRHEX = 0; dom::DIRTY = 1
+	for k 2:
+		inp := page::el(if k == 0 { "braid-chat-scale" } else { "braid-ui-scale" })
+		if inp == 0: continue
+		vv := hin::value(inp)
+		p, ok := parse_int(vv[..])
+		if !ok || p == (if k == 0 { BRCHAT } else { BRUI }): continue
+		if k == 0 { BRCHAT = p } else { BRUI = p }
+		prefs::set(s, if k == 0 { "BraidLayout.chatPct" } else { "BraidLayout.uiPct" }, str(p)[..])
+		page::setstyle(htmlel(), if k == 0 { "--braid-chat-scale" } else { "--braid-ui-scale" }, brdec(p)[..])
+		vl := str(p, "%")
+		page::text(page::el(if k == 0 { "braid-chat-scale-val" } else { "braid-ui-scale-val" }), vl[..])
+		dom::DIRTY = 1
+	BRTICK += 1
+	if s.rev != BRREV || BRTICK % 30 == 0: BRREV = s.rev; brapply(s)
+LPAGE ~= -1
+layfresh():
+	if LPAGE == page::PAGES: return
+	LPAGE = page::PAGES
+	LMOVES.clear(); LMADE.clear(); LCLS.clear(); LCLSN.clear(); LATTR.clear(); LSTY.clear(); LSTYN.clear(); LTXT.clear(); LNA.clear(); LNAK.clear()
+	FCED = 0; BRMENU = 0; BRHEX = 0; BRHOLD = 0; BRREV = -1; FCH.clear(); FCA.clear(); FCL.clear(); LNOW.clear()
+layframe(s core::Srv&):
+	layfresh()
+	if LNOW[..] == "BraidLayout": brframe(s)
 laywear(s core::Srv&):
+	layfresh()
 	layoff()
 	k := laykey(s)
 	LNOW = vfmt::cp(k[..])
@@ -1233,6 +1598,7 @@ laywear(s core::Srv&):
 	else if k[..] == "ChannelTabsLayout": tabs(s)
 	else if k[..] == "ChromeLayout": chrome(s)
 	else if k[..] == "FocusClassicLayout": fcwear(s)
+	else if k[..] == "BraidLayout": brwear(s)
 	laydots(s)
 	s.rev += 1
 	dom::DIRTY = 1
@@ -1242,13 +1608,16 @@ layset(s core::Srv&, key const byte[:]):
 	prefs::set(s, "layout", k[..])
 	laywear(s)
 layclick(s core::Srv&, n int) int:
+	layfresh()
 	lb := dom::up_cls(n, "layout-opt")
 	if lb != 0: layset(s, dom::attrv(lb, "data-layout")); return 0
 	if LNOW[..] == "ChannelTabsLayout": return tabclick(s, n)
 	if LNOW[..] == "ChromeLayout": return chromeclick(s, n)
 	if LNOW[..] == "FocusClassicLayout": return fcclick(s, n)
+	if LNOW[..] == "BraidLayout": return brclick(s, n)
 	0
 layesc() bool:
+	layfresh()
 	if FCED != 0: dom::detach(FCED); FCED = 0; page::attr(classed(page::ROOT, "fr-edit"), "aria-expanded", "false"); dom::DIRTY = 1; return true
 	m := page::el("join-create-modal"); menu := page::el("channel-actions-menu"); hm := page::el("home-server-menu")
 	if m != 0 && dom::attrv(m, "style") != "display:none" && find(dom::attrv(m, "style"), "none") < 0: tabmodal(false); return true
@@ -1257,6 +1626,7 @@ layesc() bool:
 	if LNOW[..] == "ChromeLayout" && dom::iscls(htmlel(), "dms-open"): chromedms(false); return true
 	false
 laydots(s core::Srv&):
+	layfresh()
 	fcsync(s)
 	if LNOW[..] != "ChannelTabsLayout": return
 	cu ~= false

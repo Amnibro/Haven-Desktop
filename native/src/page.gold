@@ -289,7 +289,9 @@ drop(g int):
 	dom::DIRTY = 1
 sheets():
 	css::sheet(ALLCSS[..]); css::sheet(dom::STYLES[..])
+	if EXTRA.len > 0: css::sheet(EXTRA[..])
 	src := if LAYOUT.len > 0 { body(LAYOUT[..]) } else { "" }
+	ps int[>..] ~= []; zs int[>..] ~= []; ks int[>..] ~= []
 	for mark ["CSS = `", "textContent = `"]:
 		at ~= 0
 		while at < src.len:
@@ -299,10 +301,21 @@ sheets():
 			tail := rest[k + mark.len..rest.len]
 			z := find(tail, "`")
 			if z < 0: break
-			css::sheet(tail[0..z])
+			b ~= at + k
+			while b > 0 && src[b - 1] != '.' && src[b - 1] != ' ' && src[b - 1] != '\n': b -= 1
+			u := if b < at + k { find(src, str(".", src[b..at + k], "CSS)")[..]) } else { -1 }
+			ps.push(at + k + mark.len); zs.push(at + k + mark.len + z); ks.push(if u >= 0 { u } else { 1000000000 + at + k })
 			at += k + mark.len + z + 1
+	for i 1..ps.len:
+		j ~= i
+		while j > 0 && ks[j - 1] > ks[j]:
+			t1 := ks[j - 1]; ks[j - 1] = ks[j]; ks[j] = t1
+			t2 := ps[j - 1]; ps[j - 1] = ps[j]; ps[j] = t2
+			t3 := zs[j - 1]; zs[j - 1] = zs[j]; zs[j] = t3
+			j -= 1
+	for i ps.len: css::sheet(src[ps[i]..zs[i]])
 	if OWN.len > 0: css::sheet(OWN[..])
-	if EXTRA.len > 0: css::sheet(EXTRA[..])
+	if LAYCSS.len > 0: css::sheet(LAYCSS[..])
 LATEFONT ~= 0
 resheet():
 	css::reset(); style::flush(); ua::load(); sheets()
@@ -312,6 +325,11 @@ resheet():
 			u := copyof(dom::view(f.url))
 			if !starts_with(u[..], "data:") && !done(resolve(u[..], parent(SHEET[..]))[..]): want(resolve(u[..], parent(SHEET[..]))[..]); LATEFONT = 1
 	dom::DIRTY = 1
+LAYCSS byte[>..] ~= []
+laycss(text const byte[:]):
+	if LAYCSS[..] == text: return
+	LAYCSS = vfmt::cp(text)
+	resheet()
 extra(text const byte[:]):
 	if EXTRA[..] == text: return
 	EXTRA = vfmt::cp(text)
@@ -320,8 +338,10 @@ layout(p const byte[:]):
 	if LAYOUT[..] == p: return
 	LAYOUT = vfmt::cp(p)
 	resheet()
+PAGES ~= 0
 build():
 	css::reset(); dom::reset(); layout::reset(); hin::reset()
+	PAGES += 1
 	ROOT = dom::document(body(PAGE[..]))
 	ua::load()
 	seen byte[>..][>..] ~= []

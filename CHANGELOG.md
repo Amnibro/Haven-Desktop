@@ -2,6 +2,12 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
+## v3.1.8 (2026-12-19)
+
+- **Crash fixed.** Changing servers or reconnecting with a layout active could close the app (3.1.7).
+- **Braid layout.** Braid now works in the desktop app: servers fold into the sidebar, the voice dock, the Menu with its Channel, View and App sections, merged message runs, Braid spacing and the Braid text size sliders in Settings.
+- Layout stylesheets apply in the same order as the web client, and theme styles no longer override layout styles.
+
 ## v3.1.7 (2026-12-19)
 
 - **Themes draw like the web client.** Layered theme backgrounds (Christmas garland, forest, cabin, moon, tree and snow) position, size and repeat correctly, and the page background no longer covers decorations placed behind content.
