@@ -12,6 +12,8 @@ use page
 use vmsg
 use vfmt
 use hv_dom
+use hv_style
+use hv_img
 use hv_input
 use view
 use hv_layout
@@ -29,6 +31,12 @@ PEEK bool ~= false
 ANCHOR ~= 0
 CARD ~= 0
 PLACE ~= false
+RCARD ~= 0
+RANCH ~= 0
+RHEL ~= 0
+RHAT real ~= 0.0
+RGONE real ~= 0.0
+RPLACE ~= false
 TOASTS int[>..] ~= []
 UNTIL real[>..] ~= []
 word(js const byte[:], k const byte[:]) byte[>..]:
@@ -43,7 +51,7 @@ display(id const byte[:], how const byte[:]):
 	n := page::el(id)
 	if n != 0: page::setstyle(n, "display", how)
 reset():
-	GEN = -1; SEARCH = false; PINS = false; WAIT = 0.0; QUERY.clear(); TOASTS.clear(); UNTIL.clear(); PROFILE = 0; ANCHOR = 0; CARD = 0; PLACE = false
+	GEN = -1; SEARCH = false; PINS = false; WAIT = 0.0; QUERY.clear(); TOASTS.clear(); UNTIL.clear(); PROFILE = 0; HEL = 0; HAT = 0.0; GONE = 0.0; PEEK = false; ANCHOR = 0; CARD = 0; PLACE = false; RCARD = 0; RANCH = 0; RHEL = 0; RHAT = 0.0; RGONE = 0.0; RPLACE = false
 who(m core::Msg&, name const byte[:], class const byte[:]) byte[>..]: str("<span class=\"", class, "\" style=\"color:", vmsg::tint(m.user[..]), "\">", vfmt::e(name)[..], "</span>")
 called(s core::Srv&, i int) byte[>..]:
 	login := str(s.side[i].user)
@@ -231,11 +239,33 @@ open_profile(s core::Srv&, uid int, anchor int):
 	if uid <= 0: return
 	PROFILE = uid; ANCHOR = anchor
 	core::profile(s, uid)
+drop_card(node int):
+	if node == 0: return
+	fast := layout::detach_oof(node)
+	keep := dom::DIRTY
+	dom::drop(node)
+	dom::DIRTY = keep
+	if fast: hin::forget(); layout::forget(); hin::REPAINT = true
+	else: hin::RELAYOUT = true
+show_card(node int, html const byte[:]) bool:
+	kr := hin::RELAYOUT; kn := hin::STYLES.len; oldl := style::LAYERS.len
+	page::fill(node, html)
+	hin::STYLES.resize(kn, 0 as i32); hin::RELAYOUT = kr
+	style::sub(node)
+	if layout::attach_oof(node):
+		img::scan_sub(node, oldl)
+		if img::WANT.len > 0: page::images()
+		hin::REPAINT = true
+		return true
+	hin::dirty(node)
+	false
 close_profile() bool:
 	PROFILE = 0
 	PEEK = false
+	PLACE = false
 	if CARD == 0: return false
-	dom::detach(CARD); CARD = 0; dom::DIRTY = 1
+	c := CARD; CARD = 0
+	drop_card(c)
 	true
 profile(s core::Srv&):
 	if PROFILE == 0 || CARD != 0 || s.pr.len == 0: return
@@ -290,37 +320,135 @@ profile(s core::Srv&):
 	picturebar := core::gs(d, root, "banner")
 	paint := str("--profile-banner:", vmsg::safecolor(banner[..], color)[..], if picturebar.len > 0 { str(";background-image:url('", picturebar[..], "');background-size:cover;background-position:center") } else { str("") })
 	o := str("<div class=\"profile-popup-banner\" style=\"", vfmt::e(paint[..])[..], "\"><button class=\"profile-popup-close\" title=\"", vfmt::e(page::tr("modals.common.close")[..])[..], "\">&times;</button></div><div class=\"profile-popup-avatar-wrapper\">", avatar[..], "<span class=\"profile-popup-status-dot ", dot, "\" title=\"", vfmt::e(label[..])[..], "\"></span></div><div class=\"profile-popup-body\"><div class=\"profile-popup-names\">", pcard::nickname(s, PROFILE, user[..], mine)[..], "<span class=\"profile-popup-displayname\">", pcard::mark(core::gs(d, root, "birthday")[..]), vfmt::e((if display_name.len > 0 { copy(display_name) } else { copy(user) })[..])[..], "</span><span class=\"profile-popup-username\">@", vfmt::e(user[..])[..], "</span></div>", pcard::past(d, root)[..], "<div id=\"profile-popup-status-slot\">", if text.len > 0 { str("<div class=\"profile-popup-status-text\">", vfmt::e(text[..])[..], "</div>") } else { str("") }, "</div>", about[..], pcard::links(d, root)[..], "<div class=\"profile-popup-divider\"></div><div id=\"profile-popup-activity-slot\">", pcard::activity(d, root)[..], "</div>", if roles.len > 0 { str("<div class=\"profile-popup-section-label\">", vfmt::e(page::tr("users.profile_roles_label")[..])[..], "</div><div class=\"profile-popup-roles\">", roles[..], "</div>") } else { str("") }, pcard::badges(d, root)[..], joined[..], "<div class=\"profile-popup-actions\">", actions[..], "</div></div>")
+	keep := dom::DIRTY
 	CARD = dom::element("div")
-	page::attr(CARD, "id", "profile-popup")
-	page::attr(CARD, "class", if PEEK { "profile-popup profile-popup-hover" } else { "profile-popup" })
+	dom::setattr(CARD, "id", "profile-popup")
+	dom::setattr(CARD, "class", if PEEK { "profile-popup profile-popup-hover" } else { "profile-popup" })
 	look ~= str("left:-2000px;top:0px")
 	pcard::theme(CARD, d, root, look)
-	page::attr(CARD, "style", look[..])
+	dom::setattr(CARD, "style", look[..])
 	dom::before(view::body(), CARD, 0)
-	page::fill(CARD, o[..])
+	dom::DIRTY = keep
 	PLACE = true
-	dom::DIRTY = 1
+	if show_card(CARD, o[..]): place()
+move_card(node int, left int, top int):
+	kr := hin::RELAYOUT
+	kn := hin::STYLES.len
+	page::setstyle(node, "left", str(left, "px")[..])
+	page::setstyle(node, "top", str(top, "px")[..])
+	hin::STYLES.resize(kn, 0 as i32)
+	hin::RELAYOUT = kr
+	style::sub(node)
+	layout::sync_node(node)
+	cb := layout::boxof(node)
+	if cb != 0:
+		up := layout::BOXES[cb].up as int
+		ux ~= 0.0; uy ~= 0.0; sx ~= 0.0; sy ~= 0.0
+		if up != 0: ux, uy = layout::origin(up); sx, sy = layout::scrolled(up)
+		layout::BOXES[cb].x = (left as real - (ux - sx)) as f32
+		layout::BOXES[cb].y = (top as real - (uy - sy)) as f32
+	hin::REPAINT = true
 place():
-	if !PLACE || CARD == 0 || layout::boxof(CARD) == 0: return
+	if !PLACE || CARD == 0: return
+	cb := layout::boxof(CARD)
+	if cb == 0: return
 	PLACE = false
-	pos real[>..] ~= []
-	seen int[>..] ~= []
-	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
-	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
 	wide := page::WIDE as real / page::SCALE
 	tall := page::TALL as real / page::SCALE
-	pw := pos[CARD * 4 + 2] - pos[CARD * 4]
-	ph := pos[CARD * 4 + 3] - pos[CARD * 4 + 1]
-	a := if ANCHOR != 0 && seen[ANCHOR] != 0 { ANCHOR } else { 0 }
+	pw := layout::BOXES[cb].w as real
+	ph := layout::BOXES[cb].h as real
+	ab := if ANCHOR > 0 && ANCHOR < dom::NODES.len && dom::NODES[ANCHOR].up != 0 { layout::boxof(ANCHOR) } else { 0 }
 	left ~= (wide - pw) / 2.0
 	top ~= (tall - ph) / 2.0
-	if a != 0:
-		left = pos[a * 4 + 2] + 8.0
-		if left + pw > wide - 8.0: left = if pos[a * 4] - pw - 8.0 >= 8.0 { pos[a * 4] - pw - 8.0 } else { max(8.0, wide - pw - 8.0) }
-		top = max(8.0, min(pos[a * 4 + 1], tall - ph - 8.0))
-	page::setstyle(CARD, "left", str(left as int, "px")[..])
-	page::setstyle(CARD, "top", str(top as int, "px")[..])
-	dom::DIRTY = 1
+	if ab != 0:
+		ax, ay := layout::origin(ab)
+		aw := layout::BOXES[ab].w as real
+		left = ax + aw + 8.0
+		if left + pw > wide - 8.0: left = if ax - pw - 8.0 >= 8.0 { ax - pw - 8.0 } else { max(8.0, wide - pw - 8.0) }
+		top = max(8.0, min(ay, tall - ph - 8.0))
+	move_card(CARD, left as int, top as int)
+rclose() bool:
+	RANCH = 0; RPLACE = false; RGONE = 0.0; RHAT = clock()
+	if RCARD == 0: return false
+	c := RCARD; RCARD = 0
+	drop_card(c)
+	true
+ropen(badge int):
+	rclose()
+	if badge <= 0 || badge >= dom::NODES.len || dom::NODES[badge].up == 0: return
+	users byte[>..][>..] ~= []
+	du := dom::attrv(badge, "data-users")
+	if du.len > 0:
+		d json::Doc ~= json::Doc{}
+		root, err := json::parse(du, d)
+		if root >= 0 && json::kind(d, root) == json::K_ARR:
+			c ~= core::kids(d, root)
+			while c >= 0:
+				u, ok := json::as_string(d, c)
+				if ok && u.len > 0: users.push(vfmt::cp(u))
+				c = d.nodes[c].next
+	if users.len == 0:
+		tt := dom::attrv(badge, "title")
+		a ~= 0
+		while a < tt.len:
+			k := find(tt[a..], ", ")
+			e := if k < 0 { tt.len } else { a + k }
+			part := trim(tt[a..e])
+			if part.len > 0: users.push(vfmt::cp(part))
+			a = if k < 0 { tt.len } else { e + 2 }
+	if users.len == 0: return
+	raw := vfmt::cp(dom::attrv(badge, "data-emoji"))
+	em ~= vfmt::e(raw[..])
+	if raw.len > 2 && raw[0] == ':' && raw[raw.len - 1] == ':':
+		k := vfmt::emote(raw[1..raw.len - 1])
+		if k >= 0: em = str("<img src=\"", vfmt::e(vfmt::EMOTES[k].to[..])[..], "\" alt=\":", vfmt::e(raw[1..raw.len - 1])[..], ":\" class=\"custom-emoji reaction-custom-emoji\">")
+	rows byte[>..] ~= []
+	for i users.len: rows.append(str("<div class=\"reaction-popout-user\">", vfmt::e(users[i][..])[..], "</div>")[..])
+	o := str("<div class=\"reaction-popout-header\">", em[..], " <span class=\"reaction-popout-count\">", users.len, "</span></div><div class=\"reaction-popout-list\">", rows[..], "</div>")
+	keep := dom::DIRTY
+	RCARD = dom::element("div")
+	dom::setattr(RCARD, "id", "reaction-popout")
+	dom::setattr(RCARD, "class", "reaction-popout")
+	dom::setattr(RCARD, "style", "left:-2000px;top:0px")
+	dom::before(view::body(), RCARD, 0)
+	dom::DIRTY = keep
+	RANCH = badge
+	RPLACE = true
+	if show_card(RCARD, o[..]): rplace()
+rplace():
+	if !RPLACE || RCARD == 0: return
+	cb := layout::boxof(RCARD)
+	if cb == 0: return
+	RPLACE = false
+	ab := if RANCH > 0 && RANCH < dom::NODES.len && dom::NODES[RANCH].up != 0 { layout::boxof(RANCH) } else { 0 }
+	if ab == 0: rclose(); return
+	wide := page::WIDE as real / page::SCALE
+	tall := page::TALL as real / page::SCALE
+	pw := layout::BOXES[cb].w as real
+	ph := layout::BOXES[cb].h as real
+	ax, ay := layout::origin(ab)
+	ah := layout::BOXES[ab].h as real
+	left ~= ax
+	if left + pw > wide - 8.0: left = wide - pw - 8.0
+	if left < 8.0: left = 8.0
+	top ~= ay - ph - 7.0
+	if top < 8.0: top = min(ay + ah + 7.0, max(8.0, tall - ph - 8.0))
+	move_card(RCARD, left as int, top as int)
+rpeek(hot int):
+	if RCARD != 0 && (RANCH == 0 || RANCH >= dom::NODES.len || dom::NODES[RANCH].up == 0): rclose(); return
+	if RCARD != 0 && hot != 0 && dom::up_cls(hot, "reaction-popout") != 0: RGONE = 0.0; return
+	b := if hot != 0 { dom::up_cls(hot, "reaction-badge") } else { 0 }
+	if b != RHEL: RHEL = b; RHAT = clock()
+	if RCARD != 0 && b != RANCH:
+		if b != 0:
+			if clock() - RHAT >= 0.15: ropen(b)
+			return
+		if RGONE == 0.0: RGONE = clock()
+		else if clock() - RGONE > 0.3: rclose()
+		return
+	RGONE = 0.0
+	if b == 0 || RCARD != 0 || clock() - RHAT < 0.25: return
+	ropen(b)
 sync(s core::Srv&):
 	profile(s)
 	if s.sidegen == GEN: return

@@ -14,6 +14,7 @@ LMARK ~= 0
 SMARK ~= 0
 XMARK ~= 0
 RUNNING ~= false
+FINITE ~= false
 lerp(a real, b real, t real) real: a + (b - a) * t
 ink(a u32, b u32, t real) u32:
 	if a == b: return a
@@ -41,13 +42,16 @@ phase(a style::Anim, since real) real:
 	t := since - a.delay as real
 	if t < 0.0:
 		RUNNING = true
+		if a.count >= 0.0: FINITE = true
 		if a.fill == 2 || a.fill == 3: return if a.dir == 1 || a.dir == 3 { 1.0 } else { 0.0 }
 		return -1.0
 	turns ~= t / max(a.dur as real, 0.001)
 	if a.count >= 0.0 && turns >= a.count as real:
 		if a.fill != 1 && a.fill != 3: return -1.0
 		turns = a.count as real
-	else: RUNNING = true
+	else:
+		RUNNING = true
+		if a.count >= 0.0: FINITE = true
 	round ~= floor(turns) as int
 	p ~= turns - round as real
 	if p == 0.0 && round > 0 && a.count >= 0.0 && turns >= a.count as real:
@@ -128,6 +132,7 @@ sample(base style::Style, p real, w real, h real) style::Style:
 	o
 apply(now real):
 	RUNNING = false
+	FINITE = false
 	HELD.clear()
 	LMARK = style::LAYERS.len; SMARK = style::SHADOWS.len; XMARK = style::XFORMS.len
 	if style::ANIMS.len == 0: return

@@ -24,6 +24,8 @@ TSAME bool[>..] ~= []
 TORIG bool[>..] ~= []
 PEND int[>..] ~= []
 RETRY real ~= 0.0
+SCAN_REV ~= -1
+SCAN_N ~= -1
 norm(raw const byte[:]) byte[>..]:
 	o byte[>..] ~= []
 	i ~= 0
@@ -63,9 +65,9 @@ reset():
 	STH.clear(); REQ.clear(); REQ_IDS.clear(); REQ_CUR.clear(); REQ_LANG.clear()
 	QID.clear(); QRAW.clear()
 	TID.clear(); TSRC.clear(); TTXT.clear(); TRAW.clear(); TSAME.clear(); TORIG.clear()
-	PEND.clear(); RETRY = 0.0
+	PEND.clear(); RETRY = 0.0; SCAN_REV = -1; SCAN_N = -1
 clear_chan():
-	QID.clear(); QRAW.clear(); TID.clear(); TSRC.clear(); TTXT.clear(); TRAW.clear(); TSAME.clear(); TORIG.clear(); PEND.clear(); REQ.clear(); REQ_IDS.clear(); REQ_CUR.clear()
+	QID.clear(); QRAW.clear(); TID.clear(); TSRC.clear(); TTXT.clear(); TRAW.clear(); TSAME.clear(); TORIG.clear(); PEND.clear(); REQ.clear(); REQ_IDS.clear(); REQ_CUR.clear(); SCAN_REV = -1; SCAN_N = -1
 drop_msg(id int):
 	k := find_i(TID, id)
 	if k >= 0: remove_at(TID, k); remove_at(TSRC, k); remove_at(TTXT, k); remove_at(TRAW, k); remove_at(TSAME, k); remove_at(TORIG, k)
@@ -86,11 +88,13 @@ eligible_chan(s core::Srv&) bool:
 	k >= 0 && !s.chans[k].dm && !s.chans[k].enc
 eligible_msg(m core::Msg&) bool:
 	if m.burned || m.id <= 0 || m.text.len == 0 || m.raw.len > 0 || starts_with(m.text[..], "{\"v\":"): return false
-	d json::Doc ~= json::Doc{}
-	root, err := json::parse(m.js[..], d)
-	if root >= 0:
-		kind := core::gs(d, root, "type")
-		if kind[..] == "welcome" || kind[..] == "notice" || kind[..] == "missed_call": return false
+	if find(m.js[..], "\"type\":\"welcome\"") >= 0 || find(m.js[..], "\"type\":\"notice\"") >= 0 || find(m.js[..], "\"type\":\"missed_call\"") >= 0: return false
+	if find(m.js[..], "\"type\":") >= 0 && (find(m.js[..], "\"welcome\"") >= 0 || find(m.js[..], "\"notice\"") >= 0 || find(m.js[..], "\"missed_call\"") >= 0):
+		d json::Doc ~= json::Doc{}
+		root, err := json::parse(m.js[..], d)
+		if root >= 0:
+			kind := core::gs(d, root, "type")
+			if kind[..] == "welcome" || kind[..] == "notice" || kind[..] == "missed_call": return false
 	true
 event(s core::Srv&, nm const byte[:], d json::Doc&, n int):
 	if nm == "server-setting-changed":
@@ -119,7 +123,7 @@ parse_batch(s core::Srv&):
 	code := REQ[0].status
 	rcur := str(REQ_CUR[..])
 	rlang := str(REQ_LANG[..])
-	REQ.clear(); REQ_IDS.clear(); REQ_CUR.clear(); REQ_LANG.clear()
+	REQ.clear(); REQ_IDS.clear(); REQ_CUR.clear(); REQ_LANG.clear(); SCAN_REV = -1; SCAN_N = -1
 	if code == 404: ON = 0; return
 	if code != 200 || rcur[..] != s.cur[..] || rlang[..] != LANG[..]: return
 	d json::Doc ~= json::Doc{}
@@ -167,8 +171,9 @@ step(s core::Srv&, app_lang const byte[:]):
 		for i PEND.len:
 			q := find_i(QID, PEND[i])
 			if q >= 0: remove_at(QID, q); remove_at(QRAW, q)
-		PEND.clear(); RETRY = 0.0
-	if REQ.len > 0: return
+		PEND.clear(); RETRY = 0.0; SCAN_REV = -1; SCAN_N = -1
+	if REQ.len > 0 || (SCAN_REV == s.rev && SCAN_N == s.msgs.len): return
+	SCAN_REV = s.rev; SCAN_N = s.msgs.len
 	ids byte[>..] ~= []
 	batch int[>..] ~= []
 	for i s.msgs.len:

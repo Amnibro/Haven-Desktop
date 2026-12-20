@@ -1297,5 +1297,73 @@ sub(n int):
 	p := dom::NODES[n].up as int
 	if n == 0 || (p != 0 && STY[p].display == D_NONE): return
 	walk(n, p)
+recursive len_eq(a value::Len, b value::Len) bool:
+	if a.k != b.k: return false
+	if a.k == value::FIXED: return a.px == b.px && a.pct == b.pct
+	if a.k != value::EXPR: return true
+	if a.ex == b.ex: return true
+	ea := value::EXPRS[a.ex]; eb := value::EXPRS[b.ex]
+	if ea.op != eb.op || ea.n != eb.n: return false
+	for i ea.n as int: if !len_eq(value::EARGS[ea.at + i], value::EARGS[eb.at + i]): return false
+	true
+tracks_eq(a0 int, an int, b0 int, bn int) bool:
+	if an != bn: return false
+	for i an:
+		let x .= TRACKS[a0 + i]; let y .= TRACKS[b0 + i]
+		if x.kind != y.kind || x.bk != y.bk || x.a != y.a || x.b != y.b: return false
+	true
+recursive layout_diff(a Style&, b Style&) bool:
+	if a.display != b.display || a.position != b.position || a.boxs != b.boxs || a.appear != b.appear || a.swidth != b.swidth || a.ovx != b.ovx || a.ovy != b.ovy || a.fdir != b.fdir || a.fwrap != b.fwrap: return true
+	if a.jc != b.jc || a.ai != b.ai || a.selfa != b.selfa || a.ac != b.ac || a.tover != b.tover || a.valign != b.valign || a.talign != b.talign || a.ttrans != b.ttrans || a.ws != b.ws || a.wbreak != b.wbreak || a.italic != b.italic || a.fabs != b.fabs || a.list != b.list || a.jself != b.jself: return true
+	if a.weight != b.weight || a.family != b.family || a.fsize != b.fsize || a.lh != b.lh || a.lhm != b.lhm || a.ls != b.ls || a.indent != b.indent: return true
+	if a.bt != b.bt || a.br != b.br || a.bb != b.bb || a.bl != b.bl || a.grow != b.grow || a.shrink != b.shrink || a.order != b.order || a.content != b.content || a.aspect != b.aspect || a.clampn != b.clampn: return true
+	if a.colstart != b.colstart || a.colspan != b.colspan || a.rowstart != b.rowstart || a.rowspan != b.rowspan: return true
+	if !len_eq(a.w, b.w) || !len_eq(a.h, b.h) || !len_eq(a.minw, b.minw) || !len_eq(a.minh, b.minh) || !len_eq(a.maxw, b.maxw) || !len_eq(a.maxh, b.maxh): return true
+	if !len_eq(a.mt, b.mt) || !len_eq(a.mr, b.mr) || !len_eq(a.mb, b.mb) || !len_eq(a.ml, b.ml) || !len_eq(a.pt, b.pt) || !len_eq(a.pr, b.pr) || !len_eq(a.pb, b.pb) || !len_eq(a.pl, b.pl): return true
+	if !len_eq(a.top, b.top) || !len_eq(a.right, b.right) || !len_eq(a.bottom, b.bottom) || !len_eq(a.left, b.left) || !len_eq(a.basis, b.basis) || !len_eq(a.rgap, b.rgap) || !len_eq(a.cgap, b.cgap): return true
+	if !tracks_eq(a.cols, a.ncols, b.cols, b.ncols) || !tracks_eq(a.rows, a.nrows, b.rows, b.nrows): return true
+	if (a.xform > 0) != (b.xform > 0) && a.position == P_STATIC: return true
+	if (a.bar > 0) != (b.bar > 0) || (a.bar > 0 && !len_eq(PST[a.bar - 1].w, PST[b.bar - 1].w)): return true
+	if (a.before > 0) != (b.before > 0) || (a.after > 0) != (b.after > 0): return true
+	if a.before > 0 && layout_diff(PST[a.before - 1], PST[b.before - 1]): return true
+	if a.after > 0 && layout_diff(PST[a.after - 1], PST[b.after - 1]): return true
+	false
+OOF_UP i32[>..] ~= []
+OOF_DOWN i32[>..] ~= []
+oof_up(i int) int: OOF_UP[i] as int
+oof_down(i int) int: OOF_DOWN[i] as int
+recursive walk_check(n int, parent int) bool:
+	if dom::NODES[n].tag == 0: return false
+	old := STY[n]
+	s ~= compute(n, STY[parent])
+	if s.display != D_NONE:
+		s.before = pseudo(n, s, 1)
+		s.after = pseudo(n, s, 2)
+		if dom::tagname(n) == "input" || dom::tagname(n) == "textarea": s.ph = pseudo(n, s, 3); s.sel = pseudo(n, s, 10)
+		if s.ovy >= OV_AUTO || s.ovx >= OV_AUTO || dom::tagname(n) == "html":
+			s.bar = pseudo(n, s, 4)
+			s.thumb = pseudo(n, s, 5)
+			s.track = pseudo(n, s, 7)
+		if dom::tagname(n) == "input": s.thumb = pseudo(n, s, 8); s.track = pseudo(n, s, if dom::attrv(n, "type") == "color" { 13 } else { 9 })
+	STY[n] = s
+	diff ~= false
+	oof_rebuilt ~= false
+	if layout_diff(old, s):
+		if s.display == D_NONE && old.display != D_NONE && (old.position == P_ABS || old.position == P_FIXED): OOF_DOWN.push(n as i32)
+		else if s.display != D_NONE && (s.position == P_ABS || s.position == P_FIXED) && (old.display == D_NONE || old.position == P_ABS || old.position == P_FIXED) && (s.left.k != value::AUTO || s.right.k != value::AUTO) && (s.top.k != value::AUTO || s.bottom.k != value::AUTO): OOF_UP.push(n as i32); oof_rebuilt = true
+		else: diff = true
+	if s.display == D_NONE: return diff
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		if oof_rebuilt: walk(c, n)
+		else if walk_check(c, n): diff = true
+		c = dom::NODES[c].next
+	diff
+sub_check(n int) bool:
+	if n <= 0 || n >= dom::NODES.len || dom::NODES[n].tag == 0: return false
+	if STY.len < dom::NODES.len: STY.resize(dom::NODES.len, initial())
+	p := dom::NODES[n].up as int
+	if p == 0 || (p < STY.len && STY[p].display == D_NONE): return false
+	walk_check(n, p)
 bloated() bool: PST.len + SHADOWS.len + LAYERS.len + TRACKS.len > BASE * 3 + 4000
 ```

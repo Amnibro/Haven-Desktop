@@ -397,6 +397,9 @@ cycle(s core::Srv&):
 	if whole * 1000 + vib == LASTHUE: return
 	LASTHUE = whole * 1000 + vib
 	tint(whole as real, 0.75, 0.95, vib as real / 100.0, Hsv{h: whole as real, s: 0.75, v: 0.95})
+E_PAGE ~= -1
+E_PREV ~= -1
+E_PREF byte[>..] ~= []
 step(s core::Srv&):
 	t := thm::saved(s, "theme", "haven")
 	if t[..] != THEME[..]:
@@ -412,8 +415,11 @@ step(s core::Srv&):
 			TICKED = 0.0
 		else if had: clear()
 	if THEME[..] == "rgb": cycle(s)
-	extras(s)
-	if !thm::isopen():
+	open := thm::isopen()
+	if open || page::PAGES != E_PAGE || prefs::REV != E_PREV || s.pref[..] != E_PREF[..]:
+		E_PAGE = page::PAGES; E_PREV = prefs::REV; E_PREF = vfmt::cp(s.pref[..])
+		extras(s)
+	if !open:
 		SEEN = -1
 		return
 	panel("custom-theme-editor", THEME[..] == "custom")

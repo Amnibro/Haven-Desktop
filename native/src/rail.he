@@ -12,6 +12,8 @@ use md
 use json
 SIG byte[>..] ~= []
 REMOVE ~= -1
+LAST_P ~= -1
+LAST_K ~= 0
 label(s core::Srv&) byte[>..]:
 	if s.alias.len > 0: return str(s.alias[..])
 	d json::Doc ~= json::Doc{}
@@ -40,8 +42,14 @@ html(a app::App&) byte[>..]:
 draw(a app::App&):
 	list := page::el("server-list")
 	if list == 0: return
-	h := html(a)
+	k ~= a.at * 1000003 + a.srv.len
+	for i a.srv.len:
+		let sv .= a.srv[i]
+		k = k * 31 + sv.st * 17 + sv.rev * 7 + (if sv.token.len > 0 { 1 } else { 0 }) + sv.alias.len * 13 + sv.base.len * 5 + sv.settings.len * 3
 	w ~= page::el("native-remote-servers")
+	if w != 0 && LAST_P == page::PAGES && LAST_K == k: return
+	LAST_P = page::PAGES; LAST_K = k
+	h := html(a)
 	if w == 0:
 		w = dom::element("div")
 		page::attr(w, "id", "native-remote-servers")

@@ -629,6 +629,7 @@ dm_open(a app::App&, row int, twice bool):
 	enter(a, code[..])
 	if composer() != 0: hin::focus(composer(), false)
 recursive click(a app::App&, n int):
+	if panels::RCARD != 0 && upto(n, "reaction-popout") == 0: panels::rclose()
 	if selpop::click(n): return
 	if colorpop::click(n): return
 	if suggest::click(n): return
@@ -805,6 +806,7 @@ escape(a app::App&):
 	if acct::cancel(): return
 	if lprev::close(): return
 	if pick::close(): return
+	if panels::rclose(): return
 	if panels::close_profile(): return
 	if hin::FOCUSED != 0 && hin::FOCUSED == page::el("search-input"): panels::close_search(); return
 	if EDITID != 0: unedit(); return
@@ -926,6 +928,7 @@ sync(a app::App&):
 	if CURRENT[..] != a.srv[a.at].cur[..]:
 		CURRENT = vfmt::cp(a.srv[a.at].cur[..])
 		PICKER = 0; EDITID = 0
+		panels::rclose()
 		unreply(a)
 	held := view::classed(view::message(EDITID), "edit-textarea")
 	words := hin::value(held)
@@ -1036,7 +1039,9 @@ tick(a app::App&, g app::Art&, n int) bool:
 			a.srv[a.at].resend = false
 			send(a)
 		panels::place()
+		panels::rplace()
 		panels::peek(a.srv[a.at], hin::HOT)
+		panels::rpeek(hin::HOT)
 		rail::draw(a)
 		view::scheme()
 	if !painted && !moved && ev.len == 0: sleep_ms(if core::in_call(a.srv[a.at]) { 4 } else { 16 })

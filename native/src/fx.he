@@ -17,6 +17,10 @@ LAST ~= 0.0
 GLITCH ~= false
 NEXT ~= 0.0
 FREQ ~= 50
+LAST_PAGE ~= -1
+LAST_PREF byte[>..] ~= []
+FX_MAIN ~= 0
+FX_NODE ~= 0
 struct Scramble { node int = 0, text byte[>..] = [], frame int = 0, at real = 0.0 }
 RUN Scramble[>..] ~= []
 spec(name const byte[:]) const byte[:]:
@@ -65,6 +69,7 @@ apply(s core::Srv&, names byte[>..][>..]):
 		page::attr(layers, "class", "hv-fx")
 		dom::detach(layers)
 		dom::before(main, layers, dom::NODES[main].first as int)
+	FX_NODE = layers
 	for name names:
 		if name[..] == "crt": page::cls(root, "fx-crt", true)
 		if name[..] == "cyberpunk":
@@ -140,14 +145,17 @@ scramble(now real):
 				RUN.resize(RUN.len - 1, Scramble{})
 		i -= 1
 step(s core::Srv&):
-	names := thm::chosen(s)
-	sig byte[>..] ~= []
-	for n names: sig.append(str(n[..], ",")[..])
-	main := find_class("main")
-	missing := CANVAS.len > 0 && find_class("hv-fx") == 0
-	if sig[..] != SIG[..] || missing && main != 0:
-		SIG = vfmt::cp(sig[..])
-		apply(s, names)
+	miss := CANVAS.len > 0 && (FX_NODE <= 0 || FX_NODE >= dom::NODES.len || dom::NODES[FX_NODE].up == 0)
+	if page::PAGES != LAST_PAGE || s.pref[..] != LAST_PREF[..] || miss:
+		if page::PAGES != LAST_PAGE: FX_MAIN = 0; FX_NODE = 0
+		LAST_PAGE = page::PAGES; LAST_PREF = vfmt::cp(s.pref[..])
+		names := thm::chosen(s)
+		sig byte[>..] ~= []
+		for n names: sig.append(str(n[..], ",")[..])
+		if FX_MAIN <= 0 || FX_MAIN >= dom::NODES.len || dom::NODES[FX_MAIN].up == 0: FX_MAIN = find_class("main")
+		if sig[..] != SIG[..] || (miss && FX_MAIN != 0):
+			SIG = vfmt::cp(sig[..])
+			apply(s, names)
 	now := clock()
 	if GLITCH: scramble(now)
 	if CANVAS.len > 0 && gfx::focused() && now - LAST >= 0.033:

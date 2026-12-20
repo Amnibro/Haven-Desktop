@@ -1,8 +1,37 @@
 namespace prefs
 use core
+use dictionary
 LOADED ~= -1
 LBASE byte[>..] ~= []
 DATA byte[>..] ~= []
+K byte[>..][>..] ~= []
+V byte[>..][>..] ~= []
+IDX ~= dictionary<int, i32>{}
+REV ~= 0
+rebuild():
+	K.clear(); V.clear(); IDX = dictionary<int, i32>{}
+	for ln split(DATA[..], '\n'):
+		e := find(ln, "=")
+		if e <= 0: continue
+		k := ln[0..e]; v := ln[e + 1..]
+		h := hash(k) as int
+		at := IDX.get(h, -1 as i32) as int
+		if at >= 0 && K[at][..] == k: V[at].clear(); V[at].append(v); continue
+		j ~= -1
+		for i K.len: if K[i][..] == k: j = i; break
+		if j >= 0: V[j].clear(); V[j].append(v)
+		else:
+			kb byte[>..] ~= []; kb.append(k)
+			vb byte[>..] ~= []; vb.append(v)
+			K.push(kb); V.push(vb)
+			if at < 0: IDX.insert(h, (K.len - 1) as i32)
+	REV += 1
+findk(k const byte[:]) int:
+	at := IDX.get(hash(k) as int, -1 as i32) as int
+	if at < 0: return -1
+	if at < K.len && K[at][..] == k: return at
+	for i K.len: if K[i][..] == k: return i
+	-1
 path(s core::Srv&) byte[>..]:
 	o byte[>..] ~= []; o.append(s.kdir[..]); o.append("/prefs-")
 	for i s.base.len: if (s.base[i] >= 'a' && s.base[i] <= 'z') || (s.base[i] >= '0' && s.base[i] <= '9') || s.base[i] == '.': o.push(s.base[i])
@@ -13,18 +42,16 @@ load(s core::Srv&):
 	DATA.clear()
 	if !read_file(path(s)[..], DATA):
 		if !read_file(str(s.kdir[..], "/prefs-", (hash(s.base[..]) as int) & 0xffffffff, "-", s.uid)[..], DATA): read_file(str(s.kdir[..], "/prefs-", s.uid)[..], DATA)
+	rebuild()
 has(s core::Srv&, k const byte[:]) bool:
 	load(s)
-	for ln split(DATA[..], '\n'): if find(ln, "=") > 0 && ln[0..find(ln, "=")] == k: return true
-	false
+	findk(k) >= 0
 get(s core::Srv&, k const byte[:], d const byte[:]) byte[>..]:
 	load(s)
 	r byte[>..] ~= []
-	found ~= false
-	for ln split(DATA[..], '\n'):
-		e := find(ln, "=")
-		if e > 0 && ln[0..e] == k: r.clear(); r.append(ln[e + 1..]); found = true
-	if !found: r.append(d)
+	at := findk(k)
+	if at >= 0: r.append(V[at][..])
+	else: r.append(d)
 	r
 set(s core::Srv&, k const byte[:], v const byte[:]):
 	load(s)
@@ -34,4 +61,5 @@ set(s core::Srv&, k const byte[:], v const byte[:]):
 		if ln.len > 0 && !(e > 0 && ln[0..e] == k): nw.append(ln); nw.push('\n')
 	nw.append(str(k, "=", v)[..]); nw.push('\n')
 	DATA.clear(); DATA.append(nw[..])
+	rebuild()
 	if s.uid > 0 && s.kdir.len > 0: write_file_atomic(path(s)[..], DATA[..])

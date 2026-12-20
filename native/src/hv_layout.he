@@ -33,6 +33,9 @@ TXT byte[>..] ~= []
 STACK i32[>..<] ~= []
 ORDER i32[>..<] ~= []
 SIZES f32[>..<] ~= []
+NODE_BOX i32[>..<] ~= []
+BASE_BOXES ~= 0
+bloated() bool: BOXES.len > BASE_BOXES * 3 + 4000
 IMAGES ~= dictionary<i32, int>{}
 SCROLL ~= dictionary<i32, int>{}
 VW ~= 1280.0
@@ -50,9 +53,42 @@ scrolled(b int) real, real:
 	if (BOXES[b].flags & (SCROLLS | ANON | BEFORE | AFTER)) != SCROLLS: return 0.0, 0.0
 	v := SCROLL.get(BOXES[b].node, 0 as int); mx, my := reach(b)
 	return min(floor((v >> 32) as real / 64.0 + 0.5), mx), min(floor((v & 0xffffffff) as real / 64.0 + 0.5), my)
-boxof(n int) int:
-	for i BOXES.len: if BOXES[i].node == n && BOXES[i].kind != TEXT && (BOXES[i].flags & (ANON | BEFORE | AFTER)) == 0: return i
-	0
+boxof(n int) int: if n > 0 && n < NODE_BOX.len { NODE_BOX[n] as int } else { 0 }
+recursive sync_own(b int, n int, s style::Style, keep_col bool):
+	c ~= BOXES[b].first as int
+	while c != 0:
+		let C .= BOXES[c]
+		if C.node == n:
+			if (C.flags & BEFORE) != 0 && s.before > 0:
+				ps := style::PST[s.before - 1]
+				BS[C.st] = ps
+				sync_own(c, n, ps, false)
+			else if (C.flags & AFTER) != 0 && s.after > 0:
+				ps := style::PST[s.after - 1]
+				BS[C.st] = ps
+				sync_own(c, n, ps, false)
+			else if C.kind == TEXT || (C.flags & ANON) != 0:
+				let cs .= BS[C.st]
+				if !keep_col: cs.color = s.color
+				cs.deco = s.deco; cs.vis = s.vis; cs.pe = s.pe; cs.cursor = s.cursor; cs.usel = s.usel; cs.tshadows = s.tshadows; cs.ntshadows = s.ntshadows; cs.fill = s.fill; cs.stroke = s.stroke; cs.strokew = s.strokew; cs.accent = s.accent; cs.caret = s.caret
+				if (C.flags & ANON) != 0: sync_own(c, n, s, keep_col)
+		else if C.kind == TEXT && C.node > 0 && dom::NODES[C.node].tag == 0 && dom::NODES[C.node].up as int == n:
+			let cs .= BS[C.st]
+			if !keep_col: cs.color = s.color
+			cs.deco = s.deco; cs.vis = s.vis; cs.pe = s.pe; cs.cursor = s.cursor; cs.usel = s.usel; cs.tshadows = s.tshadows; cs.ntshadows = s.ntshadows
+		c = C.next as int
+recursive sync_node(n int):
+	if n <= 0 || n >= dom::NODES.len || dom::NODES[n].tag == 0 || n >= style::STY.len: return
+	b := boxof(n)
+	if b != 0:
+		s := style::STY[n]
+		BS[BOXES[b].st] = s
+		t := dom::tagname(n)
+		sync_own(b, n, s, BOXES[b].kind == REPLACED && (t == "input" || t == "textarea"))
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		if dom::NODES[c].tag != 0: sync_node(c)
+		c = dom::NODES[c].next as int
 origin(b int) real, real:
 	x ~= 0.0; y ~= 0.0; k ~= b
 	while k != 0:
@@ -65,6 +101,7 @@ origin(b int) real, real:
 	return x, y
 reset():
 	SCROLL = dictionary<i32, int>{}
+	NODE_BOX.clear()
 forget():
 	for k dom::RELEASED.len: remove(SCROLL, dom::RELEASED[k]); dom::FREE.push(dom::RELEASED[k])
 	dom::RELEASED.clear()
@@ -79,7 +116,9 @@ newbox(node int, s style::Style, kind int, flags int) int:
 	B ~= Box{..}
 	B.node = node; B.st = BS.len - 1; B.kind = kind; B.flags = flags; B.minc = -1.0; B.maxc = -1.0; B.base = -1.0; B.fbase = -1.0
 	BOXES.push(B)
-	BOXES.len - 1
+	id := BOXES.len - 1
+	if node > 0 && node < NODE_BOX.len && kind != TEXT && (flags & (ANON | BEFORE | AFTER)) == 0 && NODE_BOX[node] == 0: NODE_BOX[node] = id as i32
+	id
 adopt(p int, c int):
 	BOXES[c].up = p; BOXES[c].next = 0
 	if BOXES[p].last != 0: BOXES[BOXES[p].last].next = c
@@ -1684,10 +1723,67 @@ recursive place(b int, ox real, oy real, cx real, cy real, cw real, ch real):
 	while c != 0:
 		if BOXES[c].kind != TEXT: place(c, ax - sx, ay - sy, nx, ny, nw, nh)
 		c = BOXES[c].next
+recursive clear_node_box(b int):
+	let B .= BOXES[b]
+	if B.node > 0 && B.node < NODE_BOX.len && NODE_BOX[B.node] == b: NODE_BOX[B.node] = 0
+	c ~= B.first as int
+	while c != 0:
+		clear_node_box(c)
+		c = BOXES[c].next as int
+detach_oof(n int) bool:
+	b := boxof(n)
+	if b == 0: return true
+	if (BOXES[b].flags & OOF) == 0: return false
+	p := BOXES[b].up as int
+	if p != 0:
+		prev ~= 0; c ~= BOXES[p].first as int
+		while c != 0 && c != b: prev = c; c = BOXES[c].next as int
+		if c == b:
+			nx := BOXES[b].next as int
+			if prev != 0: BOXES[prev].next = nx
+			else: BOXES[p].first = nx
+			if BOXES[p].last == b: BOXES[p].last = prev
+	BOXES[b].up = 0; BOXES[b].next = 0
+	clear_node_box(b)
+	true
+attach_oof(n int) bool:
+	if n <= 0 || n >= dom::NODES.len || n >= style::STY.len || dom::NODES[n].tag == 0: return false
+	let s .= style::STY[n]
+	if s.display == style::D_NONE || (s.position != style::P_ABS && s.position != style::P_FIXED): return false
+	if (s.left.k == value::AUTO && s.right.k == value::AUTO) || (s.top.k == value::AUTO && s.bottom.k == value::AUTO): return false
+	if !detach_oof(n): return false
+	if NODE_BOX.len < dom::NODES.len: NODE_BOX.resize(dom::NODES.len, 0 as i32)
+	pn ~= dom::NODES[n].up as int
+	pb ~= 0
+	while pn != 0 && pb == 0:
+		pb = boxof(pn)
+		if pb == 0: pn = dom::NODES[pn].up as int
+	if pb == 0: return false
+	prev_last := BOXES[pb].last as int
+	build(n, pb)
+	b := BOXES[pb].last as int
+	if b == 0 || b == prev_last: return false
+	fixup(b)
+	px, py := origin(pb)
+	psx, psy := scrolled(pb)
+	ox := px - psx; oy := py - psy
+	cx ~= 0.0; cy ~= 0.0; cw ~= VW; ch ~= VH
+	if s.position == style::P_ABS:
+		cb ~= pb
+		while cb != 0 && BOXES[cb].up != 0 && st(cb).position == style::P_STATIC && st(cb).xform == 0: cb = BOXES[cb].up as int
+		if cb != 0 && BOXES[cb].up != 0:
+			cbx, cby := origin(cb); cbsx, cbsy := scrolled(cb)
+			cx = cbx + BOXES[cb].bl as real - cbsx
+			cy = cby + BOXES[cb].bt as real - cbsy
+			cw = (BOXES[cb].w - BOXES[cb].bl - BOXES[cb].br - BOXES[cb].bar) as real
+			ch = (BOXES[cb].h - BOXES[cb].bt - BOXES[cb].bb) as real
+	place(b, ox, oy, cx, cy, cw, ch)
+	true
 run(root int, w real, h real):
 	forget(); VW = w; VH = h
 	value::VW = w; value::VH = h
 	BOXES.clear(); BS.clear(); FR.clear(); IT.clear(); TXT.clear(); STACK.clear(); ORDER.clear(); SIZES.clear()
+	NODE_BOX.clear(); NODE_BOX.resize(dom::NODES.len, 0 as i32)
 	DOCROOT = root
 	newbox(0, style::initial(), BLOCK, 0)
 	vs ~= style::initial()
@@ -1701,6 +1797,7 @@ run(root int, w real, h real):
 	layout(r, w, h, w, h, false)
 	BOXES[r].x = 0.0; BOXES[r].y = 0.0
 	place(r, 0.0, 0.0, 0.0, 0.0, w, h)
+	BASE_BOXES = BOXES.len
 	r
 note(q int, x real, y real, w real, h real, out real[>..]&, seen int[>..]&):
 	if q <= 0: return

@@ -24,6 +24,9 @@ CHG byte[>..] ~= []
 CHN ~= 0
 CI int[>..] ~= []
 CV byte[>..][>..] ~= []
+PDOC json::Doc ~= json::Doc{}
+PROOT ~= -1
+PRAW byte[>..] ~= []
 pk() const byte[:]: "density-picker|data-density|data-density|cozy\nchannel-scroll-picker|data-channel-scroll|data-channel-scroll|separate\nline-spacing-picker|data-line-spacing|data-line-spacing|normal\nletter-spacing-picker|data-letter-spacing|data-letter-spacing|normal\nemoji-size-picker|data-emojisize|data-emojisize|normal\nrole-display-picker|data-roledisplay|data-roledisplay|colored-name\ntoolbar-icon-picker|data-toolbaricons|data-toolbaricons|mono\ntoggle-style-picker|data-togglestyle|data-toggle-style|switch\ntext-align-picker|data-text-align|data-text-align|left"
 df() const byte[:]: "pause-offscreen-media|1\ncs.voiceVolume|100\ncs.cameraQuality|480\ncs.noiseMode|gate\ncs.noiseSensitivity|10\ncs.screenResolution|1080\ncs.screenBitrate|8000 Kbps\ncs.screenFrameRate|30\nofficial-style-select|text\nofficial-mode-toggle|1\nwhats-new-select|minor\nshow-status-bar|1\nmouse-nav-toggle|1"
 sp() const byte[:]: "notif-server-mute-mode|server_mute|m\nshare-activity|share_activity|B\nshare-game-activity|share_game_activity|B\nshare-music-activity|share_music_activity|B\nhide-own-score|hide_score_badge|b\nhide-nsfw-channels|hide_nsfw|b\ndms-first-toggle|dms_first|o\nread-receipts-toggle|read_receipts|o\nchannel-receipts-toggle|channel_read_receipts|o\nlistening-enabled|-|l"
@@ -99,9 +102,12 @@ prefpatch(s core::Srv&, key const byte[:], v const byte[:]):
 	s.pref.clear(); s.pref.append(nx[..])
 prefstr(s core::Srv&, key const byte[:]) byte[>..]:
 	if s.pref.len == 0: return str("")
-	d json::Doc ~= json::Doc{}
-	root, err := json::parse(s.pref[..], d)
-	str(if root >= 0 { core::gs(d, root, key) } else { "" })
+	if PRAW[..] != s.pref[..]:
+		PRAW.clear(); PRAW.append(s.pref[..])
+		PDOC = json::Doc{}
+		r, err := json::parse(PRAW[..], PDOC)
+		PROOT = r
+	str(if PROOT >= 0 { core::gs(PDOC, PROOT, key) } else { "" })
 zoned(s core::Srv&):
 	tz := prefstr(s, "timezone")
 	tf := prefstr(s, "time_format")

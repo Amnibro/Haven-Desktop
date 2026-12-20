@@ -106,16 +106,23 @@ want(url const byte[:]):
 		return
 	for q WANT: if q == a: return
 	WANT.push(a as i32)
-scan(root int):
-	n ~= dom::step(root, root)
+scan_sub(root int, from_layer int):
+	if root != 0 && dom::NODES[root].tag != 0 && dom::tagname(root) == "img":
+		keep byte[>..] ~= []
+		keep.append(dom::attrv(root, "src"))
+		want(keep[..])
+	n ~= if root != 0 { dom::step(root, root) } else { 0 }
 	while n != 0:
 		if dom::NODES[n].tag != 0 && dom::tagname(n) == "img":
 			keep byte[>..] ~= []
 			keep.append(dom::attrv(n, "src"))
 			want(keep[..])
 		n = dom::step(n, root)
-	for L style::LAYERS:
+	for i from_layer..style::LAYERS.len:
+		L := style::LAYERS[i]
 		if L.kind == 3 && L.url > 0:
 			keep byte[>..] ~= []
 			keep.append(dom::name(L.url))
 			want(keep[..])
+scan(root int):
+	scan_sub(root, 0)

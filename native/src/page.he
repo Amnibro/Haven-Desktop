@@ -437,10 +437,33 @@ render() bool:
 	safe_update()
 	hin::SC = SCALE
 	if dom::DIRTY != 0 || style::bloated():
-		style::restyle(ROOT); dom::DIRTY = 0; hin::STYLES.clear(); hin::RELAYOUT = true
-	else if hin::STYLES.len > 0:
-		for i hin::STYLES.len: style::sub(hin::STYLES[i] as int)
-		hin::STYLES.clear(); hin::RELAYOUT = true
+		style::restyle(ROOT); dom::DIRTY = 0; hin::STYLES.clear(); hin::HOVER_STYLES.clear(); style::OOF_UP.clear(); style::OOF_DOWN.clear(); hin::RELAYOUT = true
+	else:
+		if hin::STYLES.len > 0:
+			for i hin::STYLES.len: style::sub(hin::STYLES[i] as int)
+			hin::STYLES.clear(); hin::RELAYOUT = true
+		if hin::HOVER_STYLES.len > 0:
+			oldl := style::LAYERS.len
+			style::OOF_UP.clear(); style::OOF_DOWN.clear()
+			need ~= false
+			for i hin::HOVER_STYLES.len:
+				if style::sub_check(hin::HOVER_STYLES[i] as int): need = true
+			if need || hin::RELAYOUT || layout::bloated(): hin::RELAYOUT = true
+			else:
+				ok ~= true
+				for i style::OOF_DOWN.len:
+					if !layout::detach_oof(style::oof_down(i)): ok = false
+				if ok:
+					for i hin::HOVER_STYLES.len: layout::sync_node(hin::HOVER_STYLES[i] as int)
+					for i style::OOF_UP.len:
+						if !layout::attach_oof(style::oof_up(i)): ok = false
+				if !ok: hin::RELAYOUT = true
+				else:
+					for i style::OOF_UP.len: img::scan_sub(style::oof_up(i), oldl)
+					if style::OOF_UP.len == 0 && style::LAYERS.len > oldl: img::scan_sub(0, oldl)
+					if img::WANT.len > 0: images()
+					hin::REPAINT = true
+			style::OOF_UP.clear(); style::OOF_DOWN.clear(); hin::HOVER_STYLES.clear()
 	if hin::RELAYOUT:
 		img::scan(ROOT); images()
 		hin::forget()
@@ -449,7 +472,7 @@ render() bool:
 	if BOTTOM != 0: hin::scrollend(BOTTOM, 0.0); BOTTOM = 0
 	if KEEP >= 0.0 && STICK != 0: hin::scrollend(STICK, KEEP); KEEP = -1.0
 	if STICK != 0 && STUCK && hin::fromend(STICK) > 0.5: hin::scrollend(STICK, 0.0)
-	if anim::RUNNING && gfx::focused() && clock() - LASTDRAW >= 0.033: hin::REPAINT = true
+	if anim::RUNNING && (gfx::focused() || anim::FINITE) && clock() - LASTDRAW >= (if anim::FINITE { 0.016 } else { 0.033 }): hin::REPAINT = true
 	if img::play(clock()): hin::REPAINT = true
 	if !hin::REPAINT: return false
 	hin::caret()
