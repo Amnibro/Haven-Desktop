@@ -8,12 +8,16 @@ use core
 LOADED ~= -1
 LBASE byte[>..] ~= []
 DATA byte[>..] ~= []
-path(s core::Srv&) byte[>..]: str(s.kdir[..], "/prefs-", (hash(s.base[..]) as int) & 0xffffffff, "-", s.uid)
+path(s core::Srv&) byte[>..]:
+	o byte[>..] ~= []; o.append(s.kdir[..]); o.append("/prefs-")
+	for i s.base.len: if (s.base[i] >= 'a' && s.base[i] <= 'z') || (s.base[i] >= '0' && s.base[i] <= '9') || s.base[i] == '.': o.push(s.base[i])
+	o.append("-"); o.append(str(s.uid)[..]); o
 load(s core::Srv&):
 	if LOADED == s.uid && LBASE[..] == s.base[..]: return
 	LOADED = s.uid; LBASE.clear(); LBASE.append(s.base[..])
 	DATA.clear()
-	if !read_file(path(s)[..], DATA): read_file(str(s.kdir[..], "/prefs-", s.uid)[..], DATA)
+	if !read_file(path(s)[..], DATA):
+		if !read_file(str(s.kdir[..], "/prefs-", (hash(s.base[..]) as int) & 0xffffffff, "-", s.uid)[..], DATA): read_file(str(s.kdir[..], "/prefs-", s.uid)[..], DATA)
 has(s core::Srv&, k const byte[:]) bool:
 	load(s)
 	for ln split(DATA[..], '\n'): if find(ln, "=") > 0 && ln[0..find(ln, "=")] == k: return true
@@ -35,5 +39,5 @@ set(s core::Srv&, k const byte[:], v const byte[:]):
 		if ln.len > 0 && !(e > 0 && ln[0..e] == k): nw.append(ln); nw.push('\n')
 	nw.append(str(k, "=", v)[..]); nw.push('\n')
 	DATA.clear(); DATA.append(nw[..])
-	write_file_atomic(path(s)[..], DATA[..])
+	if s.uid > 0 && s.kdir.len > 0: write_file_atomic(path(s)[..], DATA[..])
 ```

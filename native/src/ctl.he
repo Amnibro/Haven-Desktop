@@ -415,8 +415,10 @@ mobile_open() bool:
 	ab := page::el("app-body")
 	ab != 0 && (dom::iscls(ab, "mobile-sidebar-open") || dom::iscls(ab, "mobile-right-open"))
 mobile_poll(a app::App&):
-	if !RESTORED && a.srv[a.at].chans.len > 0:
+	if !RESTORED && a.srv[a.at].uid > 0 && a.srv[a.at].chans.len > 0:
 		RESTORED = true
+		lk := view::laykey(a.srv[a.at])
+		if view::LNOW[..] != lk[..]: view::laywear(a.srv[a.at])
 		lc := prefs::get(a.srv[a.at], "last_channel", "")
 		if lc.len > 0 && core::find_chan(a.srv[a.at], lc[..]) >= 0 && lc[..] != a.srv[a.at].cur[..]: core::enter(a.srv[a.at], lc[..])
 	mob := if page::WIDE > 0 && (page::WIDE as real / page::SCALE) <= 768.0 { 1 } else { 0 }
