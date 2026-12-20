@@ -88,6 +88,9 @@ FIRSTID ~= 0
 CURRENT byte[>..] ~= []
 FLASH ~= 0
 FLASHAT ~= 0.0
+RESTORED ~= false
+WAS_MOB ~= -1
+BACK_ST ~= -1
 num(t const byte[:]) int:
 	v ~= 0
 	for i t.len: if t[i] >= '0' && t[i] <= '9': v = v * 10 + (t[i] - '0') as int
@@ -408,8 +411,35 @@ mobile_close() bool:
 	if ab != 0: page::cls(ab, "mobile-sidebar-open", false); page::cls(ab, "mobile-right-open", false)
 	if ov != 0: page::cls(ov, "active", false)
 	was
+mobile_open() bool:
+	ab := page::el("app-body")
+	ab != 0 && (dom::iscls(ab, "mobile-sidebar-open") || dom::iscls(ab, "mobile-right-open"))
+mobile_poll(a app::App&):
+	if !RESTORED && a.srv[a.at].chans.len > 0:
+		RESTORED = true
+		lc := prefs::get(a.srv[a.at], "last_channel", "")
+		if lc.len > 0 && core::find_chan(a.srv[a.at], lc[..]) >= 0 && lc[..] != a.srv[a.at].cur[..]: core::enter(a.srv[a.at], lc[..])
+	mob := if page::WIDE > 0 && (page::WIDE as real / page::SCALE) <= 768.0 { 1 } else { 0 }
+	if page::WIDE > 0:
+		if WAS_MOB >= 0 && mob != WAS_MOB: mobile_close(); view::laywear(a.srv[a.at])
+		WAS_MOB = mob
+	if app::envs("HN_MOBILE").len == 0: return
+	can := if mobile_open() || ontop() || thr::OPEN || EDITID != 0 || a.reply != 0 { 1 } else { 0 }
+	if can != BACK_ST: BACK_ST = can; write_file_atomic(str(app::dir(), "/back-grab")[..], if can == 1 { "1" } else { "0" })
+	lk byte[>..] ~= []; lkp := str(app::dir(), "/incoming-link.txt")
+	if read_file(lkp[..], lk):
+		delete_file(lkp[..]); u := app::norm_url(lk[..])
+		if u.len > 0 && !core::follow(a.srv[a.at], u[..]): gate::hop(a, u[..])
+	sh byte[>..] ~= []; shp := str(app::dir(), "/incoming-share.txt")
+	if read_file(shp[..], sh):
+		delete_file(shp[..])
+		if starts_with(sh[..], "text\n") && composer() != 0:
+			hin::setvalue(composer(), sh[5..sh.len]); FIX = 3; hin::focus(composer(), false)
+		else if starts_with(sh[..], "file\n") && sh.len > 5:
+			core::upload(a.srv[a.at], vfmt::trim(sh[5..sh.len]))
 enter(a app::App&, code const byte[:]):
 	mobile_close()
+	prefs::set(a.srv[a.at], "last_channel", code)
 	if a.srv[a.at].cur[..] == code: return
 	unreply(a); unedit()
 	core::enter(a.srv[a.at], code)
@@ -549,7 +579,7 @@ brand(a app::App&, n int) bool:
 	if named(n, "emoji-pack-import"):
 		if !a.pick: a.pickfor = 14; app::pick_file(a)
 		return true
-	for ln split("emoji-file-input|6\nsticker-file-input|7\nsound-file-input|8\nemoji-bulk-label|9\nsticker-bulk-label|10\navatar-upload-btn|11\nborder-upload-btn|12\nbanner-upload-btn|13", '\n'):
+	for ln split("emoji-file-input|6\nsticker-file-input|7\nsound-file-input|8\nemoji-bulk-label|9\nsticker-bulk-label|10\navatar-upload-btn|11\nborder-upload-btn|12\nbanner-upload-btn|13\nrole-icon-upload-btn|15", '\n'):
 		if !named(n, look::fld(ln, 0)): continue
 		kind, ok := parse_int(look::fld(ln, 1))
 		if !a.pick: a.pickfor = kind; app::pick_file(a, kind == 9 || kind == 10)
@@ -877,7 +907,7 @@ open_page(a app::App&):
 	for f ["Compact", "ChannelTabs", "Chrome", "FocusClassic", "Braid"]: page::PLUGINS.push(str("/plugins/", f, "Layout.plugin.js"))
 	page::LAYOUT = view::layfile(a.srv[a.at])
 	page::open(a.srv[a.at].base[..], a.srv[a.at].token[..], "/app.html", "/css/style.css", "en", str(app::dir(), "/web-cache")[..])
-	STAGED = false; REV = -1; OVER = 0; PICKER = 0; EDITID = 0; FIRSTID = 0; CURRENT.clear(); FLASH = 0
+	STAGED = false; REV = -1; OVER = 0; PICKER = 0; EDITID = 0; FIRSTID = 0; CURRENT.clear(); FLASH = 0; RESTORED = false
 	panels::reset()
 	pick::reset()
 	suggest::reset()
@@ -972,6 +1002,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		mtools::step(a.srv[a.at])
 		prof::step(a.srv[a.at])
 		jumpbtn(a.srv[a.at])
+		mobile_poll(a)
 	sent := a.send
 	app::tail(a, g)
 	if sent && a.bl == 0:

@@ -224,7 +224,9 @@ border_save(s core::Srv&):
 	anc := hin::value(page::el("border-resize-anchor"))
 	op := num(hin::value(page::el("border-opacity-slider"))[..])
 	BZOP = if op > 0 { clamp(op, 1, 100) } else { 100 }
-	net::sio_emit(s.ss[0], "set-border-transform", str("{\"rotation\":", BZROT, ",\"opacity\":", BZOP, ",\"anchor\":", core::jq(if anc.len > 0 { anc[..] } else { "center" })[..], ",\"lockSides\":", if BZLOCK { "true" } else { "false" }, "}")[..])
+	tb := str("{\"rotation\":", BZROT, ",\"opacity\":", BZOP, ",\"anchor\":", core::jq(if anc.len > 0 { anc[..] } else { "center" })[..], ",\"lockSides\":", if BZLOCK { "true" } else { "false" }, "}")
+	net::sio_emit(s.ss[0], "set-border-transform", tb[..])
+	s.cpq.push(net::http_start("POST", str(s.base, "/api/set-border-transform")[..], str("Content-Type: application/json\r\nAuthorization: Bearer ", s.token, "\r\n")[..], str("{\"transform\":", tb[..], "}")[..]))
 	modal::close("border-crop-modal")
 	panels::toast(page::tr("modals.border_crop.saved")[..], "success")
 post_role_menu(s core::Srv&):

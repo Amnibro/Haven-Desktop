@@ -18,6 +18,8 @@ GONE ~= 0
 SEEN ~= 0
 OPEN ~= false
 ANIM byte[>..] ~= []
+SHAPE byte[>..] ~= []
+SHP0 byte[>..] ~= []
 TONE byte[>..] ~= []
 TOP byte[>..] ~= []
 LOW byte[>..] ~= []
@@ -200,6 +202,17 @@ linkclick(s core::Srv&, n int) bool:
 	true
 click(s core::Srv&, n int) bool:
 	if linkclick(s, n): return true
+	sb := dom::up_cls(n, "avatar-shape-btn")
+	if sb != 0:
+		sp := dom::attrv(sb, "data-shape")
+		if sp.len > 0:
+			SHAPE.clear(); SHAPE.append(sp)
+			pk := page::el("avatar-shape-picker")
+			if pk != 0:
+				bs int[>..] ~= []; modal::all(pk, "avatar-shape-btn", bs)
+				for i bs.len: page::cls(bs[i], "active", dom::attrv(bs[i], "data-shape") == SHAPE[..])
+			unsure()
+		return true
 	off := dom::up_cls(n, "btn-sm")
 	if off != 0 && (dom::attrv(off, "id") == "banner-color-auto-btn" || dom::attrv(off, "id") == "profile-theme-off-btn"):
 		if dom::hasattr(off, "disabled"): return true
@@ -265,6 +278,12 @@ commit(s core::Srv&) bool:
 			if s.ss.len > 0: net::sio_emit(s.ss[0], "set-animate-profile", body[..])
 			ANIM.clear()
 			ANIM.append(v[..])
+	if SHAPE.len > 0 && SHAPE[..] != SHP0[..]:
+		sb := str("{\"shape\":", core::jq(SHAPE[..])[..], "}")
+		post(s, "/api/set-avatar-shape", sb[..])
+		core::patchs(s, "avatarShape", SHAPE[..])
+		if s.ss.len > 0: net::sio_emit(s.ss[0], "set-avatar-shape", sb[..])
+		SHP0.clear(); SHP0.append(SHAPE[..])
 	unsaved("media_runtime.avatar.saved", "var(--success, #6f6)")
 	true
 step(s core::Srv&):
@@ -278,6 +297,13 @@ step(s core::Srv&):
 		v := hin::value(page::el("animate-profile-select"))
 		ANIM.clear()
 		ANIM.append(v[..])
+		sv := modal::info(s, "avatarShape")
+		SHP0.clear(); SHP0.append(if sv.len > 0 && sv[..] != "null" { sv[..] } else { "circle" })
+		SHAPE.clear(); SHAPE.append(SHP0[..])
+		pk := page::el("avatar-shape-picker")
+		if pk != 0:
+			bs int[>..] ~= []; modal::all(pk, "avatar-shape-btn", bs)
+			for i bs.len: page::cls(bs[i], "active", dom::attrv(bs[i], "data-shape") == SHAPE[..])
 		preview(s)
 		TONE.clear(); TOP.clear(); LOW.clear()
 		tone := modal::info(s, "bannerColor")

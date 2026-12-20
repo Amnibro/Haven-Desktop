@@ -18,6 +18,7 @@ use net.http
 use ffi
 extern "libSDL3.so.0" {
 	sdl_safe(w uint, r uint) bool = "SDL_GetWindowSafeArea";
+	sdl_wsize(w uint, pw uint, ph uint) bool = "SDL_GetWindowSize";
 }
 struct Job { url byte[>..] = [], img byte[>..] = [], h net::Http[>..] = [], body byte[>..] = [], st int = 0 }
 BASE byte[>..] ~= []
@@ -320,8 +321,10 @@ sheets():
 	if OWN.len > 0: css::sheet(OWN[..])
 	if LAYCSS.len > 0: css::sheet(LAYCSS[..])
 	if SAFECSS.len > 0: css::sheet(SAFECSS[..])
+RESHEETS ~= 0
 LATEFONT ~= 0
 resheet():
+	RESHEETS += 1
 	css::reset(); style::flush(); ua::load(); sheets()
 	css::viewport(WIDE as real / SCALE, TALL as real / SCALE)
 	if STAGE >= 3:
@@ -337,15 +340,19 @@ SAFEB ~= -1
 SAFEL ~= -1
 safe_update():
 	if gfx::WIN == 0 || WIDE <= 0 || TALL <= 0: return
-	rb byte[16] ~= [0; 16]
-	if !sdl_safe(gfx::WIN, ffi::ptr(rb[..])): return
+	rb byte[16] ~= [0; 16]; wb byte[4] ~= [0; 4]; hb byte[4] ~= [0; 4]
+	if !sdl_safe(gfx::WIN, ffi::ptr(rb[..])) || !sdl_wsize(gfx::WIN, ffi::ptr(wb[..]), ffi::ptr(hb[..])): return
 	rx := font::le(rb[..], 0, 4); ry := font::le(rb[..], 4, 4); rw := font::le(rb[..], 8, 4); rh := font::le(rb[..], 12, 4)
-	if rw <= 0 || rh <= 0: return
-	sl := max(0, (rx as real / SCALE + 0.5) as int); st := max(0, (ry as real / SCALE + 0.5) as int)
-	sr := max(0, ((WIDE - rx - rw) as real / SCALE + 0.5) as int); sb := max(0, ((TALL - ry - rh) as real / SCALE + 0.5) as int)
+	ww := font::le(wb[..], 0, 4); wh := font::le(hb[..], 0, 4)
+	if rw <= 0 || rh <= 0 || ww <= 0 || wh <= 0 || rx < 0 || ry < 0 || rx + rw > ww || ry + rh > wh: return
+	sx := WIDE as real / SCALE / ww as real; sy := TALL as real / SCALE / wh as real
+	sl := max(0, (rx as real * sx + 0.5) as int); st := max(0, (ry as real * sy + 0.5) as int)
+	sr := max(0, ((ww - rx - rw) as real * sx + 0.5) as int); sb := max(0, ((wh - ry - rh) as real * sy + 0.5) as int)
 	if sl == SAFEL && st == SAFET && sr == SAFER && sb == SAFEB: return
 	SAFEL = sl; SAFET = st; SAFER = sr; SAFEB = sb
-	SAFECSS = if sl + st + sr + sb == 0 { str("") } else { str("html, body { box-sizing: border-box !important; height: 100% !important; padding: ", st, "px ", sr, "px ", sb, "px ", sl, "px !important; } .app-container, #app { height: 100% !important; } .auth-container, .auth-screen, .welcome-screen { height: 100% !important; min-height: 0 !important; overflow-y: auto !important; } .sidebar, .right-sidebar { top: ", st, "px !important; bottom: ", sb, "px !important; } .modal-overlay { padding: ", st, "px ", sr, "px ", sb, "px ", sl, "px !important; }") }
+	mob byte[>..] ~= []; env("HN_MOBILE", mob)
+	mc := if mob.len > 0 { str(" #desktop-app-banner, #android-beta-banner { display: none !important; }") } else { str("") }
+	SAFECSS = if sl + st + sr + sb == 0 { mc } else { str("html { background: var(--bg-primary, #0f0f17) !important; height: 100% !important; } body { box-sizing: border-box !important; height: 100% !important; padding: ", st, "px ", sr, "px ", sb, "px ", sl, "px !important; } .app-container, #app { height: 100% !important; } .auth-container, .auth-screen, .welcome-screen { height: 100% !important; min-height: 0 !important; overflow-y: auto !important; } .sidebar, .right-sidebar { top: ", st, "px !important; bottom: ", sb, "px !important; } .modal-overlay { padding: ", st, "px ", sr, "px ", sb, "px ", sl, "px !important; }", mc[..]) }
 	resheet()
 laycss(text const byte[:]):
 	if LAYCSS[..] == text: return

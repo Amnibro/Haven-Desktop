@@ -1,13 +1,14 @@
 namespace prefs
 use core
 LOADED ~= -1
+LBASE byte[>..] ~= []
 DATA byte[>..] ~= []
-path(s core::Srv&) byte[>..]: str(s.kdir[..], "/prefs-", s.uid)
+path(s core::Srv&) byte[>..]: str(s.kdir[..], "/prefs-", (hash(s.base[..]) as int) & 0xffffffff, "-", s.uid)
 load(s core::Srv&):
-	if LOADED == s.uid: return
-	LOADED = s.uid
+	if LOADED == s.uid && LBASE[..] == s.base[..]: return
+	LOADED = s.uid; LBASE.clear(); LBASE.append(s.base[..])
 	DATA.clear()
-	read_file(path(s)[..], DATA)
+	if !read_file(path(s)[..], DATA): read_file(str(s.kdir[..], "/prefs-", s.uid)[..], DATA)
 has(s core::Srv&, k const byte[:]) bool:
 	load(s)
 	for ln split(DATA[..], '\n'): if find(ln, "=") > 0 && ln[0..find(ln, "=")] == k: return true

@@ -1144,6 +1144,7 @@ feed(c ui::Context, a App&, g Art&, s core::Srv&, W f32, H f32):
 	if act == 3: core::panel(s, 0, "", 0)
 pick_file(a App&, many bool = false):
 	p := str(dir(), "/pick"); delete_file(p[..]); delete_file(str(p, ".ok")[..])
+	if envs("HN_MOBILE").len > 0: write_file_atomic(str(dir(), "/pick-req")[..], if many { "many" } else { "one" }); a.pick = true; return
 	if os_kind() == 1:
 		sc := if many { "osascript -e 'set fs to choose file with multiple selections allowed' -e 'set o to \"\"' -e 'repeat with f in fs' -e 'set o to o & POSIX path of f & linefeed' -e 'end repeat' -e 'return o' > \"$1\" 2>/dev/null; touch \"$1.ok\"" } else { "osascript -e 'POSIX path of (choose file)' > \"$1\" 2>/dev/null; touch \"$1.ok\"" }
 		proc::spawn(["sh", "-c", sc, "_", p[..]], ""); a.pick = true; return

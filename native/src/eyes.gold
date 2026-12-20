@@ -9,9 +9,10 @@ use hv_dom
 use hv_input
 use hv_css
 SEEN ~= -1
+SEEN_RS ~= -1
 show() const byte[:]: "<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z\"></path><circle cx=\"12\" cy=\"12\" r=\"3\"></circle></svg>"
 hide() const byte[:]: "<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\"></path><line x1=\"1\" y1=\"1\" x2=\"23\" y2=\"23\"></line></svg>"
-sheet() const byte[:]: ".haven-pw-wrap { position: relative; display: block; width: 100%; } .haven-pw-wrap input { padding-right: 40px !important; width: 100% !important; box-sizing: border-box !important; } .haven-pw-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: transparent; border: none; cursor: pointer; color: var(--text-muted, #888); padding: 6px; min-width: 32px; min-height: 32px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; line-height: 0; } .haven-pw-eye:hover { color: var(--text-primary, #fff); background: rgba(255,255,255,0.06); }"
+sheet() const byte[:]: ".haven-pw-wrap { position: relative; display: block; width: 100%; } .haven-pw-wrap input { padding-right: 40px !important; width: 100% !important; box-sizing: border-box !important; } .haven-pw-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 2; background: transparent; border: none; cursor: pointer; color: var(--text-muted, #aaa); padding: 6px; min-width: 32px; min-height: 32px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; line-height: 0; } .haven-pw-eye:hover { color: var(--text-primary, #fff); background: rgba(255,255,255,0.06); }"
 mk(inp int):
 	p := dom::NODES[inp].up as int
 	if p == 0 || dom::hasattr(inp, "data-no-eye") || dom::hasattr(inp, "data-eye-attached") || dom::attrv(inp, "type") != "password": return
@@ -36,10 +37,9 @@ scan(root int):
 	for i all.len: mk(all[i])
 	dom::DIRTY = 1
 step():
-	if SEEN == page::ROOT || page::ROOT == 0: return
-	SEEN = page::ROOT
-	css::sheet(sheet())
-	scan(page::ROOT)
+	if page::ROOT == 0: return
+	if SEEN != page::ROOT: SEEN = page::ROOT; SEEN_RS = page::RESHEETS; css::sheet(sheet()); scan(page::ROOT); return
+	if SEEN_RS != page::RESHEETS: SEEN_RS = page::RESHEETS; css::sheet(sheet()); dom::DIRTY = 1
 click(n int) bool:
 	b := dom::up_cls(n, "haven-pw-eye")
 	if b == 0: return false

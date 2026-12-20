@@ -28,6 +28,10 @@ SEEN byte[>..] ~= []
 LIST byte[>..] ~= []
 MEM byte[>..] ~= []
 DRAFT byte[>..] ~= []
+ICON byte[>..] ~= []
+ICSET ~= 0
+ICSEL ~= -1
+IRQ net::Http[>..] ~= []
 tpls() const byte[:]: "member|👤|1|#95a5a6|M|0\nblank|📄|25|#aaaaaa||0\nmoderator|🛡️|50|#3498db|M,delete_message,delete_lower_messages,pin_message,archive_messages,kick_user,mute_user,ban_user,rename_channel,rename_sub_channel,set_channel_topic,manage_sub_channels,manage_channel_settings,create_channel,create_temp_channel,invite_users,mention_everyone,view_all_members,manage_music_queue,promote_user,read_only_override,view_audit_log|0\nhelper|🤝|30|#2ecc71|M,delete_lower_messages,pin_message,mute_user,set_channel_topic,create_temp_channel,invite_users,manage_music_queue|0\ntrusted|⭐|10|#f1c40f|M,create_temp_channel,invite_users,manage_music_queue|0\nevent_host|🎉|20|#9b59b6|M,create_temp_channel,set_channel_topic,mention_everyone,manage_music_queue,manage_soundboard|0\nmedia_poster|📸|5|#e67e22|M|100\ngroup|🏷️|0|#95a5a6||0"
 base() const byte[:]: "edit_own_messages,delete_own_messages,send_self_destruct,upload_files,use_voice,use_tts,view_history,view_channel_members"
 tx(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
@@ -244,7 +248,7 @@ save(s core::Srv&, small bool):
 	if !small:
 		cap := ctl::num(val("role-edit-upload-mb")[..])
 		par := ctl::num(val("role-edit-parent")[..])
-		icon := core::gs(d, c, "icon")
+		icon := if ICSET == 1 { ICON[..] } else if ICSET == 2 { "" } else { core::gs(d, c, "icon") }
 		o.append(str(",\"parentRoleId\":", if par > 0 { str(par) } else { str("null") }, ",\"transparent\":", if ticked("role-edit-transparent") { "true" } else { "false" }, ",\"mentionable\":", if ticked("role-edit-mentionable") { "true" } else { "false" }, ",\"showOnProfile\":", if ticked("role-edit-show-on-profile") { "true" } else { "false" }, ",\"icon\":", if icon.len > 0 { core::jq(icon[..]) } else { str("null") }, ",\"linkChannelAccess\":false,\"maxUploadMb\":", if cap > 0 { str(cap) } else { str("null") })[..])
 	o.push('}')
 	DONE = str(if small { "roles_updated" } else { "roles_saved" })
@@ -482,6 +486,11 @@ click(s core::Srv&, n int) bool:
 	if modal::named(n, "save-role-btn"): save(s, false); return true
 	if modal::named(n, "cr-save-role-btn"): save(s, true); return true
 	if modal::named(n, "delete-role-btn"): remove(s, false); return true
+	if modal::named(n, "role-icon-remove-btn"):
+		ICON.clear(); ICSET = 2
+		pv := view::classed(page::ROOT, "role-icon-preview")
+		if pv != 0: page::fill(pv, rf("icon_none")[..])
+		return true
 	if modal::named(n, "cr-delete-role-btn"): remove(s, true); return true
 	if modal::named(n, "duplicate-role-btn"):
 		d json::Doc ~= json::Doc{}
@@ -503,6 +512,22 @@ got(s core::Srv&):
 	cdetail(s)
 	if MEM.len > 0: people(s)
 step(s core::Srv&):
+	if ICSEL != SEL: ICSEL = SEL; ICSET = 0; ICON.clear()
+	for i s.fpick.len:
+		k := find(s.fpick[i][..], "|")
+		if k > 0 && s.fpick[i][0..k] == "15":
+			p := vfmt::cp(s.fpick[i][k + 1..s.fpick[i].len]); s.fpick[i].clear()
+			f byte[>..] ~= []
+			if read_file(p[..], f) && f.len > 0 && f.len <= 524288:
+				bd byte[>..] ~= []
+				bd.append("--hvn7r\r\nContent-Disposition: form-data; name=\"icon\"; filename=\"role-icon.png\"\r\nContent-Type: image/png\r\n\r\n")
+				bd.append(f[..]); bd.append("\r\n--hvn7r--\r\n")
+				IRQ.clear(); IRQ.push(net::http_start("POST", str(s.base, "/api/upload-role-icon")[..], str("Authorization: Bearer ", s.token, "\r\nContent-Type: multipart/form-data; boundary=hvn7r\r\n")[..], bd[..]))
+			else: toast(page::tr("settings.admin.role_form.icon_too_large")[..], "error")
+	if IRQ.len > 0 && net::http_pump(IRQ[0]) != net::HTTP_PENDING:
+		d json::Doc ~= json::Doc{}; r := cty::parse(IRQ[0].body, d); pt := core::gs(d, r, "path"); er := core::gs(d, r, "error"); IRQ.clear()
+		if pt.len > 0 && er.len == 0: ICON = pt; ICSET = 1; toast(page::tr("settings.admin.role_form.icon_uploaded_role")[..], "success")
+		else: toast(if er.len > 0 { er[..] } else { page::tr("settings.admin.upload_failed")[..] }, "error")
 	if s.roles[..] != SEEN[..]:
 		SEEN = vfmt::cp(s.roles[..])
 		if LIST.len > 0: load(s)

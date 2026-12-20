@@ -36,6 +36,8 @@ GONE Past[>..] ~= []
 BOOTED ~= false
 FRESH ~= false
 PICK ~= false
+BUSER byte[>..] ~= []
+BPASS byte[>..] ~= []
 env_or(k const byte[:], d byte[>..]) byte[>..]:
 	v := app::envs(k)
 	if v.len > 0 { copy(v) } else { d }
@@ -423,6 +425,7 @@ submit(a app::App&, f const byte[:]):
 		p := val("login-password")
 		if u.len == 0 || p.len == 0: say("auth.errors.fill_all_fields"); return
 		af_commit()
+		BUSER = copy(u); BPASS = copy(p)
 		auth(a, 0, u[..], p[..], "")
 	else if f == "register-form":
 		if !agreed(): return
@@ -458,6 +461,12 @@ submit(a app::App&, f const byte[:]):
 		if p[..] != q[..]: say("auth.errors.passwords_no_match"); return
 		if old.len == 0 && p.len < 8: say("auth.errors.password_too_short"); return
 		auth(a, 5, old[..], p[..], "")
+	else if f == "ban-appeal-form":
+		ap := str(trim(val("ban-appeal-text")[..]))
+		if ap.len == 0: say("auth.ban_appeal.errors.empty"); return
+		if BUSER.len == 0 || BPASS.len == 0: say("auth.errors.session_expired"); return
+		b byte[>..] ~= []; b.append("{\"username\":"); json::format_string(b, BUSER[..]); b.append(",\"password\":"); json::format_string(b, BPASS[..]); b.append(",\"appeal\":"); json::format_string(b, ap[..]); b.push('}')
+		REQ.push(net::http_start("POST", str(URL[..], "/api/auth/ban-appeal")[..], "Content-Type: application/json\r\n", b[..])); WHAT.push(5)
 formof(n int) byte[>..]:
 	m ~= n
 	while m != 0:
@@ -609,6 +618,13 @@ click(a app::App&, n int):
 	else if held(n, "recover-back-btn") || held(n, "totp-back-btn") || held(n, "guest-back-btn") || held(n, "ban-appeal-back-btn") || held(n, "sso-back-btn"): form("login-form")
 	else if held(n, "guest-login-show-btn"): form("guest-form")
 	else if held(n, "admin-recover-show"): show("admin-recover-section", true, "block")
+	else if held(n, "admin-recover-btn"):
+		u := val("login-username"); p := val("login-password"); cd := val("admin-recover-code")
+		if u.len == 0 || p.len == 0: say("auth.errors.enter_admin_credentials"); return
+		b byte[>..] ~= []; b.append("{\"username\":"); json::format_string(b, u[..]); b.append(",\"password\":"); json::format_string(b, p[..])
+		if cd.len > 0: b.append(",\"code\":"); json::format_string(b, cd[..])
+		b.push('}')
+		REQ.push(net::http_start("POST", str(URL[..], "/api/auth/admin-recover")[..], "Content-Type: application/json\r\n", b[..])); WHAT.push(4)
 	else if held(n, "login-tos-link") || held(n, "eula-link"): show("eula-modal", true)
 	else if held(n, "eula-decline-btn"): show("eula-modal", false)
 	else if held(n, "eula-accept-btn"):
@@ -747,13 +763,26 @@ apply(k int, body const byte[:]):
 		if core::gb(d, r, "requiresToken"): show("reg-token-group", true, "")
 	else if core::gb(d, r, "guestsEnabled"): show("guest-login-section", true, "block")
 	dom::DIRTY = 1
-fetched():
+fetched(a app::App&):
 	for i REQ.len:
 		if WHAT[i] >= 0 && net::http_pump(REQ[i]) != net::HTTP_PENDING:
-			if REQ[i].status == 200:
-				b := copy(REQ[i].body)
-				apply(WHAT[i], b[..])
-			WHAT[i] = -1
+			b := copy(REQ[i].body); st := REQ[i].status; w := WHAT[i]; WHAT[i] = -1
+			if w == 4:
+				d json::Doc ~= json::Doc{}; r, e := json::parse(b[..], d)
+				if core::gb(d, r, "needsCode"): show("admin-recover-code", true, ""); hin::focus(page::el("admin-recover-code"), false)
+				if st == 200:
+					tok := core::gs(d, r, "token")
+					if tok.len > 0:
+						a.srv.push(core::Srv{base: copy(URL), token: tok, st: core::S_OFF, retry: 0.0, kdir: app::dir()}); a.at = a.srv.len - 1; app::save(a)
+				else:
+					em := core::gs(d, r, "error"); error(if em.len > 0 { em[..] } else { page::tr("auth.errors.recovery_failed")[..] })
+			else if w == 5:
+				d json::Doc ~= json::Doc{}; r, e := json::parse(b[..], d)
+				if st == 200:
+					BUSER.clear(); BPASS.clear(); hin::setvalue(page::el("ban-appeal-text"), ""); error(page::tr("auth.ban_appeal.submitted")[..], true)
+				else:
+					em := core::gs(d, r, "error"); error(if em.len > 0 { em[..] } else { page::tr("auth.ban_appeal.errors.failed")[..] })
+			else if st == 200: apply(w, b[..])
 watch(a app::App&):
 	if MODE != 2 || a.srv.len == 0: return
 	s := str(a.srv[a.at].err)
@@ -798,13 +827,18 @@ af_poll():
 	dom::DIRTY = 1
 tick(a app::App&):
 	if MODE == 0: start(a)
+	if app::envs("HN_MOBILE").len > 0:
+		lk byte[>..] ~= []; lkp := str(app::dir(), "/incoming-link.txt")
+		if read_file(lkp[..], lk):
+			delete_file(lkp[..]); u := app::norm_url(lk[..])
+			if u.len > 0: login(u[..])
 	if page::STAGE == 3:
 		if !BOUND: bind()
 		eyes::step()
 		af_poll()
 		events(a)
 		watch(a)
-	fetched()
+	fetched(a)
 	failed(a)
 	hosting(a)
 ```
