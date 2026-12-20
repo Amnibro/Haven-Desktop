@@ -1161,6 +1161,12 @@ paste(a App&):
 		ps := str("Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$i=[System.Windows.Forms.Clipboard]::GetImage();if($i){$i.Save('", p[..], ".png',[Drawing.Imaging.ImageFormat]::Png);$i.Dispose();Set-Content -NoNewline -Encoding UTF8 '", p[..], "' '", p[..], ".png'};Set-Content '", p[..], ".ok' '1'")
 		run_command(str("powershell -WindowStyle Hidden -NoProfile -STA -Command \"", ps[..], "\"")[..]); return
 	proc::spawn(["sh", "-c", "if wl-paste -l 2>/dev/null | grep -qx image/png; then wl-paste -t image/png > \"$1.png\" && printf '%s.png\n' \"$1\" > \"$1\"; elif xclip -selection clipboard -t TARGETS -o 2>/dev/null | grep -qx image/png; then xclip -selection clipboard -t TARGETS -o >/dev/null && xclip -selection clipboard -t image/png -o > \"$1.png\" && printf '%s.png\n' \"$1\" > \"$1\"; fi; touch \"$1.ok\"", "_", p[..]], "")
+ATK ~= 0
+stage(s core::Srv&, p const byte[:]):
+	d := str(dir(), "/att"); make_dir(d[..]); ATK += 1
+	q := if p == str(dir(), "/pick.png")[..] { str(d, "/paste-", ATK, ".png") } else { str(p) }
+	if q[..] != p: delete_file(q[..]); rename_file(p, q[..])
+	s.att.push(q); s.rev += 1
 picked(a App&, s core::Srv&):
 	b byte[>..] ~= []; p := str(dir(), "/pick"); n ~= 0
 	if !read_file(str(p, ".ok")[..], b): return
@@ -1170,7 +1176,9 @@ picked(a App&, s core::Srv&):
 		for ln split(b[..], '\n'):
 			if ln.len > 0: s.fpick.push(str(a.pickfor, "|", ln))
 		return
-	if n > 0 && a.pickfor == 0: core::upload(s, b[0..n])
+	if n > 0 && a.pickfor == 0:
+		for ln split(b[..], '\n'):
+			if ln.len > 0: stage(s, ln)
 	if n > 0 && a.pickfor == 3: core::upload_as(s, b[0..n], str("#", s.pip[..])[..])
 	if n > 0 && a.pickfor < 0: core::upload_as(s, b[0..n], str("@", s.sparent)[..])
 	if n > 0 && (a.pickfor == 4 || a.pickfor == 5):
@@ -1416,7 +1424,8 @@ tail(a App&, g Art&):
 	if live && a.pfq > 0: a.prof = a.pfq; core::profile(a.srv[a.at], a.pfq)
 	a.pfq = 0
 	if live && a.send:
-		tx byte[>..] ~= []; tx.append(a.box[0..a.bl]); ok := if slash(a, tx[..]) { true } else if a.edit > 0 { core::edit(a.srv[a.at], a.edit, tx[..]) } else { core::say(a.srv[a.at], tx[..], a.reply) }
+		tx byte[>..] ~= []; tx.append(a.box[0..a.bl]); ok := if a.bl == 0 { a.edit == 0 } else if slash(a, tx[..]) { true } else if a.edit > 0 { core::edit(a.srv[a.at], a.edit, tx[..]) } else { core::say(a.srv[a.at], tx[..], a.reply) }
+		if ok && a.edit == 0 && a.srv[a.at].att.len > 0: core::flush_att(a.srv[a.at])
 		if ok: a.bl = 0; a.reply = 0; a.edit = 0; a.srv[a.at].bottom = true
 	a.send = false
 	rc byte[>..] ~= []; jn := a.ring == 1 || a.ring == 4

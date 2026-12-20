@@ -413,13 +413,18 @@ loadstep() bool:
 		LATEFONT = 0; register(); font::SPECS.clear(); style::flush(); dom::DIRTY = 1; hin::RELAYOUT = true
 		return true
 	got
+LOCALS byte[>..][>..] ~= []
+listed(fp const byte[:]) bool:
+	for p LOCALS:
+		if p[..] == fp: return true
+	false
 images():
 	for u img::WANT:
 		url := copyof(dom::name(u))
 		if url.len == 0 || starts_with(url[..], "data:"): continue
 		if starts_with(url[..], "file:"):
 			fp := url[5..url.len]
-			okf := (local() || (CACHE.len > 0 && starts_with(fp, CACHE[..]))) && find(fp, "..") < 0
+			okf := ((local() || (CACHE.len > 0 && starts_with(fp, CACHE[..]))) && find(fp, "..") < 0) || listed(fp)
 			b byte[>..] ~= []
 			if okf && read_file(fp, b) && img::admit(url[..], b[..]): hin::RELAYOUT = true
 			continue
@@ -545,6 +550,7 @@ setstyle(n int, prop const byte[:], val const byte[:]):
 	old := copyof(dom::attrv(n, "style"))
 	o byte[>..] ~= []
 	i ~= 0
+	hit ~= false
 	while i < old.len:
 		j ~= i
 		depth ~= 0
@@ -554,9 +560,12 @@ setstyle(n int, prop const byte[:], val const byte[:]):
 			j += 1
 		d := trim(old[i..j])
 		c := find(d, ":")
-		if c > 0 && trim(d[0..c]) != prop: o.append(d); o.append("; ")
+		k := c > 0 && trim(d[0..c]) == prop
+		if c > 0 && !k: o.append(d); o.append("; ")
+		if k && !hit && val.len > 0: o.append(prop); o.append(": "); o.append(val); o.append("; ")
+		hit = hit || k
 		i = j + 1
-	if val.len > 0: o.append(prop); o.append(": "); o.append(val); o.push(';')
+	if val.len > 0 && !hit: o.append(prop); o.append(": "); o.append(val); o.push(';')
 	if trim(o[..]) == trim(old[..]): return
 	keep := dom::DIRTY
 	if o.len > 0: dom::setattr(n, "style", o[..])

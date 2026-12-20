@@ -101,6 +101,25 @@ upto(n int, class const byte[:]) int:
 		if dom::iscls(m, class): return m
 		m = dom::NODES[m].up as int
 	0
+ATH byte[>..] ~= []
+ATR ~= -1
+attbar(s core::Srv&):
+	if s.att.len == 0 && ATH.len == 0 && ATR == page::ROOT: return
+	h byte[>..] ~= []
+	for i s.att.len:
+		p := s.att[i][..]
+		j ~= p.len
+		while j > 0 && p[j - 1] != '/' && p[j - 1] != '\\': j -= 1
+		nm := vfmt::e(p[j..p.len]); lo := vfmt::lower(p[j..p.len])
+		pic := ends_with(lo[..], ".png") || ends_with(lo[..], ".jpg") || ends_with(lo[..], ".jpeg") || ends_with(lo[..], ".gif") || ends_with(lo[..], ".webp")
+		seg := if pic { str("<div class=\"image-queue-thumb\"><img src=\"file:", vfmt::e(p), "\" alt=\"", nm, "\">") } else { str("<div class=\"file-queue-chip\" title=\"", nm, "\"><span class=\"file-queue-chip-icon\">📎</span><span class=\"file-queue-chip-name\">", nm, "</span>") }
+		rmb := str(seg, "<button class=\"image-queue-remove\" data-att=\"", i, "\" title=\"Remove\">×</button></div>")
+		h.append(rmb[..])
+	if h[..] == ATH[..] && ATR == page::ROOT: return
+	ATH.clear(); ATH.append(h[..]); ATR = page::ROOT; page::LOCALS.clear()
+	for i s.att.len: q byte[>..] ~= []; q.append(s.att[i][..]); page::LOCALS.push(q)
+	bar := page::el("image-queue-bar")
+	if bar != 0: page::fill(bar, h[..]); page::show(bar, if h.len > 0 { "flex" } else { "none" })
 holding(n int, key const byte[:]) int:
 	m ~= n
 	while m != 0:
@@ -356,7 +375,7 @@ send(a app::App&):
 	box := composer()
 	if box == 0: return
 	v := hin::value(box)
-	if v.len == 0: return
+	if v.len == 0 && a.srv[a.at].att.len == 0: return
 	if vfmt::trim(v[..]) == "/rules": hin::setvalue(box, ""); rpts::open_policy(a.srv[a.at]); return
 	tv := vfmt::trim(v[..])
 	if tv == "/timezone" || starts_with(tv, "/timezone "):
@@ -772,6 +791,13 @@ recursive click(a app::App&, n int):
 	if named(n, "send-btn"): send(a); return
 	if named(n, "join-channel-btn"): join(a); return
 	if named(n, "create-channel-btn"): create(a); return
+	rq := upto(n, "image-queue-remove")
+	if rq != 0:
+		v, vok := parse_int(dom::attrv(rq, "data-att"))
+		if vok && v >= 0 && v < a.srv[a.at].att.len:
+			if find(a.srv[a.at].att[v][..], "/att/paste-") >= 0: delete_file(a.srv[a.at].att[v][..])
+			remove_at(a.srv[a.at].att, v)
+		return
 	if named(n, "upload-btn"): a.pickfor = 0; app::pick_file(a); return
 	if named(n, "thread-upload-btn"): a.pickfor = -1; app::pick_file(a); return
 	if emojis(a, n): return
@@ -1008,6 +1034,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		e2ui::step(a.srv[a.at])
 		mtools::step(a.srv[a.at])
 		prof::step(a.srv[a.at])
+		attbar(a.srv[a.at])
 		jumpbtn(a.srv[a.at])
 		mobile_poll(a)
 	sent := a.send
