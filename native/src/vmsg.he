@@ -1,5 +1,6 @@
 namespace vmsg
 use lprev
+use xlat
 use core
 use usr
 use lang
@@ -362,13 +363,15 @@ message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler co
 	status := if e2e { str("<span class=\"message-inline-status\"><span class=\"e2e-tag\" title=\"", tr("app.messages.e2e_encrypted")[..], "\">🔒</span></span>") } else { str("") }
 	alt5 := if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }
 	data := str(" data-user-id=\"", m.uid, "\" data-username=\"", vfmt::e(m.user[..])[..], "\" data-time=\"", vfmt::e(iso[..])[..], "\" data-time-short=\"", timetext(m.at)[..], "\"", alt5[..], " data-raw-content=\"", vfmt::e(m.text[..])[..], "\"", if m.pinned { " data-pinned=\"1\"" } else { "" }, if m.arch { " data-archived=\"1\"" } else { "" }, if e2e { " data-e2e=\"1\"" } else { "" })
-	content := lprev::dress(s, body(m, copylabel, spoiler)[..])
+	fmtb := if m.burned { body(m, copylabel, spoiler) } else { xlat::body(s, m, copylabel, spoiler) }
+	content := lprev::dress(s, fmtb[..])
+	xpill := xlat::pill(s, m)
 	tail := str(poll(m, w)[..], reactions(m)[..], tags(d, root)[..], thread(m, r)[..])
 	flags := str(if status.len > 0 { " message-has-status" } else { "" }, if m.pinned { " pinned" } else { "" }, if m.arch { " archived" } else { "" })
 	tools := toolbar(m, w, r, nsfw)
 	dots := str("<button class=\"msg-dots-btn\" aria-label=\"", tr("app.actions.message_actions")[..], "\">⋯</button>")
 	extra := str(if r.ann { " announcement" } else { "" }, if nsfw { " nsfw-message" } else { "" })
-	if compact: return str("<div class=\"message-compact", flags[..], extra[..], "\"", data[..], "><span class=\"compact-time\">", timetext(m.at)[..], "</span><div class=\"message-body\"><div class=\"message-content\">", pinned[..], archived[..], content[..], edited[..], status[..], "</div>", tail[..], "</div>", tools[..], dots[..], "</div>")
+	if compact: return str("<div class=\"message-compact", flags[..], extra[..], "\"", data[..], "><span class=\"compact-time\">", timetext(m.at)[..], "</span><div class=\"message-body\"><div class=\"message-content\">", pinned[..], archived[..], content[..], edited[..], status[..], "</div>", xpill[..], tail[..], "</div>", tools[..], dots[..], "</div>")
 	k := member(s, m.uid)
 	ud json::Doc ~= json::Doc{}
 	uroot, uerr := json::parse(if k >= 0 { s.users[k].js[..] } else { "" }, ud)
@@ -410,7 +413,7 @@ message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler co
 	image := picture(vfmt::trim(m.text[..])) && (vfmt::uploadimage(vfmt::trim(m.text[..])) || vfmt::remoteimage(vfmt::trim(m.text[..])))
 	alt7 := if w.after { glyph } else { str("") }
 	alt8 := if w.after { str("") } else { glyph }
-	str("<div class=\"message", if status.len > 0 { " message-has-status" } else { "" }, if image { " message-has-image" } else { "" }, if m.pinned { " pinned" } else { "" }, if m.arch { " archived" } else { "" }, if m.hook { " webhook-message" } else { "" }, if imported.len > 0 { " imported-message" } else { "" }, extra[..], if sep { " message-user-sep" } else { "" }, "\"", data[..], "><div class=\"message-row\">", avatar[..], "<div class=\"message-body\">", banner(s, m, replyuid(d, root))[..], "<div class=\"message-header\">", alt8[..], "<span class=\"message-author\" style=\"color:", color[..], "\">", vfmt::e(shown[..])[..], "</span>", alt7[..], bot[..], persona[..], guest[..], badge[..], "<span class=\"message-time\" data-ftime=\"", vfmt::e(iso[..])[..], "\">", vfmt::e(stamp(m.at)[..])[..], "</span>", pinned[..], archived[..], status[..], "<span class=\"message-header-spacer\"></span></div><div class=\"message-content\">", content[..], edited[..], "</div>", tail[..], "</div>", tools[..], dots[..], "</div></div>")
+	str("<div class=\"message", if status.len > 0 { " message-has-status" } else { "" }, if image { " message-has-image" } else { "" }, if m.pinned { " pinned" } else { "" }, if m.arch { " archived" } else { "" }, if m.hook { " webhook-message" } else { "" }, if imported.len > 0 { " imported-message" } else { "" }, extra[..], if sep { " message-user-sep" } else { "" }, "\"", data[..], "><div class=\"message-row\">", avatar[..], "<div class=\"message-body\">", banner(s, m, replyuid(d, root))[..], "<div class=\"message-header\">", alt8[..], "<span class=\"message-author\" style=\"color:", color[..], "\">", vfmt::e(shown[..])[..], "</span>", alt7[..], bot[..], persona[..], guest[..], badge[..], "<span class=\"message-time\" data-ftime=\"", vfmt::e(iso[..])[..], "\">", vfmt::e(stamp(m.at)[..])[..], "</span>", pinned[..], archived[..], status[..], "<span class=\"message-header-spacer\"></span></div><div class=\"message-content\">", content[..], edited[..], "</div>", xpill[..], tail[..], "</div>", tools[..], dots[..], "</div></div>")
 replyuid(d json::Doc&, n int) int: core::gi(d, json::member(d, n, "replyContext"), "user_id")
 personaof(m core::Msg&) int:
 	d json::Doc ~= json::Doc{}

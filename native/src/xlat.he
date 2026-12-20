@@ -1,0 +1,236 @@
+namespace xlat
+use core
+use hv_dom
+use vfmt
+use prefs
+use json
+use os
+BASE byte[>..] ~= []
+CUR byte[>..] ~= []
+LANG byte[>..] ~= []
+ON int ~= -1
+STH net::Http[>..] ~= []
+REQ net::Http[>..] ~= []
+REQ_IDS int[>..] ~= []
+REQ_CUR byte[>..] ~= []
+REQ_LANG byte[>..] ~= []
+QID int[>..] ~= []
+QRAW byte[>..][>..] ~= []
+TID int[>..] ~= []
+TSRC byte[>..][>..] ~= []
+TTXT byte[>..][>..] ~= []
+TRAW byte[>..][>..] ~= []
+TSAME bool[>..] ~= []
+TORIG bool[>..] ~= []
+PEND int[>..] ~= []
+RETRY real ~= 0.0
+norm(raw const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < raw.len && (raw[i] == ' ' || raw[i] == '\t'): i += 1
+	while i < raw.len && o.len < 2:
+		c := raw[i] as int
+		if c == 45 || c == 95 || c == 46: break
+		if c >= 65 && c <= 90: o.push((c + 32) as byte)
+		else if c >= 97 && c <= 122: o.push(c as byte)
+		i += 1
+	o
+supported(c const byte[:]) bool:
+	c == "en" || c == "fr" || c == "de" || c == "es" || c == "pl" || c == "ru" || c == "uk" || c == "zh" || c == "pt" || c == "fa" || c == "ja" || c == "ko"
+target(s core::Srv&, app_lang const byte[:]) byte[>..]:
+	pv := norm(prefs::get(s, "xlat.lang", "")[..])
+	if supported(pv[..]): return pv
+	av := norm(app_lang)
+	if supported(av[..]): return av
+	lc byte[>..] ~= []
+	env("LC_ALL", lc)
+	lv := norm(lc[..])
+	if supported(lv[..]): return lv
+	le byte[>..] ~= []
+	env("LANG", le)
+	ev := norm(le[..])
+	if supported(ev[..]): return ev
+	str("en")
+hdr(s core::Srv&, js bool) byte[>..]: str("Authorization: Bearer ", s.token[..], "\r\n", if js { "Content-Type: application/json\r\n" } else { "" })
+find_i(l int[>..]&, id int) int:
+	for i l.len: if l[i] == id: return i
+	-1
+drop_i(l int[>..]&, id int):
+	k := find_i(l, id)
+	if k >= 0: remove_at(l, k)
+reset():
+	BASE.clear(); CUR.clear(); LANG.clear(); ON = -1
+	STH.clear(); REQ.clear(); REQ_IDS.clear(); REQ_CUR.clear(); REQ_LANG.clear()
+	QID.clear(); QRAW.clear()
+	TID.clear(); TSRC.clear(); TTXT.clear(); TRAW.clear(); TSAME.clear(); TORIG.clear()
+	PEND.clear(); RETRY = 0.0
+clear_chan():
+	QID.clear(); QRAW.clear(); TID.clear(); TSRC.clear(); TTXT.clear(); TRAW.clear(); TSAME.clear(); TORIG.clear(); PEND.clear(); REQ.clear(); REQ_IDS.clear(); REQ_CUR.clear()
+drop_msg(id int):
+	k := find_i(TID, id)
+	if k >= 0: remove_at(TID, k); remove_at(TSRC, k); remove_at(TTXT, k); remove_at(TRAW, k); remove_at(TSAME, k); remove_at(TORIG, k)
+	q := find_i(QID, id)
+	if q >= 0: remove_at(QID, q); remove_at(QRAW, q)
+	drop_i(PEND, id)
+put(id int, src const byte[:], txt const byte[:], same bool, raw const byte[:]):
+	k := find_i(TID, id)
+	if k >= 0:
+		TSRC[k] = str(src); TTXT[k] = str(txt); TRAW[k] = str(raw); TSAME[k] = same; return
+	TID.push(id); TSRC.push(str(src)); TTXT.push(str(txt)); TRAW.push(str(raw)); TSAME.push(same); TORIG.push(false)
+raw_of(s core::Srv&, id int) byte[>..]:
+	k := core::find_msg(s, id)
+	if k >= 0 { str(s.msgs[k].text[..]) } else { str("") }
+eligible_chan(s core::Srv&) bool:
+	if s.st != core::S_LIVE || s.cur.len == 0: return false
+	k := core::find_chan(s, s.cur[..])
+	k >= 0 && !s.chans[k].dm && !s.chans[k].enc
+eligible_msg(m core::Msg&) bool:
+	if m.burned || m.id <= 0 || m.text.len == 0 || m.raw.len > 0 || starts_with(m.text[..], "{\"v\":"): return false
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(m.js[..], d)
+	if root >= 0:
+		kind := core::gs(d, root, "type")
+		if kind[..] == "welcome" || kind[..] == "notice" || kind[..] == "missed_call": return false
+	true
+event(s core::Srv&, nm const byte[:], d json::Doc&, n int):
+	if nm == "server-setting-changed":
+		if starts_with(core::gs(d, n, "key")[..], "auto_translate_"): reset()
+		return
+	if nm != "message-translated" || ON != 1: return
+	if core::gs(d, n, "channelCode")[..] != s.cur[..]: return
+	if norm(core::gs(d, n, "targetLang")[..])[..] != LANG[..]: return
+	id := core::gi(d, n, "messageId")
+	if id <= 0: return
+	drop_i(PEND, id)
+	put(id, core::gs(d, n, "sourceLang")[..], core::gs(d, n, "translated")[..], core::gb(d, n, "same"), raw_of(s, id)[..])
+	s.rev += 1
+parse_status():
+	if STH.len == 0: return
+	body := str(STH[0].body[..])
+	code := STH[0].status
+	STH.clear()
+	if code != 200: ON = 0; return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(body[..], d)
+	ON = if root >= 0 && core::gb(d, root, "enabled") { 1 } else { 0 }
+parse_batch(s core::Srv&):
+	if REQ.len == 0: return
+	body := str(REQ[0].body[..])
+	code := REQ[0].status
+	rcur := str(REQ_CUR[..])
+	rlang := str(REQ_LANG[..])
+	REQ.clear(); REQ_IDS.clear(); REQ_CUR.clear(); REQ_LANG.clear()
+	if code == 404: ON = 0; return
+	if code != 200 || rcur[..] != s.cur[..] || rlang[..] != LANG[..]: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(body[..], d)
+	if root < 0: return
+	changed ~= false
+	tr := json::member(d, root, "translations")
+	c ~= core::kids(d, tr)
+	while c >= 0:
+		id := 0
+		ks := json::key_of(d, c)
+		v ~= 0
+		for i ks.len: if ks[i] >= '0' && ks[i] <= '9': v = v * 10 + (ks[i] - '0') as int
+		id = v
+		if id > 0:
+			drop_i(PEND, id)
+			put(id, core::gs(d, c, "sourceLang")[..], core::gs(d, c, "translated")[..], core::gb(d, c, "same"), raw_of(s, id)[..])
+			changed = true
+		c = d.nodes[c].next
+	pd := json::member(d, root, "pending")
+	p ~= core::kids(d, pd)
+	while p >= 0:
+		pv, ok := json::as_i64(d, p)
+		if ok && pv > 0 && find_i(PEND, pv) < 0: PEND.push(pv)
+		p = d.nodes[p].next
+	if PEND.len > 0 && RETRY == 0.0: RETRY = clock()
+	if changed: s.rev += 1
+step(s core::Srv&, app_lang const byte[:]):
+	if s.st != core::S_LIVE || s.base.len == 0 || s.token.len == 0: return
+	tl := target(s, app_lang)
+	if BASE[..] != s.base[..]:
+		reset(); BASE = str(s.base[..]); LANG = str(tl[..]); CUR = str(s.cur[..])
+		STH.push(net::http_start("GET", str(s.base[..], "/api/translate/status")[..], hdr(s, false)[..], ""))
+		return
+	if STH.len > 0 && net::http_pump(STH[0]) != net::HTTP_PENDING: parse_status()
+	if REQ.len > 0 && net::http_pump(REQ[0]) != net::HTTP_PENDING: parse_batch(s)
+	if ON == -1 && STH.len == 0:
+		STH.push(net::http_start("GET", str(s.base[..], "/api/translate/status")[..], hdr(s, false)[..], ""))
+		return
+	if ON != 1: return
+	if LANG[..] != tl[..]: LANG = str(tl[..]); clear_chan(); s.rev += 1
+	if CUR[..] != s.cur[..]: CUR = str(s.cur[..]); clear_chan()
+	if !eligible_chan(s): return
+	if PEND.len > 0 && RETRY > 0.0 && clock() - RETRY > 7.0:
+		for i PEND.len:
+			q := find_i(QID, PEND[i])
+			if q >= 0: remove_at(QID, q); remove_at(QRAW, q)
+		PEND.clear(); RETRY = 0.0
+	if REQ.len > 0: return
+	ids byte[>..] ~= []
+	batch int[>..] ~= []
+	for i s.msgs.len:
+		if batch.len >= 47: break
+		let m .= s.msgs[i]
+		if !eligible_msg(m): continue
+		tk := find_i(TID, m.id)
+		if tk >= 0 && TRAW[tk][..] != m.text[..]: drop_msg(m.id)
+		qk := find_i(QID, m.id)
+		if qk >= 0 && QRAW[qk][..] != m.text[..]: drop_msg(m.id); qk = -1
+		if qk >= 0 || find_i(TID, m.id) >= 0: continue
+		QID.push(m.id); QRAW.push(str(m.text[..]))
+		batch.push(m.id)
+		if ids.len > 0: ids.push(',')
+		ids.append(str(m.id)[..])
+	if batch.len == 0: return
+	REQ_CUR = str(s.cur[..]); REQ_LANG = str(LANG[..]); REQ_IDS = batch
+	body byte[>..] ~= []
+	body.append("{\"channelCode\":")
+	json::format_string(body, s.cur[..])
+	body.append(",\"targetLang\":")
+	json::format_string(body, LANG[..])
+	body.append(",\"messageIds\":[")
+	body.append(ids[..])
+	body.append("]}")
+	REQ.push(net::http_start("POST", str(s.base[..], "/api/translate/messages")[..], hdr(s, true)[..], body[..]))
+lname(code const byte[:], viewer const byte[:]) const byte[:]:
+	pt := viewer == "pt"
+	if code == "en": if pt { "inglês" } else { "English" }
+	else if code == "pt": if pt { "português" } else { "Portuguese" }
+	else if code == "es": if pt { "espanhol" } else { "Spanish" }
+	else if code == "fr": if pt { "francês" } else { "French" }
+	else if code == "de": if pt { "alemão" } else { "German" }
+	else if code == "it": if pt { "italiano" } else { "Italian" }
+	else if code == "ja": if pt { "japonês" } else { "Japanese" }
+	else if code == "ko": if pt { "coreano" } else { "Korean" }
+	else if code == "zh": if pt { "chinês" } else { "Chinese" }
+	else if code == "ru": if pt { "russo" } else { "Russian" }
+	else if code == "uk": if pt { "ucraniano" } else { "Ukrainian" }
+	else if code == "pl": if pt { "polonês" } else { "Polish" }
+	else if code == "fa": if pt { "persa" } else { "Persian" }
+	else: code
+body(s core::Srv&, m core::Msg&, copylabel const byte[:], spoiler const byte[:]) byte[>..]:
+	if m.burned: return str("<span class=\"muted-text burn-complete-label\" style=\"font-style:italic\">🔥 ", vfmt::e(copylabel)[..], "</span>")
+	k := if ON == 1 && eligible_chan(s) { find_i(TID, m.id) } else { -1 }
+	if k >= 0 && !TSAME[k] && TTXT[k].len > 0 && TRAW[k][..] == m.text[..] && !TORIG[k]: return vfmt::format(TTXT[k][..], copylabel, spoiler)
+	vfmt::format(m.text[..], copylabel, spoiler)
+pill(s core::Srv&, m core::Msg&) byte[>..]:
+	if ON != 1 || m.burned || !eligible_chan(s): return str("")
+	k := find_i(TID, m.id)
+	if k < 0 || TSAME[k] || TTXT[k].len == 0 || TRAW[k][..] != m.text[..]: return str("")
+	sn := lname(TSRC[k][..], LANG[..])
+	lb := if LANG[..] == "pt" { if TORIG[k] { str("Original (", sn, ") · Mostrar tradução") } else { str("Traduzido de ", sn, " · Mostrar original") } } else { if TORIG[k] { str("Original (", sn, ") · Show translation") } else { str("Translated from ", sn, " · Show original") } }
+	str("<div class=\"at-toggle-row\" style=\"margin-top:4px\"><button type=\"button\" class=\"at-toggle-btn\" data-xlat-id=\"", m.id, "\" style=\"background:transparent;border:1px solid var(--border-color,rgba(255,255,255,.17));color:var(--text-muted,#9aa0a6);border-radius:999px;padding:2px 8px;font-size:11px;cursor:pointer\">🌐 ", vfmt::e(lb[..])[..], "</button></div>")
+click(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "at-toggle-btn")
+	if b == 0: return false
+	raw := dom::attrv(b, "data-xlat-id")
+	id ~= 0
+	for i raw.len: if raw[i] >= '0' && raw[i] <= '9': id = id * 10 + (raw[i] - '0') as int
+	k := find_i(TID, id)
+	if k < 0: return true
+	TORIG[k] = !TORIG[k]
+	s.rev += 1
+	true

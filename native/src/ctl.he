@@ -38,6 +38,7 @@ use adt
 use usr
 use acct
 use lprev
+use xlat
 use rac
 use gifs
 use rail
@@ -605,6 +606,7 @@ recursive click(a app::App&, n int):
 	if roles::click(a.srv[a.at], n): return
 	if rac::click(a.srv[a.at], n): return
 	if acct::click(a.srv[a.at], n): return
+	if xlat::click(a.srv[a.at], n): return
 	if lprev::click(a.srv[a.at], n): return
 	g := gifpick::click(a, n)
 	if g == 2: unreply(a)
@@ -753,6 +755,7 @@ keys(a app::App&, e gfx::Event) bool:
 		id := core::last_own(a.srv[a.at])
 		if id > 0: edit(a, id); return true
 	if ctrl && kn[..] == "V" && !a.pick && (focused == 0 || focused == composer()): app::paste(a)
+	if (ctrl && kn[..] == "R") || kn[..] == "F5": reload(a); return true
 	false
 events(a app::App&):
 	i ~= 0
@@ -811,6 +814,14 @@ scrolling(s core::Srv&):
 	if b == 0: return
 	x, y := layout::scrolled(b)
 	if y < 200.0: core::older(s)
+reload(a app::App&):
+	if a.srv.len == 0 || a.srv[a.at].st != core::S_LIVE: return
+	cur := vfmt::cp(a.srv[a.at].cur[..])
+	xlat::reset()
+	open_page(a)
+	if a.srv[a.at].ss.len > 0: net::sio_emit(a.srv[a.at].ss[0], "get-channels", "")
+	if cur.len > 0: core::enter(a.srv[a.at], cur[..])
+	panels::toast("Reloaded", "info")
 open_page(a app::App&):
 	BASE = vfmt::cp(a.srv[a.at].base[..]); SERVER = a.at
 	page::PLUGINS.clear()
@@ -928,7 +939,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 	if page::STAGE == 3:
 		land(a)
 		fit()
-		pick::settle(); modal::settle(a.srv[a.at]); cmenu::fit(); thr::step(a.srv[a.at]); gal::step(a.srv[a.at]); sett::step(a.srv[a.at]); eyes::step(); look::step(a.srv[a.at]); nav::step(a.srv[a.at]); tzm::step(a.srv[a.at]); thm::step(a.srv[a.at]); fx::step(a.srv[a.at]); thc::step(a.srv[a.at]); avt::step(a.srv[a.at]); colorpop::step(); for ni a.srv.len { ntf::step(a.srv[ni]); acct::step(a.srv[ni]) }; lprev::step(a.srv[a.at]); dmpip::step(a.srv[a.at]); if acct::GONE { acct::GONE = false; core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1 }; adm::step(a.srv[a.at]); mem::step(a.srv[a.at]); ctx::step(a.srv[a.at]); abk::step(a.srv[a.at]); alg::step(a.srv[a.at]); mlg::step(a.srv[a.at]); usr::step(a.srv[a.at]); rac::step(a.srv[a.at]); pend(); adt::step(a.srv[a.at]); sdat::step(a.srv[a.at]); gifpick::step(a.srv[a.at]); vrec::step(a.srv[a.at]); aplay::step(a.srv[a.at])
+		pick::settle(); modal::settle(a.srv[a.at]); cmenu::fit(); thr::step(a.srv[a.at]); gal::step(a.srv[a.at]); sett::step(a.srv[a.at]); eyes::step(); look::step(a.srv[a.at]); nav::step(a.srv[a.at]); tzm::step(a.srv[a.at]); thm::step(a.srv[a.at]); fx::step(a.srv[a.at]); thc::step(a.srv[a.at]); avt::step(a.srv[a.at]); colorpop::step(); for ni a.srv.len { ntf::step(a.srv[ni]); acct::step(a.srv[ni]) }; lprev::step(a.srv[a.at]); xlat::step(a.srv[a.at], a.lang[..]); dmpip::step(a.srv[a.at]); if acct::GONE { acct::GONE = false; core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1 }; adm::step(a.srv[a.at]); mem::step(a.srv[a.at]); ctx::step(a.srv[a.at]); abk::step(a.srv[a.at]); alg::step(a.srv[a.at]); mlg::step(a.srv[a.at]); usr::step(a.srv[a.at]); rac::step(a.srv[a.at]); pend(); adt::step(a.srv[a.at]); sdat::step(a.srv[a.at]); gifpick::step(a.srv[a.at]); vrec::step(a.srv[a.at]); aplay::step(a.srv[a.at])
 		if sdat::want(a.srv[a.at]): app::open_url(a.srv[a.at], sdat::OPEN[..])
 		if a.ask == 4 || a.ask == 5 || a.ask == 6:
 			code := a.ask
