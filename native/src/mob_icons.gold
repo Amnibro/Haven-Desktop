@@ -10,184 +10,52 @@ use ui
 use mob_look
 HEX6 float2[6] ~= [float2{0.0, 0.0}; 6]
 HEX6I float2[6] ~= [float2{0.0, 0.0}; 6]
-POLY8 float2[8] ~= [float2{0.0, 0.0}; 8]
-ARC7 float2[7] ~= [float2{0.0, 0.0}; 7]
+F14 ui::Font ~= ui::Font{0}
+F18 ui::Font ~= ui::Font{0}
+F22 ui::Font ~= ui::Font{0}
+F24 ui::Font ~= ui::Font{0}
+HAS_F ~= false
+set_fonts(a ui::Font, b ui::Font, c ui::Font, d ui::Font): F14 = a; F18 = b; F22 = c; F24 = d; HAS_F = a.id != 0 && d.id != 0
+codepoint(k int) int:
+	if k == 2 { 0xE01C } else if k == 3 { 0xE001 } else if k == 4 { 0xE003 } else if k == 5 { 0xE002 } else if k == 6 { 0xE00E } else if k == 7 { 0xE040 } else if k == 8 { 0xE018 } else if k == 9 { 0xE019 } else if k == 10 { 0xE04C } else if k == 11 { 0xE017 } else if k == 12 { 0xE01F } else if k == 13 { 0xE04A } else if k == 14 { 0xE049 } else if k == 15 { 0xE055 } else if k == 16 { 0xE052 } else if k == 17 { 0xE050 } else if k == 18 { 0xE041 } else if k == 19 { 0xE046 } else if k == 20 { 0xE022 } else if k == 21 { 0xE009 } else if k == 22 { 0xE064 } else if k == 23 { 0xE000 } else if k == 24 { 0xE043 } else if k == 25 { 0xE057 } else if k == 26 { 0xE023 } else if k == 27 { 0xE026 } else if k == 28 { 0xE056 } else if k == 29 { 0xE051 } else if k == 30 { 0xE00A } else if k == 31 { 0xE08D } else if k == 32 { 0xE0B6 } else if k == 33 { 0xE00B } else if k == 34 { 0xE01A } else if k == 35 { 0xE01E } else if k == 36 { 0xE025 } else if k == 37 { 0xE0BA } else if k == 38 { 0xE070 } else if k == 39 { 0xE00C } else if k == 40 { 0xE031 } else if k == 41 { 0xE032 } else if k == 42 { 0xE033 } else if k == 43 { 0xE034 } else if k == 44 { 0xE036 } else if k == 45 { 0xE054 } else if k == 46 { 0xE0C2 } else if k == 47 { 0xE02F } else if k == 48 { 0xE020 } else if k == 49 { 0xE021 } else if k == 50 { 0xE04D } else if k == 51 { 0xE04E } else if k == 52 { 0xE04B } else if k == 53 { 0xE0C1 } else { 0 }
+utf8_cp(cp int) byte[>..]:
+	o byte[>..] ~= []
+	o.push((0xE0 | ((cp >> 12) & 0x0F)) as! byte); o.push((0x80 | ((cp >> 6) & 0x3F)) as! byte); o.push((0x80 | (cp & 0x3F)) as! byte); o
 draw_hex_logo(c ui::Context, cx f32, cy f32, r f32, col u32):
 	cl := mob_look::col_opaque(col)
 	for i 6:
 		a := (i as f32) * 1.04719755 - 1.57079633; ca := cos(a); sa := sin(a)
 		HEX6[i] = float2{cx + ca * r, cy + sa * r}; HEX6I[i] = float2{cx + ca * r * 0.54, cy + sa * r * 0.54}
-	ui::stroke_polygon(c, HEX6[..], max(2.2, r * 0.11), cl)
-	ui::stroke_polygon(c, HEX6I[..], max(1.4, r * 0.07), mob_look::cola(col, 150))
+	ui::stroke_polygon(c, HEX6[..], max(2.0, r * 0.12), cl)
+	ui::stroke_polygon(c, HEX6I[..], max(1.3, r * 0.075), mob_look::cola(col, 150))
 draw_haven_menu(c ui::Context, cx f32, cy f32, s f32, col u32):
-	cl := mob_look::col_opaque(col); r := s * 0.46; t := max(1.5, s * 0.08)
-	for i 6:
-		a := (i as f32) * 1.04719755 - 1.57079633
-		HEX6[i] = float2{cx + cos(a) * r, cy + sin(a) * r}
-	ui::stroke_polygon(c, HEX6[..], t, cl)
-	hx := s * 0.14; hy := s * 0.17; ht := max(1.7, s * 0.095)
-	ui::stroke_line(c, cx - hx, cy - hy, cx - hx, cy + hy, ht, cl)
-	ui::stroke_line(c, cx + hx, cy - hy, cx + hx, cy + hy, ht, cl)
-	ui::stroke_line(c, cx - hx, cy, cx + hx, cy, ht, cl)
+	cl := mob_look::col_opaque(col); u := s / 24.0; ox := cx - s * 0.5; oy := cy - s * 0.5
+	HEX6[0] = float2{ox + 12.0 * u, oy + 2.0 * u}; HEX6[1] = float2{ox + 21.0 * u, oy + 7.0 * u}; HEX6[2] = float2{ox + 21.0 * u, oy + 17.0 * u}
+	HEX6[3] = float2{ox + 12.0 * u, oy + 22.0 * u}; HEX6[4] = float2{ox + 3.0 * u, oy + 17.0 * u}; HEX6[5] = float2{ox + 3.0 * u, oy + 7.0 * u}
+	ui::stroke_polygon(c, HEX6[..], max(1.4, 1.5 * u), cl)
+	ht := max(1.6, 1.8 * u)
+	ui::stroke_line(c, ox + 9.0 * u, oy + 8.5 * u, ox + 9.0 * u, oy + 15.5 * u, ht, cl)
+	ui::stroke_line(c, ox + 15.0 * u, oy + 8.5 * u, ox + 15.0 * u, oy + 15.5 * u, ht, cl)
+	ui::stroke_line(c, ox + 9.0 * u, oy + 12.0 * u, ox + 15.0 * u, oy + 12.0 * u, ht, cl)
 draw(c ui::Context, kind int, cx f32, cy f32, s f32, col u32):
-	cl := mob_look::col_opaque(col); t := max(1.6, s * 0.095); h := s * 0.5; u := s / 24.0; ox := cx - h; oy := cy - h
 	if kind == 1: draw_haven_menu(c, cx, cy, s, col); return
-	if kind == 2:
-		ui::stroke_line(c, ox + 15.0 * u, oy + 6.0 * u, ox + 9.0 * u, oy + 12.0 * u, t * 1.15, cl)
-		ui::stroke_line(c, ox + 9.0 * u, oy + 12.0 * u, ox + 15.0 * u, oy + 18.0 * u, t * 1.15, cl)
-	else if kind == 3:
-		ui::stroke_circle(c, ui::rect(ox + 3.5 * u, oy + 3.5 * u, 12.5 * u, 12.5 * u), t * 1.1, cl)
-		ui::stroke_line(c, ox + 14.3 * u, oy + 14.3 * u, ox + 20.5 * u, oy + 20.5 * u, t * 1.35, cl)
-	else if kind == 4:
-		ui::stroke_rect(c, ui::rect(ox + 2.5 * u, oy + 2.5 * u, 13.5 * u, 10.0 * u), 2.5 * u, t, cl)
-		ui::stroke_line(c, ox + 4.5 * u, oy + 12.5 * u, ox + 2.5 * u, oy + 15.8 * u, t, cl)
-		ui::stroke_line(c, ox + 17.5 * u, oy + 7.0 * u, ox + 21.0 * u, oy + 7.0 * u, t, cl)
-		ui::stroke_line(c, ox + 21.0 * u, oy + 7.0 * u, ox + 21.0 * u, oy + 20.5 * u, t, cl)
-		ui::stroke_line(c, ox + 21.0 * u, oy + 20.5 * u, ox + 17.0 * u, oy + 17.0 * u, t, cl)
-		ui::stroke_line(c, ox + 17.0 * u, oy + 17.0 * u, ox + 7.0 * u, oy + 17.0 * u, t, cl)
-		ui::stroke_line(c, ox + 7.0 * u, oy + 17.0 * u, ox + 7.0 * u, oy + 14.2 * u, t, cl)
-	else if kind == 5:
-		ui::fill_rect(c, ui::rect(ox + 7.5 * u, oy + 2.5 * u, 9.0 * u, 2.4 * u), 1.0 * u, cl)
-		ui::fill_rect(c, ui::rect(ox + 9.0 * u, oy + 4.5 * u, 6.0 * u, 7.2 * u), 1.0 * u, cl)
-		ui::fill_rect(c, ui::rect(ox + 6.5 * u, oy + 11.5 * u, 11.0 * u, 3.0 * u), 1.5 * u, cl)
-		ui::stroke_line(c, cx, oy + 14.2 * u, cx, oy + 21.5 * u, t * 1.1, cl)
-	else if kind == 6:
-		for i 7:
-			a := 2.6 - (i as f32) * 0.25
-			ARC7[i] = float2{ox + 15.5 * u + cos(a) * 11.0 * u, oy + 8.5 * u + sin(a) * 11.0 * u}
-		ui::stroke_polyline(c, ARC7[..], t * 1.35, cl)
-		ui::fill_rect(c, ui::rect(ox + 4.0 * u, oy + 3.2 * u, 4.4 * u, 5.2 * u), 1.6 * u, cl)
-		ui::fill_rect(c, ui::rect(ox + 15.4 * u, oy + 15.2 * u, 5.2 * u, 4.4 * u), 1.6 * u, cl)
-	else if kind == 7:
-		ui::fill_circle(c, ui::rect(ox + 5.2 * u, oy + 5.0 * u, 5.6 * u, 5.6 * u), cl)
-		ui::fill_rect(c, ui::rect(ox + 2.2 * u, oy + 12.8 * u, 11.6 * u, 6.2 * u), 3.6 * u, cl)
-		ui::fill_circle(c, ui::rect(ox + 13.4 * u, oy + 5.8 * u, 4.8 * u, 4.8 * u), cl)
-		ui::fill_rect(c, ui::rect(ox + 14.5 * u, oy + 13.4 * u, 7.2 * u, 5.6 * u), 3.0 * u, cl)
-	else if kind == 8:
-		ui::stroke_rect(c, ui::rect(ox + 7.2 * u, oy + 2.2 * u, 9.6 * u, 18.8 * u), 4.8 * u, t, cl)
-		ui::stroke_rect(c, ui::rect(ox + 9.8 * u, oy + 5.8 * u, 4.6 * u, 11.6 * u), 2.3 * u, t * 0.9, cl)
-	else if kind == 9:
-		ui::stroke_circle(c, ui::rect(ox + 2.5 * u, oy + 2.5 * u, 19.0 * u, 19.0 * u), t, cl)
-		ui::fill_circle(c, ui::rect(ox + 7.4 * u, oy + 8.0 * u, 2.6 * u, 2.6 * u), cl)
-		ui::fill_circle(c, ui::rect(ox + 14.0 * u, oy + 8.0 * u, 2.6 * u, 2.6 * u), cl)
-		for i 7:
-			a := 0.35 + (i as f32) * 0.41
-			ARC7[i] = float2{cx + cos(a) * 5.0 * u, oy + 12.6 * u + sin(a) * 4.2 * u}
-		ui::stroke_polyline(c, ARC7[..], t, cl)
-	else if kind == 10:
-		ui::fill_triangle(c, cx, oy + 2.2 * u, ox + 5.8 * u, oy + 14.0 * u, ox + 18.2 * u, oy + 14.0 * u, cl)
-		ui::fill_circle(c, ui::rect(ox + 5.8 * u, oy + 10.0 * u, 12.4 * u, 11.4 * u), cl)
-		ui::fill_circle(c, ui::rect(ox + 9.2 * u, oy + 14.5 * u, 5.6 * u, 5.4 * u), mob_look::cola(mob_look::theme().bg_primary, 200))
-	else if kind == 11:
-		ui::fill_triangle(c, ox + 3.0 * u, oy + 3.5 * u, ox + 21.5 * u, cy, ox + 3.0 * u, oy + 10.6 * u, cl)
-		ui::fill_triangle(c, ox + 3.0 * u, oy + 13.4 * u, ox + 21.5 * u, cy, ox + 3.0 * u, oy + 20.5 * u, cl)
-	else if kind == 12:
-		ui::stroke_line(c, ox + 6.5 * u, oy + 9.2 * u, cx, oy + 15.2 * u, t * 1.15, cl)
-		ui::stroke_line(c, cx, oy + 15.2 * u, ox + 17.5 * u, oy + 9.2 * u, t * 1.15, cl)
-	else if kind == 13 || kind == 14:
-		ui::stroke_rect(c, ui::rect(ox + 2.2 * u, oy + 6.4 * u, 19.6 * u, 11.2 * u), 5.6 * u, t, cl)
-		ui::fill_circle(c, ui::rect(ox + 9.0 * u, oy + 9.0 * u, 6.0 * u, 6.0 * u), cl)
-		if kind == 14: ui::stroke_line(c, ox + 3.5 * u, oy + 19.5 * u, ox + 20.5 * u, oy + 4.5 * u, t * 1.25, cl)
-	else if kind == 15:
-		for i 6:
-			a := (i as f32) * 1.04719755 - 1.57079633
-			HEX6[i] = float2{cx + cos(a) * 8.8 * u, cy + sin(a) * 8.8 * u}
-		ui::stroke_polygon(c, HEX6[..], t * 1.1, cl)
-		ui::fill_circle(c, ui::rect(cx - 2.6 * u, cy - 2.6 * u, 5.2 * u, 5.2 * u), cl)
-	else if kind == 16:
-		ui::stroke_rect(c, ui::rect(ox + 3.0 * u, oy + 3.6 * u, 18.0 * u, 13.0 * u), 4.0 * u, t * 1.05, cl)
-		ui::stroke_line(c, ox + 8.0 * u, oy + 16.6 * u, ox + 5.0 * u, oy + 20.8 * u, t * 1.05, cl)
-		ui::stroke_line(c, ox + 5.0 * u, oy + 20.8 * u, ox + 12.2 * u, oy + 16.6 * u, t * 1.05, cl)
-	else if kind == 17 || kind == 29:
-		ui::stroke_rect(c, ui::rect(ox + 5.8 * u, oy + 4.0 * u, 12.4 * u, 12.2 * u), 5.8 * u, t, cl)
-		ui::stroke_line(c, ox + 3.5 * u, oy + 16.4 * u, ox + 20.5 * u, oy + 16.4 * u, t * 1.1, cl)
-		ui::fill_circle(c, ui::rect(ox + 9.8 * u, oy + 17.6 * u, 4.4 * u, 3.8 * u), cl)
-		if kind == 29: ui::stroke_line(c, ox + 3.5 * u, oy + 3.5 * u, ox + 20.5 * u, oy + 20.5 * u, t * 1.2, cl)
-	else if kind == 18:
-		ui::stroke_circle(c, ui::rect(ox + 7.5 * u, oy + 3.5 * u, 9.0 * u, 9.0 * u), t * 1.05, cl)
-		ui::stroke_rect(c, ui::rect(ox + 4.0 * u, oy + 14.2 * u, 16.0 * u, 6.2 * u), 3.1 * u, t * 1.05, cl)
-	else if kind == 19:
-		ui::stroke_rect(c, ui::rect(ox + 7.4 * u, oy + 3.2 * u, 9.2 * u, 8.8 * u), 4.6 * u, t, cl)
-		ui::fill_rect(c, ui::rect(ox + 5.0 * u, oy + 10.2 * u, 14.0 * u, 10.4 * u), 2.5 * u, cl)
+	cp := codepoint(kind)
+	if HAS_F && cp > 0:
+		f := if s <= 15.5 { F14 } else if s <= 20.0 { F18 } else if s <= 23.0 { F22 } else { F24 }
+		fh := if s <= 15.5 { 14.0 } else if s <= 20.0 { 18.0 } else if s <= 23.0 { 22.0 } else { 24.0 }
+		g := utf8_cp(cp); gw := ui::text_width(f, g[..])
+		ui::draw_text(c, ui::rect(cx - gw * 0.5, cy - fh * 0.5, gw + 4.0, fh + 4.0), g[..], f, ui::rgba(0, 0, 0, 0), mob_look::col_opaque(col))
+		return
+	cl := mob_look::col_opaque(col); t := max(1.6, s * 0.095); u := s / 24.0; ox := cx - s * 0.5; oy := cy - s * 0.5
+	if kind == 2 || kind == 35:
+		sx := if kind == 2 { 15.0 } else { 9.0 }; ex := if kind == 2 { 9.0 } else { 15.0 }
+		ui::stroke_line(c, ox + sx * u, oy + 6.0 * u, ox + ex * u, cy, t * 1.1, cl)
+		ui::stroke_line(c, ox + ex * u, cy, ox + sx * u, oy + 18.0 * u, t * 1.1, cl)
 	else if kind == 20:
-		ui::stroke_line(c, ox + 6.0 * u, oy + 6.0 * u, ox + 18.0 * u, oy + 18.0 * u, t * 1.15, cl)
-		ui::stroke_line(c, ox + 18.0 * u, oy + 6.0 * u, ox + 6.0 * u, oy + 18.0 * u, t * 1.15, cl)
-	else if kind == 21 || kind == 30:
-		ui::fill_rect(c, ui::rect(ox + 8.6 * u, oy + 2.8 * u, 6.8 * u, 10.8 * u), 3.4 * u, cl)
-		ui::stroke_rect(c, ui::rect(ox + 5.8 * u, oy + 9.0 * u, 12.4 * u, 7.8 * u), 6.0 * u, t, cl)
-		ui::stroke_line(c, cx, oy + 16.8 * u, cx, oy + 21.0 * u, t, cl)
-		ui::stroke_line(c, ox + 8.5 * u, oy + 21.0 * u, ox + 15.5 * u, oy + 21.0 * u, t, cl)
-		if kind == 30: ui::stroke_line(c, ox + 4.0 * u, oy + 4.0 * u, ox + 20.0 * u, oy + 20.0 * u, t * 1.25, cl)
-	else if kind == 22:
-		ui::stroke_circle(c, ui::rect(ox + 3.8 * u, oy + 3.8 * u, 16.4 * u, 14.0 * u), t * 1.1, cl)
-		ui::fill_rect(c, ui::rect(ox + 3.0 * u, oy + 11.8 * u, 4.4 * u, 7.6 * u), 2.0 * u, cl)
-		ui::fill_rect(c, ui::rect(ox + 16.6 * u, oy + 11.8 * u, 4.4 * u, 7.6 * u), 2.0 * u, cl)
-	else if kind == 23:
-		ui::stroke_circle(c, ui::rect(ox + 6.4 * u, oy + 6.4 * u, 11.2 * u, 11.2 * u), t * 1.15, cl)
-		ui::stroke_circle(c, ui::rect(ox + 9.4 * u, oy + 9.4 * u, 5.2 * u, 5.2 * u), t * 0.9, cl)
-		for i 8:
-			a := (i as f32) * 0.78539816
-			ui::stroke_line(c, cx + cos(a) * 5.8 * u, cy + sin(a) * 5.8 * u, cx + cos(a) * 9.5 * u, cy + sin(a) * 9.5 * u, t * 1.25, cl)
-	else if kind == 24:
-		POLY8[0] = float2{cx, oy + 2.2 * u}; POLY8[1] = float2{ox + 20.0 * u, oy + 5.6 * u}; POLY8[2] = float2{ox + 19.6 * u, oy + 12.2 * u}; POLY8[3] = float2{ox + 16.6 * u, oy + 18.2 * u}
-		POLY8[4] = float2{cx, oy + 21.8 * u}; POLY8[5] = float2{ox + 7.4 * u, oy + 18.2 * u}; POLY8[6] = float2{ox + 4.4 * u, oy + 12.2 * u}; POLY8[7] = float2{ox + 4.0 * u, oy + 5.6 * u}
-		ui::stroke_polygon(c, POLY8[..], t * 1.1, cl)
-		ui::stroke_line(c, cx, oy + 4.2 * u, cx, oy + 20.0 * u, t * 0.85, cl)
-	else if kind == 25:
-		ui::stroke_line(c, ox + 10.5 * u, oy + 4.5 * u, ox + 5.2 * u, oy + 4.5 * u, t, cl)
-		ui::stroke_line(c, ox + 5.2 * u, oy + 4.5 * u, ox + 5.2 * u, oy + 19.5 * u, t, cl)
-		ui::stroke_line(c, ox + 5.2 * u, oy + 19.5 * u, ox + 10.5 * u, oy + 19.5 * u, t, cl)
-		ui::stroke_line(c, ox + 10.0 * u, cy, ox + 19.5 * u, cy, t * 1.1, cl)
-		ui::stroke_line(c, ox + 15.2 * u, oy + 8.0 * u, ox + 19.5 * u, cy, t * 1.1, cl)
-		ui::stroke_line(c, ox + 15.2 * u, oy + 16.0 * u, ox + 19.5 * u, cy, t * 1.1, cl)
+		ui::stroke_line(c, ox + 6.0 * u, oy + 6.0 * u, ox + 18.0 * u, oy + 18.0 * u, t * 1.1, cl)
+		ui::stroke_line(c, ox + 18.0 * u, oy + 6.0 * u, ox + 6.0 * u, oy + 18.0 * u, t * 1.1, cl)
 	else if kind == 26:
 		ui::stroke_line(c, ox + 5.0 * u, cy, ox + 19.0 * u, cy, t * 1.15, cl)
 		ui::stroke_line(c, cx, oy + 5.0 * u, cx, oy + 19.0 * u, t * 1.15, cl)
-	else if kind == 27:
-		ui::stroke_line(c, ox + 2.5 * u, oy + 12.5 * u, ox + 7.2 * u, oy + 17.2 * u, t, cl)
-		ui::stroke_line(c, ox + 7.2 * u, oy + 17.2 * u, ox + 15.2 * u, oy + 7.2 * u, t, cl)
-		ui::stroke_line(c, ox + 9.2 * u, oy + 12.8 * u, ox + 13.0 * u, oy + 17.2 * u, t, cl)
-		ui::stroke_line(c, ox + 13.0 * u, oy + 17.2 * u, ox + 21.2 * u, oy + 7.2 * u, t, cl)
-	else if kind == 28:
-		ui::stroke_circle(c, ui::rect(ox + 3.0 * u, oy + 3.0 * u, 18.0 * u, 18.0 * u), t, cl)
-		ui::stroke_line(c, ox + 3.2 * u, cy, ox + 20.8 * u, cy, t * 0.85, cl)
-		ui::stroke_rect(c, ui::rect(ox + 8.2 * u, oy + 3.2 * u, 7.6 * u, 17.6 * u), 3.8 * u, t * 0.85, cl)
-	else if kind == 31:
-		ui::stroke_circle(c, ui::rect(ox + 3.0 * u, oy + 3.0 * u, 18.0 * u, 18.0 * u), t, cl)
-		ui::fill_circle(c, ui::rect(ox + 7.0 * u, oy + 7.5 * u, 2.8 * u, 2.8 * u), cl)
-		ui::fill_circle(c, ui::rect(ox + 11.2 * u, oy + 5.8 * u, 2.8 * u, 2.8 * u), cl)
-		ui::fill_circle(c, ui::rect(ox + 14.8 * u, oy + 8.2 * u, 2.8 * u, 2.8 * u), cl)
-		ui::fill_circle(c, ui::rect(ox + 13.2 * u, oy + 13.2 * u, 3.4 * u, 3.4 * u), cl)
-	else if kind == 32:
-		ui::stroke_line(c, ox + 9.4 * u, oy + 4.2 * u, ox + 7.6 * u, oy + 19.8 * u, t * 1.1, cl)
-		ui::stroke_line(c, ox + 16.4 * u, oy + 4.2 * u, ox + 14.6 * u, oy + 19.8 * u, t * 1.1, cl)
-		ui::stroke_line(c, ox + 4.5 * u, oy + 9.2 * u, ox + 19.5 * u, oy + 9.2 * u, t * 1.1, cl)
-		ui::stroke_line(c, ox + 3.8 * u, oy + 14.8 * u, ox + 18.8 * u, oy + 14.8 * u, t * 1.1, cl)
-	else if kind == 33:
-		ui::fill_rect(c, ui::rect(ox + 3.4 * u, oy + 9.2 * u, 4.4 * u, 5.6 * u), 1.0 * u, cl)
-		ui::fill_triangle(c, ox + 7.2 * u, oy + 9.2 * u, ox + 13.2 * u, oy + 4.5 * u, ox + 13.2 * u, oy + 19.5 * u, cl)
-		ui::stroke_line(c, ox + 16.2 * u, oy + 8.6 * u, ox + 16.2 * u, oy + 15.4 * u, t, cl)
-		ui::stroke_line(c, ox + 19.2 * u, oy + 6.4 * u, ox + 19.2 * u, oy + 17.6 * u, t, cl)
-	else if kind == 34:
-		ui::stroke_rect(c, ui::rect(ox + 5.2 * u, oy + 3.0 * u, 13.6 * u, 18.0 * u), 2.0 * u, t, cl)
-		ui::stroke_line(c, ox + 8.4 * u, oy + 9.8 * u, ox + 15.6 * u, oy + 9.8 * u, t * 0.9, cl)
-		ui::stroke_line(c, ox + 8.4 * u, oy + 13.8 * u, ox + 15.6 * u, oy + 13.8 * u, t * 0.9, cl)
-	else if kind == 35:
-		ui::stroke_line(c, ox + 9.0 * u, oy + 6.0 * u, ox + 15.0 * u, cy, t * 1.15, cl)
-		ui::stroke_line(c, ox + 15.0 * u, cy, ox + 9.0 * u, oy + 18.0 * u, t * 1.15, cl)
-	else if kind == 36:
-		ui::stroke_line(c, ox + 5.0 * u, oy + 12.5 * u, ox + 10.0 * u, oy + 17.5 * u, t * 1.1, cl)
-		ui::stroke_line(c, ox + 10.0 * u, oy + 17.5 * u, ox + 19.5 * u, oy + 7.0 * u, t * 1.1, cl)
-	else if kind == 37:
-		ui::fill_circle(c, ui::rect(ox + 9.5 * u, oy + 2.8 * u, 5.0 * u, 5.0 * u), cl)
-		ui::stroke_line(c, ox + 4.5 * u, oy + 9.8 * u, ox + 19.5 * u, oy + 9.8 * u, t * 1.1, cl)
-		ui::stroke_line(c, cx, oy + 9.8 * u, cx, oy + 15.2 * u, t * 1.1, cl)
-		ui::stroke_line(c, cx, oy + 15.2 * u, ox + 7.5 * u, oy + 21.0 * u, t * 1.1, cl)
-		ui::stroke_line(c, cx, oy + 15.2 * u, ox + 16.5 * u, oy + 21.0 * u, t * 1.1, cl)
-	else if kind == 38:
-		ui::fill_rect(c, ui::rect(ox + 3.5 * u, oy + 15.0 * u, 3.2 * u, 6.0 * u), 1.0 * u, cl)
-		ui::fill_rect(c, ui::rect(ox + 8.5 * u, oy + 11.2 * u, 3.2 * u, 9.8 * u), 1.0 * u, cl)
-		ui::fill_rect(c, ui::rect(ox + 13.5 * u, oy + 7.4 * u, 3.2 * u, 13.6 * u), 1.0 * u, cl)
-		ui::fill_rect(c, ui::rect(ox + 18.5 * u, oy + 3.5 * u, 3.2 * u, 17.5 * u), 1.0 * u, cl)
-
+	else: ui::stroke_circle(c, ui::rect(ox + 4.0 * u, oy + 4.0 * u, 16.0 * u, 16.0 * u), t, cl)
 ```
