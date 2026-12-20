@@ -18,6 +18,7 @@ STH net::Http[>..] ~= []
 REQ net::Http[>..] ~= []
 R_CUR byte[>..] ~= []
 R_LANG byte[>..] ~= []
+RETRY_AT real ~= 0.0
 TID int[>..] ~= []
 TVAL byte[>..][>..] ~= []
 TLANG byte[>..][>..] ~= []
@@ -77,7 +78,8 @@ step(s core::Srv&):
 	if REQ.len > 0 && net::http_pump(REQ[0]) != net::HTTP_PENDING:
 		rc := str(R_CUR[..]); rl := str(R_LANG[..]); st := REQ[0].status; bd := str(REQ[0].body[..]); REQ.clear()
 		if st == 404: AVAIL = 0
-		else if st == 200 && rc[..] == s.cur[..] && rl[..] == LANG[..]:
+		else if st != 200: QID.clear(); QRAW.clear(); RETRY_AT = clock() + 5.0
+		else if rc[..] == s.cur[..] && rl[..] == LANG[..]:
 			d json::Doc ~= json::Doc{}; r, e := json::parse(bd[..], d)
 			c ~= core::kids(d, json::member(d, r, "translations")); chg ~= false
 			while c >= 0:
@@ -90,7 +92,7 @@ step(s core::Srv&):
 					put(v, core::gs(d, c, "sourceLang")[..], core::gs(d, c, "translated")[..], core::gb(d, c, "same"), raw[..]); chg = true
 				c = d.nodes[c].next
 			if chg: s.rev += 1
-	if !ON || AVAIL != 1 || REQ.len > 0: return
+	if !ON || AVAIL != 1 || REQ.len > 0 || clock() < RETRY_AT: return
 	ids byte[>..] ~= []; cnt ~= 0
 	for i s.msgs.len:
 		if cnt >= 47: break
@@ -102,11 +104,11 @@ step(s core::Srv&):
 		if qk >= 0 && QRAW[qk][..] == m.text[..]: continue
 		if find_i(TID[..], m.id) >= 0: continue
 		if qk < 0: QID.push(m.id); QRAW.push(str(m.text[..]))
+		else: QRAW[qk] = str(m.text[..])
 		if ids.len > 0: ids.push(',')
 		ids.append(str(m.id)[..]); cnt += 1
 	if cnt == 0: return
 	R_CUR = str(s.cur[..]); R_LANG = str(LANG[..])
 	b byte[>..] ~= []; b.append("{\"channelCode\":"); json::format_string(b, s.cur[..]); b.append(",\"targetLang\":"); json::format_string(b, LANG[..]); b.append(",\"messageIds\":["); b.append(ids[..]); b.append("]}")
 	REQ.push(net::http_start("POST", str(s.base, "/api/translate/messages")[..], hdr(s, true)[..], b[..]))
-
 ```
