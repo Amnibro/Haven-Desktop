@@ -427,9 +427,12 @@ reveal():
 	let B .= layout::BOXES[b]
 	x, y := layout::scrolled(b)
 	top := paint::CARETR.y as real
+	caret_h := paint::CARETR.w as real
 	view := (B.h - B.bt - B.bb - B.pt - B.pb) as real
-	if top - y < 0.0: layout::scroll(n, x, top); REPAINT = true
-	else if top + paint::CARETR.w - y > view: layout::scroll(n, x, top + paint::CARETR.w - view); REPAINT = true
+	mx, my := layout::reach(b)
+	ny := if caret_h >= view { top + (caret_h - view) * 0.5 } else if top - y < 0.0 { top } else if top + caret_h - y > view { top + caret_h - view } else { y }
+	clamped := min(max(ny, 0.0), my)
+	if abs(clamped - y) > 0.5: layout::scroll(n, x, clamped); REPAINT = true
 within(n int, on bool):
 	m ~= up(n)
 	top ~= 0
