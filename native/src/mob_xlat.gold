@@ -4,6 +4,11 @@ namespace mob_xlat
 use core, prefs, json, net.http
 
 ```he
+namespace mob_xlat
+use core
+use prefs
+use json
+use net.http
 BASE byte[>..] ~= []
 CUR byte[>..] ~= []
 LANG byte[>..] ~= []
@@ -50,10 +55,12 @@ toggle(id int):
 shown(id int, orig const byte[:]) const byte[:]:
 	k := find_i(TID[..], id)
 	if !ON || k < 0 || TSAME[k] || TORIG[k] || TVAL[k].len == 0 { orig } else { TVAL[k][..] }
+lang_name(code const byte[:]) const byte[:]:
+	if code == "en" { "English" } else if code == "pt" { "Portuguese" } else if code == "es" { "Spanish" } else if code == "fr" { "French" } else if code == "de" { "German" } else if code == "it" { "Italian" } else if code == "ja" { "Japanese" } else if code == "ko" { "Korean" } else if code == "zh" { "Chinese" } else if code == "ru" { "Russian" } else if code == "pl" { "Polish" } else if code == "uk" { "Ukrainian" } else { code }
 badge(id int) byte[>..]:
 	k := find_i(TID[..], id)
 	if !ON || k < 0 || TSAME[k] || TVAL[k].len == 0: return str("")
-	if TORIG[k] { str("Original - show ", LANG[..]) } else { str("Translated from ", TLANG[..]) }
+	if TORIG[k] { str("Original · Show ", lang_name(LANG[..])) } else { str("Translated from ", lang_name(TLANG[k][..])) }
 put(id int, sl const byte[:], tr const byte[:], same bool, raw const byte[:]):
 	k := find_i(TID[..], id)
 	if k >= 0: TLANG[k] = str(sl); TVAL[k] = str(tr); TSAME[k] = same; TRAW[k] = str(raw); return
@@ -101,4 +108,5 @@ step(s core::Srv&):
 	R_CUR = str(s.cur[..]); R_LANG = str(LANG[..])
 	b byte[>..] ~= []; b.append("{\"channelCode\":"); json::format_string(b, s.cur[..]); b.append(",\"targetLang\":"); json::format_string(b, LANG[..]); b.append(",\"messageIds\":["); b.append(ids[..]); b.append("]}")
 	REQ.push(net::http_start("POST", str(s.base, "/api/translate/messages")[..], hdr(s, true)[..], b[..]))
+
 ```
