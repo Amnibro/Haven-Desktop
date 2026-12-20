@@ -2,6 +2,12 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
+## v3.1.9 (2026-12-19)
+
+- **Crash fixed.** A message with a character that only a bitmap font (such as Terminus) has could close the app (3.1.8).
+- Links open in the browser again.
+- Removed leftover debug output from 3.1.8.
+
 ## v3.1.8 (2026-12-19)
 
 - **Crash fixed.** Changing servers or reconnecting with a layout active could close the app (3.1.7).

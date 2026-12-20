@@ -573,7 +573,7 @@ bitmap(f int, gid int, size real, sub int, bold bool, italic bool, out byte[>..]
 				sx0 := xx * wid / dw; sx1 := max((xx + 1) * wid / dw, sx0 + 1)
 				r ~= 0; g ~= 0; b ~= 0; a ~= 0; c ~= 0
 				for sy sy0..sy1:
-					row := sy * pitch
+					row := (if pitch < 0 { rows - 1 - sy } else { sy }) * abs(pitch)
 					for sx sx0..sx1:
 						p := row + sx * 4
 						b += data[p]; g += data[p + 1]; r += data[p + 2]; a += data[p + 3]; c += 1
@@ -581,12 +581,12 @@ bitmap(f int, gid int, size real, sub int, bold bool, italic bool, out byte[>..]
 				out[o] = (r / c) as! byte; out[o + 1] = (g / c) as! byte; out[o + 2] = (b / c) as! byte; out[o + 3] = (a / c) as! byte
 		B.w = dw; B.h = dh; B.left = round(B.left * scale) as int; B.top = round(B.top * scale) as int
 		return B
-	out.resize(wid * rows * 4, 0)
+	out.resize(wid * rows * 4, 0); st := abs(pitch)
 	for y rows:
-		row := y * pitch
+		row := (if pitch < 0 { rows - 1 - y } else { y }) * st
 		for xx wid:
-			a := data[row + xx]
-			o := (y * wid + xx) * 4
+			v := if mode == 1 { (((data[row + xx / 8] as int) >> (7 - xx % 8)) & 1) * 255 } else if mode == 3 { (((data[row + xx / 4] as int) >> (6 - (xx % 4) * 2)) & 3) * 85 } else if mode == 4 { (((data[row + xx / 2] as int) >> (4 - (xx % 2) * 4)) & 15) * 17 } else if row + xx < data.len { data[row + xx] as int } else { 0 }
+			a := v as! byte; o := (y * wid + xx) * 4
 			out[o] = a; out[o + 1] = a; out[o + 2] = a; out[o + 3] = a
 	B
 ```
