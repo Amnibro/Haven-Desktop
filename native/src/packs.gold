@@ -1,0 +1,127 @@
+into packs.he
+lang he
+namespace packs
+use std, json, os, net.http
+
+```he
+use core
+use e2e
+use panels
+use page
+use tstamp
+use vfmt
+struct Item { name byte[>..] = [], url byte[>..] = [], mime byte[>..] = [], data byte[>..] = [], snd bool = false }
+ST ~= 0
+Q net::Http[>..] ~= []
+ITEMS Item[>..] ~= []
+AT ~= 0
+PEND Item[>..] ~= []
+FROM byte[>..] ~= []
+TMP byte[>..] ~= []
+CLEAN ~= false
+ASKED ~= false
+ASKT byte[>..] ~= []
+ASKB byte[>..] ~= []
+safe(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i s.len:
+		c := s[i]
+		o.push(if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' { c } else { '_' })
+	if o.len == 0 { str("haven") } else { o }
+ext(mime const byte[:], fb const byte[:]) byte[>..]:
+	sl := find(mime, "/"); raw := if sl >= 0 { mime[sl + 1..mime.len] } else { fb }; o byte[>..] ~= []
+	for i min(raw.len, 7):
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'): o.push(c)
+	if o[..] == "mpeg" { str("mp3") } else if o.len > 0 { o } else { vfmt::cp(fb) }
+mime_of(url const byte[:], snd bool) const byte[:]:
+	l := vfmt::lower(url)
+	if ends_with(l[..], ".png") { "image/png" } else if ends_with(l[..], ".gif") { "image/gif" } else if ends_with(l[..], ".webp") { "image/webp" } else if ends_with(l[..], ".jpg") || ends_with(l[..], ".jpeg") { "image/jpeg" } else if ends_with(l[..], ".ogg") { "audio/ogg" } else if ends_with(l[..], ".wav") { "audio/wav" } else if ends_with(l[..], ".webm") { "audio/webm" } else if snd { "audio/mpeg" } else { "image/png" }
+hd(s core::Srv&) byte[>..]: str("Authorization: Bearer ", s.token[..], "\r\n")
+start_export(s core::Srv&):
+	if ST != 0 || s.token.len == 0: return
+	ITEMS.clear(); Q.clear(); AT = 0; ST = 1
+	Q.push(net::http_start("GET", str(s.base[..], "/api/emojis")[..], hd(s)[..], ""))
+	panels::toast(page::tr("packs.working")[..], "info")
+finish_export(s core::Srv&, dir const byte[:]):
+	ST = 0; em ~= 0; sn ~= 0; o byte[>..] ~= []
+	h := if find(s.base[..], "://") >= 0 { s.base[find(s.base[..], "://") + 3..s.base.len] } else { s.base[..] }
+	o.append("{\"havenPack\":1,\"from\":"); json::format_string(o, h); o.append(",\"made\":"); json::format_string(o, tstamp::iso(time() as int)[..]); o.append(",\"emojis\":[")
+	for i ITEMS.len:
+		if ITEMS[i].snd || ITEMS[i].data.len == 0: continue
+		if em > 0: o.push(',')
+		o.append("{\"name\":"); json::format_string(o, ITEMS[i].name[..]); o.append(",\"type\":"); json::format_string(o, ITEMS[i].mime[..]); o.append(",\"data\":"); json::format_string(o, ITEMS[i].data[..]); o.push('}'); em += 1
+	o.append("],\"sounds\":[")
+	for i ITEMS.len:
+		if !ITEMS[i].snd || ITEMS[i].data.len == 0: continue
+		if sn > 0: o.push(',')
+		o.append("{\"name\":"); json::format_string(o, ITEMS[i].name[..]); o.append(",\"type\":"); json::format_string(o, ITEMS[i].mime[..]); o.append(",\"data\":"); json::format_string(o, ITEMS[i].data[..]); o.push('}'); sn += 1
+	o.append("]}"); hm byte[>..] ~= []; env("HOME", hm)
+	dl := if hm.len > 0 { str(hm[..], "/Downloads") } else { vfmt::cp(dir) }
+	make_dir(dl[..]); fp := str(dl[..], "/", safe(h)[..], ".havenpack.json")
+	ok := write_file_atomic(fp[..], o[..]); dst := if ok { fp } else { p2 := str(dir, "/", safe(h)[..], ".havenpack.json"); write_file_atomic(p2[..], o[..]); p2 }
+	ITEMS.clear(); panels::toast(str("Exported ", em, " emojis, ", sn, " sounds -> ", dst[..])[..], "success")
+load_import(path const byte[:]):
+	raw byte[>..] ~= []; d json::Doc ~= json::Doc{}; PEND.clear(); FROM.clear()
+	if !read_file(path, raw): panels::toast(page::tr("packs.bad_file")[..], "error"); return
+	r, e := json::parse(raw[..], d)
+	if r < 0 || core::gi(d, r, "havenPack") != 1: panels::toast(page::tr("packs.bad_file")[..], "error"); return
+	FROM = core::gs(d, r, "from"); em ~= 0; sn ~= 0
+	for snd [false, true]:
+		k := core::kids(d, json::member(d, r, if snd { "sounds" } else { "emojis" }))
+		while k >= 0:
+			nm := core::gs(d, k, "name"); dt := core::gs(d, k, "data"); tp := core::gs(d, k, "type")
+			if nm.len > 0 && dt.len > 0:
+				PEND.push(Item{name: nm, mime: tp, data: dt, snd: snd})
+				if snd { sn += 1 } else { em += 1 }
+			k = d.nodes[k].next
+	ASKT = str("Import pack")
+	ASKB = str("Import ", em, " emojis and ", sn, " sounds from ", if FROM.len > 0 { FROM[..] } else { "?" }, "?")
+	ASKED = true
+confirmed(s core::Srv&, dir const byte[:]):
+	td := str(dir, "/pack-tmp"); make_dir(td[..]); TMP = vfmt::cp(td[..]); n ~= 0
+	for i PEND.len:
+		bin := e2e::unb(PEND[i].data[..]); ex := ext(PEND[i].mime[..], if PEND[i].snd { "mp3" } else { "png" })
+		fp := str(td[..], "/", safe(PEND[i].name[..])[..], ".", ex[..])
+		if bin.len > 0 && write_file_atomic(fp[..], bin[..]):
+			rt := if PEND[i].snd { str("/api/upload-sound\tname=", PEND[i].name[..]) } else { str("/api/upload-emojis") }
+			core::upload_as(s, fp[..], rt[..]); n += 1
+	PEND.clear(); CLEAN = n > 0
+	panels::toast(str("Queued ", n, " pack items")[..], if n > 0 { "info" } else { "warning" })
+step(s core::Srv&, dir const byte[:]):
+	for i s.fpick.len:
+		k := find(s.fpick[i][..], "|")
+		if k > 0 && s.fpick[i][0..k] == "14":
+			p := vfmt::cp(s.fpick[i][k + 1..s.fpick[i].len]); s.fpick[i].clear()
+			if p.len > 0: load_import(p[..])
+	if CLEAN && s.up.len == 0 && s.upq.len == 0:
+		CLEAN = false; ls byte[>..] ~= []
+		if list_dir(TMP[..], ls):
+			for nm split(ls[..], '\n'):
+				if nm.len > 0: delete_file(str(TMP[..], "/", nm)[..])
+		panels::toast("Pack import finished", "success")
+	if ST == 0 || Q.len == 0 || net::http_pump(Q[0]) == net::HTTP_PENDING: return
+	body := copy(Q[0].body); ok := Q[0].status >= 200 && Q[0].status < 300; Q.clear()
+	if ST == 1:
+		if ok:
+			d json::Doc ~= json::Doc{}; r, e := json::parse(body[..], d); k := core::kids(d, json::member(d, r, "emojis"))
+			while k >= 0:
+				nm := core::gs(d, k, "name"); u := core::gs(d, k, "url")
+				if nm.len > 0 && u.len > 0: ITEMS.push(Item{name: nm, url: u, snd: false})
+				k = d.nodes[k].next
+		ST = 2; Q.push(net::http_start("GET", str(s.base[..], "/api/sounds")[..], hd(s)[..], "")); return
+	if ST == 2:
+		if ok:
+			d json::Doc ~= json::Doc{}; r, e := json::parse(body[..], d); k := core::kids(d, json::member(d, r, "sounds"))
+			while k >= 0:
+				nm := core::gs(d, k, "name"); u := core::gs(d, k, "url")
+				if nm.len > 0 && starts_with(u[..], "/uploads/"): ITEMS.push(Item{name: nm, url: u, snd: true})
+				k = d.nodes[k].next
+		ST = 3; AT = 0
+		if ITEMS.len == 0: finish_export(s, dir); return
+		Q.push(net::http_start("GET", str(s.base[..], ITEMS[0].url[..])[..], "", "")); return
+	if ok && body.len > 0: ITEMS[AT].data = e2e::b64(body[..]); ITEMS[AT].mime = vfmt::cp(mime_of(ITEMS[AT].url[..], ITEMS[AT].snd))
+	AT += 1
+	if AT >= ITEMS.len: finish_export(s, dir); return
+	Q.push(net::http_start("GET", str(s.base[..], ITEMS[AT].url[..])[..], "", ""))
+```

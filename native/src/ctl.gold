@@ -47,6 +47,7 @@ use xlat
 use rpts
 use bots
 use avail
+use packs
 use rac
 use gifs
 use rail
@@ -251,6 +252,7 @@ answer(s core::Srv&):
 	if kind == 61: cfn::confirmed(s, typed[..])
 	if kind == 62: ssrv::confirmed(s)
 	if kind == 63: cview::confirmed(s)
+	if kind == 70: packs::confirmed(s, app::dir()[..])
 	if kind == 6: net::sio_emit(s.ss[0], "delete-channel", str("{\"code\":", core::jq(code[..])[..], "}")[..])
 	if kind == 20 && typed.len > 0:
 		k := core::find_chan(s, code[..])
@@ -353,6 +355,11 @@ send(a app::App&):
 	v := hin::value(box)
 	if v.len == 0: return
 	if vfmt::trim(v[..]) == "/rules": hin::setvalue(box, ""); rpts::open_policy(a.srv[a.at]); return
+	tv := vfmt::trim(v[..])
+	if tv == "/timezone" || starts_with(tv, "/timezone "):
+		out := tzm::slash(if tv.len > 9 { vfmt::trim(tv[9..tv.len]) } else { "" }, app::dir()[..])
+		if out.len == 0: panels::toast(page::tr("commands.timezone_usage")[..], "error") else: hin::setvalue(box, out[..]); FIX = 3
+		return
 	while a.box.len < v.len: a.box.push(0)
 	for i v.len: a.box[i] = v[i]
 	a.bl = v.len; a.send = true
@@ -520,6 +527,10 @@ submit(a app::App&, n int):
 	else if n == page::el("new-channel-name"): create(a)
 	else if dom::iscls(n, "edit-textarea"): save_edit(a.srv[a.at], n)
 brand(a app::App&, n int) bool:
+	if named(n, "emoji-pack-export"): packs::start_export(a.srv[a.at]); return true
+	if named(n, "emoji-pack-import"):
+		if !a.pick: a.pickfor = 14; app::pick_file(a)
+		return true
 	for ln split("emoji-file-input|6\nsticker-file-input|7\nsound-file-input|8\nemoji-bulk-label|9\nsticker-bulk-label|10\navatar-upload-btn|11\nborder-upload-btn|12\nbanner-upload-btn|13", '\n'):
 		if !named(n, look::fld(ln, 0)): continue
 		kind, ok := parse_int(look::fld(ln, 1))
@@ -958,7 +969,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 	if page::STAGE == 3:
 		land(a)
 		fit()
-		pick::settle(); modal::settle(a.srv[a.at]); cmenu::fit(); thr::step(a.srv[a.at]); gal::step(a.srv[a.at]); sett::step(a.srv[a.at]); eyes::step(); look::step(a.srv[a.at]); nav::step(a.srv[a.at]); tzm::step(a.srv[a.at]); thm::step(a.srv[a.at]); fx::step(a.srv[a.at]); thc::step(a.srv[a.at]); avt::step(a.srv[a.at]); colorpop::step(); for ni a.srv.len { ntf::step(a.srv[ni]); acct::step(a.srv[ni]) }; lprev::step(a.srv[a.at]); xlat::step(a.srv[a.at], a.lang[..]); rpts::step(a.srv[a.at]); bots::step(a.srv[a.at]); avail::step(a.srv[a.at]); dmpip::step(a.srv[a.at]); if acct::GONE { acct::GONE = false; core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1 }; adm::step(a.srv[a.at]); mem::step(a.srv[a.at]); ctx::step(a.srv[a.at]); abk::step(a.srv[a.at]); alg::step(a.srv[a.at]); mlg::step(a.srv[a.at]); usr::step(a.srv[a.at]); rac::step(a.srv[a.at]); pend(); adt::step(a.srv[a.at]); sdat::step(a.srv[a.at]); gifpick::step(a.srv[a.at]); vrec::step(a.srv[a.at]); aplay::step(a.srv[a.at])
+		pick::settle(); modal::settle(a.srv[a.at]); cmenu::fit(); thr::step(a.srv[a.at]); gal::step(a.srv[a.at]); sett::step(a.srv[a.at]); eyes::step(); look::step(a.srv[a.at]); nav::step(a.srv[a.at]); tzm::step(a.srv[a.at]); thm::step(a.srv[a.at]); fx::step(a.srv[a.at]); thc::step(a.srv[a.at]); avt::step(a.srv[a.at]); colorpop::step(); for ni a.srv.len { ntf::step(a.srv[ni]); acct::step(a.srv[ni]) }; lprev::step(a.srv[a.at]); xlat::step(a.srv[a.at], a.lang[..]); rpts::step(a.srv[a.at]); bots::step(a.srv[a.at]); avail::step(a.srv[a.at]); packs::step(a.srv[a.at], app::dir()[..]); if packs::ASKED { packs::ASKED = false; ask(70, 0, packs::ASKT[..], packs::ASKB[..], page::tr("modals.common.confirm")[..], false) }; dmpip::step(a.srv[a.at]); if acct::GONE { acct::GONE = false; core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1 }; adm::step(a.srv[a.at]); mem::step(a.srv[a.at]); ctx::step(a.srv[a.at]); abk::step(a.srv[a.at]); alg::step(a.srv[a.at]); mlg::step(a.srv[a.at]); usr::step(a.srv[a.at]); rac::step(a.srv[a.at]); pend(); adt::step(a.srv[a.at]); sdat::step(a.srv[a.at]); gifpick::step(a.srv[a.at]); vrec::step(a.srv[a.at]); aplay::step(a.srv[a.at])
 		if sdat::want(a.srv[a.at]): app::open_url(a.srv[a.at], sdat::OPEN[..])
 		if a.ask == 4 || a.ask == 5 || a.ask == 6:
 			code := a.ask

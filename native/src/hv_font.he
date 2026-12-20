@@ -202,6 +202,7 @@ has_sub(a const byte[:], b const byte[:]) bool:
 try_path(p const byte[:], bold bool, italic bool) int:
 	if !file_exists(p): return -1
 	load(p, 0, bold, italic)
+envv(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
 sysfont(family const byte[:], weight int, italic bool) int:
 	ok := os_kind()
 	em := has_sub(family, "emoji")
@@ -250,9 +251,24 @@ sysfont(family const byte[:], weight int, italic bool) int:
 			if r >= 0: return r
 		return -1
 	if em:
-		r := try_path("/usr/share/fonts/noto/NotoColorEmoji.ttf", false, false)
+		for p ["/usr/share/fonts/noto/NotoColorEmoji.ttf", "/system/fonts/NotoColorEmoji.ttf"]:
+			r := try_path(p, false, false)
+			if r >= 0: return r
+	if mo:
+		r := try_path("/system/fonts/DroidSansMono.ttf", bd, italic)
 		if r >= 0: return r
-	for p ["/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]:
+	hd := envv("HN_FONTS")
+	if hd.len > 0:
+		if bd && !italic:
+			r := try_path(str(hd[..], "/Archivo-Bold.otf")[..], false, false)
+			if r >= 0: return r
+		if italic:
+			r := try_path(str(hd[..], "/Archivo-Italic.otf")[..], false, false)
+			if r >= 0: return r
+		for p ["Archivo-Regular.otf", "DejaVuSans.ttf"]:
+			r := try_path(str(hd[..], "/", p)[..], bd, italic)
+			if r >= 0: return r
+	for p ["/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/system/fonts/Roboto-Regular.ttf", "/system/fonts/DroidSans.ttf"]:
 		r := try_path(p, bd, italic)
 		if r >= 0: return r
 	-1
@@ -291,7 +307,7 @@ matched(pat uint, strict const byte[:], weight int, italic bool) int:
 	load(path[..], index, bold, slant)
 query(family const byte[:], weight int, italic bool, strict bool) int:
 	init()
-	if os_kind() != 0: return if strict && !has_sub(family, "emoji") && !has_sub(family, "mono") { -1 } else { sysfont(family, weight, italic) }
+	if os_kind() != 0 || envv("HN_NO_FC").len > 0: return if strict && !has_sub(family, "emoji") && !has_sub(family, "mono") { -1 } else { sysfont(family, weight, italic) }
 	p := FcPatternCreate()
 	if p == 0: return sysfont(family, weight, italic)
 	o1 := zterm("family"); v := zterm(family)
@@ -352,18 +368,30 @@ chain(family const byte[:], weight int, italic bool) int:
 	SPECS.insert(key, id as i32)
 	id
 has(f int, cp int) bool: FT_Get_Char_Index(FACES[f].ft, cp as uint) != 0
+nofc(cp int, weight int, italic bool) int:
+	em := sysfont("emoji", weight, italic)
+	if em >= 0 && has(em, cp): return em
+	s := sysfont("sans-serif", weight, italic)
+	if s >= 0 && has(s, cp): return s
+	hd := envv("HN_FONTS")
+	for p [if hd.len > 0 { str(hd[..], "/DejaVuSans.ttf") } else { str("") }, str("/system/fonts/Roboto-Regular.ttf"), str("/system/fonts/NotoSansCJK-Regular.ttc")]:
+		if p.len == 0: continue
+		r := try_path(p[..], false, false)
+		if r >= 0 && has(r, cp): return r
+	-1
 fallback(cp int, weight int, italic bool) int:
 	key := cp * 4 + (if weight >= 600 { 1 } else { 0 }) + (if italic { 2 } else { 0 })
 	got := CPFACE.get(key, -2 as i32)
 	if got != -2: return got
-	if os_kind() != 0:
-		em := sysfont("emoji", weight, italic)
-		id := if em >= 0 && has(em, cp) { em } else { sysfont("sans-serif", weight, italic) }
-		res := if id >= 0 && has(id, cp) { id } else { -1 }
+	if os_kind() != 0 || envv("HN_NO_FC").len > 0:
+		res := nofc(cp, weight, italic)
 		CPFACE.insert(key, res as i32)
 		return res
 	p := FcPatternCreate()
-	if p == 0: CPFACE.insert(key, -1 as i32); return -1
+	if p == 0:
+		res := nofc(cp, weight, italic)
+		CPFACE.insert(key, res as i32)
+		return res
 	cs := FcCharSetCreate()
 	FcCharSetAddChar(cs, cp as u32)
 	o := zterm("charset")
@@ -375,7 +403,7 @@ fallback(cp int, weight int, italic bool) int:
 	CPFACE.insert(key, id as i32)
 	id
 sorted() uint:
-	if SORTED != 0 || os_kind() != 0: return SORTED
+	if SORTED != 0 || os_kind() != 0 || envv("HN_NO_FC").len > 0: return SORTED
 	p := FcPatternCreate()
 	if p == 0: return 0 as uint
 	o := zterm("lang"); v := zterm("en")

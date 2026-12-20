@@ -125,3 +125,126 @@ step(s core::Srv&):
 	if now[..] != SEEN[..]:
 		SEEN.clear(); SEEN.append(now[..])
 		preview()
+tz_key(name const byte[:]) byte[>..]:
+	o byte[>..] ~= []; sp ~= false; t := vfmt::trim(name)
+	for i t.len:
+		c := t[i]
+		if c == ' ' || c == '\t':
+			if !sp && o.len > 0: o.push('_'); sp = true
+		else: sp = false; o.push(if c >= 'A' && c <= 'Z' { (c as int + 32) as! byte } else { c })
+	o
+tz_alias(k const byte[:]) const byte[:]:
+	for ln split("nyc|America/New_York\nboston|America/New_York\nmiami|America/New_York\natlanta|America/New_York\nwashington|America/New_York\nnew_york|America/New_York\nla|America/Los_Angeles\nsf|America/Los_Angeles\nsan_francisco|America/Los_Angeles\nseattle|America/Los_Angeles\nportland|America/Los_Angeles\nlas_vegas|America/Los_Angeles\nlos_angeles|America/Los_Angeles\ndallas|America/Chicago\nhouston|America/Chicago\naustin|America/Chicago\nminneapolis|America/Chicago\nchicago|America/Chicago\nmontreal|America/Toronto\nottawa|America/Toronto\ntoronto|America/Toronto\ncalgary|America/Edmonton\nbeijing|Asia/Shanghai\nhong_kong|Asia/Hong_Kong\nmumbai|Asia/Kolkata\ndelhi|Asia/Kolkata\nnew_delhi|Asia/Kolkata\nbangalore|Asia/Kolkata\nosaka|Asia/Tokyo\ntokyo|Asia/Tokyo\nseoul|Asia/Seoul\nmanila|Asia/Manila\njakarta|Asia/Jakarta\ndubai|Asia/Dubai\nmoscow|Europe/Moscow\nrio|America/Sao_Paulo\nrio_de_janeiro|America/Sao_Paulo\nsao_paulo|America/Sao_Paulo\nbrasilia|America/Sao_Paulo\nmelbourne|Australia/Melbourne\nsydney|Australia/Sydney\nperth|Australia/Perth\nauckland|Pacific/Auckland\nwellington|Pacific/Auckland\nhonolulu|Pacific/Honolulu\nhawaii|Pacific/Honolulu\nlondon|Europe/London\nparis|Europe/Paris\nberlin|Europe/Berlin\nlisbon|Europe/Lisbon\nutc|UTC\ngmt|UTC", '\n'):
+		p := find(ln, "|")
+		if p > 0 && ln[0..p] == k: return ln[p + 1..ln.len]
+	""
+tz_zone(name const byte[:]) byte[>..]:
+	k := tz_key(name); e byte[>..] ~= []
+	if k.len == 0: return e
+	a := tz_alias(k[..])
+	if a.len > 0: return vfmt::cp(a)
+	raw byte[>..] ~= []; read_file("/usr/share/zoneinfo/zone.tab", raw); hit byte[>..] ~= []
+	for ln split(raw[..], '\n'):
+		if ln.len == 0 || ln[0] == '#': continue
+		col ~= 0
+		for part split(ln, '\t'):
+			if col == 2:
+				lk := tz_key(part)
+				if lk[..] == k[..]: return vfmt::cp(part)
+				sl := rfind(lk[..], "/")
+				if hit.len == 0 && sl >= 0 && lk[sl + 1..lk.len] == k[..]: hit = vfmt::cp(part)
+			col += 1
+	hit
+tz_digits(s const byte[:]) bool:
+	if s.len == 0: return false
+	for i s.len: if s[i] < '0' || s[i] > '9': return false
+	true
+tz_days(y int, m int, d int) int:
+	yy := y - (if m <= 2 { 1 } else { 0 }); era := tstamp::floordiv(yy, 400); yoe := yy - era * 400; mp := m + (if m > 2 { -3 } else { 9 }); doy := (153 * mp + 2) / 5 + d - 1; doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+	era * 146097 + doe - 719468
+tz_wall(y int, m int, d int, hh int, mi int) int:
+	u := tz_days(y, m, d) * 86400 + hh * 3600 + mi * 60; a := u - tstamp::offset(u); u - tstamp::offset(a)
+tz_title(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; up ~= true; t := vfmt::trim(s)
+	for i t.len:
+		c := t[i]; o.push(if up && c >= 'a' && c <= 'z' { (c as int - 32) as! byte } else { c }); up = c == ' ' || c == '-' || c == '_'
+	o
+tz_when(raw const byte[:]) int:
+	t := vfmt::lower(vfmt::trim(raw)); now := time() as int
+	if t.len == 0: return -1
+	if t.len >= 9 && t.len <= 12 && tz_digits(t[..]):
+		v, ok := parse_int(t[..]); return if ok { v } else { -1 }
+	i ~= if t[0] == '+' { 1 } else { 0 }; j ~= i
+	while j < t.len && t[j] >= '0' && t[j] <= '9': j += 1
+	if j > i && j - i <= 5:
+		u := vfmt::trim(t[j..t.len])
+		mul := if u == "m" || u == "min" || u == "mins" || u == "minute" || u == "minutes" { 60 } else if u == "h" || u == "hr" || u == "hrs" || u == "hour" || u == "hours" { 3600 } else if u == "d" || u == "day" || u == "days" { 86400 } else if u == "w" || u == "week" || u == "weeks" { 604800 } else { 0 }
+		if mul > 0:
+			n, ok := parse_int(t[i..j]); return if ok { now + n * mul } else { -1 }
+	shift ~= -1; r ~= t[..]
+	if starts_with(r, "tomorrow"): shift = 1; r = vfmt::trim(r[8..r.len])
+	else if starts_with(r, "today"): shift = 0; r = vfmt::trim(r[5..r.len])
+	y ~= 0; m ~= 0; d ~= 0; hasd ~= false
+	if r.len >= 10 && r[4] == '-' && r[7] == '-' && tz_digits(r[0..4]) && tz_digits(r[5..7]) && tz_digits(r[8..10]):
+		yv, oy := parse_int(r[0..4]); mv, om := parse_int(r[5..7]); dv, od := parse_int(r[8..10])
+		if !oy || !om || !od || mv < 1 || mv > 12 || dv < 1 || dv > 31: return -1
+		y = yv; m = mv; d = dv; hasd = true; r = vfmt::trim(r[10..r.len])
+	hh ~= -1; mi ~= 0
+	if r.len > 0:
+		k ~= 0
+		while k < r.len && r[k] >= '0' && r[k] <= '9': k += 1
+		if k == 0 || k > 2: return -1
+		hv, oh := parse_int(r[0..k]); if !oh: return -1
+		hh = hv; q ~= k
+		if q < r.len && r[q] == ':':
+			if q + 3 > r.len || !tz_digits(r[q + 1..q + 3]): return -1
+			mv, om := parse_int(r[q + 1..q + 3]); if !om || mv > 59: return -1
+			mi = mv; q += 3
+		mer := vfmt::trim(r[q..r.len])
+		if mer == "am" || mer == "a.m." || mer == "a":
+			if hh < 1 || hh > 12: return -1
+			hh = hh % 12
+		else if mer == "pm" || mer == "p.m." || mer == "p":
+			if hh < 1 || hh > 12: return -1
+			hh = (hh % 12) + 12
+		else if mer.len > 0 || hh > 23: return -1
+	else if !hasd && shift < 0: return -1
+	if hasd:
+		w := tz_wall(y, m, d, if hh < 0 { 0 } else { hh }, mi)
+		back := tstamp::civil(tstamp::localsecs(w))
+		return if back.y == y && back.m == m && back.d == d { w } else { -1 }
+	np := tstamp::civil(tstamp::localsecs(now)); w := tz_wall(np.y, np.m, np.d + (if shift > 0 { shift } else { 0 }), if hh < 0 { 0 } else { hh }, mi)
+	if shift < 0 && w <= now { w + 86400 } else { w }
+slash(arg const byte[:], dir const byte[:]) byte[>..]:
+	empty byte[>..] ~= []; parts byte[>..][>..] ~= []
+	for p split(arg, ','):
+		tp := vfmt::trim(p)
+		if tp.len > 0: parts.push(vfmt::cp(tp))
+	if parts.len == 0: return empty
+	secs := tz_when(parts[0][..])
+	if secs < 0: return empty
+	names byte[>..][>..] ~= []; saved byte[>..] ~= []; cp := str(dir, "/tz_cities.txt")
+	if parts.len > 1:
+		for i 1..parts.len: names.push(vfmt::cp(parts[i][..]))
+	else if read_file(cp[..], saved) && saved.len > 0:
+		for ln split(saved[..], '\n'):
+			tl := vfmt::trim(ln)
+			if tl.len > 0: names.push(vfmt::cp(tl))
+	else:
+		for d ["London", "New York", "Los Angeles", "Tokyo"]: names.push(vfmt::cp(d))
+	cn byte[>..][>..] ~= []; cz byte[>..][>..] ~= []
+	for i names.len:
+		z := tz_zone(names[i][..])
+		if z.len > 0: cn.push(tz_title(names[i][..])); cz.push(z)
+	if cn.len == 0: return empty
+	if parts.len > 1:
+		sf byte[>..] ~= []
+		for i cn.len: sf.append(cn[i][..]); sf.push('\n')
+		make_dir(dir); write_file_atomic(cp[..], sf[..])
+	was := vfmt::cp(tstamp::ZONE[..]); h24 := tstamp::H24; out byte[>..] ~= []
+	out.append(str("<t:", secs, ":F>\n🌍 ")[..])
+	for i cn.len:
+		tstamp::setzone(cz[i][..], false); ls := tstamp::localsecs(secs); wd := tstamp::weekday(ls)
+		if i > 0: out.append(" · ")
+		out.append(str(cn[i][..], ": ", wd[0..3], " ", tstamp::clock(ls, false)[..])[..])
+	tstamp::setzone(was[..], h24); out

@@ -150,9 +150,9 @@ save(a App&):
 		for j a.srv[i].vols.len { o.append(str(if j > 0 { "," } else { "" }, a.srv[i].vols[j])[..]) }
 		o.append("]}")
 	o.push(']'); d := dir(); p := str(d[..], "/servers.json"); make_dir(d[..])
-	if os_kind() != 2: proc::capture_simple(["chmod", "700", d[..]], 2000)
+	if os_kind() != 2 && envs("HN_NO_CHMOD").len == 0: proc::capture_simple(["chmod", "700", d[..]], 2000)
 	write_file_atomic(p[..], o[..])
-	if os_kind() != 2: proc::capture_simple(["chmod", "600", p[..]], 2000)
+	if os_kind() != 2 && envs("HN_NO_CHMOD").len == 0: proc::capture_simple(["chmod", "600", p[..]], 2000)
 load(a App&):
 	b byte[>..] ~= []; d json::Doc ~= json::Doc{}; prefs(a, false)
 	if !read_file(str(dir(), "/servers.json")[..], b): return
@@ -1506,7 +1506,7 @@ prepare():
 	else if os_kind() == 2: ap := envs("APPDATA"); if ap.len > 0: make_dir(ap[..])
 	else: make_dir(str(hm, "/.config")[..]); make_dir(str(hm, "/.cache")[..])
 	make_dir(d[..])
-	if os_kind() != 2: proc::capture_simple(["chmod", "700", d[..]], 2000)
+	if os_kind() != 2 && envs("HN_NO_CHMOD").len == 0: proc::capture_simple(["chmod", "700", d[..]], 2000)
 	net::tls_system_roots()
 	cd := str(d[..], "/certs"); ls byte[>..] ~= []; pem byte[>..] ~= []
 	if list_dir(cd[..], ls):
