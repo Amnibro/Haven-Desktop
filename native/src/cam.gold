@@ -1,10 +1,15 @@
 into cam.he
 lang he
 namespace cam
-use std, ffi, os, gfx.codec_png, gfx.codec_jpeg
+use proc, os, gfx.codec_png, gfx.codec_jpeg
 
 ```he
+namespace cam
 use proc
+use ffi
+use os
+use gfx.codec_png
+use gfx.codec_jpeg
 extern "libSDL3.so.0" {
 	c_init(flags u32) bool = "SDL_InitSubSystem";
 	c_list(count uint) uint = "SDL_GetCameras";
@@ -29,6 +34,8 @@ bars(s Src&):
 		for x s.w:
 			o := (y * s.w + x) * 4; k := ((x + s.n * 4) * 4 / s.w) % 4; s.px[o] = (if k == 0 { 220 } else if k == 1 { 30 } else { 40 }) as! byte; s.px[o + 1] = (if k == 1 { 200 } else if k == 2 { 40 } else { 30 }) as! byte; s.px[o + 2] = (if k == 2 { 230 } else if k == 3 { 200 } else { 30 }) as! byte
 shoot(s Src&):
+	mb byte[>..] ~= []; env("HN_MOBILE", mb)
+	if mb.len > 0: return
 	t := str(s.dir, "/shot.tmp.jpg"); p := str(s.dir, "/shot.jpg")
 	if os_kind() == 1: proc::spawn(["sh", "-c", "screencapture -x -t jpg \"$1\" >/dev/null 2>&1 && mv -f \"$1\" \"$2\" 2>/dev/null", "_", t[..], p[..]], ""); return
 	if os_kind() == 2:
@@ -76,4 +83,5 @@ grab(s Src&, now real) bool:
 		ffi::read(pp + ((y * sh / s.h) * pitch) as uint, s.row[..]); o ~= y * s.w * 4
 		for x s.w { q := (x * sw / s.w) * 4; s.px[o] = s.row[q]; s.px[o + 1] = s.row[q + 1]; s.px[o + 2] = s.row[q + 2]; o += 4 }
 	c_kill(cv); s.at = now; s.n += 1; true
+
 ```

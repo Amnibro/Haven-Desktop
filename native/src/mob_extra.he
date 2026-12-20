@@ -1,0 +1,204 @@
+namespace mob_extra
+use core
+use mob_look
+use mob_icons
+use json
+use os
+use ui
+use gfx
+use math
+use net.http
+struct BotRule { trig byte[>..] = [], rep byte[>..] = [], on bool = true, cd int = 5, last real = 0.0 }
+struct Extra { trust byte[>..][>..] = [], lg_url byte[>..] = [], lg_host byte[>..] = [], lg_bad int = 0, lg_tr bool = false, bots BotRule[>..] = [], b_tr byte[>..] = [], b_tl int = 0, b_rp byte[>..] = [], b_rl int = 0, b_seen int = 0, g_req net::Http[>..] = [], g_q byte[>..] = [], g_ql int = 0, g_urls byte[>..][>..] = [], g_prev byte[>..][>..] = [], g_lbl byte[>..][>..] = [], g_ld bool = false, s_req net::Http[>..] = [], s_nm byte[>..][>..] = [], s_url byte[>..][>..] = [], s_ld bool = false, f_gal bool = false, f_t byte[>..] = [], f_tl int = 0, f_b byte[>..] = [], f_bl int = 0, f_tag byte[>..] = [], locked bool = false, bg_at real = 0.0, pin_in byte[>..] = [], lock_err byte[>..] = [], tut_step int = 0, up_ep byte[>..] = [], up_st byte[>..] = [] }
+init(e Extra&, dir const byte[:]):
+	e.b_tr.resize(96, 0); e.b_rp.resize(256, 0); e.g_q.resize(96, 0); e.f_t.resize(128, 0); e.f_b.resize(512, 0)
+	load_trust(e, dir); load_bots(e, dir); load_up(e, dir)
+	if mob_look::LOOK.app_lock && mob_look::LOOK.lock_pin.len >= 4: e.locked = true
+low_s(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i s.len: c := s[i]; o.push(if c >= 'A' && c <= 'Z' { (c + 32) as! byte } else { c })
+	o
+url_enc(s const byte[:]) byte[>..]:
+	hx := "0123456789ABCDEF"; o byte[>..] ~= []
+	for i s.len:
+		c := s[i] as int
+		if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95 || c == 46: o.push(s[i])
+		else if c == 32: o.push('+')
+		else: o.push('%'); o.push(hx[(c >> 4) & 15]); o.push(hx[c & 15])
+	o
+url_host(u const byte[:]) byte[>..]:
+	p := find(u, "://"); a := if p >= 0 { p + 3 } else { 0 }; b ~= a
+	while b < u.len && u[b] != '/' && u[b] != '?' && u[b] != '#': b += 1
+	at := find(u[a..b], "@"); s0 := if at >= 0 { a + at + 1 } else { a }
+	co := find(u[s0..b], ":"); e0 := if co >= 0 { s0 + co } else { b }
+	low_s(u[s0..e0])
+is_ip_host(h const byte[:]) bool:
+	if h.len == 0: return false
+	dots ~= 0
+	for i h.len:
+		if h[i] == '.': dots += 1
+		else if h[i] < '0' || h[i] > '9': return false
+	dots == 3
+load_trust(e Extra&, dir const byte[:]):
+	b byte[>..] ~= []; d json::Doc ~= json::Doc{}
+	if !read_file(str(dir, "/trusted_hosts.json")[..], b): return
+	r, er := json::parse(b[..], d); c ~= if r < 0 { -1 } else { d.nodes[r].first }
+	while c >= 0:
+		s, ok := json::as_string(d, c)
+		if ok && s.len > 0: e.trust.push(str(s))
+		c = d.nodes[c].next
+save_trust(e Extra&, dir const byte[:]):
+	o byte[>..] ~= []; o.push('[')
+	for i e.trust.len:
+		if i > 0: o.push(',')
+		json::format_string(o, e.trust[i][..])
+	o.push(']'); write_file_atomic(str(dir, "/trusted_hosts.json")[..], o[..])
+is_trusted(e Extra&, h const byte[:]) bool:
+	for i e.trust.len: if e.trust[i][..] == h: return true
+	false
+trust_host(e Extra&, dir const byte[:], h const byte[:]):
+	if h.len == 0 || is_trusted(e, h): return
+	e.trust.push(str(h)); save_trust(e, dir)
+link_verdict(e Extra&, u const byte[:], srv_base const byte[:]) int:
+	h := url_host(u); sh := url_host(srv_base)
+	if h.len == 0 || h[..] == sh[..] || is_trusted(e, h[..]): return 0
+	p := find(u, "://"); a := if p >= 0 { p + 3 } else { 0 }; b ~= a
+	while b < u.len && u[b] != '/' && u[b] != '?' && u[b] != '#': b += 1
+	if find(u[a..b], "@") >= 0 || find(h[..], "xn--") >= 0 || is_ip_host(h[..]): return 2
+	if starts_with(u, "http://"): return 2
+	1
+apply_emote_words(msg const byte[:], names const byte[>..][:]) byte[>..]:
+	if !mob_look::LOOK.emote_words || msg.len == 0 || names.len == 0 || msg[0] == '/': return str(msg)
+	o byte[>..] ~= []; i ~= 0; in_c ~= false
+	while i < msg.len:
+		if msg[i] == '`': in_c = !in_c; o.push(msg[i]); i += 1; continue
+		if in_c || msg[i] == ' ' || msg[i] == '\n' || msg[i] == '\t': o.push(msg[i]); i += 1; continue
+		j ~= i
+		while j < msg.len && msg[j] != ' ' && msg[j] != '\n' && msg[j] != '\t' && msg[j] != '`': j += 1
+		tok := msg[i..j]; hit ~= false
+		for k names.len: if names[k][..] == tok: hit = true; break
+		if hit: o.push(':'); o.append(tok); o.push(':')
+		else: o.append(tok)
+		i = j
+	o
+load_bots(e Extra&, dir const byte[:]):
+	b byte[>..] ~= []; d json::Doc ~= json::Doc{}
+	if !read_file(str(dir, "/easybots.json")[..], b): return
+	r, er := json::parse(b[..], d); c ~= if r < 0 { -1 } else { d.nodes[r].first }
+	while c >= 0:
+		tr := core::gs(d, c, "trigger"); rp := core::gs(d, c, "reply")
+		if tr.len > 0 && rp.len > 0: e.bots.push(BotRule{trig: tr, rep: rp, on: core::gb(d, c, "on"), cd: max(2, core::gi(d, c, "cd"))})
+		c = d.nodes[c].next
+save_bots(e Extra&, dir const byte[:]):
+	o byte[>..] ~= []; o.push('[')
+	for i e.bots.len:
+		if i > 0: o.push(',')
+		o.append("{\"trigger\":"); json::format_string(o, e.bots[i].trig[..]); o.append(",\"reply\":"); json::format_string(o, e.bots[i].rep[..])
+		o.append(str(",\"on\":", if e.bots[i].on { "true" } else { "false" }, ",\"cd\":", e.bots[i].cd, "}")[..])
+	o.push(']'); write_file_atomic(str(dir, "/easybots.json")[..], o[..])
+rep_var(src const byte[:], pat const byte[:], val const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < src.len:
+		if i + pat.len <= src.len && src[i..i + pat.len] == pat: o.append(val); i += pat.len
+		else: o.push(src[i]); i += 1
+	o
+bot_step(e Extra&, s core::Srv&):
+	if e.bots.len == 0 || s.msgs.len == 0 || s.st != core::S_LIVE: return
+	let ms .= s.msgs[s.msgs.len - 1]
+	if ms.id <= e.b_seen: return
+	if e.b_seen == 0: e.b_seen = ms.id; return
+	e.b_seen = ms.id
+	if ms.uid == s.uid || ms.hook || ms.burned: return
+	lt := low_s(ms.text[..]); now := clock()
+	for i e.bots.len:
+		if !e.bots[i].on || now - e.bots[i].last < (e.bots[i].cd as real): continue
+		tr := low_s(e.bots[i].trig[..])
+		if tr.len > 0 && find(lt[..], tr[..]) >= 0:
+			e.bots[i].last = now; ck := core::find_chan(s, s.cur[..]); cn := if ck >= 0 { s.chans[ck].name[..] } else { "chat" }
+			r0 := rep_var(e.bots[i].rep[..], "{user}", ms.user[..])
+			r1 := rep_var(r0[..], "{channel}", cn)
+			r2 := rep_var(r1[..], "{rand}", str(((time() as int * 1103515245 + ms.id * 12345) & 0x7FFFFFFF) % 100 + 1)[..])
+			core::say(s, r2[..], ms.id); break
+gif_fetch(e Extra&, s core::Srv&, q const byte[:]):
+	if s.base.len == 0 || s.token.len == 0: return
+	p := if q.len > 0 { str(s.base, "/api/gif/search?q=", url_enc(q), "&limit=20") } else { str(s.base, "/api/gif/trending?limit=20") }
+	e.g_req.clear(); e.g_req.push(net::http_start("GET", p[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); e.g_ld = true
+sticker_fetch(e Extra&, s core::Srv&):
+	if s.base.len == 0 || s.token.len == 0: return
+	e.s_req.clear(); e.s_req.push(net::http_start("GET", str(s.base, "/api/stickers")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); e.s_ld = true
+media_pump(e Extra&):
+	if e.g_req.len > 0 && net::http_pump(e.g_req[0]) != net::HTTP_PENDING:
+		st := e.g_req[0].status; bd := str(e.g_req[0].body[..]); e.g_req.clear(); e.g_ld = false
+		if st == 200:
+			d json::Doc ~= json::Doc{}; r, er := json::parse(bd[..], d)
+			arr := if r >= 0 && json::kind(d, r) == json::K_ARR { r } else { json::member(d, r, "results") }
+			e.g_urls.clear(); e.g_prev.clear(); e.g_lbl.clear(); c ~= core::kids(d, arr)
+			while c >= 0 && e.g_urls.len < 20:
+				u := core::first(core::gs(d, c, "url"), core::gs(d, c, "gif"), core::gs(d, c, "media_url"))
+				pv := core::first(core::gs(d, c, "preview"), core::gs(d, c, "tinygif"), u)
+				if u.len > 0: e.g_urls.push(u); e.g_prev.push(pv); e.g_lbl.push(core::first(core::gs(d, c, "title"), str("GIF"), str("")))
+				c = d.nodes[c].next
+	if e.s_req.len > 0 && net::http_pump(e.s_req[0]) != net::HTTP_PENDING:
+		st := e.s_req[0].status; bd := str(e.s_req[0].body[..]); e.s_req.clear(); e.s_ld = false
+		if st == 200:
+			d json::Doc ~= json::Doc{}; r, er := json::parse(bd[..], d)
+			arr := if r >= 0 && json::kind(d, r) == json::K_ARR { r } else { json::member(d, r, "stickers") }
+			e.s_nm.clear(); e.s_url.clear(); c ~= core::kids(d, arr)
+			while c >= 0 && e.s_nm.len < 40:
+				nm := core::gs(d, c, "name"); u := core::first(core::gs(d, c, "url"), core::gs(d, c, "image"), core::gs(d, c, "path"))
+				if nm.len > 0 && u.len > 0: e.s_nm.push(nm); e.s_url.push(u)
+				c = d.nodes[c].next
+is_video_url(u const byte[:]) bool:
+	l := low_s(u); q := find(l[..], "?"); s := if q >= 0 { l[0..q] } else { l[..] }
+	ends_with(s, ".mp4") || ends_with(s, ".webm") || ends_with(s, ".mov") || ends_with(s, ".m4v")
+is_nsfw_msg(text const byte[:]) bool:
+	if !mob_look::LOOK.hide_nsfw: return false
+	l := low_s(text)
+	find(l[..], "[nsfw]") >= 0 || find(l[..], "#nsfw") >= 0 || find(l[..], "nsfw:") >= 0
+load_up(e Extra&, dir const byte[:]):
+	b byte[>..] ~= []
+	if read_file(str(dir, "/up-endpoint.txt")[..], b): e.up_ep = str(trim(b[..]))
+	b.clear()
+	if read_file(str(dir, "/up-status.txt")[..], b): e.up_st = str(trim(b[..]))
+poll_lock(e Extra&, dir const byte[:], focused bool):
+	if !focused && e.bg_at == 0.0: e.bg_at = clock()
+	if focused && e.bg_at > 0.0:
+		el := clock() - e.bg_at; e.bg_at = 0.0
+		if mob_look::LOOK.app_lock && mob_look::LOOK.lock_pin.len >= 4 && el >= (mob_look::LOOK.lock_after as real): e.locked = true; e.pin_in.clear(); e.lock_err.clear()
+	b byte[>..] ~= []
+	if e.locked && read_file(str(dir, "/auth-res")[..], b):
+		delete_file(str(dir, "/auth-res")[..])
+		if trim(b[..]) == "ok": e.locked = false; e.pin_in.clear(); e.lock_err.clear()
+		else: e.lock_err = str("Biometric unlock cancelled")
+	load_up(e, dir)
+req_bio(dir const byte[:]): write_file_atomic(str(dir, "/auth-req")[..], "1")
+draw_lock(c ui::Context, e Extra&, x f32, y f32, w f32, h f32, f_r ui::Font, f_sb ui::Font, f_lg ui::Font, dir const byte[:], sc f32, is_mob bool):
+	t := mob_look::theme(); mp0 := gfx::mouse_pos(); mp := float2{mp0.x / sc, mp0.y / sc}; rel := gfx::mouse_released(1)
+	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, mob_look::col_opaque(t.bg_primary))
+	cx := x + w * 0.5; yy ~= y + max(48.0, h * 0.14)
+	mob_icons::draw(c, 19, cx, yy + 22.0, 40.0, t.accent); yy += 56.0
+	tl := "Haven Locked"; tw := ui::text_width(f_lg, tl)
+	ui::draw_text(c, ui::rect(cx - tw * 0.5, yy, tw + 12.0, 28.0), tl, f_lg, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_primary)); yy += 40.0
+	for di 4:
+		dx := cx - 54.0 + (di as f32) * 32.0; r := ui::rect(dx, yy, 14.0, 14.0)
+		if di < e.pin_in.len: ui::fill_circle(c, r, mob_look::col_opaque(t.accent))
+		else: ui::stroke_circle(c, r, 1.5, mob_look::col_opaque(t.border_light))
+	yy += 30.0
+	if e.lock_err.len > 0:
+		ew := ui::text_width(f_r, e.lock_err[..])
+		ui::draw_text(c, ui::rect(cx - ew * 0.5, yy, ew + 12.0, 20.0), e.lock_err[..], f_r, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.danger))
+	yy += 30.0; ks := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Bio", "0", "Del"]; bw := min(76.0, (w - 96.0) / 3.0); sx := cx - (bw * 3.0 + 24.0) * 0.5
+	for ki 12:
+		rx := sx + (ki % 3) as f32 * (bw + 12.0); ry := yy + (ki / 3) as f32 * 64.0; rr := ui::rect(rx, ry, bw, 52.0)
+		hov := mp.x >= rr.x && mp.y >= rr.y && mp.x < rr.x + rr.w && mp.y < rr.y + rr.h
+		bg u32 := if hov { t.bg_hover } else { t.bg_card }
+		ui::fill_rect(c, rr, mob_look::rad(12.0), mob_look::col_opaque(bg)); ui::stroke_rect(c, rr, mob_look::rad(12.0), 1.0, mob_look::col_opaque(t.border))
+		kw := ui::text_width(f_sb, ks[ki])
+		ui::draw_text(c, ui::rect(rr.x + (rr.w - kw) * 0.5, rr.y + 17.0, kw + 8.0, 20.0), ks[ki], f_sb, mob_look::col_opaque(bg), mob_look::col_opaque(if ki == 9 { t.accent } else { t.text_primary }))
+		if rel && hov:
+			if ki == 9: if is_mob { req_bio(dir) } else { e.lock_err = str("Enter PIN on desktop") }
+			else if ki == 11: if e.pin_in.len > 0 { e.pin_in.resize(e.pin_in.len - 1, 0) }
+			else if e.pin_in.len < 8:
+				e.pin_in.append(ks[ki]); e.lock_err.clear()
+				if e.pin_in[..] == mob_look::LOOK.lock_pin[..]: e.locked = false; e.pin_in.clear()
+				else if e.pin_in.len >= mob_look::LOOK.lock_pin.len: e.lock_err = str("Wrong PIN"); e.pin_in.clear()

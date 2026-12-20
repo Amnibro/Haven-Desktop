@@ -1,0 +1,581 @@
+namespace mob_games
+use mob_look
+use json
+use os
+use ui
+use gfx
+use math
+struct Games { active int = -1, score int = 0, best int[13] = [0; 13], over bool = false, won bool = false, seed int = 1234577, flag_m bool = false, sel int = -1, turn int = 0, acc f32 = 0.0, sx0 f32 = 0.0, sy0 f32 = 0.0, swp bool = false, b int[>..] = [], vis int[>..] = [], aux int[>..] = [], snx int[>..] = [], sny int[>..] = [], sdir int = 1, ax int = 0, ay int = 0, tp int = 0, tr int = 0, tx int = 3, ty int = 0, td_idle bool = false, td_gold int = 80, td_lives int = 15, td_wave int = 1, td_pick int = 1, td_ex f32[>..] = [], td_ey f32[>..] = [], td_hp f32[>..] = [], td_mhp f32[>..] = [], td_wp int[>..] = [], td_sl f32[>..] = [], td_sp int = 0, td_cd f32 = 0.0 }
+HEX_PT float2[6] ~= [float2{0.0, 0.0}; 6]
+rng(g Games&) int: g.seed = ((g.seed * 1103515245 + 12345) & 0x7FFFFFFF); g.seed
+load_best(g Games&, dir const byte[:]):
+	b byte[>..] ~= []; d json::Doc ~= json::Doc{}
+	if !read_file(str(dir, "/game_scores.json")[..], b): return
+	r, er := json::parse(b[..], d); c ~= if r < 0 { -1 } else { d.nodes[r].first }; i ~= 0
+	while c >= 0 && i < 13:
+		v, ok := parse_int(json::text_of(d, c))
+		if ok && v > 0: g.best[i] = v
+		c = d.nodes[c].next; i += 1
+save_best(g Games&, dir const byte[:]):
+	if g.active >= 0 && g.active < 13 && g.score > g.best[g.active]: g.best[g.active] = g.score
+	o byte[>..] ~= []; o.push('[')
+	for i 13: o.append(str(if i > 0 { "," } else { "" }, g.best[i])[..])
+	o.push(']'); write_file_atomic(str(dir, "/game_scores.json")[..], o[..])
+title_of(k int) const byte[:]:
+	ts := ["2048", "Snake", "Minesweeper", "Hexsweeper", "Tetris", "Connect Four", "Checkers", "Chess", "Sudoku", "Solitaire", "Bejeweled", "Color Blast", "Tower Defense"]
+	ts[clamp(k, 0, 12)]
+hit(mp float2, r ui::Rect) bool: mp.x >= r.x && mp.y >= r.y && mp.x < r.x + r.w && mp.y < r.y + r.h
+btn(c ui::Context, mp float2, rel bool, r ui::Rect, lb const byte[:], bg u32, fg u32, f ui::Font) bool:
+	hov := hit(mp, r); fl u32 := if hov { mob_look::mix(bg, 0xFFFFFFFF as u32, 0.08) } else { bg }
+	ui::fill_rect(c, r, mob_look::rad(8.0), mob_look::col_opaque(fl))
+	tw := ui::text_width(f, lb)
+	ui::draw_text(c, ui::rect(r.x + max(3.0, (r.w - tw) * 0.5), r.y + max(2.0, (r.h - 16.0) * 0.5), r.w - 6.0, 20.0), lb, f, mob_look::col_opaque(fl), mob_look::col_opaque(fg))
+	rel && hov
+g2048_spawn(g Games&):
+	es int[>..] ~= []
+	for i 16: if g.b[i] == 0: es.push(i)
+	if es.len > 0: g.b[es[rng(g) % es.len]] = if rng(g) % 10 == 0 { 4 } else { 2 }
+g2048_move(g Games&, d int, dir const byte[:]):
+	moved ~= false
+	for r 4:
+		ln int[4] ~= [0; 4]; ln_n ~= 0
+		for k 4:
+			idx := if d == 0 { r * 4 + k } else if d == 1 { r * 4 + (3 - k) } else if d == 2 { k * 4 + r } else { (3 - k) * 4 + r }
+			if g.b[idx] > 0: ln[ln_n] = g.b[idx]; ln_n += 1
+		out int[4] ~= [0; 4]; on ~= 0; i ~= 0
+		while i < ln_n:
+			if i + 1 < ln_n && ln[i] == ln[i + 1]: out[on] = ln[i] * 2; g.score += out[on]; on += 1; i += 2
+			else: out[on] = ln[i]; on += 1; i += 1
+		for k 4:
+			idx := if d == 0 { r * 4 + k } else if d == 1 { r * 4 + (3 - k) } else if d == 2 { k * 4 + r } else { (3 - k) * 4 + r }
+			if g.b[idx] != out[k]: moved = true; g.b[idx] = out[k]
+	if moved: g2048_spawn(g); save_best(g, dir)
+tet_cell(p int, r int, k int) int:
+	sh := [0x0F00, 0x2222, 0x00F0, 0x4444, 0x6600, 0x6600, 0x6600, 0x6600, 0x0E40, 0x4C40, 0x4E00, 0x4640, 0x06C0, 0x8C40, 0x06C0, 0x8C40, 0x0C60, 0x4C80, 0x0C60, 0x4C80, 0x8E00, 0x6440, 0x0E20, 0x44C0, 0x2E00, 0x4460, 0x0E80, 0xC440]
+	mask := sh[p * 4 + (r & 3)]; bit := 15 - k
+	(mask >> bit) & 1
+tet_fits(g Games&, p int, r int, x int, y int) bool:
+	for k 16:
+		if tet_cell(p, r, k) == 0: continue
+		nx := x + (k % 4); ny := y + (k / 4)
+		if nx < 0 || nx >= 10 || ny >= 18: return false
+		if ny >= 0 && g.b[ny * 10 + nx] != 0: return false
+	true
+tet_lock(g Games&, dir const byte[:]):
+	for k 16:
+		if tet_cell(g.tp, g.tr, k) == 0: continue
+		nx := g.tx + (k % 4); ny := g.ty + (k / 4)
+		if ny >= 0 && ny < 18 && nx >= 0 && nx < 10: g.b[ny * 10 + nx] = g.tp + 1
+	y ~= 17
+	while y >= 0:
+		full ~= true
+		for x 10: if g.b[y * 10 + x] == 0: full = false
+		if full:
+			g.score += 100
+			for yy y:
+				ry := y - yy
+				for x 10: g.b[ry * 10 + x] = g.b[(ry - 1) * 10 + x]
+			for x 10: g.b[x] = 0
+		else: y -= 1
+	g.tp = rng(g) % 7; g.tr = 0; g.tx = 3; g.ty = 0; save_best(g, dir)
+	if !tet_fits(g, g.tp, g.tr, g.tx, g.ty): g.over = true
+ms_open(g Games&, idx int, w int, h int, hex bool):
+	if g.vis[idx] != 0: return
+	if g.b[idx] == -1: g.vis[idx] = 1; g.over = true; return
+	q int[>..] ~= []; q.push(idx); g.vis[idx] = 1
+	while q.len > 0:
+		cur := q[q.len - 1]; q.resize(q.len - 1, 0); g.score += 10
+		if g.b[cur] != 0: continue
+		cx := cur % w; cy := cur / w
+		if hex:
+			dx0 := if (cy & 1) == 0 { [-1, 0, -1, 1, -1, 0] } else { [0, 1, -1, 1, 0, 1] }
+			dy0 := [-1, -1, 0, 0, 1, 1]
+			for ni 6:
+				nx := cx + dx0[ni]; ny := cy + dy0[ni]
+				if nx >= 0 && nx < w && ny >= 0 && ny < h:
+					nidx := ny * w + nx
+					if g.vis[nidx] == 0 && g.b[nidx] >= 0: g.vis[nidx] = 1; q.push(nidx)
+		else:
+			for dy -1..2:
+				for dx -1..2:
+					if dx == 0 && dy == 0: continue
+					nx := cx + dx; ny := cy + dy
+					if nx >= 0 && nx < w && ny >= 0 && ny < h:
+						nidx := ny * w + nx
+						if g.vis[nidx] == 0 && g.b[nidx] >= 0: g.vis[nidx] = 1; q.push(nidx)
+	rem ~= 0
+	for i w * h: if g.b[i] >= 0 && g.vis[i] != 1: rem += 1
+	if rem == 0: g.won = true
+c4_win(b const int[:], p int) bool:
+	for y 6:
+		for x 7:
+			if b[y * 7 + x] != p: continue
+			dirs := [[1, 0], [0, 1], [1, 1], [1, -1]]
+			for di 4:
+				dx := dirs[di][0]; dy := dirs[di][1]; ok ~= true
+				for k 4:
+					nx := x + dx * k; ny := y + dy * k
+					if nx < 0 || nx >= 7 || ny < 0 || ny >= 6 || b[ny * 7 + nx] != p: ok = false; break
+				if ok: return true
+	false
+c4_drop(b int[:], col int, p int) int:
+	y ~= 5
+	while y >= 0:
+		if b[y * 7 + col] == 0: b[y * 7 + col] = p; return y
+		y -= 1
+	-1
+chess_ok(b const int[:], fr int, to int) bool:
+	p := b[fr]; t := b[to]
+	if p == 0 || (p > 0 && t > 0) || (p < 0 && t < 0): return false
+	fx := fr % 8; fy := fr / 8; tx := to % 8; ty := to / 8; dx := tx - fx; dy := ty - fy; adx := abs(dx); ady := abs(dy); ap := abs(p)
+	if ap == 1:
+		dir := if p > 0 { -1 } else { 1 }; sr := if p > 0 { 6 } else { 1 }
+		if dx == 0 && dy == dir && t == 0: return true
+		if dx == 0 && dy == dir * 2 && fy == sr && t == 0 && b[(fy + dir) * 8 + fx] == 0: return true
+		return adx == 1 && dy == dir && t != 0
+	if ap == 2: return (adx == 1 && ady == 2) || (adx == 2 && ady == 1)
+	if ap == 6: return adx <= 1 && ady <= 1 && (adx + ady > 0)
+	if ap == 3 && adx != ady: return false
+	if ap == 4 && dx != 0 && dy != 0: return false
+	if ap == 5 && dx != 0 && dy != 0 && adx != ady: return false
+	sx := if dx > 0 { 1 } else if dx < 0 { -1 } else { 0 }; sy := if dy > 0 { 1 } else if dy < 0 { -1 } else { 0 }
+	cx ~= fx + sx; cy ~= fy + sy
+	while cx != tx || cy != ty:
+		if b[cy * 8 + cx] != 0: return false
+		cx += sx; cy += sy
+	true
+chess_ai(g Games&):
+	best_s ~= -9999; bf ~= -1; bt ~= -1; vals := [0, 10, 30, 32, 50, 90, 900]
+	for fr 64:
+		if g.b[fr] >= 0: continue
+		for to 64:
+			if !chess_ok(g.b[..], fr, to): continue
+			sc := vals[abs(g.b[to])] * 10 + (if to % 8 >= 2 && to % 8 <= 5 && to / 8 >= 2 && to / 8 <= 5 { 8 } else { 0 }) + (rng(g) % 5)
+			if sc > best_s: best_s = sc; bf = fr; bt = to
+	if bf >= 0:
+		if g.b[bt] == 6: g.over = true
+		g.b[bt] = g.b[bf]; g.b[bf] = 0
+		if g.b[bt] == -1 && bt / 8 == 7: g.b[bt] = -5
+	else: g.won = true
+chk_ai(g Games&):
+	bf ~= -1; bt ~= -1; bcap ~= -1
+	for fr 64:
+		p := g.b[fr]
+		if p >= 0: continue
+		fx := fr % 8; fy := fr / 8
+		for dy [-2, 2, -1, 1]:
+			if p == -1 && dy < 0: continue
+			for dx [-2, 2, -1, 1]:
+				if abs(dx) != abs(dy): continue
+				tx := fx + dx; ty := fy + dy
+				if tx < 0 || tx >= 8 || ty < 0 || ty >= 8 || g.b[ty * 8 + tx] != 0: continue
+				if abs(dx) == 2:
+					mid := (fy + dy / 2) * 8 + (fx + dx / 2)
+					if g.b[mid] > 0: bf = fr; bt = ty * 8 + tx; bcap = mid; break
+				else if bf < 0: bf = fr; bt = ty * 8 + tx
+			if bcap >= 0: break
+		if bcap >= 0: break
+	if bf >= 0:
+		g.b[bt] = g.b[bf]; g.b[bf] = 0
+		if bcap >= 0: g.b[bcap] = 0
+		if g.b[bt] == -1 && bt / 8 == 7: g.b[bt] = -2
+	else: g.won = true
+bej_clear(g Games&) int:
+	mk int[64] ~= [0; 64]; hit_n ~= 0
+	for y 8:
+		for x 6:
+			v := g.b[y * 8 + x]
+			if v > 0 && g.b[y * 8 + x + 1] == v && g.b[y * 8 + x + 2] == v: mk[y * 8 + x] = 1; mk[y * 8 + x + 1] = 1; mk[y * 8 + x + 2] = 1
+	for x 8:
+		for y 6:
+			v := g.b[y * 8 + x]
+			if v > 0 && g.b[(y + 1) * 8 + x] == v && g.b[(y + 2) * 8 + x] == v: mk[y * 8 + x] = 1; mk[(y + 1) * 8 + x] = 1; mk[(y + 2) * 8 + x] = 1
+	for i 64: if mk[i] == 1: g.b[i] = 0; hit_n += 1
+	if hit_n > 0:
+		for x 8:
+			wy ~= 7
+			for k 8:
+				y := 7 - k
+				if g.b[y * 8 + x] != 0: g.b[wy * 8 + x] = g.b[y * 8 + x]; if wy != y { g.b[y * 8 + x] = 0 }; wy -= 1
+			while wy >= 0: g.b[wy * 8 + x] = (rng(g) % 7) + 1; wy -= 1
+	hit_n
+td_wp_x(i int) f32:
+	xs := [0.0 as f32, 6.5 as f32, 6.5 as f32, 1.5 as f32, 1.5 as f32, 7.5 as f32]
+	xs[clamp(i, 0, 5)]
+td_wp_y(i int) f32:
+	ys := [1.5 as f32, 1.5 as f32, 3.5 as f32, 3.5 as f32, 5.5 as f32, 5.5 as f32]
+	ys[clamp(i, 0, 5)]
+start(g Games&, kind int):
+	g.active = kind; g.score = 0; g.over = false; g.won = false; g.sel = -1; g.turn = 0; g.acc = 0.0; g.flag_m = false
+	g.b.clear(); g.vis.clear(); g.aux.clear(); g.snx.clear(); g.sny.clear(); g.seed = ((time() as int) ^ (kind * 7919 + 31337)) & 0x7FFFFFFF
+	if kind == 0:
+		g.b.resize(16, 0); g2048_spawn(g); g2048_spawn(g)
+	else if kind == 1:
+		g.sdir = 1; g.snx.push(8); g.sny.push(8); g.snx.push(7); g.sny.push(8); g.snx.push(6); g.sny.push(8)
+		g.ax = rng(g) % 16; g.ay = rng(g) % 16
+	else if kind == 2 || kind == 3:
+		w := if kind == 2 { 9 } else { 7 }; h := w; n := w * h; mines := if kind == 2 { 10 } else { 8 }
+		g.b.resize(n, 0); g.vis.resize(n, 0); placed ~= 0
+		while placed < mines:
+			p := rng(g) % n
+			if g.b[p] == 0: g.b[p] = -1; placed += 1
+		for idx n:
+			if g.b[idx] == -1: continue
+			cx := idx % w; cy := idx / w; cnt ~= 0
+			if kind == 3:
+				dx0 := if (cy & 1) == 0 { [-1, 0, -1, 1, -1, 0] } else { [0, 1, -1, 1, 0, 1] }
+				dy0 := [-1, -1, 0, 0, 1, 1]
+				for ni 6:
+					nx := cx + dx0[ni]; ny := cy + dy0[ni]
+					if nx >= 0 && nx < w && ny >= 0 && ny < h && g.b[ny * w + nx] == -1: cnt += 1
+			else:
+				for dy -1..2:
+					for dx -1..2:
+						nx := cx + dx; ny := cy + dy
+						if nx >= 0 && nx < w && ny >= 0 && ny < h && g.b[ny * w + nx] == -1: cnt += 1
+			g.b[idx] = cnt
+	else if kind == 4:
+		g.b.resize(180, 0); g.tp = rng(g) % 7; g.tr = 0; g.tx = 3; g.ty = 0
+	else if kind == 5: g.b.resize(42, 0)
+	else if kind == 6:
+		g.b.resize(64, 0)
+		for y 8:
+			for x 8:
+				if ((x + y) & 1) == 1:
+					if y < 3: g.b[y * 8 + x] = -1
+					else if y > 4: g.b[y * 8 + x] = 1
+	else if kind == 7:
+		g.b.resize(64, 0); back := [4, 2, 3, 5, 6, 3, 2, 4]
+		for x 8: g.b[x] = -back[x]; g.b[8 + x] = -1; g.b[48 + x] = 1; g.b[56 + x] = back[x]
+	else if kind == 8:
+		g.b.resize(81, 0); g.vis.resize(81, 0); g.aux.resize(81, 0); sh := (rng(g) % 9) + 1
+		for y 9:
+			for x 9:
+				v := ((y * 3 + y / 3 + x + sh) % 9) + 1; g.aux[y * 9 + x] = v
+				if rng(g) % 10 < 5: g.b[y * 9 + x] = v; g.vis[y * 9 + x] = 1
+	else if kind == 9:
+		dk int[52] ~= [0; 52]
+		for i 52: dk[i] = i
+		for i 52: j := rng(g) % 52; tv := dk[i]; dk[i] = dk[j]; dk[j] = tv
+		g.b.resize(140, -1); g.vis.resize(7, 0); g.aux.resize(60, -1); idx ~= 0
+		for col 7:
+			for row col + 1: g.b[col * 20 + row] = dk[idx]; idx += 1
+			g.vis[col] = col
+		for k 4: g.aux[k] = 0
+		g.aux[4] = 24; g.aux[5] = -1
+		for k 24: g.aux[8 + k] = dk[idx]; idx += 1
+	else if kind == 10:
+		g.b.resize(64, 0)
+		for i 64: g.b[i] = (rng(g) % 7) + 1
+		while bej_clear(g) > 0: g.score = 0
+	else if kind == 11:
+		g.b.resize(100, 0)
+		for i 100: g.b[i] = (rng(g) % 5) + 1
+	else if kind == 12:
+		g.b.resize(48, 0); g.td_gold = 80; g.td_lives = 15; g.td_wave = 1; g.td_sp = 6; g.td_cd = 0.0; g.td_ex.clear(); g.td_ey.clear(); g.td_hp.clear(); g.td_mhp.clear(); g.td_wp.clear(); g.td_sl.clear()
+		for x 7: g.b[1 * 8 + x] = -1
+		g.b[2 * 8 + 6] = -1
+		for x 6: g.b[3 * 8 + x + 1] = -1
+		g.b[4 * 8 + 1] = -1
+		for x 7: g.b[5 * 8 + x + 1] = -1
+draw(c ui::Context, g Games&, x f32, y f32, w f32, h f32, f_r ui::Font, f_sb ui::Font, f_sm ui::Font, f_lg ui::Font, dt_ms f32, dir const byte[:], sc f32) bool:
+	if g.active < 0: return false
+	t := mob_look::theme(); on_acc u32 := mob_look::on_accent(t); mp0 := gfx::mouse_pos(); mp := float2{mp0.x / sc, mp0.y / sc}; rel := gfx::mouse_released(1)
+	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, mob_look::col_opaque(t.bg_primary))
+	ui::fill_rect(c, ui::rect(x, y, w, 52.0), 0.0, mob_look::col_opaque(t.bg_secondary)); ui::fill_rect(c, ui::rect(x, y + 51.0, w, 1.0), 0.0, mob_look::col_opaque(t.border))
+	if btn(c, mp, rel, ui::rect(x + 8.0, y + 8.0, 42.0, 36.0), "<", t.bg_tertiary, t.text_primary, f_sb): save_best(g, dir); g.active = -1; return true
+	ui::draw_text(c, ui::rect(x + 58.0, y + 8.0, w - 140.0, 18.0), title_of(g.active), f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary))
+	ui::draw_text(c, ui::rect(x + 58.0, y + 27.0, w - 140.0, 15.0), str("Score ", g.score, " · Best ", max(g.score, g.best[clamp(g.active, 0, 12)]))[..], f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
+	if btn(c, mp, rel, ui::rect(x + w - 74.0, y + 8.0, 66.0, 36.0), "Reset", t.bg_tertiary, t.text_primary, f_sm): start(g, g.active)
+	px := x + 12.0; pw := w - 24.0; gy := y + 62.0; gh := h - 74.0
+	if g.active == 0:
+		bs := min(pw, gh - 110.0); bx := x + (w - bs) * 0.5; cs := (bs - 20.0) / 4.0
+		if gfx::mouse_pressed(1) && hit(mp, ui::rect(bx, gy, bs, bs)): g.swp = true; g.sx0 = mp.x; g.sy0 = mp.y
+		if g.swp && rel:
+			g.swp = false; dx := mp.x - g.sx0; dy := mp.y - g.sy0
+			if abs(dx) > 22.0 || abs(dy) > 22.0: g2048_move(g, if abs(dx) > abs(dy) { if dx < 0.0 { 0 } else { 1 } } else { if dy < 0.0 { 2 } else { 3 } }, dir)
+		ui::fill_rect(c, ui::rect(bx, gy, bs, bs), 12.0, mob_look::col_opaque(t.bg_secondary))
+		cols := [0xFF252840 as u32, 0xFF3a3f68 as u32, 0xFF4c5288 as u32, 0xFF7c5cfc as u32, 0xFF9478ff as u32, 0xFFe8892b as u32, 0xFFf04747 as u32, 0xFF43b581 as u32, 0xFF40a8e0 as u32, 0xFFd4a844 as u32]
+		for i 16:
+			v := g.b[i]; ci ~= 0; tv ~= v
+			while tv > 1 && ci < 9: tv /= 2; ci += 1
+			r := ui::rect(bx + 4.0 + (i % 4) as f32 * (cs + 4.0), gy + 4.0 + (i / 4) as f32 * (cs + 4.0), cs, cs)
+			ui::fill_rect(c, r, 8.0, mob_look::col_opaque(cols[ci]))
+			if v > 0: s := str(v); tw := ui::text_width(f_sb, s[..]); ui::draw_text(c, ui::rect(r.x + (cs - tw) * 0.5, r.y + (cs - 18.0) * 0.5, tw + 6.0, 20.0), s[..], f_sb, mob_look::col_opaque(cols[ci]), ui::rgb(255, 255, 255))
+		by := gy + bs + 12.0; bw := (pw - 24.0) / 4.0; dl := ["<", ">", "^", "v"]
+		for di 4: if btn(c, mp, rel, ui::rect(px + (di as f32) * (bw + 8.0), by, bw, 46.0), dl[di], t.bg_card, t.text_primary, f_lg): g2048_move(g, di, dir)
+	else if g.active == 1:
+		bs := min(pw, gh - 120.0); bx := x + (w - bs) * 0.5; cs := bs / 16.0
+		if !g.over:
+			g.acc += dt_ms
+			if g.acc >= 145.0:
+				g.acc = 0.0; nx := (g.snx[0] + (if g.sdir == 1 { 1 } else if g.sdir == 3 { -1 } else { 0 }) + 16) % 16; ny := (g.sny[0] + (if g.sdir == 2 { 1 } else if g.sdir == 0 { -1 } else { 0 }) + 16) % 16
+				for i g.snx.len: if g.snx[i] == nx && g.sny[i] == ny: g.over = true
+				if !g.over:
+					eat := nx == g.ax && ny == g.ay
+					if eat: g.snx.push(0); g.sny.push(0); g.score += 10; save_best(g, dir); g.ax = rng(g) % 16; g.ay = rng(g) % 16
+					k ~= g.snx.len - 1
+					while k > 0: g.snx[k] = g.snx[k - 1]; g.sny[k] = g.sny[k - 1]; k -= 1
+					g.snx[0] = nx; g.sny[0] = ny
+		ui::fill_rect(c, ui::rect(bx, gy, bs, bs), 10.0, mob_look::col_opaque(t.bg_input)); ui::stroke_rect(c, ui::rect(bx, gy, bs, bs), 10.0, 1.0, mob_look::col_opaque(t.border))
+		ui::fill_circle(c, ui::rect(bx + g.ax as f32 * cs + 2.0, gy + g.ay as f32 * cs + 2.0, cs - 4.0, cs - 4.0), mob_look::col_opaque(t.danger))
+		for i g.snx.len: ui::fill_rect(c, ui::rect(bx + g.snx[i] as f32 * cs + 1.0, gy + g.sny[i] as f32 * cs + 1.0, cs - 2.0, cs - 2.0), 4.0, mob_look::col_opaque(if i == 0 { t.accent } else { t.success }))
+		by := gy + bs + 12.0; bw := (pw - 24.0) / 4.0; dl := ["^", ">", "v", "<"]
+		for di 4: if btn(c, mp, rel, ui::rect(px + (di as f32) * (bw + 8.0), by, bw, 48.0), dl[di], t.bg_card, t.text_primary, f_lg): if (di + 2) % 4 != g.sdir { g.sdir = di }
+	else if g.active == 2 || g.active == 3:
+		hex := g.active == 3; gw := if hex { 7 } else { 9 }; bs := min(pw, gh - 72.0); bx := x + (w - bs) * 0.5
+		if btn(c, mp, rel, ui::rect(px, gy, pw, 36.0), if g.flag_m { "Mode: Place Flag (tap to switch)" } else { "Mode: Reveal Tile (tap for Flag)" }, if g.flag_m { t.warning } else { t.bg_card }, if g.flag_m { mob_look::on_color(t.warning) } else { t.text_primary }, f_sm): g.flag_m = !g.flag_m
+		by := gy + 44.0; cs := bs / (gw as f32 + (if hex { 0.5 } else { 0.0 }))
+		for idx gw * gw:
+			cx := idx % gw; cy := idx / gw; rx := bx + (cx as f32 + (if hex && (cy & 1) == 1 { 0.5 } else { 0.0 })) * cs; ry := by + (cy as f32) * cs * (if hex { 0.88 } else { 1.0 })
+			r := ui::rect(rx + 1.0, ry + 1.0, cs - 2.0, cs - 2.0); st := g.vis[idx]
+			bg u32 := if st == 1 { if g.b[idx] == -1 { t.danger } else { t.bg_input } } else if st == 2 { t.warning } else { t.bg_card }
+			if hex:
+				for hi 6: a := (hi as f32) * 1.04719755 - 1.57079633; HEX_PT[hi] = float2{rx + cs * 0.5 + cos(a) * cs * 0.46, ry + cs * 0.5 + sin(a) * cs * 0.46}
+				ui::fill_polygon(c, HEX_PT[..], mob_look::col_opaque(bg)); ui::stroke_polygon(c, HEX_PT[..], 1.0, mob_look::col_opaque(t.border))
+			else: ui::fill_rect(c, r, 5.0, mob_look::col_opaque(bg)); ui::stroke_rect(c, r, 5.0, 1.0, mob_look::col_opaque(t.border))
+			lb := if st == 2 { str("F") } else if st == 1 && g.b[idx] == -1 { str("*") } else if st == 1 && g.b[idx] > 0 { str(g.b[idx]) } else { str("") }
+			if lb.len > 0: tw := ui::text_width(f_sb, lb[..]); ui::draw_text(c, ui::rect(rx + (cs - tw) * 0.5, ry + (cs - 16.0) * 0.5, tw + 6.0, 18.0), lb[..], f_sb, mob_look::col_opaque(bg), mob_look::col_opaque(if st == 2 { mob_look::on_color(t.warning) } else if g.b[idx] == 1 { t.text_link } else if g.b[idx] == 2 { t.success } else { t.danger }))
+			if !g.over && !g.won && rel && hit(mp, r):
+				if g.flag_m: if st != 1 { g.vis[idx] = if st == 2 { 0 } else { 2 } }
+				else if st == 0: ms_open(g, idx, gw, gw, hex); save_best(g, dir)
+	else if g.active == 4:
+		cs := min((pw - 16.0) / 10.0, (gh - 82.0) / 18.0); bw := cs * 10.0; bh := cs * 18.0; bx := x + (w - bw) * 0.5
+		if !g.over:
+			g.acc += dt_ms
+			if g.acc >= 460.0:
+				g.acc = 0.0
+				if tet_fits(g, g.tp, g.tr, g.tx, g.ty + 1): g.ty += 1
+				else: tet_lock(g, dir)
+		ui::fill_rect(c, ui::rect(bx, gy, bw, bh), 8.0, mob_look::col_opaque(t.bg_input)); ui::stroke_rect(c, ui::rect(bx, gy, bw, bh), 8.0, 1.0, mob_look::col_opaque(t.border))
+		pcols := [0xFF000000 as u32, 0xFF40a8e0 as u32, 0xFFfaa61a as u32, 0xFF7c5cfc as u32, 0xFF43b581 as u32, 0xFFf04747 as u32, 0xFF4a78ff as u32, 0xFFe8892b as u32]
+		for i 180: if g.b[i] > 0: ui::fill_rect(c, ui::rect(bx + (i % 10) as f32 * cs + 1.0, gy + (i / 10) as f32 * cs + 1.0, cs - 2.0, cs - 2.0), 3.0, mob_look::col_opaque(pcols[g.b[i]]))
+		for k 16:
+			if tet_cell(g.tp, g.tr, k) > 0 && g.ty + k / 4 >= 0: ui::fill_rect(c, ui::rect(bx + (g.tx + k % 4) as f32 * cs + 1.0, gy + (g.ty + k / 4) as f32 * cs + 1.0, cs - 2.0, cs - 2.0), 3.0, mob_look::col_opaque(pcols[g.tp + 1]))
+		cy0 := gy + bh + 10.0; cw4 := (pw - 24.0) / 4.0
+		if !g.over && btn(c, mp, rel, ui::rect(px, cy0, cw4, 48.0), "<", t.bg_card, t.text_primary, f_lg): if tet_fits(g, g.tp, g.tr, g.tx - 1, g.ty) { g.tx -= 1 }
+		if !g.over && btn(c, mp, rel, ui::rect(px + cw4 + 8.0, cy0, cw4, 48.0), "Rot", t.bg_card, t.accent, f_sb): if tet_fits(g, g.tp, (g.tr + 1) & 3, g.tx, g.ty) { g.tr = (g.tr + 1) & 3 }
+		if !g.over && btn(c, mp, rel, ui::rect(px + (cw4 + 8.0) * 2.0, cy0, cw4, 48.0), "Drop", t.bg_card, t.text_primary, f_sb): while tet_fits(g, g.tp, g.tr, g.tx, g.ty + 1) { g.ty += 1 }; tet_lock(g, dir)
+		if !g.over && btn(c, mp, rel, ui::rect(px + (cw4 + 8.0) * 3.0, cy0, cw4, 48.0), ">", t.bg_card, t.text_primary, f_lg): if tet_fits(g, g.tp, g.tr, g.tx + 1, g.ty) { g.tx += 1 }
+	else if g.active == 5:
+		cs := min(pw / 7.0, (gh - 40.0) / 6.0); bw := cs * 7.0; bh := cs * 6.0; bx := x + (w - bw) * 0.5
+		ui::fill_rect(c, ui::rect(bx, gy, bw, bh), 12.0, mob_look::col_opaque(t.bg_active))
+		for col 7:
+			cr := ui::rect(bx + col as f32 * cs, gy, cs, bh)
+			for row 6:
+				v := g.b[row * 7 + col]; dc u32 := if v == 1 { t.danger } else if v == 2 { t.warning } else { t.bg_primary }
+				ui::fill_circle(c, ui::rect(bx + col as f32 * cs + 4.0, gy + row as f32 * cs + 4.0, cs - 8.0, cs - 8.0), mob_look::col_opaque(dc))
+			if !g.over && !g.won && rel && hit(mp, cr) && c4_drop(g.b[..], col, 1) >= 0:
+				g.score += 10
+				if c4_win(g.b[..], 1): g.won = true; g.score += 100; save_best(g, dir)
+				else:
+					ai_c ~= -1
+					for tc 7:
+						ry := c4_drop(g.b[..], tc, 2)
+						if ry >= 0:
+							if c4_win(g.b[..], 2): ai_c = tc
+							g.b[ry * 7 + tc] = 0
+						if ai_c >= 0: break
+					if ai_c < 0:
+						for tc 7:
+							ry := c4_drop(g.b[..], tc, 1)
+							if ry >= 0:
+								if c4_win(g.b[..], 1): ai_c = tc
+								g.b[ry * 7 + tc] = 0
+							if ai_c >= 0: break
+					if ai_c < 0:
+						for ord [3, 2, 4, 1, 5, 0, 6]: if g.b[ord] == 0: ai_c = ord; break
+					if ai_c >= 0 && c4_drop(g.b[..], ai_c, 2) >= 0 && c4_win(g.b[..], 2): g.over = true
+	else if g.active == 6 || g.active == 7:
+		is_ch := g.active == 7; bs := min(pw, gh - 34.0); bx := x + (w - bs) * 0.5; cs := bs / 8.0
+		pnm := ["", "P", "N", "B", "R", "Q", "K"]
+		for idx 64:
+			cx := idx % 8; cy := idx / 8; r := ui::rect(bx + cx as f32 * cs, gy + cy as f32 * cs, cs, cs); dk := ((cx + cy) & 1) == 1
+			bg u32 := if g.sel == idx { t.accent } else if dk { t.bg_tertiary } else { t.bg_card }
+			ui::fill_rect(c, r, 0.0, mob_look::col_opaque(bg))
+			p := g.b[idx]
+			if p != 0:
+				if is_ch:
+					lb := pnm[abs(p)]; tw := ui::text_width(f_sb, lb)
+					ui::fill_circle(c, ui::rect(r.x + 5.0, r.y + 5.0, cs - 10.0, cs - 10.0), mob_look::col_opaque(if p > 0 { 0xFFe8eaf6 as u32 } else { 0xFF1a1d2e as u32 }))
+					ui::draw_text(c, ui::rect(r.x + (cs - tw) * 0.5, r.y + (cs - 16.0) * 0.5, tw + 4.0, 18.0), lb, f_sb, mob_look::col_opaque(if p > 0 { 0xFFe8eaf6 as u32 } else { 0xFF1a1d2e as u32 }), mob_look::col_opaque(if p > 0 { 0xFF141624 as u32 } else { 0xFFe8eaf6 as u32 }))
+				else:
+					ui::fill_circle(c, ui::rect(r.x + 5.0, r.y + 5.0, cs - 10.0, cs - 10.0), mob_look::col_opaque(if p > 0 { t.danger } else { 0xFF161824 as u32 }))
+					if abs(p) == 2: ui::stroke_circle(c, ui::rect(r.x + 9.0, r.y + 9.0, cs - 18.0, cs - 18.0), 2.0, mob_look::col_opaque(t.warning))
+			if !g.over && !g.won && rel && hit(mp, r):
+				if g.sel < 0: if p > 0 { g.sel = idx }
+				else if p > 0: g.sel = idx
+				else if is_ch:
+					if chess_ok(g.b[..], g.sel, idx):
+						if g.b[idx] == -6: g.won = true; g.score += 200; save_best(g, dir)
+						if g.b[idx] < 0: g.score += abs(g.b[idx]) * 10
+						g.b[idx] = g.b[g.sel]; g.b[g.sel] = 0; g.sel = -1
+						if g.b[idx] == 1 && idx / 8 == 0: g.b[idx] = 5
+						if !g.won: chess_ai(g)
+					else: g.sel = -1
+				else:
+					fx := g.sel % 8; fy := g.sel / 8; dx := cx - fx; dy := cy - fy; sp := g.b[g.sel]
+					ok_m := abs(dx) == abs(dy) && (sp == 2 || dy < 0)
+					if ok_m && abs(dx) == 1:
+						g.b[idx] = sp; g.b[g.sel] = 0; g.sel = -1; if sp == 1 && cy == 0 { g.b[idx] = 2 }; chk_ai(g)
+					else if ok_m && abs(dx) == 2 && g.b[(fy + dy / 2) * 8 + (fx + dx / 2)] < 0:
+						g.b[(fy + dy / 2) * 8 + (fx + dx / 2)] = 0; g.b[idx] = sp; g.b[g.sel] = 0; g.sel = -1; g.score += 25; save_best(g, dir)
+						if sp == 1 && cy == 0: g.b[idx] = 2
+						chk_ai(g)
+					else: g.sel = -1
+	else if g.active == 8:
+		bs := min(pw, gh - 108.0); bx := x + (w - bs) * 0.5; cs := bs / 9.0
+		for i 81:
+			cx := i % 9; cy := i / 9; r := ui::rect(bx + cx as f32 * cs, gy + cy as f32 * cs, cs, cs); v := g.b[i]
+			bad := v > 0 && v != g.aux[i]
+			bg u32 := if g.sel == i { t.bg_active } else if g.vis[i] == 1 { t.bg_card } else { t.bg_input }
+			ui::fill_rect(c, r, 0.0, mob_look::col_opaque(bg)); ui::stroke_rect(c, r, 0.0, 0.8, mob_look::col_opaque(t.border))
+			if v > 0: s := str(v); tw := ui::text_width(f_sb, s[..]); ui::draw_text(c, ui::rect(r.x + (cs - tw) * 0.5, r.y + (cs - 16.0) * 0.5, tw + 4.0, 18.0), s[..], f_sb, mob_look::col_opaque(bg), mob_look::col_opaque(if bad { t.danger } else if g.vis[i] == 1 { t.text_primary } else { t.accent }))
+			if rel && hit(mp, r) && g.vis[i] == 0: g.sel = i
+		for k 4:
+			ui::fill_rect(c, ui::rect(bx + k as f32 * cs * 3.0 - 1.0, gy, 2.0, bs), 0.0, mob_look::col_opaque(t.border_light))
+			ui::fill_rect(c, ui::rect(bx, gy + k as f32 * cs * 3.0 - 1.0, bs, 2.0), 0.0, mob_look::col_opaque(t.border_light))
+		ky := gy + bs + 12.0; bw5 := (pw - 24.0) / 5.0
+		for di 10:
+			lb := if di == 9 { str("Clr") } else { str(di + 1) }
+			if btn(c, mp, rel, ui::rect(px + (di % 5) as f32 * (bw5 + 6.0), ky + (di / 5) as f32 * 44.0, bw5, 38.0), lb[..], t.bg_card, t.text_primary, f_sb) && g.sel >= 0:
+				g.b[g.sel] = if di == 9 { 0 } else { di + 1 }
+				ok_all ~= true
+				for k 81: if g.b[k] != g.aux[k]: ok_all = false
+				if ok_all: g.won = true; g.score = 500; save_best(g, dir)
+	else if g.active == 9:
+		suits := ["S", "H", "D", "C"]; ranks := ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"]; cw7 := (pw - 18.0) / 7.0
+		dk_lb := str("Deck ", g.aux[4])
+		if btn(c, mp, rel, ui::rect(px, gy, cw7 * 1.4, 54.0), dk_lb[..], t.accent, on_acc, f_sm):
+			if g.aux[4] > 0: g.aux[4] -= 1; g.aux[5] = g.aux[8 + g.aux[4]]
+			else: g.aux[4] = 24; g.aux[5] = -1
+		if g.aux[5] >= 0:
+			wc := g.aux[5]; wr := ui::rect(px + cw7 * 1.55, gy, cw7 * 1.3, 54.0); red := (wc / 13) == 1 || (wc / 13) == 2; wlb := str(ranks[wc % 13], suits[wc / 13])
+			if btn(c, mp, rel, wr, wlb[..], 0xFFf4f5fb as u32, if red { 0xFFd62828 as u32 } else { 0xFF141624 as u32 }, f_sb):
+				su := wc / 13; rk := wc % 13
+				if g.aux[su] == rk: g.aux[su] += 1; g.aux[5] = -1; g.score += 15; save_best(g, dir)
+				else:
+					for tc 7:
+						tl ~= 0; while tl < 20 && g.b[tc * 20 + tl] >= 0: tl += 1
+						if (tl == 0 && rk == 12) || (tl > 0 && (g.b[tc * 20 + tl - 1] % 13) == rk + 1 && (((g.b[tc * 20 + tl - 1] / 13) == 1 || (g.b[tc * 20 + tl - 1] / 13) == 2) != red)):
+							if tl < 20: g.b[tc * 20 + tl] = wc; g.aux[5] = -1; g.score += 5; break
+		for su 4:
+			fx := px + pw - (4 - su) as f32 * (cw7 + 2.0); cnt := g.aux[su]; red := su == 1 || su == 2; flb := if cnt > 0 { str(ranks[cnt - 1], suits[su]) } else { str(suits[su]) }
+			btn(c, mp, false, ui::rect(fx, gy, cw7, 54.0), flb[..], t.bg_card, if red { t.danger } else { t.text_primary }, f_sm)
+		ty0 := gy + 68.0
+		for col 7:
+			tl ~= 0; while tl < 20 && g.b[col * 20 + tl] >= 0: tl += 1
+			for row tl:
+				cv := g.b[col * 20 + row]; up := row >= g.vis[col]; red := (cv / 13) == 1 || (cv / 13) == 2
+				cr := ui::rect(px + col as f32 * (cw7 + 3.0), ty0 + row as f32 * 26.0, cw7, 46.0)
+				bg u32 := if up { 0xFFf4f5fb as u32 } else { t.bg_active }; fg u32 := if !up { t.text_muted } else if red { 0xFFd62828 as u32 } else { 0xFF141624 as u32 }
+				clb := if up { str(ranks[cv % 13], suits[cv / 13]) } else { str("--") }
+				if btn(c, mp, rel && row == tl - 1 && up, cr, clb[..], bg, fg, f_sm):
+					su := cv / 13; rk := cv % 13
+					if g.aux[su] == rk: g.aux[su] += 1; g.b[col * 20 + row] = -1; if g.vis[col] >= row && row > 0 { g.vis[col] = row - 1 }; g.score += 15; save_best(g, dir)
+					else:
+						for tc 7:
+							if tc == col: continue
+							t2 ~= 0; while t2 < 20 && g.b[tc * 20 + t2] >= 0: t2 += 1
+							if (t2 == 0 && rk == 12) || (t2 > 0 && (g.b[tc * 20 + t2 - 1] % 13) == rk + 1 && (((g.b[tc * 20 + t2 - 1] / 13) == 1 || (g.b[tc * 20 + t2 - 1] / 13) == 2) != red)):
+								if t2 < 20: g.b[tc * 20 + t2] = cv; g.b[col * 20 + row] = -1; if g.vis[col] >= row && row > 0 { g.vis[col] = row - 1 }; g.score += 5; break
+		if g.aux[0] == 13 && g.aux[1] == 13 && g.aux[2] == 13 && g.aux[3] == 13: g.won = true
+	else if g.active == 10:
+		bs := min(pw, gh - 24.0); bx := x + (w - bs) * 0.5; cs := bs / 8.0
+		gcols := [0xFF000000 as u32, 0xFFf04747 as u32, 0xFF43b581 as u32, 0xFF40a8e0 as u32, 0xFFfaa61a as u32, 0xFF9478ff as u32, 0xFFff2d6f as u32, 0xFFe8eaf6 as u32]
+		for i 64:
+			r := ui::rect(bx + (i % 8) as f32 * cs + 2.0, gy + (i / 8) as f32 * cs + 2.0, cs - 4.0, cs - 4.0)
+			ui::fill_circle(c, r, mob_look::col_opaque(gcols[clamp(g.b[i], 0, 7)]))
+			if g.sel == i: ui::stroke_circle(c, r, 2.5, ui::rgb(255, 255, 255))
+			if rel && hit(mp, r):
+				if g.sel < 0: g.sel = i
+				else if abs((g.sel % 8) - (i % 8)) + abs((g.sel / 8) - (i / 8)) == 1:
+					tv := g.b[g.sel]; g.b[g.sel] = g.b[i]; g.b[i] = tv; got ~= 0
+					for iter 8:
+						hn := bej_clear(g); got += hn
+						if hn == 0: break
+					if got == 0: tv2 := g.b[g.sel]; g.b[g.sel] = g.b[i]; g.b[i] = tv2
+					else: g.score += got * 20; save_best(g, dir)
+					g.sel = -1
+				else: g.sel = i
+	else if g.active == 11:
+		bs := min(pw, gh - 24.0); bx := x + (w - bs) * 0.5; cs := bs / 10.0
+		bcols := [0xFF15172a as u32, 0xFFf04747 as u32, 0xFF43b581 as u32, 0xFF40a8e0 as u32, 0xFFfaa61a as u32, 0xFF9478ff as u32]
+		for i 100:
+			r := ui::rect(bx + (i % 10) as f32 * cs + 1.5, gy + (i / 10) as f32 * cs + 1.5, cs - 3.0, cs - 3.0)
+			if g.b[i] > 0: ui::fill_rect(c, r, 6.0, mob_look::col_opaque(bcols[g.b[i]]))
+			if rel && hit(mp, r) && g.b[i] > 0:
+				col0 := g.b[i]; q int[>..] ~= []; grp int[>..] ~= []; seen int[100] ~= [0; 100]; q.push(i); seen[i] = 1
+				while q.len > 0:
+					cur := q[q.len - 1]; q.resize(q.len - 1, 0); grp.push(cur); cx := cur % 10; cy := cur / 10
+					for nb [[-1, 0], [1, 0], [0, -1], [0, 1]]:
+						nx := cx + nb[0]; ny := cy + nb[1]
+						if nx >= 0 && nx < 10 && ny >= 0 && ny < 10:
+							ni := ny * 10 + nx
+							if seen[ni] == 0 && g.b[ni] == col0: seen[ni] = 1; q.push(ni)
+				if grp.len >= 2:
+					for k grp.len: g.b[grp[k]] = 0
+					g.score += grp.len * grp.len * 10; save_best(g, dir)
+					for x0 10:
+						wy ~= 9
+						for k 10:
+							y0 := 9 - k
+							if g.b[y0 * 10 + x0] != 0: g.b[wy * 10 + x0] = g.b[y0 * 10 + x0]; if wy != y0 { g.b[y0 * 10 + x0] = 0 }; wy -= 1
+	else if g.active == 12:
+		cs := min(pw / 8.0, (gh - 122.0) / 6.0); bw := cs * 8.0; bh := cs * 6.0; bx := x + (w - bw) * 0.5
+		if !g.over:
+			dt := dt_ms * 0.001; g.td_cd -= dt
+			if g.td_sp > 0 && g.td_cd <= 0.0:
+				g.td_sp -= 1; g.td_cd = 0.85; hp := 25.0 + (g.td_wave as f32) * 16.0
+				g.td_ex.push(0.0); g.td_ey.push(1.5); g.td_hp.push(hp); g.td_mhp.push(hp); g.td_wp.push(1); g.td_sl.push(0.0)
+			if g.td_sp == 0 && g.td_ex.len == 0 && g.td_idle: g.td_wave += 1; g.td_sp = 5 + g.td_wave * 2; g.td_gold += 25
+			ei ~= 0
+			while ei < g.td_ex.len:
+				tx0 := td_wp_x(g.td_wp[ei]); ty0 := td_wp_y(g.td_wp[ei]); dx := tx0 - g.td_ex[ei]; dy := ty0 - g.td_ey[ei]; dist := sqrt(dx * dx + dy * dy)
+				spd := (1.2 + (g.td_wave as f32) * 0.08) * (if g.td_sl[ei] > 0.0 { 0.45 } else { 1.0 })
+				if g.td_sl[ei] > 0.0: g.td_sl[ei] -= dt
+				if dist < 0.12:
+					g.td_wp[ei] += 1
+					if g.td_wp[ei] >= 6: g.td_lives -= 1; remove_at(g.td_ex, ei); remove_at(g.td_ey, ei); remove_at(g.td_hp, ei); remove_at(g.td_mhp, ei); remove_at(g.td_wp, ei); remove_at(g.td_sl, ei); if g.td_lives <= 0 { g.over = true }; continue
+				else: g.td_ex[ei] += (dx / dist) * spd * dt; g.td_ey[ei] += (dy / dist) * spd * dt
+				ei += 1
+			g.acc += dt_ms
+			if g.acc >= 260.0:
+				g.acc = 0.0
+				for ti 48:
+					tw0 := g.b[ti]
+					if tw0 <= 0: continue
+					tx1 := (ti % 8) as f32 + 0.5; ty1 := (ti / 8) as f32 + 0.5; rng0 := if tw0 == 2 { 3.2 } else { 2.3 }
+					for k g.td_ex.len:
+						dx := g.td_ex[k] - tx1; dy := g.td_ey[k] - ty1
+						if dx * dx + dy * dy <= rng0 * rng0:
+							g.td_hp[k] -= if tw0 == 2 { 14.0 } else if tw0 == 3 { 7.0 } else { 10.0 }
+							if tw0 == 3: g.td_sl[k] = 1.6
+							ui::stroke_line(c, bx + tx1 * cs, gy + ty1 * cs, bx + g.td_ex[k] * cs, gy + g.td_ey[k] * cs, 2.0, mob_look::col_opaque(if tw0 == 2 { t.danger } else if tw0 == 3 { t.text_link } else { t.accent }))
+							if g.td_hp[k] <= 0.0: g.td_gold += 12; g.score += 20; save_best(g, dir); remove_at(g.td_ex, k); remove_at(g.td_ey, k); remove_at(g.td_hp, k); remove_at(g.td_mhp, k); remove_at(g.td_wp, k); remove_at(g.td_sl, k)
+							break
+		ui::draw_text(c, ui::rect(px, gy, pw, 18.0), str("Wave ", g.td_wave, "  ·  Gold $", g.td_gold, "  ·  Lives ", g.td_lives)[..], f_sm, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_primary))
+		by := gy + 24.0
+		for i 48:
+			r := ui::rect(bx + (i % 8) as f32 * cs + 1.0, by + (i / 8) as f32 * cs + 1.0, cs - 2.0, cs - 2.0); v := g.b[i]
+			bg u32 := if v == -1 { t.bg_active } else { t.bg_card }
+			ui::fill_rect(c, r, 4.0, mob_look::col_opaque(bg))
+			if v > 0: ui::fill_circle(c, ui::rect(r.x + 5.0, r.y + 5.0, r.w - 10.0, r.h - 10.0), mob_look::col_opaque(if v == 1 { t.accent } else if v == 2 { t.danger } else { t.text_link }))
+			if !g.over && v == 0 && rel && hit(mp, r):
+				cost := if g.td_pick == 2 { 45 } else if g.td_pick == 3 { 35 } else { 25 }
+				if g.td_gold >= cost: g.td_gold -= cost; g.b[i] = g.td_pick
+		for k g.td_ex.len:
+			ex := bx + g.td_ex[k] * cs; ey := by + g.td_ey[k] * cs
+			ui::fill_circle(c, ui::rect(ex - 7.0, ey - 7.0, 14.0, 14.0), mob_look::col_opaque(if g.td_sl[k] > 0.0 { t.text_link } else { t.warning }))
+		cy0 := by + bh + 10.0; cw4 := (pw - 18.0) / 4.0
+		if btn(c, mp, rel, ui::rect(px, cy0, cw4, 38.0), "Pulse $25", if g.td_pick == 1 { t.accent } else { t.bg_card }, if g.td_pick == 1 { on_acc } else { t.text_primary }, f_sm): g.td_pick = 1
+		if btn(c, mp, rel, ui::rect(px + cw4 + 6.0, cy0, cw4, 38.0), "Beam $45", if g.td_pick == 2 { t.danger } else { t.bg_card }, 0xFFFFFFFF as u32, f_sm): g.td_pick = 2
+		if btn(c, mp, rel, ui::rect(px + (cw4 + 6.0) * 2.0, cy0, cw4, 38.0), "Frost $35", if g.td_pick == 3 { t.text_link } else { t.bg_card }, if g.td_pick == 3 { mob_look::on_color(t.text_link) } else { t.text_primary }, f_sm): g.td_pick = 3
+		if btn(c, mp, rel, ui::rect(px + (cw4 + 6.0) * 3.0, cy0, cw4, 38.0), if g.td_idle { "Idle: On" } else { "Next Wave" }, t.success, mob_look::on_color(t.success), f_sm):
+			if g.td_sp == 0 && g.td_ex.len == 0: g.td_wave += 1; g.td_sp = 5 + g.td_wave * 2; g.td_gold += 25
+			else: g.td_idle = !g.td_idle
+	if g.over || g.won:
+		ui::fill_rect(c, ui::rect(px, y + h - 56.0, pw, 42.0), 10.0, mob_look::col_opaque(if g.won { t.success } else { t.danger }))
+		msg := if g.won { "You Win! Tap Reset to play again" } else { "Game Over! Tap Reset to try again" }; mw := ui::text_width(f_sb, msg)
+		ui::draw_text(c, ui::rect(px + (pw - mw) * 0.5, y + h - 43.0, mw + 8.0, 20.0), msg, f_sb, mob_look::col_opaque(if g.won { t.success } else { t.danger }), ui::rgb(255, 255, 255))
+	true
