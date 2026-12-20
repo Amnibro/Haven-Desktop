@@ -1,6 +1,7 @@
 namespace mob_xlat
 use core
 use prefs
+use sec_vault
 use json
 use net.http
 BASE byte[>..] ~= []
@@ -64,7 +65,7 @@ step(s core::Srv&):
 	if s.st != core::S_LIVE || s.base.len == 0 || s.token.len == 0: return
 	if BASE[..] != s.base[..]: reset(s)
 	if CUR[..] != s.cur[..]: CUR = str(s.cur[..]); clear_chan()
-	if AVAIL < 0 && STH.len == 0: STH.push(net::http_start("GET", str(s.base, "/api/translate/status")[..], hdr(s, false)[..], ""))
+	if AVAIL < 0 && STH.len == 0: STH.push(sec_vault::http_open("GET", str(s.base, "/api/translate/status")[..], hdr(s, false)[..], ""))
 	if STH.len > 0 && net::http_pump(STH[0]) != net::HTTP_PENDING:
 		d json::Doc ~= json::Doc{}; r, e := json::parse(STH[0].body[..], d)
 		AVAIL = if STH[0].status == 200 && r >= 0 && core::gb(d, r, "enabled") { 1 } else { 0 }
@@ -104,4 +105,4 @@ step(s core::Srv&):
 	if cnt == 0: return
 	R_CUR = str(s.cur[..]); R_LANG = str(LANG[..])
 	b byte[>..] ~= []; b.append("{\"channelCode\":"); json::format_string(b, s.cur[..]); b.append(",\"targetLang\":"); json::format_string(b, LANG[..]); b.append(",\"messageIds\":["); b.append(ids[..]); b.append("]}")
-	REQ.push(net::http_start("POST", str(s.base, "/api/translate/messages")[..], hdr(s, true)[..], b[..]))
+	REQ.push(sec_vault::http_open("POST", str(s.base, "/api/translate/messages")[..], hdr(s, true)[..], b[..]))

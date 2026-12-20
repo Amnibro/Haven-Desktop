@@ -1,0 +1,208 @@
+into sec_vault.he
+lang he
+namespace sec_vault
+use std, os, ffi, json, base64, crypto.hash, crypto.aead, crypto.rand, net.tls, net.http, net.sio
+
+```he
+extern "libc.so.6?" {
+	c_unsetenv(name uint) i32 = "unsetenv";
+	c_vread(fd i32, b uint, n uint) int = "read";
+	c_vclose(fd i32) i32 = "close";
+}
+VKEY byte[32] ~= [0; 32]
+HAS_KEY ~= false
+STRICT_HTTPS ~= false
+PIN_TOFU ~= false
+PIN_DIR byte[>..] ~= []
+PHOST byte[>..][>..] ~= []
+PPIN byte[>..][>..] ~= []
+hx_val(c byte) int: if c >= '0' && c <= '9' { (c - '0') as int } else if c >= 'a' && c <= 'f' { (c - 'a') as int + 10 } else if c >= 'A' && c <= 'F' { (c - 'A') as int + 10 } else { -1 }
+to_hex(b const byte[:]) byte[>..]:
+	o byte[>..] ~= []; d := "0123456789abcdef"
+	for i b.len: v := b[i] as int; o.push(d[(v >> 4) & 15]); o.push(d[v & 15])
+	o
+from_hex(s const byte[:]) byte[>..], bool:
+	o byte[>..] ~= []
+	if (s.len & 1) != 0 || s.len == 0: return o, false
+	i ~= 0
+	while i < s.len:
+		a := hx_val(s[i]); b := hx_val(s[i + 1])
+		if a < 0 || b < 0: o.clear(); return o, false
+		o.push(((a << 4) | b) as! byte); i += 2
+	return o, true
+low_s(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i s.len: c := s[i]; o.push(if c >= 'A' && c <= 'Z' { (c + 32) as! byte } else { c })
+	o
+set_key_hex(h const byte[:]) bool:
+	raw, ok := from_hex(trim(h))
+	if !ok || raw.len != 32: return false
+	for i 32: VKEY[i] = raw[i]; raw[i] = 0
+	HAS_KEY = true; true
+wipe():
+	for i 32: VKEY[i] = 0
+	HAS_KEY = false
+has_key() bool: HAS_KEY
+init_fd(fd int):
+	if fd < 0: return
+	v byte[>..] ~= []; v.resize(64, 0); got ~= 0
+	while got < 64:
+		r := c_vread(fd as i32, ffi::ptr(v[got..]), (64 - got) as uint)
+		if r <= 0: break
+		got += r
+	c_vclose(fd as i32)
+	if got == 64: set_key_hex(v[..])
+	for i v.len: v[i] = 0
+init():
+	if !HAS_KEY:
+		v byte[>..] ~= []
+		if env("HN_VAULT_KEY", v) && v.len >= 64:
+			set_key_hex(v[..])
+			for i v.len: v[i] = 0
+	nm byte[>..] ~= []; nm.append("HN_VAULT_KEY"); nm.push(0)
+	c_unsetenv(ffi::ptr(nm[..]))
+seal_token(tok const byte[:], url const byte[:]) byte[>..]:
+	if tok.len == 0 || !HAS_KEY: return str(tok)
+	if starts_with(tok, "enc1:"): return str(tok)
+	nonce := crypto::random_bytes(12); aad := str("haven-tok-v1:", url)
+	ct, ok := crypto::aead_seal(crypto::AES_GCM, VKEY[..], nonce[..], aad[..], tok)
+	if !ok: return str(tok)
+	blob byte[>..] ~= []; blob.append(nonce[..]); blob.append(ct[..])
+	b64 byte[>..] ~= []; base64::encode(b64, blob[..])
+	str("enc1:", b64[..])
+open_token(raw const byte[:], url const byte[:]) byte[>..], bool:
+	if raw.len == 0: return str(""), false
+	if !starts_with(raw, "enc1:"): return str(raw), HAS_KEY
+	if !HAS_KEY: return str(""), false
+	blob byte[>..] ~= []
+	if !base64::decode(blob, raw[5..]) || blob.len < 29: return str(""), false
+	aad := str("haven-tok-v1:", url)
+	pt, ok := crypto::aead_open(crypto::AES_GCM, VKEY[..], blob[0..12], aad[..], blob[12..])
+	if !ok: return str(""), false
+	return pt, false
+pin_is_hashed(s const byte[:]) bool: starts_with(s, "hvpin1$")
+pin_len(s const byte[:]) int:
+	if !pin_is_hashed(s): return clamp(s.len, 4, 8)
+	p := split(s, '$')
+	if p.len >= 4:
+		n, ok := parse_int(p[1])
+		if ok: return clamp(n, 4, 8)
+	4
+pin_hash(pin const byte[:]) byte[>..]:
+	salt := crypto::random_bytes(16)
+	dk, ok := crypto::pbkdf2(crypto::SHA256, pin, salt[..], 10000, 32)
+	if !ok: return str("")
+	str("hvpin1$", pin.len, "$", to_hex(salt[..])[..], "$", to_hex(dk[..])[..])
+pin_verify(stored const byte[:], guess const byte[:]) bool:
+	if stored.len == 0 || guess.len == 0: return false
+	if !pin_is_hashed(stored): return crypto::ct_eq(stored, guess)
+	p := split(stored, '$')
+	if p.len != 4: return false
+	salt, ok1 := from_hex(p[2]); want, ok2 := from_hex(p[3])
+	if !ok1 || !ok2 || salt.len != 16 || want.len != 32: return false
+	got, ok3 := crypto::pbkdf2(crypto::SHA256, guess, salt[..], 10000, 32)
+	ok3 && crypto::ct_eq(got[..], want[..])
+ipv4_octets(h const byte[:]) int, int, int, int, bool:
+	p := split(h, '.')
+	if p.len != 4: return 0, 0, 0, 0, false
+	for i 4:
+		if p[i].len == 0 || p[i].len > 3: return 0, 0, 0, 0, false
+		for j p[i].len: if p[i][j] < '0' || p[i][j] > '9': return 0, 0, 0, 0, false
+	a, o1 := parse_int(p[0]); b, o2 := parse_int(p[1]); c, o3 := parse_int(p[2]); d, o4 := parse_int(p[3])
+	ok := o1 && o2 && o3 && o4 && a >= 0 && a <= 255 && b >= 0 && b <= 255 && c >= 0 && c <= 255 && d >= 0 && d <= 255
+	return a, b, c, d, ok
+is_local_host(host const byte[:]) bool:
+	t ~= trim(host)
+	if t.len >= 2 && t[0] == '[' && t[t.len - 1] == ']': t = t[1..t.len - 1]
+	l := low_s(t)
+	if l.len == 0: return false
+	if l[..] == "localhost" || l[..] == "::1" || ends_with(l[..], ".local"): return true
+	if starts_with(l[..], "fe80:") || starts_with(l[..], "fc") || starts_with(l[..], "fd"): return find(l[..], ":") >= 0
+	a, b, c, d, ok := ipv4_octets(l[..])
+	if !ok: return false
+	a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31) || (a == 100 && b >= 64 && b <= 127)
+url_host(url const byte[:]) byte[>..]:
+	u, ok := net::url_parse(url)
+	if !ok: return str("")
+	low_s(u.host[..])
+url_allowed(url const byte[:]) bool:
+	u, ok := net::url_parse(url)
+	if !ok || u.host.len == 0 || find(u.host[..], "@") >= 0 || find(u.host[..], "\\") >= 0: return false
+	if u.secure: return true
+	if starts_with(url, "http://") || starts_with(url, "ws://"): return is_local_host(u.host[..])
+	false
+find_pin_idx(host const byte[:]) int:
+	lh := low_s(host)
+	for i PHOST.len: if PHOST[i][..] == lh[..]: return i
+	-1
+pin_for(host const byte[:]) byte[>..]:
+	if !PIN_TOFU || host.len == 0: return str("")
+	k := find_pin_idx(host)
+	if k >= 0 { copy(PPIN[k]) } else { str("") }
+pin_hex_for(url const byte[:]) byte[>..]:
+	h := url_host(url)
+	if h.len == 0: return str("")
+	k := find_pin_idx(h[..])
+	if k >= 0 { to_hex(PPIN[k][..]) } else { str("") }
+save_pins():
+	if PIN_DIR.len == 0: return
+	o byte[>..] ~= []; o.push('{')
+	for i PHOST.len:
+		if i > 0: o.push(',')
+		json::format_string(o, PHOST[i][..]); o.push(':'); json::format_string(o, to_hex(PPIN[i][..])[..])
+	o.push('}')
+	write_file_atomic(str(PIN_DIR, "/cert_pins.json")[..], o[..])
+load_pins(dir const byte[:]):
+	PIN_DIR = str(dir); PHOST.clear(); PPIN.clear()
+	b byte[>..] ~= []
+	if !read_file(str(dir, "/cert_pins.json")[..], b): return
+	d json::Doc ~= json::Doc{}; root, err := json::parse(b[..], d)
+	if root < 0 || json::kind(d, root) != json::K_OBJ: return
+	c ~= d.nodes[root].first
+	while c >= 0:
+		k := json::key_of(d, c); sv, ok := json::as_string(d, c)
+		if ok && k.len > 0:
+			raw, hok := from_hex(sv)
+			if hok && raw.len == 32: PHOST.push(low_s(k)); PPIN.push(raw)
+		c = d.nodes[c].next
+note_pin(url const byte[:], spki const byte[:]) bool:
+	if !PIN_TOFU || spki.len != 32: return true
+	u, ok := net::url_parse(url)
+	if !ok || !u.secure: return true
+	h := low_s(u.host[..]); k := find_pin_idx(h[..])
+	if k >= 0: return crypto::ct_eq(PPIN[k][..], spki)
+	PHOST.push(h); p byte[>..] ~= []; p.append(spki); PPIN.push(p)
+	save_pins(); true
+set_pin_hex(url const byte[:], hex const byte[:]) bool:
+	h := url_host(url); raw, ok := from_hex(trim(hex))
+	if h.len == 0 || !ok || raw.len != 32: return false
+	k := find_pin_idx(h[..])
+	if k >= 0: PPIN[k] = raw
+	else: PHOST.push(h); PPIN.push(raw)
+	save_pins(); true
+clear_pin(url const byte[:]) bool:
+	h := url_host(url); k := find_pin_idx(h[..])
+	if k < 0: return false
+	remove_at(PHOST, k); remove_at(PPIN, k); save_pins(); true
+pin_label(url const byte[:]) byte[>..]:
+	if !PIN_TOFU: return str("Off")
+	hx := pin_hex_for(url)
+	if hx.len >= 12 { str("Pinned (sha256:", hx[0..12], "…)") } else { str("TOFU armed (pins on HTTPS)") }
+apply_pin(t net::Tls&):
+	if t.plain || t.want.len > 0 || t.host.len == 0: return
+	p := pin_for(t.host[..])
+	if p.len == 32: t.want = p
+http_open(method const byte[:], url const byte[:], headers const byte[:], body const byte[:]) net::Http:
+	if STRICT_HTTPS && !url_allowed(url):
+		h ~= net::Http{}; h.st = -1; h.err = str("HTTPS required for remote servers (HTTP is LAN-only)"); return h
+	h ~= net::http_start(method, url, headers, body)
+	apply_pin(h.c); h
+sio_open(base const byte[:], auth_json const byte[:], headers const byte[:], polling bool) net::Sio:
+	if STRICT_HTTPS && !url_allowed(base):
+		s ~= net::Sio{}; s.st = -1; s.err = str("HTTPS required for remote servers (HTTP is LAN-only)"); return s
+	s ~= net::sio_open_mode(base, auth_json, headers, polling)
+	apply_pin(s.w.c)
+	for i s.hq.len: apply_pin(s.hq[i].c)
+	s
+
+```
