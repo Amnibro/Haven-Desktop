@@ -15,6 +15,7 @@ use proc
 use rail
 use lang
 use e2e
+use eyes
 use panels
 MODE ~= 0
 URL byte[>..] ~= []
@@ -421,6 +422,7 @@ submit(a app::App&, f const byte[:]):
 		u := val("login-username")
 		p := val("login-password")
 		if u.len == 0 || p.len == 0: say("auth.errors.fill_all_fields"); return
+		af_commit()
 		auth(a, 0, u[..], p[..], "")
 	else if f == "register-form":
 		if !agreed(): return
@@ -430,6 +432,7 @@ submit(a app::App&, f const byte[:]):
 		if u.len == 0 || p.len == 0 || c.len == 0: say("auth.errors.fill_all_fields"); return
 		if p[..] != c[..]: say("auth.errors.passwords_no_match"); return
 		if p.len < 8: say("auth.errors.password_too_short"); return
+		af_commit()
 		auth(a, 1, u[..], p[..], str("\n", val("reg-token"))[..])
 	else if f == "guest-form":
 		if !agreed(): return
@@ -569,6 +572,7 @@ web(url const byte[:]):
 	t ~= core::Srv{}
 	app::open_url(t, url)
 click(a app::App&, n int):
+	if eyes::click(n): return
 	if MODE == 1:
 		if held(n, "card-join"):
 			panel("page-join")
@@ -776,10 +780,28 @@ failed(a app::App&):
 	if MODE != 2 || page::STAGE != -1: return
 	welcome()
 	JOINING = true
+af_commit():
+	if app::envs("HN_MOBILE").len == 0: return
+	write_file_atomic(str(app::dir(), "/af-commit")[..], "1")
+af_poll():
+	if MODE != 2 || app::envs("HN_MOBILE").len == 0: return
+	fp := str(app::dir(), "/af-fill.txt"); raw byte[>..] ~= []
+	if !read_file(fp[..], raw): return
+	delete_file(fp[..]); nl := find(raw[..], "\n")
+	if nl < 0: return
+	u := e2e::unb(raw[0..nl]); p := e2e::unb(raw[nl + 1..raw.len])
+	rf := page::el("register-form"); reg := rf != 0 && page::visible(rf)
+	ub := page::el(if reg { "reg-username" } else { "login-username" })
+	pb := page::el(if reg { "reg-password" } else { "login-password" })
+	if u.len > 0 && ub != 0: hin::setvalue(ub, u[..])
+	if p.len > 0 && pb != 0: hin::setvalue(pb, p[..])
+	dom::DIRTY = 1
 tick(a app::App&):
 	if MODE == 0: start(a)
 	if page::STAGE == 3:
 		if !BOUND: bind()
+		eyes::step()
+		af_poll()
 		events(a)
 		watch(a)
 	fetched()

@@ -1,7 +1,7 @@
 into page.he
 lang he
 namespace page
-use std, os, gfx, json, net.http
+use std, os, gfx, json, net.http, ffi
 
 ```he
 use hv_dom
@@ -16,6 +16,9 @@ use hv_ua
 use hv_img
 use hv_input
 use core
+extern "libSDL3.so.0" {
+	sdl_safe(w uint, r uint) bool = "SDL_GetWindowSafeArea";
+}
 struct Job { url byte[>..] = [], img byte[>..] = [], h net::Http[>..] = [], body byte[>..] = [], st int = 0 }
 BASE byte[>..] ~= []
 TOKEN byte[>..] ~= []
@@ -316,6 +319,7 @@ sheets():
 	for i ps.len: css::sheet(src[ps[i]..zs[i]])
 	if OWN.len > 0: css::sheet(OWN[..])
 	if LAYCSS.len > 0: css::sheet(LAYCSS[..])
+	if SAFECSS.len > 0: css::sheet(SAFECSS[..])
 LATEFONT ~= 0
 resheet():
 	css::reset(); style::flush(); ua::load(); sheets()
@@ -326,6 +330,23 @@ resheet():
 			if !starts_with(u[..], "data:") && !done(resolve(u[..], parent(SHEET[..]))[..]): want(resolve(u[..], parent(SHEET[..]))[..]); LATEFONT = 1
 	dom::DIRTY = 1
 LAYCSS byte[>..] ~= []
+SAFECSS byte[>..] ~= []
+SAFET ~= -1
+SAFER ~= -1
+SAFEB ~= -1
+SAFEL ~= -1
+safe_update():
+	if gfx::WIN == 0 || WIDE <= 0 || TALL <= 0: return
+	rb byte[16] ~= [0; 16]
+	if !sdl_safe(gfx::WIN, ffi::ptr(rb[..])): return
+	rx := font::le(rb[..], 0, 4); ry := font::le(rb[..], 4, 4); rw := font::le(rb[..], 8, 4); rh := font::le(rb[..], 12, 4)
+	if rw <= 0 || rh <= 0: return
+	sl := max(0, (rx as real / SCALE + 0.5) as int); st := max(0, (ry as real / SCALE + 0.5) as int)
+	sr := max(0, ((WIDE - rx - rw) as real / SCALE + 0.5) as int); sb := max(0, ((TALL - ry - rh) as real / SCALE + 0.5) as int)
+	if sl == SAFEL && st == SAFET && sr == SAFER && sb == SAFEB: return
+	SAFEL = sl; SAFET = st; SAFER = sr; SAFEB = sb
+	SAFECSS = if sl + st + sr + sb == 0 { str("") } else { str("html, body { box-sizing: border-box !important; height: 100% !important; padding: ", st, "px ", sr, "px ", sb, "px ", sl, "px !important; } .app-container, #app { height: 100% !important; } .auth-container, .auth-screen, .welcome-screen { height: 100% !important; min-height: 0 !important; overflow-y: auto !important; } .sidebar, .right-sidebar { top: ", st, "px !important; bottom: ", sb, "px !important; } .modal-overlay { padding: ", st, "px ", sr, "px ", sb, "px ", sl, "px !important; }") }
+	resheet()
 laycss(text const byte[:]):
 	if LAYCSS[..] == text: return
 	LAYCSS = vfmt::cp(text)
@@ -406,6 +427,7 @@ render() bool:
 	if sz.x as int != WIDE || sz.y as int != TALL:
 		WIDE = sz.x as int; TALL = sz.y as int
 		css::viewport(WIDE as real / SCALE, TALL as real / SCALE); dom::DIRTY = 1
+	safe_update()
 	hin::SC = SCALE
 	if dom::DIRTY != 0 || style::bloated():
 		style::restyle(ROOT); dom::DIRTY = 0; hin::STYLES.clear(); hin::RELAYOUT = true

@@ -1,7 +1,7 @@
 into hv_input.he
 lang he
 namespace hin
-use std, vec, os, gfx
+use std, vec, os, gfx, ffi
 
 ```he
 use hv_dom
@@ -13,6 +13,13 @@ use hv_paint
 extern "libSDL3.so.0" {
 	s_syscur(id i32) uint = "SDL_CreateSystemCursor";
 	s_setcur(c uint) bool = "SDL_SetCursor";
+	s_pnew() u32 = "SDL_CreateProperties";
+	s_pdel(p u32) = "SDL_DestroyProperties";
+	s_pnum(p u32, n uint, v int) bool = "SDL_SetNumberProperty";
+	s_pbool(p u32, n uint, v bool) bool = "SDL_SetBooleanProperty";
+	s_tprop(w uint, p u32) bool = "SDL_StartTextInputWithProperties";
+	s_tstop(w uint) bool = "SDL_StopTextInput";
+	s_tarea(w uint, r uint, cur i32) bool = "SDL_SetTextInputArea";
 }
 CLICK := 1
 CONTEXT := 2
@@ -451,8 +458,49 @@ within(n int, on bool):
 		if css::stateful(m) != 0: top = m
 		m = up(m)
 	if top != 0: restate(top)
+zt(s const byte[:]) byte[>..]: o byte[>..] ~= []; o.append(s); o.push(0); o
+field_kind(n int) const byte[:]:
+	id := dom::attrv(n, "id"); tp := dom::attrv(n, "type"); ac := dom::attrv(n, "autocomplete")
+	if tp == "password": "pass"
+	else if dom::hasattr(n, "data-eye-attached"): "vpass"
+	else if tp == "url" || find(id, "url") >= 0: "url"
+	else if tp == "email" || find(id, "email") >= 0: "email"
+	else if ac == "username" || find(id, "username") >= 0 || id == "login-username": "user"
+	else if tp == "number" || find(id, "totp") >= 0: "num"
+	else if dom::tagname(n) == "textarea": "area"
+	else: "text"
+af_emit(n int, k const byte[:]):
+	if !panon(): return
+	d byte[>..] ~= []; env("HN_DIR", d)
+	if d.len == 0: return
+	b := if n != 0 { layout::boxof(n) } else { 0 }
+	x ~= 0; y ~= 0; w ~= 1; h ~= 1
+	if b != 0:
+		ox, oy := layout::origin(b)
+		let B .= layout::BOXES[b]
+		x = max(0, (ox * SC + 0.5) as int); y = max(0, (oy * SC + 0.5) as int)
+		w = max(1, (B.w as real * SC + 0.5) as int); h = max(1, (B.h as real * SC + 0.5) as int)
+	write_file_atomic(str(d[..], "/af-state.txt")[..], str(k, "\n", x, "\n", y, "\n", w, "\n", h, "\n")[..])
+start_ime(n int):
+	if gfx::WIN == 0: return
+	if !field(n): s_tstop(gfx::WIN); af_emit(0, "none"); return
+	k := field_kind(n); p := s_pnew() as! u32
+	kt := zt("SDL.textinput.type"); kc := zt("SDL.textinput.capitalization"); ka := zt("SDL.textinput.autocorrect"); km := zt("SDL.textinput.multiline"); ki := zt("SDL.textinput.android.inputtype")
+	tt := if k == "pass" { 4 } else if k == "vpass" { 5 } else if k == "email" { 2 } else if k == "user" { 3 } else if k == "num" { 6 } else { 0 }
+	cp := if k == "area" { 1 } else { 0 }
+	at := if k == "pass" { 0x80081 } else if k == "vpass" { 0x80091 } else if k == "url" { 0x80011 } else if k == "email" { 0x80021 } else if k == "user" { 0x80001 } else if k == "num" { 2 } else if k == "area" { 0x24001 } else { 1 }
+	s_pnum(p, ffi::ptr(kt[..]), tt); s_pnum(p, ffi::ptr(kc[..]), cp); s_pbool(p, ffi::ptr(ka[..]), k == "area"); s_pbool(p, ffi::ptr(km[..]), k == "area"); s_pnum(p, ffi::ptr(ki[..]), at)
+	s_tprop(gfx::WIN, p); s_pdel(p)
+	b := layout::boxof(n)
+	if b != 0:
+		ox, oy := layout::origin(b); let B .= layout::BOXES[b]; rb byte[16] ~= [0; 16]
+		vals := [((ox * SC + 0.5) as int), ((oy * SC + 0.5) as int), (max(1.0, B.w as real * SC) as int), (max(1.0, B.h as real * SC) as int)]
+		for j 4:
+			for c 4: rb[j * 4 + c] = ((vals[j] >> (8 * c)) & 255) as! byte
+		s_tarea(gfx::WIN, ffi::ptr(rb[..]), 0 as i32)
+	af_emit(n, k)
 reset():
-	if FOCUSED != 0: gfx::text_input(false)
+	if FOCUSED != 0: start_ime(0)
 	HOT = 0; HKIND = 0; DOWN = 0; FOCUSED = 0; CARET = 0; ANCHOR = 0; SELALL = false; SELECTING = false; HSCROLL = 0.0; DRAGNODE = 0; DRAGSIDE = false; SLIDE = 0; OUT.clear(); UNDOV.clear(); UNDOC.clear()
 focus(n int, ring bool):
 	if n == FOCUSED: return
@@ -465,7 +513,7 @@ focus(n int, ring bool):
 		if ring || field(n): mark(n, dom::RING, true)
 		within(n, true); restate(n)
 		if field(n): CARET = value(n).len; ANCHOR = if SELALL { 0 } else { CARET }
-	HSCROLL = 0.0; BLINK = clock(); REPAINT = true; UNDOV.clear(); UNDOC.clear(); gfx::text_input(field(n))
+	HSCROLL = 0.0; BLINK = clock(); REPAINT = true; UNDOV.clear(); UNDOC.clear(); start_ime(n)
 forget():
 	for k dom::RELEASED.len:
 		g := dom::RELEASED[k] as int
