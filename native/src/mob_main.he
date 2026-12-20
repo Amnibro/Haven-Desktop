@@ -1,0 +1,1052 @@
+use core
+use mob_look
+use mob_xlat
+use prefs
+use md
+use emo
+use sheet
+use defs
+use snd
+use lang
+use langs
+use gif
+use json
+use math
+use os
+use gfx
+use ui
+use ffi
+use net.tcp
+use net.tls
+use net.http
+use net.sio
+use gfx.codec_png
+use gfx.codec_jpeg
+use gfx.codec_webp
+extern "libSDL3.so.0" {
+	s_pnew() u32 = "SDL_CreateProperties";
+	s_pdel(p u32) = "SDL_DestroyProperties";
+	s_pnum(p u32, n uint, v int) bool = "SDL_SetNumberProperty";
+	s_pbool(p u32, n uint, v bool) bool = "SDL_SetBooleanProperty";
+	s_tprop(w uint, p u32) bool = "SDL_StartTextInputWithProperties";
+	s_tstop(w uint) bool = "SDL_StopTextInput";
+}
+struct Pic { url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, req net::Http[>..] = [], used int = 0, small bool = false }
+TAP_OK ~= true
+IS_MOB ~= false
+HEX_P float2[6] ~= [float2{0.0, 0.0}; 6]
+HEX_Q float2[6] ~= [float2{0.0, 0.0}; 6]
+struct Mob { srv core::Srv[>..] = [], at int = 0, mode int = 0, url byte[>..] = [], ul int = 0, user byte[>..] = [], nl int = 0, pass byte[>..] = [], pl int = 0, mask byte[>..] = [], showpw bool = false, stay bool = true, reg bool = false, regtok byte[>..] = [], rtl int = 0, totp byte[>..] = [], tl int = 0, draft byte[>..] = [], dl int = 0, tdraft byte[>..] = [], tdl int = 0, search byte[>..] = [], sl int = 0, cname byte[>..] = [], cnl int = 0, cpriv bool = false, rname byte[>..] = [], rnl int = 0, dleft bool = false, dright bool = false, dm_tab bool = false, tab int = 0, at_chat bool = false, shkind int = 0, msgid int = 0, profid int = 0, reply int = 0, edit int = 0, pick bool = false, pickfor int = 0, stick bool = true, msc int = 0, dsc int = 0, rsc int = 0, asc int = 0, restored bool = false, back_st int = -1, af_last byte[>..] = [], fno int = 0, em emo::Atlas = emo::Atlas{}, pics Pic[>..] = [], sh sheet::View = sheet::View{}, tools bool = false, f_r ui::Font = ui::Font{0}, f_b ui::Font = ui::Font{0}, f_i ui::Font = ui::Font{0}, f_m ui::Font = ui::Font{0}, f_sm ui::Font = ui::Font{0}, f_lg ui::Font = ui::Font{0}, atl ui::FontAtlas = ui::FontAtlas{0}, fkeep byte[>..][>..] = [], last_sc f32 = 0.0, last_rd bool = false, last_ms f32 = 0.0, note byte[>..] = [], noted real = 0.0, tdrag bool = false, mdrag bool = false, my0 f32 = 0.0, msc0 int = 0, err byte[>..] = [], busy int = 0, lreq net::Http[>..] = [], req_kind int = 0, ap_b byte[>..] = [], apl int = 0, rec_b byte[>..] = [], rcl int = 0, destr bool = false, mlast_n int = 0, ime_cur int = -1, cat_fold byte[>..] = [] }
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+dir() byte[>..]:
+	d := envs("HN_DIR")
+	if d.len > 0: return d
+	if os_kind() == 1: return str(envs("HOME"), "/Library/Application Support/Haven")
+	if os_kind() == 2: ap := envs("APPDATA"); return if ap.len > 0 { str(ap, "/Haven") } else { str(envs("HOME"), "/AppData/Roaming/Haven") }
+	str(envs("HOME"), "/.config/haven-native")
+norm_url(raw const byte[:]) byte[>..]:
+	t := trim(raw)
+	if t.len == 0: return str("")
+	if starts_with(t, "haven://"):
+		r := t[8..t.len]; q := find(r, "?"); h := if q < 0 { r } else { r[0..q] }
+		return if h.len == 0 { str("") } else { str("https://", r) }
+	if starts_with(t, "http://") || starts_with(t, "https://"): return str(t)
+	str("https://", t)
+origin(raw const byte[:]) byte[>..]:
+	n := norm_url(raw)
+	if n.len == 0: return str("")
+	h := find(n[..], "://") + 3; e := find(n[h..n.len], "/")
+	str(n[0..if e < 0 { n.len } else { h + e }])
+clip(s const byte[:], n int) byte[>..]: if s.len <= n { str(s) } else { str(s[0..max(n - 1, 0)], "~") }
+clock12(at int) byte[>..]:
+	t := at + utc_offset(at); m := (t % 86400 + 86400) % 86400 / 60; h := m / 60
+	str(if h % 12 == 0 { 12 } else { h % 12 }, if m % 60 < 10 { ":0" } else { ":" }, m % 60, if h < 12 { " AM" } else { " PM" })
+setbuf(buf byte[:], len int&, s const byte[:]):
+	n := min(s.len, buf.len - 1)
+	for i n: buf[i] = s[i]
+	if n < buf.len: buf[n] = 0
+	len = n
+bstr(buf const byte[:], len int) const byte[:]: buf[0..clamp(len, 0, buf.len)]
+sync_mask(m Mob&):
+	for i m.pl: m.mask[i] = '*'
+	if m.pl < m.mask.len: m.mask[m.pl] = 0
+toast(m Mob&, txt const byte[:]): m.note = str(txt); m.noted = clock() + 3.0
+toast_now(m Mob&) const byte[:]: if m.note.len > 0 && clock() < m.noted { m.note[..] } else if m.srv.len > 0 && m.srv[m.at].note.len > 0 { m.srv[m.at].note[..] } else { "" }
+save_srv(m Mob&):
+	o byte[>..] ~= []; o.push('[')
+	for i m.srv.len:
+		if m.srv[i].base.len == 0 && m.srv[i].token.len == 0: continue
+		if o.len > 1: o.push(',')
+		o.append("{\"url\":"); json::format_string(o, m.srv[i].base[..]); o.append(",\"name\":"); json::format_string(o, m.srv[i].alias[..]); o.append(",\"token\":"); json::format_string(o, m.srv[i].token[..]); o.append(",\"vols\":[")
+		for j m.srv[i].vols.len: o.append(str(if j > 0 { "," } else { "" }, m.srv[i].vols[j])[..])
+		o.append("]}")
+	o.push(']'); write_file_atomic(str(dir(), "/servers.json")[..], o[..])
+load_srv(m Mob&):
+	b byte[>..] ~= []; d json::Doc ~= json::Doc{}
+	if !read_file(str(dir(), "/servers.json")[..], b): return
+	root, e := json::parse(b[..], d); c ~= if root < 0 { -1 } else { d.nodes[root].first }
+	while c >= 0:
+		m.srv.push(core::Srv{alias: core::gs(d, c, "name"), base: core::gs(d, c, "url"), token: core::gs(d, c, "token"), kdir: dir()})
+		v ~= core::kids(d, json::member(d, c, "vols"))
+		while v >= 0:
+			nv, ok := parse_int(json::text_of(d, v))
+			if ok: m.srv[m.srv.len - 1].vols.push(nv)
+			v = d.nodes[v].next
+		c = d.nodes[c].next
+	for i m.srv.len:
+		if m.srv[i].token.len > 0: m.at = i; m.mode = 2; return
+	if m.srv.len > 0 && m.srv[0].base.len > 0: setbuf(m.url, m.ul, m.srv[0].base[..]); m.mode = 1
+prepare():
+	d := dir(); make_dir(d[..]); net::tls_system_roots()
+	cd := str(d[..], "/certs"); ls byte[>..] ~= []; pem byte[>..] ~= []
+	if list_dir(cd[..], ls):
+		for nm in split(ls[..], '\n' as byte):
+			if ends_with(nm, ".pem") || ends_with(nm, ".crt"):
+				pem.clear()
+				if read_file(str(cd[..], "/", nm)[..], pem): net::tls_add_roots(pem[..])
+scale(m Mob&) f32:
+	es := envs("HN_SCALE"); sv, sok := parse_flt(es[..]); ds := gfx::display_scale()
+	base := if sok && sv >= 1.0 && sv <= 4.0 { sv as f32 } else if ds > 0.0 { ds } else { 1.0 }
+	base * mob_look::LOOK.ui_scale
+load_font(m Mob&, name const byte[:], px f32) ui::Font:
+	t byte[>..] ~= []; d := envs("HN_FONTS"); base := if d.len > 0 { d } else { str("/usr/share/fonts/noto") }
+	if !read_file(str(base, "/", name)[..], t):
+		if !read_file(str(base, "/DejaVuSans.ttf")[..], t): return ui::add_default_font(m.atl, px)
+	m.fkeep.push(t); ui::add_font_from_memory(m.atl, m.fkeep[m.fkeep.len - 1][..], px)
+build_fonts(m Mob&, c ui::Context):
+	sc := scale(m); rd := mob_look::LOOK.readable; ms := mob_look::LOOK.msg_scale
+	m.last_sc = sc; m.last_rd = rd; m.last_ms = ms; m.fkeep.clear()
+	m.atl = ui::create_font_atlas()
+	fn_r := if rd { "AtkinsonHyperlegible-Regular.ttf" } else { "Archivo-Regular.otf" }
+	fn_b := if rd { "AtkinsonHyperlegible-Bold.ttf" } else { "Archivo-Bold.otf" }
+	fn_i := if rd { "AtkinsonHyperlegible-Italic.ttf" } else { "Archivo-Italic.otf" }
+	m.f_r = load_font(m, fn_r, 15.0 * ms)
+	m.f_b = load_font(m, fn_b, 15.0 * ms)
+	m.f_i = load_font(m, fn_i, 14.0 * ms)
+	m.f_m = load_font(m, "DejaVuSans.ttf", 14.0 * ms)
+	m.f_sm = load_font(m, fn_r, 12.0)
+	m.f_lg = load_font(m, fn_b, 26.0)
+	ui::bake(m.atl, sc)
+	if c.id != 0: ui::set_scale(c, sc); ui::style_push_font(c, m.f_r); ui::style_pop_font(c)
+zt(s const byte[:]) byte[>..]: o byte[>..] ~= []; o.append(s); o.push(0); o
+start_ime(m Mob&, kind int):
+	if gfx::WIN == 0 || envs("HN_MOBILE").len == 0 || m.ime_cur == kind: return
+	p := s_pnew() as! u32
+	if p == 0: return
+	m.ime_cur = kind; tt := if kind == 7 { 0 } else { kind }
+	kt := zt("SDL.textinput.type"); kc := zt("SDL.textinput.capitalization"); ka := zt("SDL.textinput.autocorrect"); km := zt("SDL.textinput.multiline"); ki := zt("SDL.textinput.android.inputtype")
+	at := if kind == 4 { 0x80081 } else if kind == 5 { 0x80091 } else if kind == 7 { 0x80011 } else if kind == 2 { 0x80021 } else if kind == 3 { 0x80001 } else { 1 }
+	s_pnum(p, ffi::ptr(kt[..]), tt); s_pnum(p, ffi::ptr(kc[..]), if kind == 2 || kind == 3 || kind == 4 || kind == 5 || kind == 7 { 0 } else { 1 })
+	s_pbool(p, ffi::ptr(ka[..]), kind == 0); s_pbool(p, ffi::ptr(km[..]), false); s_pnum(p, ffi::ptr(ki[..]), at)
+	s_tprop(gfx::WIN, p); s_pdel(p)
+af_emit(m Mob&, kind const byte[:], x f32, y f32, w f32, h f32):
+	if envs("HN_MOBILE").len == 0 || m.af_last[..] == kind: return
+	m.af_last = str(kind); sc := scale(m)
+	write_file_atomic(str(dir(), "/af-state.txt")[..], str(kind, "\n", max(0, (x * sc) as int), "\n", max(0, (y * sc) as int), "\n", max(1, (w * sc) as int), "\n", max(1, (h * sc) as int), "\n")[..])
+b64dec(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; v ~= 0; b ~= 0
+	for i s.len:
+		ch := s[i] as int; x := if ch >= 65 && ch <= 90 { ch - 65 } else if ch >= 97 && ch <= 122 { ch - 71 } else if ch >= 48 && ch <= 57 { ch + 4 } else if ch == 43 { 62 } else if ch == 47 { 63 } else { -1 }
+		if x < 0: continue
+		v = (v << 6) | x; b += 6
+		if b >= 8: b -= 8; o.push(((v >> b) & 255) as byte)
+	o
+af_poll(m Mob&):
+	if envs("HN_MOBILE").len == 0 || m.mode != 1: return
+	f byte[>..] ~= []; fp := str(dir(), "/af-fill.txt")
+	if !read_file(fp[..], f): return
+	delete_file(fp[..]); nl := find(f[..], "\n")
+	if nl < 0: return
+	u := b64dec(trim(f[0..nl])); p := b64dec(trim(f[nl + 1..f.len]))
+	if u.len > 0: setbuf(m.user, m.nl, u[..])
+	if p.len > 0: setbuf(m.pass, m.pl, p[..]); sync_mask(m)
+pick_file(m Mob&, kind int):
+	p := str(dir(), "/pick"); delete_file(p[..]); delete_file(str(p, ".ok")[..])
+	m.pickfor = kind; m.pick = true
+	if IS_MOB: write_file_atomic(str(dir(), "/pick-req")[..], "one"); return
+	proc::spawn(["sh", "-c", "zenity --file-selection > \"$1\" 2>/dev/null; touch \"$1.ok\"", "_", p[..]], "")
+poll_pick(m Mob&):
+	if !m.pick || m.srv.len == 0: return
+	p := str(dir(), "/pick"); ok byte[>..] ~= []; b byte[>..] ~= []
+	if !read_file(str(p, ".ok")[..], ok): return
+	delete_file(str(p, ".ok")[..]); read_file(p[..], b); delete_file(p[..]); m.pick = false
+	pt := trim(b[..])
+	if pt.len == 0: return
+	if m.pickfor == 1: core::upload_as(m.srv[m.at], pt, "/api/upload-avatar")
+	else if m.pickfor == 2: core::upload_as(m.srv[m.at], pt, "/api/upload-banner")
+	else: core::upload(m.srv[m.at], pt)
+	toast(m, "Uploading...")
+poll_links(m Mob&):
+	if envs("HN_MOBILE").len == 0: return
+	lk byte[>..] ~= []; lkp := str(dir(), "/incoming-link.txt")
+	if read_file(lkp[..], lk):
+		delete_file(lkp[..]); u := norm_url(lk[..])
+		if u.len > 0:
+			if m.mode == 2 && m.srv.len > 0 && core::follow(m.srv[m.at], u[..]): m.at_chat = true; m.dleft = false; m.stick = true
+			else:
+				o := origin(u[..])
+				if o.len > 0: setbuf(m.url, m.ul, o[..]); m.mode = 1; m.err.clear()
+	sh byte[>..] ~= []; shp := str(dir(), "/incoming-share.txt")
+	if read_file(shp[..], sh) && m.mode == 2 && m.srv.len > 0:
+		delete_file(shp[..])
+		if starts_with(sh[..], "text\n"): setbuf(m.draft, m.dl, sh[5..sh.len]); m.at_chat = true
+		else if starts_with(sh[..], "file\n") && sh.len > 5: core::upload(m.srv[m.at], trim(sh[5..sh.len])); toast(m, "Uploading shared file...")
+dec_pic(b const byte[:], px byte[>..]&, sz int[>..]&) bool:
+	sz.clear(); px.clear()
+	if b.len < 12: return false
+	if (b[0] as int) == 137: w, h, ok := codec_png::decode(b, px); sz.push(w); sz.push(h); return ok
+	if (b[0] as int) == 255: w, h, ok := codec_jpeg::decode(b, px); sz.push(w); sz.push(h); return ok
+	if b[0] == 'R': w, h, ok := codec_webp::decode(b, px); sz.push(w); sz.push(h); return ok
+	if b[0] == 'G': w, h, ok := gif::decode(b, px); sz.push(w); sz.push(h); return ok
+	false
+pic_of(m Mob&, url const byte[:], small bool) int:
+	k ~= -1; old ~= 0
+	for i m.pics.len: if m.pics[i].url[..] == url: k = i
+	if k >= 0: m.pics[k].used = m.fno; return k
+	for i m.pics.len: if m.pics[i].used < m.pics[old].used: old = i
+	if m.pics.len >= 64:
+		if m.pics[old].tex.id != 0: gfx::release(m.pics[old].tex)
+		remove_at(m.pics, old)
+	m.pics.push(Pic{url: str(url), used: m.fno, small: small}); m.pics.len - 1
+pump_pics(m Mob&):
+	if m.srv.len == 0: return
+	s := m.srv[m.at]
+	for i m.pics.len:
+		if m.pics[i].st == 0:
+			fu := if starts_with(m.pics[i].url[..], "/") { str(s.base, m.pics[i].url[..]) } else { str(m.pics[i].url[..]) }
+			m.pics[i].req.clear(); m.pics[i].req.push(net::http_start("GET", fu[..], if starts_with(m.pics[i].url[..], "/") && s.token.len > 0 { str("Authorization: Bearer ", s.token, "\r\n")[..] } else { "" }, ""))
+			m.pics[i].st = 1
+		else if m.pics[i].st == 1 && m.pics[i].req.len > 0 && net::http_pump(m.pics[i].req[0]) != net::HTTP_PENDING:
+			px byte[>..] ~= []; sz int[>..] ~= []
+			if m.pics[i].req[0].status == 200 && dec_pic(m.pics[i].req[0].body[..], px, sz) && sz.len == 2 && sz[0] > 0 && sz[1] > 0:
+				t := gfx::texture2d(sz[0], sz[1]); gfx::update_texture(t, px[..])
+				m.pics[i].tex = t; m.pics[i].w = sz[0]; m.pics[i].h = sz[1]; m.pics[i].st = 2
+			else: m.pics[i].st = 3
+			m.pics[i].req.clear()
+is_pic_url(t const byte[:]) bool:
+	starts_with(t, "/uploads/") && (ends_with(t, ".png") || ends_with(t, ".jpg") || ends_with(t, ".jpeg") || ends_with(t, ".gif") || ends_with(t, ".webp") || ends_with(t, ".PNG") || ends_with(t, ".JPG") || ends_with(t, ".JPEG"))
+inside(p float2, r ui::Rect) bool: p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
+tapped(r ui::Rect) bool: TAP_OK && gfx::mouse_released(1) && inside(gfx::mouse_pos(), r)
+draw_hex(c ui::Context, cx f32, cy f32, r f32, col u32):
+	cl := mob_look::col_opaque(col)
+	for i 6:
+		a := (i as f32) * 1.04719755 - 1.57079633; ca := cos(a); sa := sin(a)
+		HEX_P[i] = float2{cx + ca * r, cy + sa * r}; HEX_Q[i] = float2{cx + ca * r * 0.54, cy + sa * r * 0.54}
+	ui::stroke_polygon(c, HEX_P[..], max(2.4, r * 0.12), cl)
+	ui::stroke_polygon(c, HEX_Q[..], max(1.6, r * 0.08), mob_look::cola(col, 150))
+draw_icon(c ui::Context, kind int, cx f32, cy f32, s f32, col u32):
+	cl := mob_look::col_opaque(col); t := max(1.6, s * 0.12); h := s * 0.5
+	if kind == 1:
+		ui::stroke_line(c, cx - h, cy - s * 0.28, cx + h, cy - s * 0.28, t, cl)
+		ui::stroke_line(c, cx - h, cy, cx + h, cy, t, cl)
+		ui::stroke_line(c, cx - h, cy + s * 0.28, cx + h, cy + s * 0.28, t, cl)
+	else if kind == 2:
+		ui::stroke_line(c, cx + s * 0.18, cy - s * 0.36, cx - s * 0.22, cy, t, cl)
+		ui::stroke_line(c, cx - s * 0.22, cy, cx + s * 0.18, cy + s * 0.36, t, cl)
+	else if kind == 3:
+		ui::stroke_circle(c, ui::rect(cx - s * 0.42, cy - s * 0.42, s * 0.66, s * 0.66), t, cl)
+		ui::stroke_line(c, cx + s * 0.12, cy + s * 0.12, cx + s * 0.44, cy + s * 0.44, t, cl)
+	else if kind == 4:
+		ui::stroke_line(c, cx - s * 0.38, cy - s * 0.28, cx + s * 0.38, cy - s * 0.28, t, cl)
+		ui::stroke_line(c, cx - s * 0.38, cy, cx + s * 0.18, cy, t, cl)
+		ui::stroke_line(c, cx - s * 0.38, cy + s * 0.28, cx + s * 0.34, cy + s * 0.28, t, cl)
+		ui::stroke_line(c, cx - s * 0.18, cy - s * 0.28, cx - s * 0.18, cy + s * 0.28, t, cl)
+	else if kind == 5:
+		ui::fill_triangle(c, cx - s * 0.22, cy - s * 0.36, cx + s * 0.22, cy - s * 0.36, cx, cy + s * 0.08, cl)
+		ui::stroke_line(c, cx, cy + s * 0.04, cx, cy + s * 0.42, t, cl)
+	else if kind == 6:
+		ui::stroke_line(c, cx - s * 0.34, cy - s * 0.3, cx + s * 0.32, cy + s * 0.34, t * 1.4, cl)
+		ui::fill_circle(c, ui::rect(cx - s * 0.46, cy - s * 0.46, s * 0.28, s * 0.28), cl)
+		ui::fill_circle(c, ui::rect(cx + s * 0.16, cy + s * 0.16, s * 0.28, s * 0.28), cl)
+	else if kind == 7:
+		ui::stroke_circle(c, ui::rect(cx - s * 0.36, cy - s * 0.4, s * 0.38, s * 0.38), t, cl)
+		ui::stroke_line(c, cx - s * 0.46, cy + s * 0.34, cx + s * 0.1, cy + s * 0.34, t, cl)
+		ui::stroke_circle(c, ui::rect(cx + s * 0.06, cy - s * 0.28, s * 0.3, s * 0.3), t, cl)
+		ui::stroke_line(c, cx + s * 0.1, cy + s * 0.34, cx + s * 0.46, cy + s * 0.34, t, cl)
+	else if kind == 8:
+		ui::stroke_line(c, cx - s * 0.36, cy, cx + s * 0.36, cy, t, cl)
+		ui::stroke_line(c, cx, cy - s * 0.36, cx, cy + s * 0.36, t, cl)
+	else if kind == 9:
+		ui::stroke_circle(c, ui::rect(cx - h, cy - h, s, s), t, cl)
+		ui::fill_circle(c, ui::rect(cx - s * 0.22, cy - s * 0.18, s * 0.13, s * 0.13), cl)
+		ui::fill_circle(c, ui::rect(cx + s * 0.1, cy - s * 0.18, s * 0.13, s * 0.13), cl)
+		ui::stroke_line(c, cx - s * 0.2, cy + s * 0.16, cx + s * 0.2, cy + s * 0.16, t, cl)
+	else if kind == 10:
+		ui::fill_triangle(c, cx, cy - h, cx - s * 0.34, cy + s * 0.2, cx + s * 0.34, cy + s * 0.2, cl)
+		ui::fill_circle(c, ui::rect(cx - s * 0.32, cy - s * 0.05, s * 0.64, s * 0.56), cl)
+	else if kind == 11:
+		ui::fill_triangle(c, cx - s * 0.34, cy - s * 0.34, cx + s * 0.4, cy, cx - s * 0.34, cy + s * 0.34, cl)
+	else if kind == 12:
+		ui::stroke_line(c, cx - s * 0.34, cy - s * 0.14, cx, cy + s * 0.22, t, cl)
+		ui::stroke_line(c, cx, cy + s * 0.22, cx + s * 0.34, cy - s * 0.14, t, cl)
+	else if kind == 13 || kind == 14:
+		ui::stroke_rect(c, ui::rect(cx - h, cy - s * 0.28, s, s * 0.56), s * 0.28, t, cl)
+		ui::fill_circle(c, ui::rect(cx - s * 0.16, cy - s * 0.16, s * 0.32, s * 0.32), cl)
+		if kind == 14: ui::stroke_line(c, cx - h, cy + s * 0.36, cx + h, cy - s * 0.36, t * 1.2, cl)
+	else if kind == 15:
+		ui::fill_triangle(c, cx, cy - s * 0.42, cx - s * 0.46, cy + s * 0.02, cx + s * 0.46, cy + s * 0.02, cl)
+		ui::fill_rect(c, ui::rect(cx - s * 0.32, cy, s * 0.64, s * 0.4), 1.5, cl)
+	else if kind == 16:
+		ui::stroke_rect(c, ui::rect(cx - h, cy - s * 0.38, s, s * 0.64), s * 0.2, t, cl)
+		ui::stroke_line(c, cx - s * 0.22, cy + s * 0.26, cx - s * 0.36, cy + s * 0.46, t, cl)
+	else if kind == 17:
+		ui::stroke_rect(c, ui::rect(cx - s * 0.34, cy - s * 0.36, s * 0.68, s * 0.56), s * 0.22, t, cl)
+		ui::stroke_line(c, cx - s * 0.46, cy + s * 0.2, cx + s * 0.46, cy + s * 0.2, t, cl)
+		ui::fill_circle(c, ui::rect(cx - s * 0.11, cy + s * 0.26, s * 0.22, s * 0.22), cl)
+	else if kind == 18:
+		ui::stroke_circle(c, ui::rect(cx - s * 0.24, cy - s * 0.44, s * 0.48, s * 0.48), t, cl)
+		ui::stroke_rect(c, ui::rect(cx - s * 0.42, cy + s * 0.1, s * 0.84, s * 0.32), s * 0.16, t, cl)
+	else if kind == 19:
+		ui::stroke_rect(c, ui::rect(cx - s * 0.24, cy - s * 0.42, s * 0.48, s * 0.42), s * 0.22, t, cl)
+		ui::fill_rect(c, ui::rect(cx - s * 0.36, cy - s * 0.08, s * 0.72, s * 0.5), 2.5, cl)
+	else if kind == 20:
+		ui::stroke_line(c, cx - s * 0.3, cy - s * 0.3, cx + s * 0.3, cy + s * 0.3, t, cl)
+		ui::stroke_line(c, cx + s * 0.3, cy - s * 0.3, cx - s * 0.3, cy + s * 0.3, t, cl)
+	else if kind == 21:
+		ui::stroke_rect(c, ui::rect(cx - s * 0.2, cy - s * 0.44, s * 0.4, s * 0.58), s * 0.2, t, cl)
+		ui::stroke_line(c, cx, cy + s * 0.18, cx, cy + s * 0.42, t, cl)
+	else if kind == 22:
+		ui::stroke_circle(c, ui::rect(cx - s * 0.42, cy - s * 0.42, s * 0.84, s * 0.7), t, cl)
+		ui::fill_rect(c, ui::rect(cx - s * 0.46, cy + s * 0.02, s * 0.22, s * 0.38), 3.0, cl)
+		ui::fill_rect(c, ui::rect(cx + s * 0.24, cy + s * 0.02, s * 0.22, s * 0.38), 3.0, cl)
+ibtn(c ui::Context, r ui::Rect, kind int, sz f32, bg u32, fg u32, rad f32) bool:
+	hov := inside(gfx::mouse_pos(), r); fill u32 := if hov { mob_look::mix(bg, 0xFFFFFFFF as u32, 0.09) } else { bg }
+	ui::fill_rect(c, r, mob_look::rad(rad), mob_look::col_opaque(fill))
+	draw_icon(c, kind, r.x + r.w / 2.0, r.y + r.h / 2.0, sz, fg)
+	tapped(r)
+hbtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], bg u32, fg u32, rad f32, bold bool) bool:
+	hov := inside(gfx::mouse_pos(), r); fill u32 := if hov { mob_look::mix(bg, 0xFFFFFFFF as u32, 0.08) } else { bg }
+	ui::fill_rect(c, r, mob_look::rad(rad), mob_look::col_opaque(fill))
+	f := if bold { m.f_b } else { m.f_r }; tw := ui::text_width(f, label)
+	ui::draw_text(c, ui::rect(r.x + max(4.0, (r.w - tw) / 2.0), r.y + max(2.0, (r.h - 17.0) / 2.0), r.w, 22.0), label, f, mob_look::col_opaque(fill), mob_look::col_opaque(fg))
+	tapped(r)
+obtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], fg u32, br u32, rad f32) bool:
+	t := mob_look::theme(); bg u32 := if inside(gfx::mouse_pos(), r) { t.bg_hover } else { t.bg_secondary }
+	ui::fill_rect(c, r, mob_look::rad(rad), mob_look::col_opaque(bg)); ui::stroke_rect(c, r, mob_look::rad(rad), 1.0, mob_look::col_opaque(br))
+	tw := ui::text_width(m.f_r, label); ui::draw_text(c, ui::rect(r.x + max(4.0, (r.w - tw) / 2.0), r.y + max(2.0, (r.h - 17.0) / 2.0), r.w, 22.0), label, m.f_r, mob_look::col_opaque(bg), mob_look::col_opaque(fg))
+	tapped(r)
+field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32, buf byte[:], bl int&, hint const byte[:], ime_k int, enter bool) int:
+	t := mob_look::theme(); rr := ui::rect(fx, fy, fw, fh)
+	ui::fill_rect(c, rr, mob_look::rad(10.0), mob_look::col_opaque(t.bg_input))
+	ui::stroke_rect(c, rr, mob_look::rad(10.0), 1.0, mob_look::col_opaque(t.border))
+	if gfx::mouse_pressed(1) && inside(gfx::mouse_pos(), rr): start_ime(m, ime_k)
+	ui::layout_space_push(c, ui::rect(fx - wx + 4.0, fy - wy + 4.0, max(fw - 8.0, 20.0), max(fh - 8.0, 20.0)))
+	fl := (if enter { ui::EDIT_FIELD | ui::EDIT_SIG_ENTER } else { ui::EDIT_FIELD }) as int
+	ev := ui::edit_string(c, fl, buf, bl, ui::FILTER_DEFAULT as int)
+	if bl == 0: ui::draw_text(c, ui::rect(fx + 14.0, fy + (fh - 18.0) / 2.0, fw - 28.0, 20.0), hint, m.f_r, mob_look::col_opaque(t.bg_input), mob_look::col_opaque(t.text_muted))
+	ev
+draw_avatar(c ui::Context, m Mob&, x f32, y f32, sz f32, uid int, name const byte[:], url const byte[:]):
+	r := ui::rect(x, y, sz, sz)
+	if url.len > 0:
+		pk := pic_of(m, url, true)
+		if m.pics[pk].st == 2: ui::draw_image(c, r, ui::image_id(m.pics[pk].tex.id), ui::rgb(255, 255, 255)); return
+	bg u32 := mob_look::tint(uid); ui::fill_circle(c, r, mob_look::col_opaque(bg))
+	ch := if name.len > 0 { name[0..1] } else { "?" }
+	tw := ui::text_width(m.f_b, ch)
+	ui::draw_text(c, ui::rect(x + (sz - tw) / 2.0, y + (sz - 16.0) / 2.0, sz, 20.0), ch, m.f_b, mob_look::col_opaque(bg), ui::rgb(255, 255, 255))
+enter_chan(m Mob&, code const byte[:]):
+	if m.srv.len == 0: return
+	m.dleft = false; m.dright = false; m.at_chat = true; m.reply = 0; m.edit = 0; m.shkind = 0; m.stick = true
+	if m.srv[m.at].uid > 0: prefs::set(m.srv[m.at], "last_channel", code)
+	if m.srv[m.at].cur[..] != code: core::enter(m.srv[m.at], code)
+back_action(m Mob&) bool:
+	if m.shkind != 0: m.shkind = 0; return true
+	if m.tools || m.sh.def >= 0: m.tools = false; m.sh.def = -1; return true
+	if m.dleft: m.dleft = false; return true
+	if m.dright: m.dright = false; return true
+	if m.reply != 0 || m.edit != 0: m.reply = 0; m.edit = 0; return true
+	if mob_look::LOOK.layout[..] == "amniview" && m.at_chat: m.at_chat = false; return true
+	false
+login_submit(m Mob&):
+	u := bstr(m.user[..], m.nl); p := bstr(m.pass[..], m.pl); base := origin(bstr(m.url[..], m.ul))
+	if base.len == 0: m.err = str("Enter a valid server URL"); return
+	if u.len == 0 || p.len == 0: m.err = str("Fill in username and password"); return
+	if IS_MOB: write_file_atomic(str(dir(), "/af-commit")[..], "1")
+	m.err.clear(); m.busy = 1; k ~= -1
+	for i m.srv.len: if m.srv[i].base[..] == base[..]: k = i
+	if k < 0: m.srv.push(core::Srv{base: base, kdir: dir()}); k = m.srv.len - 1
+	m.at = k; m.restored = false
+	if m.reg:
+		b byte[>..] ~= []; b.append("{\"username\":"); json::format_string(b, u); b.append(",\"password\":"); json::format_string(b, p)
+		tk := trim(bstr(m.regtok[..], m.rtl))
+		if tk.len > 0: b.append(",\"inviteCode\":"); json::format_string(b, tk)
+		b.push('}'); m.req_kind = 1; m.lreq.clear()
+		m.lreq.push(net::http_start("POST", str(base, "/api/auth/register")[..], "Content-Type: application/json\r\n", b[..]))
+	else: core::sign_in(m.srv[m.at], base[..], u, p); m.mode = 2
+draw_connect(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
+	t := mob_look::theme()
+	if !ui::begin(c, "Connect", ui::rect(x, y, w, h), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int): ui::end(c); return
+	cx := x + w / 2.0; cw := min(w - 44.0, 440.0); fx := cx - cw / 2.0; yy ~= y + max(56.0, h * 0.16)
+	draw_hex(c, cx, yy + 32.0, 32.0, t.accent); yy += 78.0
+	tl := "HAVEN"; tw := ui::text_width(m.f_lg, tl)
+	ui::draw_text(c, ui::rect(cx - tw / 2.0, yy, tw + 12.0, 34.0), tl, m.f_lg, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_primary)); yy += 34.0
+	sub := "Connect to your server"; sw := ui::text_width(m.f_r, sub)
+	ui::draw_text(c, ui::rect(cx - sw / 2.0, yy, sw + 12.0, 22.0), sub, m.f_r, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_muted)); yy += 38.0
+	card_h := 170.0 + (if m.srv.len > 0 { 52.0 } else { 0.0 }) + (if m.err.len > 0 { 26.0 } else { 0.0 })
+	ui::fill_rect(c, ui::rect(fx, yy, cw, card_h), mob_look::rad(14.0), mob_look::col_opaque(t.bg_secondary))
+	ui::stroke_rect(c, ui::rect(fx, yy, cw, card_h), mob_look::rad(14.0), 1.0, mob_look::col_opaque(t.border))
+	ix := fx + 18.0; iw := cw - 36.0; iy ~= yy + 18.0
+	ui::layout_space_begin(c, ui::STATIC as int, h, 8)
+	if m.srv.len > 0:
+		sx ~= ix
+		for i min(m.srv.len, 3):
+			lb := clip(if m.srv[i].alias.len > 0 { m.srv[i].alias[..] } else { m.srv[i].base[..] }, 16)
+			bw := min(iw, max(78.0, ui::text_width(m.f_sm, lb[..]) + 22.0))
+			if sx + bw > ix + iw: break
+			if obtn(c, m, ui::rect(sx, iy, bw, 34.0), lb[..], t.text_primary, t.border, 17.0):
+				m.at = i; setbuf(m.url, m.ul, m.srv[i].base[..])
+				if m.srv[i].token.len > 0: m.mode = 2; m.restored = false
+				else: m.mode = 1
+			sx += bw + 8.0
+		iy += 50.0
+	ev := field_box(c, m, x, y, ix, iy, iw, 50.0, m.url[..], m.ul, "https://your-server.com", 7, true)
+	iy += 56.0
+	ui::draw_text(c, ui::rect(ix + 2.0, iy, iw, 18.0), "Enter your Haven server URL or domain", m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted)); iy += 26.0
+	go := (ev & ui::EDIT_COMMITTED) != 0 || hbtn(c, m, ui::rect(ix, iy, iw, 50.0), "Connect", t.accent, 0xFFFFFFFF as u32, 10.0, true)
+	if go:
+		o := origin(bstr(m.url[..], m.ul))
+		if o.len > 0: setbuf(m.url, m.ul, o[..]); m.mode = 1; m.err.clear()
+		else: m.err = str("Enter a valid server address")
+	iy += 58.0
+	if m.err.len > 0: ui::draw_text(c, ui::rect(ix, iy, iw, 20.0), m.err[..], m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.danger))
+	yy += card_h + 18.0; half := (cw - 12.0) / 2.0
+	if hbtn(c, m, ui::rect(fx, yy, half, 46.0), "Community", 0xFF4f87db as u32, 0xFFFFFFFF as u32, 10.0, true): setbuf(m.url, m.ul, "https://haven.amni-scient.com"); m.mode = 1; m.err.clear()
+	if hbtn(c, m, ui::rect(fx + half + 12.0, yy, half, 46.0), "Local Server", t.bg_tertiary, t.text_primary, 10.0, false): setbuf(m.url, m.ul, "http://127.0.0.1:3010"); m.mode = 1; m.err.clear()
+	ui::layout_space_end(c)
+	if m.shkind != 0:
+		if m.srv.len == 0: m.srv.push(core::Srv{kdir: dir()})
+		TAP_OK = true; ui::layout_space_begin(c, ui::STATIC as int, h, 8)
+		draw_sheet(c, m, m.srv[m.at], x, y, x, y, w, h)
+		ui::layout_space_end(c)
+	ui::end(c)
+draw_login(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
+	t := mob_look::theme()
+	if !ui::begin(c, "Login", ui::rect(x, y, w, h), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int): ui::end(c); return
+	cx := x + w / 2.0; fw := min(w - 56.0, 400.0); fx := cx - fw / 2.0; yy ~= y + max(32.0, h * 0.06)
+	draw_hex(c, cx, yy + 28.0, 26.0, t.accent); yy += 66.0
+	tw := ui::text_width(m.f_lg, "HAVEN")
+	ui::draw_text(c, ui::rect(cx - tw / 2.0, yy, tw + 12.0, 32.0), "HAVEN", m.f_lg, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_primary)); yy += 32.0
+	tag := "Private, self-hosted chat"; gw := ui::text_width(m.f_sm, tag)
+	ui::draw_text(c, ui::rect(cx - gw / 2.0, yy, gw + 10.0, 20.0), tag, m.f_sm, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_muted)); yy += 28.0
+	sv := clip(bstr(m.url[..], m.ul), 34)
+	if obtn(c, m, ui::rect(fx, yy, fw, 34.0), str(sv[..], "  (change)")[..], t.text_secondary, t.border, 10.0): m.mode = 0; m.err.clear()
+	yy += 46.0; half := (fw - 8.0) / 2.0
+	if hbtn(c, m, ui::rect(fx, yy, half, 38.0), "Login", if !m.reg { t.accent } else { t.bg_tertiary }, if !m.reg { 0xFFFFFFFF as u32 } else { t.text_secondary }, 8.0, !m.reg): m.reg = false; m.err.clear()
+	if hbtn(c, m, ui::rect(fx + half + 8.0, yy, half, 38.0), "Register", if m.reg { t.accent } else { t.bg_tertiary }, if m.reg { 0xFFFFFFFF as u32 } else { t.text_secondary }, 8.0, m.reg): m.reg = true; m.err.clear()
+	yy += 50.0
+	ui::layout_space_begin(c, ui::STATIC as int, h, 16)
+	field_box(c, m, x, y, fx, yy, fw, 50.0, m.user[..], m.nl, "Username", 3, false)
+	af_emit(m, "user", fx, yy, fw, 50.0); yy += 62.0
+	if m.showpw:
+		field_box(c, m, x, y, fx, yy, fw - 56.0, 50.0, m.pass[..], m.pl, "Password", 5, true)
+		sync_mask(m)
+	else:
+		old := m.pl; ml := m.pl
+		field_box(c, m, x, y, fx, yy, fw - 56.0, 50.0, m.mask[..], ml, "Password", 4, true)
+		if ml > old:
+			k ~= old
+			while k < min(ml, m.pass.len): m.pass[k] = m.mask[k]; k += 1
+			m.pl = min(ml, m.pass.len)
+		else if ml < old: m.pl = ml
+		sync_mask(m)
+	if ibtn(c, ui::rect(fx + fw - 48.0, yy, 48.0, 50.0), if m.showpw { 13 } else { 14 }, 22.0, t.bg_tertiary, t.text_primary, 10.0): m.showpw = !m.showpw
+	yy += 62.0
+	if m.reg:
+		field_box(c, m, x, y, fx, yy, fw, 48.0, m.regtok[..], m.rtl, "Invite code (optional)", 0, false); yy += 58.0
+	if hbtn(c, m, ui::rect(fx, yy, fw, 48.0), if m.busy > 0 { "Connecting..." } else if m.reg { "Create Account" } else { "Login" }, t.accent, 0xFFFFFFFF as u32, 10.0, true): login_submit(m)
+	yy += 56.0
+	cb := ui::rect(fx, yy + 4.0, 18.0, 18.0)
+	ui::fill_rect(c, cb, 4.0, mob_look::col_opaque(if m.stay { t.accent } else { t.bg_tertiary }))
+	ui::stroke_rect(c, cb, 4.0, 1.0, mob_look::col_opaque(t.border))
+	if m.stay: ui::stroke_line(c, cb.x + 4.0, cb.y + 9.0, cb.x + 7.5, cb.y + 13.0, 2.0, ui::rgb(255, 255, 255)); ui::stroke_line(c, cb.x + 7.5, cb.y + 13.0, cb.x + 14.0, cb.y + 5.0, 2.0, ui::rgb(255, 255, 255))
+	ui::draw_text(c, ui::rect(fx + 26.0, yy + 4.0, 140.0, 20.0), "Stay logged in", m.f_sm, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_secondary))
+	if tapped(ui::rect(fx, yy, 150.0, 26.0)): m.stay = !m.stay
+	if hbtn(c, m, ui::rect(fx + fw - 126.0, yy, 126.0, 26.0), "More options", t.bg_primary, t.text_link, 7.0, false): m.shkind = 18
+	yy += 34.0
+	if m.err.len > 0: ui::draw_text(c, ui::rect(fx, yy, fw, 20.0), clip(m.err[..], 58)[..], m.f_sm, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.danger)); yy += 24.0
+	if obtn(c, m, ui::rect(fx, yy, fw, 36.0), "Theme & Appearance (49 presets)", t.text_secondary, t.border, 8.0): m.shkind = 9
+	yy += 46.0
+	pc := mob_look::preset_count(); cols := 8; sw := (fw - (cols - 1) as f32 * 7.0) / cols as f32
+	for i min(pc, 16):
+		rx := fx + (i % cols) as f32 * (sw + 7.0); ry := yy + (i / cols) as f32 * (sw + 7.0)
+		rc := ui::rect(rx, ry, sw, sw); act := mob_look::preset_key(i) == mob_look::LOOK.theme[..]
+		ui::fill_circle(c, rc, mob_look::col_opaque(mob_look::preset_bg2(i)))
+		ui::fill_circle(c, ui::rect(rx + sw * 0.28, ry + sw * 0.28, sw * 0.44, sw * 0.44), mob_look::col_opaque(mob_look::preset_accent(i)))
+		if act: ui::stroke_circle(c, rc, 2.0, mob_look::col_opaque(t.accent))
+		if tapped(rc): mob_look::set_theme(mob_look::preset_key(i)); mob_look::apply_ui(c)
+	ui::layout_space_end(c)
+	if m.shkind != 0:
+		if m.srv.len == 0: m.srv.push(core::Srv{kdir: dir()})
+		TAP_OK = true; ui::layout_space_begin(c, ui::STATIC as int, h, 8)
+		draw_sheet(c, m, m.srv[m.at], x, y, x, y, w, h)
+		ui::layout_space_end(c)
+	ui::end(c)
+chan_title(s core::Srv&) byte[>..]:
+	k := core::find_chan(s, s.cur[..])
+	if k < 0: return str("Haven")
+	if s.chans[k].dm { str("@ ", s.chans[k].name[..]) } else { str("# ", s.chans[k].name[..]) }
+msg_height(m Mob&, ms core::Msg&, w f32, head bool) f32:
+	lh := 18.0 * mob_look::LOOK.msg_scale * mob_look::LOOK.line_sp
+	tx := mob_xlat::shown(ms.id, ms.text[..])
+	cw := max(w - 64.0, 120.0); approx_cpl := max(18, (cw / (7.6 * mob_look::LOOK.msg_scale)) as int)
+	lines ~= 1; cur ~= 0
+	for i tx.len:
+		if tx[i] == '\n' || cur >= approx_cpl: lines += 1; cur = 0
+		else: cur += 1
+	h ~= (if head { 22.0 } else { 4.0 }) + (lines as f32) * lh + 7.0
+	if ms.reply > 0: h += 20.0
+	if is_pic_url(ms.text[..]): h += 164.0
+	if ms.re.len > 0: h += 28.0
+	if mob_xlat::badge(ms.id).len > 0: h += 22.0
+	if ms.tc > 0: h += 20.0
+	if ms.poll.len > 2: h += 116.0
+	h
+draw_poll(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, w f32) f32:
+	t := mob_look::theme(); d json::Doc ~= json::Doc{}; r, e := json::parse(ms.poll[..], d)
+	if r < 0: return 0.0
+	q := core::gs(d, r, "question"); opts := json::member(d, r, "options"); cnt := max(1, json::count(d, opts))
+	ui::fill_rect(c, ui::rect(x, y, w, 34.0 + min(cnt, 4) as f32 * 24.0), 10.0, mob_look::col_opaque(t.bg_secondary))
+	ui::draw_text(c, ui::rect(x + 10.0, y + 7.0, w - 20.0, 18.0), clip(if q.len > 0 { q[..] } else { "Poll" }, 42)[..], m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary))
+	cy ~= y + 28.0; kid ~= core::kids(d, opts); idx ~= 0; tot ~= 0
+	k0 ~= kid
+	while k0 >= 0: tot += max(0, core::gi(d, k0, "votes")); k0 = d.nodes[k0].next
+	while kid >= 0 && idx < 4:
+		lbl := core::gs(d, kid, "text"); vt := core::gi(d, kid, "votes"); frac := if tot > 0 { (vt as f32) / (tot as f32) } else { 0.0 }
+		br := ui::rect(x + 10.0, cy, w - 20.0, 20.0)
+		ui::fill_rect(c, br, 5.0, mob_look::col_opaque(t.bg_tertiary))
+		if frac > 0.01: ui::fill_rect(c, ui::rect(br.x, br.y, br.w * frac, br.h), 5.0, mob_look::cola(t.accent, 175))
+		ui::draw_text(c, ui::rect(br.x + 7.0, br.y + 2.0, br.w - 44.0, 16.0), clip(lbl[..], 28)[..], m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_primary))
+		ui::draw_text(c, ui::rect(br.x + br.w - 34.0, br.y + 2.0, 30.0, 16.0), str(vt)[..], m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_secondary))
+		if tapped(br): core::vote(s, ms.id, idx, true)
+		cy += 24.0; idx += 1; kid = d.nodes[kid].next
+	34.0 + min(cnt, 4) as f32 * 24.0
+draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
+	t := mob_look::theme(); bg := mob_look::col_opaque(t.bg_primary)
+	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, bg)
+	if s.msgs.len == 0:
+		ui::draw_text(c, ui::rect(x + 24.0, y + h / 2.0 - 12.0, w - 48.0, 24.0), if s.st == core::S_LIVE { "No messages yet. Say hi!" } else { "Connecting..." }, m.f_r, bg, mob_look::col_opaque(t.text_muted)); return
+	tot ~= 16.0
+	for i s.msgs.len:
+		hd := i == 0 || s.msgs[i].uid != s.msgs[i - 1].uid || s.msgs[i].at - s.msgs[i - 1].at > 300 || s.msgs[i].reply > 0
+		tot += msg_height(m, s.msgs[i], w, hd)
+	maxsc := max(0, (tot - h + 16.0) as int)
+	if m.stick || m.mlast_n != s.msgs.len && m.msc >= maxsc - 80: m.msc = maxsc; m.stick = false
+	m.mlast_n = s.msgs.len; m.msc = clamp(m.msc, 0, maxsc)
+	mp := gfx::mouse_pos(); area := ui::rect(x, y, w, h)
+	if gfx::mouse_pressed(1) && inside(mp, area) && !m.dleft && !m.dright && m.shkind == 0:
+		m.mdrag = true; m.my0 = mp.y; m.msc0 = m.msc
+	if m.mdrag && gfx::mouse_down(1):
+		dy := mp.y - m.my0
+		if abs(dy) > 7.0: m.tdrag = true; m.msc = clamp(m.msc0 - (dy as int), 0, maxsc)
+	if m.mdrag && gfx::mouse_released(1): m.mdrag = false; m.tdrag = false
+	wh := gfx::mouse_wheel()
+	if wh != 0.0 && inside(mp, area): m.msc = clamp(m.msc - (wh * 48.0) as int, 0, maxsc)
+	cy ~= y + 8.0 - m.msc as f32; lh := 18.0 * mob_look::LOOK.msg_scale * mob_look::LOOK.line_sp
+	for i s.msgs.len:
+		let ms .= s.msgs[i]
+		hd := i == 0 || ms.uid != s.msgs[i - 1].uid || ms.at - s.msgs[i - 1].at > 300 || ms.reply > 0
+		mh := msg_height(m, ms, w, hd)
+		if cy + mh < y: cy += mh; continue
+		if cy > y + h: break
+		ry := cy; tx := x + 56.0; tw := max(w - 70.0, 120.0); row_r := ui::rect(x, ry, w, mh)
+		if hd:
+			draw_avatar(c, m, x + 12.0, ry + 4.0, 36.0, ms.uid, ms.user[..], ms.avatar[..])
+			uc u32 := mob_look::tint(ms.uid); nw := ui::text_width(m.f_b, ms.user[..])
+			ui::draw_text(c, ui::rect(tx, ry + 2.0, nw + 8.0, 20.0), ms.user[..], m.f_b, bg, mob_look::col_opaque(uc))
+			meta := str(clock12(ms.at), if ms.edited { " (edited)" } else { "" }, if ms.pinned { " [pin]" } else { "" })
+			ui::draw_text(c, ui::rect(tx + nw + 10.0, ry + 4.0, max(tw - nw - 10.0, 40.0), 18.0), meta[..], m.f_sm, bg, mob_look::col_opaque(t.text_muted))
+			ry += 22.0
+		if ms.reply > 0:
+			ui::fill_rect(c, ui::rect(tx, ry + 2.0, 2.5, 14.0), 1.0, mob_look::col_opaque(t.accent))
+			ui::draw_text(c, ui::rect(tx + 8.0, ry, tw - 8.0, 18.0), clip(str(ms.rname, ": ", ms.rtext)[..], 56)[..], m.f_sm, bg, mob_look::col_opaque(t.text_muted))
+			ry += 20.0
+		if is_pic_url(ms.text[..]):
+			pk := pic_of(m, ms.text[..], false)
+			if m.pics[pk].st == 2:
+				ar := (m.pics[pk].w as f32) / max(m.pics[pk].h as f32, 1.0); pw := min(tw, 240.0); ph := min(156.0, pw / max(ar, 0.25))
+				ui::draw_image(c, ui::rect(tx, ry, pw, ph), ui::image_id(m.pics[pk].tex.id), ui::rgb(255, 255, 255))
+			else:
+				ui::fill_rect(c, ui::rect(tx, ry, min(tw, 200.0), 120.0), mob_look::rad(8.0), mob_look::col_opaque(t.bg_tertiary))
+				ui::draw_text(c, ui::rect(tx + 12.0, ry + 50.0, 180.0, 20.0), "Loading image...", m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
+			ry += 164.0
+		else:
+			disp := if ms.burned { "This message burned after reading" } else { mob_xlat::shown(ms.id, ms.text[..]) }
+			cpl := max(18, (tw / (7.6 * mob_look::LOOK.msg_scale)) as int); ls ~= 0; coln ~= 0
+			for j disp.len:
+				if disp[j] == '\n' || coln >= cpl:
+					ui::draw_text(c, ui::rect(tx, ry, tw, lh), disp[ls..j], if ms.burned { m.f_i } else { m.f_r }, bg, mob_look::col_opaque(if ms.burned { t.text_muted } else { t.text_primary }))
+					ry += lh; ls = if disp[j] == '\n' { j + 1 } else { j }; coln = 0
+				else: coln += 1
+			if ls < disp.len:
+				ui::draw_text(c, ui::rect(tx, ry, tw, lh), disp[ls..disp.len], if ms.burned { m.f_i } else { m.f_r }, bg, mob_look::col_opaque(if ms.burned { t.text_muted } else { t.text_primary })); ry += lh
+		if ms.poll.len > 2: ry += draw_poll(c, m, s, ms, tx, ry + 2.0, min(tw, 280.0)) + 4.0
+		xb := mob_xlat::badge(ms.id)
+		if xb.len > 0:
+			bw := ui::text_width(m.f_sm, xb[..]) + 14.0
+			if hbtn(c, m, ui::rect(tx, ry + 2.0, bw, 18.0), xb[..], t.bg_tertiary, t.text_link, 9.0, false): mob_xlat::toggle(ms.id)
+			ry += 22.0
+		if ms.re.len > 0:
+			rx ~= tx
+			for rj ms.re.len:
+				lbl := str(ms.re[rj].emoji, " ", ms.re[rj].n); rw := max(42.0, ui::text_width(m.f_sm, lbl[..]) + 16.0)
+				if rx + rw > x + w - 10.0: break
+				if hbtn(c, m, ui::rect(rx, ry + 2.0, rw, 22.0), lbl[..], if ms.re[rj].mine { t.accent_dim } else { t.bg_tertiary }, t.text_primary, 11.0, ms.re[rj].mine):
+					core::react(s, ms.id, ms.re[rj].emoji[..], !ms.re[rj].mine)
+				rx += rw + 7.0
+			ry += 26.0
+		if ms.tc > 0:
+			tl := str(ms.tc, if ms.tc == 1 { " reply" } else { " replies" })
+			if hbtn(c, m, ui::rect(tx, ry + 1.0, ui::text_width(m.f_sm, tl[..]) + 16.0, 18.0), tl[..], t.bg_secondary, t.text_link, 9.0, false):
+				m.msgid = ms.id; core::thread(s, ms.id); m.shkind = 4
+		if !m.tdrag && tapped(row_r) && !m.dleft && !m.dright && m.shkind == 0 && (mp.y > y + 4.0 && mp.y < y + h - 4.0):
+			m.msgid = ms.id; m.shkind = 1
+		cy += mh
+	if maxsc - m.msc > 120:
+		if ibtn(c, ui::rect(x + w - 52.0, y + h - 52.0, 38.0, 38.0), 12, 18.0, t.accent, 0xFFFFFFFF as u32, 19.0): m.stick = true; m.msc = maxsc
+draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool):
+	t := mob_look::theme(); bh := 52.0
+	ui::fill_rect(c, ui::rect(x, y, w, bh), 0.0, mob_look::col_opaque(t.bg_primary))
+	ui::fill_rect(c, ui::rect(x, y + bh - 1.0, w, 1.0), 0.0, mob_look::col_opaque(t.border))
+	if ibtn(c, ui::rect(x + 4.0, y + 4.0, 44.0, 44.0), if back { 2 } else { 1 }, 20.0, t.bg_primary, t.text_primary, 22.0):
+		if back: m.at_chat = false
+		else: m.dleft = !m.dleft; m.dright = false
+	ttl := chan_title(s); ck := core::find_chan(s, s.cur[..]); isdm := ck >= 0 && s.chans[ck].dm
+	ui::draw_text(c, ui::rect(x + 54.0, y + (if isdm { 9.0 } else { 16.0 }), max(w - 252.0, 60.0), 20.0), clip(ttl[..], 22)[..], m.f_b, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_primary))
+	if isdm: ui::draw_text(c, ui::rect(x + 54.0, y + 30.0, 96.0, 14.0), if core::lock(s) == 1 { "E2E ENCRYPTED" } else { "PRIVATE DM" }, m.f_sm, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.success))
+	if tapped(ui::rect(x + 52.0, y + 4.0, max(w - 250.0, 60.0), 44.0)): m.shkind = 2
+	rx := x + w - 44.0
+	if ibtn(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 7, 19.0, t.bg_primary, t.text_secondary, 20.0): m.dright = !m.dright; m.dleft = false
+	rx -= 40.0
+	if ibtn(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 6, 18.0, t.bg_primary, if core::in_call(s) { t.success } else { t.text_secondary }, 20.0): m.shkind = 11
+	rx -= 40.0
+	if ibtn(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 5, 18.0, t.bg_primary, t.text_secondary, 20.0): core::pins(s); m.shkind = 3
+	rx -= 40.0
+	has_t ~= false
+	for i s.msgs.len: if s.msgs[i].tc > 0: has_t = true; break
+	if ibtn(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 4, 18.0, t.bg_primary, t.text_secondary, 20.0): s.sparent = 0; m.shkind = 4
+	if has_t: ui::fill_circle(c, ui::rect(rx + 27.0, y + 12.0, 7.0, 7.0), mob_look::col_opaque(t.accent))
+	rx -= 40.0
+	if ibtn(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 3, 18.0, t.bg_primary, t.text_secondary, 20.0): m.shkind = 7
+draw_voice_bar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32):
+	t := mob_look::theme()
+	ui::fill_rect(c, ui::rect(x, y, w, 44.0), 0.0, mob_look::col_opaque(t.bg_secondary))
+	ui::fill_circle(c, ui::rect(x + 14.0, y + 18.0, 8.0, 8.0), mob_look::col_opaque(t.success))
+	ui::draw_text(c, ui::rect(x + 28.0, y + 13.0, max(w - 180.0, 60.0), 18.0), clip(core::call_text(s)[..], 24)[..], m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.success))
+	if ibtn(c, ui::rect(x + w - 132.0, y + 4.0, 38.0, 36.0), 21, 17.0, if s.call[0].mute { t.warning } else { t.bg_tertiary }, t.text_primary, 8.0): core::call_mute(s)
+	if ibtn(c, ui::rect(x + w - 90.0, y + 4.0, 38.0, 36.0), 22, 17.0, if s.call[0].deaf { t.warning } else { t.bg_tertiary }, t.text_primary, 8.0): core::call_deafen(s)
+	if ibtn(c, ui::rect(x + w - 48.0, y + 4.0, 38.0, 36.0), 20, 17.0, t.danger, 0xFFFFFFFF as u32, 8.0): core::call_leave(s)
+draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32, w f32) f32:
+	t := mob_look::theme(); extra := if m.reply > 0 || m.edit > 0 { 32.0 } else { 0.0 }; th := 56.0 + extra; yy := y - th
+	ui::fill_rect(c, ui::rect(x, yy, w, th), 0.0, mob_look::col_opaque(t.bg_primary))
+	ui::fill_rect(c, ui::rect(x, yy, w, 1.0), 0.0, mob_look::col_opaque(t.border))
+	if m.reply > 0 || m.edit > 0:
+		ui::fill_rect(c, ui::rect(x, yy, w, 32.0), 0.0, mob_look::col_opaque(t.bg_secondary))
+		ui::fill_rect(c, ui::rect(x + 12.0, yy + 6.0, 3.0, 20.0), 1.0, mob_look::col_opaque(t.accent))
+		ui::draw_text(c, ui::rect(x + 22.0, yy + 7.0, w - 70.0, 18.0), if m.edit > 0 { "Editing message" } else { "Replying..." }, m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.accent))
+		if ibtn(c, ui::rect(x + w - 42.0, yy + 3.0, 32.0, 26.0), 20, 14.0, t.bg_secondary, t.text_muted, 13.0): m.reply = 0; m.edit = 0; m.dl = 0
+		yy += 32.0
+	if ibtn(c, ui::rect(x + 4.0, yy + 10.0, 34.0, 36.0), 8, 19.0, t.bg_primary, t.text_secondary, 18.0): pick_file(m, 0)
+	if ibtn(c, ui::rect(x + 38.0, yy + 10.0, 34.0, 36.0), 9, 19.0, t.bg_primary, t.text_secondary, 18.0): m.shkind = 6
+	if ibtn(c, ui::rect(x + 72.0, yy + 10.0, 32.0, 36.0), 10, 17.0, t.bg_primary, if m.destr { t.danger } else { t.text_muted }, 16.0): m.destr = !m.destr; toast(m, if m.destr { "Burn after 30s ON" } else { "Burn OFF" })
+	px := x + 106.0; pw := max(w - 160.0, 60.0)
+	ev := if m.shkind == 0 && !m.dleft && !m.dright { field_box(c, m, wx, wy, px, yy + 8.0, pw, 40.0, m.draft[..], m.dl, "Message...", 0, true) } else { ui::fill_rect(c, ui::rect(px, yy + 8.0, pw, 40.0), 10.0, mob_look::col_opaque(t.bg_input)); 0 }
+	send_now := (ev & ui::EDIT_COMMITTED) != 0 || ibtn(c, ui::rect(x + w - 48.0, yy + 9.0, 38.0, 38.0), 11, 17.0, t.accent, 0xFFFFFFFF as u32, 19.0)
+	if send_now && m.dl > 0:
+		msg := bstr(m.draft[..], m.dl)
+		if m.edit > 0: core::edit(s, m.edit, msg); m.edit = 0
+		else if m.destr: core::say_to(s, msg, m.reply, false, 30); m.reply = 0
+		else: core::say(s, msg, m.reply); m.reply = 0
+		m.dl = 0; m.stick = true
+	th
+draw_chan_list(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
+	t := mob_look::theme(); cy ~= y + 4.0 - m.dsc as f32; maxy ~= 0.0
+	for i s.chans.len:
+		let ch .= s.chans[i]
+		if ch.dm != m.dm_tab: continue
+		if cy + 40.0 >= y && cy <= y + h:
+			act := ch.code[..] == s.cur[..]; r := ui::rect(x + 8.0, cy, w - 16.0, 38.0)
+			if act: ui::fill_rect(c, r, mob_look::rad(8.0), mob_look::col_opaque(t.bg_active))
+			pre := if ch.dm { "@ " } else if ch.priv { "* " } else { "# " }
+			ui::draw_text(c, ui::rect(x + 18.0, cy + 10.0, w - 82.0, 20.0), clip(str(pre, ch.name)[..], 24)[..], if act || ch.unread > 0 { m.f_b } else { m.f_r }, mob_look::col_opaque(if act { t.bg_active } else { t.bg_secondary }), mob_look::col_opaque(if act || ch.unread > 0 { t.text_primary } else { t.text_secondary }))
+			if ch.unread > 0:
+				ub := str(min(ch.unread, 99)); ui::fill_rect(c, ui::rect(x + w - 42.0, cy + 10.0, 26.0, 18.0), 9.0, mob_look::col_opaque(if ch.ment > 0 { t.danger } else { t.accent }))
+				ui::draw_text(c, ui::rect(x + w - 35.0, cy + 11.0, 20.0, 16.0), ub[..], m.f_sm, mob_look::col_opaque(if ch.ment > 0 { t.danger } else { t.accent }), ui::rgb(255, 255, 255))
+			if tapped(r): enter_chan(m, ch.code[..])
+		cy += 42.0; maxy += 42.0
+	wh := gfx::mouse_wheel()
+	if wh != 0.0 && inside(gfx::mouse_pos(), ui::rect(x, y, w, h)): m.dsc = clamp(m.dsc - (wh * 40.0) as int, 0, max(0, (maxy - h + 20.0) as int))
+draw_left_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
+	t := mob_look::theme(); dw := min(280.0, w * 0.82)
+	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, ui::rgba(0, 0, 0, 150))
+	if tapped(ui::rect(x + dw, y, w - dw, h)): m.dleft = false; return
+	ui::fill_rect(c, ui::rect(x, y, dw, h), 0.0, mob_look::col_opaque(t.bg_secondary))
+	draw_hex(c, x + 28.0, y + 30.0, 13.0, t.accent)
+	sn := if s.alias.len > 0 { s.alias[..] } else { "HAVEN" }
+	ui::draw_text(c, ui::rect(x + 48.0, y + 18.0, dw - 60.0, 24.0), clip(sn, 20)[..], m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary))
+	ui::fill_rect(c, ui::rect(x, y + 54.0, dw, 1.0), 0.0, mob_look::col_opaque(t.border))
+	sx ~= x + 12.0
+	for i min(m.srv.len, 5):
+		sr := ui::rect(sx, y + 62.0, 36.0, 36.0); act := i == m.at
+		ui::fill_circle(c, sr, mob_look::col_opaque(if act { t.accent } else { t.bg_tertiary }))
+		lb := if m.srv[i].alias.len > 0 { m.srv[i].alias[0..1] } else { "H" }
+		ui::draw_text(c, ui::rect(sx + 13.0, y + 71.0, 18.0, 20.0), lb, m.f_b, mob_look::col_opaque(if act { t.accent } else { t.bg_tertiary }), ui::rgb(255, 255, 255))
+		if tapped(sr): m.at = i; m.restored = false; m.dleft = false
+		sx += 42.0
+	if ibtn(c, ui::rect(sx, y + 62.0, 36.0, 36.0), 8, 17.0, t.bg_tertiary, t.text_primary, 18.0): m.dleft = false; m.shkind = 17
+	ui::fill_rect(c, ui::rect(x, y + 106.0, dw, 1.0), 0.0, mob_look::col_opaque(t.border))
+	hw := (dw - 24.0) / 2.0
+	if hbtn(c, m, ui::rect(x + 8.0, y + 114.0, hw, 30.0), "CHANNELS", if !m.dm_tab { t.accent } else { t.bg_tertiary }, if !m.dm_tab { 0xFFFFFFFF as u32 } else { t.text_secondary }, 7.0, !m.dm_tab): m.dm_tab = false; m.dsc = 0
+	if hbtn(c, m, ui::rect(x + 16.0 + hw, y + 114.0, hw, 30.0), "DMs", if m.dm_tab { t.accent } else { t.bg_tertiary }, if m.dm_tab { 0xFFFFFFFF as u32 } else { t.text_secondary }, 7.0, m.dm_tab): m.dm_tab = true; m.dsc = 0
+	draw_chan_list(c, m, s, x, y + 150.0, dw, h - 252.0)
+	fy := y + h - 98.0
+	ui::fill_rect(c, ui::rect(x, fy, dw, 98.0), 0.0, mob_look::col_opaque(t.bg_primary))
+	ui::fill_rect(c, ui::rect(x, fy, dw, 1.0), 0.0, mob_look::col_opaque(t.border))
+	draw_avatar(c, m, x + 12.0, fy + 10.0, 36.0, s.uid, s.me[..], "")
+	ui::fill_circle(c, ui::rect(x + 38.0, fy + 36.0, 11.0, 11.0), mob_look::col_opaque(if s.st == core::S_LIVE { t.success } else { t.warning }))
+	ui::draw_text(c, ui::rect(x + 56.0, fy + 12.0, dw - 108.0, 18.0), clip(s.me[..], 18)[..], m.f_b, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_primary))
+	ui::draw_text(c, ui::rect(x + 56.0, fy + 30.0, dw - 108.0, 16.0), if s.st == core::S_LIVE { "Online" } else { "Connecting" }, m.f_sm, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_muted))
+	if hbtn(c, m, ui::rect(x + dw - 44.0, fy + 10.0, 36.0, 36.0), "Out", t.bg_tertiary, t.danger, 8.0, false): m.dleft = false; m.shkind = 17
+	qw := (dw - 20.0) / 4.0
+	if hbtn(c, m, ui::rect(x + 6.0, fy + 54.0, qw, 36.0), "+Ch", t.bg_secondary, t.text_secondary, 8.0, false): m.dleft = false; m.shkind = 8
+	if hbtn(c, m, ui::rect(x + 8.0 + qw, fy + 54.0, qw, 36.0), "Xlat", t.bg_secondary, t.text_secondary, 8.0, false): m.dleft = false; m.shkind = 10
+	if hbtn(c, m, ui::rect(x + 10.0 + qw * 2.0, fy + 54.0, qw, 36.0), "Look", t.bg_secondary, t.text_secondary, 8.0, false): m.dleft = false; m.shkind = 9
+	if hbtn(c, m, ui::rect(x + 12.0 + qw * 3.0, fy + 54.0, qw, 36.0), "Admin", t.bg_secondary, t.accent, 8.0, false): m.dleft = false; m.tools = true
+draw_right_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
+	t := mob_look::theme(); dw := min(280.0, w * 0.82); dx := x + w - dw
+	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, ui::rgba(0, 0, 0, 150))
+	if tapped(ui::rect(x, y, w - dw, h)): m.dright = false; return
+	ui::fill_rect(c, ui::rect(dx, y, dw, h), 0.0, mob_look::col_opaque(t.bg_secondary))
+	ui::draw_text(c, ui::rect(dx + 16.0, y + 16.0, dw - 32.0, 22.0), str("MEMBERS (", s.users.len, ")")[..], m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary))
+	ui::fill_rect(c, ui::rect(dx, y + 48.0, dw, 1.0), 0.0, mob_look::col_opaque(t.border))
+	cy ~= y + 56.0
+	for i s.users.len:
+		if cy + 44.0 > y + h: break
+		let u .= s.users[i]; ur := ui::rect(dx + 8.0, cy, dw - 16.0, 42.0)
+		draw_avatar(c, m, dx + 14.0, cy + 5.0, 32.0, u.id, u.name[..], u.avatar[..])
+		ui::fill_circle(c, ui::rect(dx + 37.0, cy + 28.0, 10.0, 10.0), mob_look::col_opaque(if u.on { t.success } else { t.text_muted }))
+		ui::draw_text(c, ui::rect(dx + 54.0, cy + 12.0, dw - 66.0, 18.0), clip(u.name[..], 20)[..], if u.on { m.f_b } else { m.f_r }, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(if u.on { mob_look::tint(u.id) } else { t.text_muted }))
+		if tapped(ur): m.profid = u.id; core::profile(s, u.id); m.dright = false; m.shkind = 5
+		cy += 44.0
+draw_amni_tabs(c ui::Context, m Mob&, x f32, y f32, w f32):
+	t := mob_look::theme(); bh := 58.0; tw := w / 4.0
+	names := ["Server", "DMs", "Activity", "You"]; icons := [15, 16, 17, 18]
+	ui::fill_rect(c, ui::rect(x, y, w, bh), 0.0, mob_look::col_opaque(t.bg_secondary))
+	ui::fill_rect(c, ui::rect(x, y, w, 1.0), 0.0, mob_look::col_opaque(t.border))
+	for i 4:
+		act := m.tab == i; r := ui::rect(x + i as f32 * tw, y + 4.0, tw, bh - 8.0)
+		if act: ui::fill_rect(c, r, 10.0, mob_look::col_opaque(t.bg_active))
+		fg u32 := if act { t.accent } else { t.text_muted }
+		draw_icon(c, icons[i], r.x + r.w / 2.0, r.y + 16.0, 17.0, fg)
+		lw := ui::text_width(m.f_sm, names[i])
+		ui::draw_text(c, ui::rect(r.x + (r.w - lw) / 2.0, r.y + 30.0, lw + 8.0, 16.0), names[i], m.f_sm, mob_look::col_opaque(if act { t.bg_active } else { t.bg_secondary }), mob_look::col_opaque(fg))
+		if tapped(r): m.tab = i; m.at_chat = false
+draw_amni_home(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
+	t := mob_look::theme(); bg := mob_look::col_opaque(t.bg_primary)
+	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, bg)
+	if m.tab == 0:
+		sn := if s.alias.len > 0 { s.alias[..] } else { "Haven Server" }
+		ui::draw_text(c, ui::rect(x + 16.0, y + 14.0, w - 120.0, 26.0), clip(sn, 26)[..], m.f_lg, bg, mob_look::col_opaque(t.text_primary))
+		if ibtn(c, ui::rect(x + w - 92.0, y + 12.0, 38.0, 34.0), 8, 17.0, t.bg_tertiary, t.text_primary, 8.0): m.shkind = 8
+		if ibtn(c, ui::rect(x + w - 48.0, y + 12.0, 38.0, 34.0), 3, 17.0, t.bg_tertiary, t.text_primary, 8.0): m.shkind = 7
+		top_c ~= y + 54.0
+		if s.vu.len > 0:
+			vr := ui::rect(x + 12.0, top_c, w - 24.0, 42.0)
+			ui::fill_rect(c, vr, 10.0, mob_look::col_opaque(t.bg_secondary))
+			ui::fill_circle(c, ui::rect(vr.x + 12.0, vr.y + 16.0, 10.0, 10.0), mob_look::col_opaque(t.success))
+			ui::draw_text(c, ui::rect(vr.x + 28.0, vr.y + 12.0, vr.w - 40.0, 18.0), str("Voice active (", s.vu.len, " connected)")[..], m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary))
+			if tapped(vr): m.shkind = 11
+			top_c += 48.0
+		m.dm_tab = false; draw_chan_list(c, m, s, x, top_c, w, y + h - top_c)
+	else if m.tab == 1:
+		ui::draw_text(c, ui::rect(x + 16.0, y + 14.0, w - 80.0, 26.0), "Direct Messages", m.f_lg, bg, mob_look::col_opaque(t.text_primary))
+		if ibtn(c, ui::rect(x + w - 52.0, y + 12.0, 40.0, 34.0), 8, 17.0, t.accent, 0xFFFFFFFF as u32, 10.0): m.shkind = 8
+		m.dm_tab = true; draw_chan_list(c, m, s, x, y + 54.0, w, h - 54.0)
+	else if m.tab == 2:
+		ui::draw_text(c, ui::rect(x + 16.0, y + 14.0, w - 140.0, 26.0), "Activity", m.f_lg, bg, mob_look::col_opaque(t.text_primary))
+		if hbtn(c, m, ui::rect(x + w - 122.0, y + 14.0, 108.0, 32.0), "Mark all read", t.bg_tertiary, t.text_primary, 8.0, false) && s.ss.len > 0: net::sio_emit(s.ss[0], "mark-all-read", "")
+		cy ~= y + 56.0; na := s.alerts.len / 3
+		if na == 0: ui::draw_text(c, ui::rect(x + 16.0, cy, w - 32.0, 24.0), "All caught up!", m.f_r, bg, mob_look::col_opaque(t.text_muted))
+		for i na:
+			if cy + 54.0 > y + h: break
+			ui::fill_rect(c, ui::rect(x + 12.0, cy, w - 24.0, 48.0), 8.0, mob_look::col_opaque(t.bg_secondary))
+			ui::draw_text(c, ui::rect(x + 22.0, cy + 7.0, w - 44.0, 18.0), clip(s.alerts[i * 3][..], 42)[..], m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary))
+			ui::draw_text(c, ui::rect(x + 22.0, cy + 25.0, w - 44.0, 18.0), clip(s.alerts[i * 3 + 1][..], 50)[..], m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
+			cy += 54.0
+	else:
+		ui::fill_rect(c, ui::rect(x + 12.0, y + 12.0, w - 24.0, 74.0), 12.0, mob_look::col_opaque(t.bg_card))
+		draw_avatar(c, m, x + 26.0, y + 26.0, 46.0, s.uid, s.me[..], "")
+		ui::draw_text(c, ui::rect(x + 84.0, y + 28.0, w - 110.0, 22.0), s.me[..], m.f_b, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
+		ui::draw_text(c, ui::rect(x + 84.0, y + 50.0, w - 110.0, 18.0), clip(s.base[..], 34)[..], m.f_sm, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_muted))
+		yy ~= y + 98.0; hw := (w - 32.0) / 2.0
+		if obtn(c, m, ui::rect(x + 12.0, yy, hw, 38.0), "Upload Avatar", t.text_primary, t.border, 8.0): pick_file(m, 1)
+		if obtn(c, m, ui::rect(x + 20.0 + hw, yy, hw, 38.0), "Upload Banner", t.text_primary, t.border, 8.0): pick_file(m, 2)
+		yy += 46.0
+		if obtn(c, m, ui::rect(x + 12.0, yy, w - 24.0, 42.0), str("Appearance: ", mob_look::active_label(), " (", mob_look::LOOK.layout[..], ")")[..], t.text_primary, t.border, 10.0): m.shkind = 9
+		yy += 48.0
+		if obtn(c, m, ui::rect(x + 12.0, yy, w - 24.0, 42.0), str("Auto-Translate: ", if mob_xlat::ON { "ON -> " } else { "OFF" }, if mob_xlat::ON { mob_xlat::LANG[..] } else { "" })[..], t.text_primary, t.border, 10.0): m.shkind = 10
+		yy += 48.0
+		if obtn(c, m, ui::rect(x + 12.0, yy, w - 24.0, 42.0), "Voice & Audio", t.text_primary, t.border, 10.0): m.shkind = 11
+		yy += 48.0
+		if obtn(c, m, ui::rect(x + 12.0, yy, w - 24.0, 42.0), "E2E Encryption & Keys", t.text_primary, t.border, 10.0): m.shkind = 12
+		yy += 48.0
+		if obtn(c, m, ui::rect(x + 12.0, yy, w - 24.0, 42.0), "Admin / Mod / Bots / Reports", t.accent, t.border, 10.0): m.tools = true
+		yy += 48.0
+		if obtn(c, m, ui::rect(x + 12.0, yy, w - 24.0, 42.0), "Switch Server / Sign Out", t.text_primary, t.border, 10.0): m.shkind = 17
+draw_sheet(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32, w f32, h f32):
+	if m.shkind == 0: return
+	t := mob_look::theme(); sh := min(h * 0.8, 570.0); sy := y + h - sh
+	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, ui::rgba(0, 0, 0, 145))
+	if tapped(ui::rect(x, y, w, h - sh)): m.shkind = 0; return
+	ui::fill_rect(c, ui::rect(x, sy, w, sh), 18.0, mob_look::col_opaque(t.bg_secondary))
+	ui::fill_rect(c, ui::rect(x + w / 2.0 - 20.0, sy + 8.0, 40.0, 4.0), 2.0, mob_look::col_opaque(t.border_light))
+	px := x + 16.0; pw := w - 32.0; yy ~= sy + 24.0
+	if m.shkind == 1:
+		k := core::find_msg(s, m.msgid)
+		if k < 0: m.shkind = 0; return
+		let ms .= s.msgs[k]
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Message Actions", m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 28.0
+		rx ~= px; rw := (pw - 24.0) / 5.0
+		for em ["👍", "❤️", "😂", "🔥", "👀"]:
+			if hbtn(c, m, ui::rect(rx, yy, rw, 36.0), em, t.bg_tertiary, t.text_primary, 10.0, false): core::react(s, ms.id, em, true); m.shkind = 0
+			rx += rw + 6.0
+		yy += 44.0
+		if obtn(c, m, ui::rect(px, yy, pw, 38.0), "Reply", t.text_primary, t.border, 8.0): m.reply = ms.id; m.shkind = 0
+		yy += 44.0
+		if obtn(c, m, ui::rect(px, yy, pw, 38.0), "Quote into Composer", t.text_primary, t.border, 8.0): setbuf(m.draft, m.dl, str("> ", ms.user, ": ", clip(ms.text[..], 80), "\n")[..]); m.shkind = 0
+		yy += 44.0
+		if obtn(c, m, ui::rect(px, yy, pw, 38.0), "Open Thread", t.text_primary, t.border, 8.0): core::thread(s, ms.id); m.shkind = 4
+		yy += 44.0
+		if obtn(c, m, ui::rect(px, yy, pw, 38.0), "Copy Text", t.text_primary, t.border, 8.0): gfx::set_clipboard(ms.text[..]); toast(m, "Copied"); m.shkind = 0
+		yy += 44.0
+		if mob_xlat::badge(ms.id).len > 0:
+			if obtn(c, m, ui::rect(px, yy, pw, 38.0), "Toggle Original / Translation", t.text_link, t.border, 8.0): mob_xlat::toggle(ms.id); m.shkind = 0
+			yy += 44.0
+		if obtn(c, m, ui::rect(px, yy, pw, 38.0), if ms.pinned { "Unpin" } else { "Pin" }, t.text_primary, t.border, 8.0): core::pin(s, ms.id, !ms.pinned); m.shkind = 0
+		yy += 44.0
+		if ms.uid == s.uid:
+			if obtn(c, m, ui::rect(px, yy, pw, 38.0), "Edit Message", t.text_primary, t.border, 8.0): m.edit = ms.id; setbuf(m.draft, m.dl, ms.text[..]); m.shkind = 0
+			yy += 44.0
+		if obtn(c, m, ui::rect(px, yy, pw, 38.0), "Report / Mod Actions", t.warning, t.border, 8.0):
+			cj := core::ctx_of(s, 3, ms.id); sheet::open(m.sh, s, "Message", cj[..]); m.shkind = 0
+		yy += 44.0
+		if obtn(c, m, ui::rect(px, yy, pw, 38.0), "Delete Message", t.danger, t.border, 8.0): core::erase(s, ms.id); m.shkind = 0
+	else if m.shkind == 2:
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), chan_title(s)[..], m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 32.0
+		if obtn(c, m, ui::rect(px, yy, pw, 42.0), "Pinned Messages", t.text_primary, t.border, 8.0): core::pins(s); m.shkind = 3
+		yy += 48.0
+		if obtn(c, m, ui::rect(px, yy, pw, 42.0), "Threads", t.text_primary, t.border, 8.0): s.sparent = 0; m.shkind = 4
+		yy += 48.0
+		if obtn(c, m, ui::rect(px, yy, pw, 42.0), "Channel Tools (Mute, Rename, Delete)", t.accent, t.border, 8.0):
+			ck := core::find_chan(s, s.cur[..])
+			if ck >= 0: cj := core::ctx_of(s, 2, s.chans[ck].id); sheet::open(m.sh, s, "This channel", cj[..])
+			m.shkind = 0
+	else if m.shkind == 3:
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Pinned Messages", m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 30.0
+		if s.side.len == 0: ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "No pinned messages yet.", m.f_r, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
+		for i min(s.side.len, 9):
+			ui::draw_text(c, ui::rect(px, yy, pw, 18.0), clip(str(s.side[i].user, ": ", s.side[i].text)[..], 48)[..], m.f_r, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 24.0
+	else if m.shkind == 4:
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), if s.sparent > 0 { "Thread" } else { "Threads" }, m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 30.0
+		if s.sparent == 0:
+			cnt ~= 0
+			for i s.msgs.len:
+				if s.msgs[i].tc > 0 && cnt < 9:
+					if obtn(c, m, ui::rect(px, yy, pw, 40.0), clip(str(s.msgs[i].user, ": ", s.msgs[i].text, " (", s.msgs[i].tc, ")")[..], 42)[..], t.text_primary, t.border, 8.0): core::thread(s, s.msgs[i].id)
+					yy += 46.0; cnt += 1
+			if cnt == 0: ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "No threads in this channel yet.", m.f_r, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
+		else:
+			for i min(s.side.len, 9):
+				ui::draw_text(c, ui::rect(px, yy, pw, 20.0), clip(str(s.side[i].user, ": ", s.side[i].text)[..], 48)[..], m.f_r, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 26.0
+			ev := field_box(c, m, wx, wy, px, sy + sh - 54.0, pw - 60.0, 40.0, m.tdraft[..], m.tdl, "Reply in thread...", 0, true)
+			if ((ev & ui::EDIT_COMMITTED) != 0 || ibtn(c, ui::rect(px + pw - 52.0, sy + sh - 54.0, 52.0, 40.0), 11, 17.0, t.accent, 0xFFFFFFFF as u32, 8.0)) && m.tdl > 0:
+				core::thread_say(s, bstr(m.tdraft[..], m.tdl)); m.tdl = 0
+	else if m.shkind == 5:
+		ui::draw_text(c, ui::rect(px, yy, pw, 24.0), "Profile", m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 34.0
+		if obtn(c, m, ui::rect(px, yy, pw, 44.0), "Send Direct Message", t.accent, t.border, 8.0): core::dm(s, m.profid); m.shkind = 0
+		yy += 52.0
+		if obtn(c, m, ui::rect(px, yy, pw, 44.0), "Mod / Admin Actions", t.text_primary, t.border, 8.0):
+			cj := core::ctx_of(s, 1, m.profid); sheet::open(m.sh, s, "Member", cj[..]); m.shkind = 0
+	else if m.shkind == 6:
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Quick Emoji", m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 32.0
+		ems := ["👍", "❤️", "😂", "🔥", "🎉", "👀", "🙏", "😎", "💯", "🤔", "😢", "✨"]; ew := (pw - 18.0) / 4.0
+		for i 12:
+			if hbtn(c, m, ui::rect(px + (i % 4) as f32 * (ew + 6.0), yy + (i / 4) as f32 * 48.0, ew, 42.0), ems[i], t.bg_tertiary, t.text_primary, 8.0, false):
+				if m.msgid > 0 && m.dl == 0: core::react(s, m.msgid, ems[i], true)
+				else: setbuf(m.draft, m.dl, str(bstr(m.draft[..], m.dl), ems[i])[..])
+				m.shkind = 0
+	else if m.shkind == 7:
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Search Messages", m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 30.0
+		ev := field_box(c, m, wx, wy, px, yy, pw - 64.0, 42.0, m.search[..], m.sl, "Search query...", 0, true)
+		if ((ev & ui::EDIT_COMMITTED) != 0 || ibtn(c, ui::rect(px + pw - 56.0, yy, 56.0, 42.0), 3, 18.0, t.accent, 0xFFFFFFFF as u32, 8.0)) && m.sl > 0:
+			core::search(s, bstr(m.search[..], m.sl))
+		yy += 54.0
+		for i min(s.side.len, 9):
+			ui::draw_text(c, ui::rect(px, yy, pw, 20.0), clip(str(s.side[i].user, ": ", s.side[i].text)[..], 48)[..], m.f_r, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 24.0
+	else if m.shkind == 8:
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "New Channel", m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 30.0
+		field_box(c, m, wx, wy, px, yy, pw, 44.0, m.cname[..], m.cnl, "channel-name", 0, false); yy += 54.0
+		if obtn(c, m, ui::rect(px, yy, pw, 40.0), if m.cpriv { "Private: ON" } else { "Private: OFF" }, t.text_primary, t.border, 8.0): m.cpriv = !m.cpriv
+		yy += 48.0
+		if hbtn(c, m, ui::rect(px, yy, pw, 44.0), "Create Channel", t.accent, 0xFFFFFFFF as u32, 8.0, true) && m.cnl > 0 && s.st == core::S_LIVE && s.ss.len > 0:
+			cb byte[>..] ~= []; cb.append("{\"name\":"); json::format_string(cb, bstr(m.cname[..], m.cnl)); cb.append(",\"topic\":\"\",\"isPrivate\":"); cb.append(if m.cpriv { "true" } else { "false" }); cb.append(",\"temporary\":false,\"voiceEnabled\":true,\"readOnly\":false,\"announcement\":false}")
+			net::sio_emit(s.ss[0], "create-channel", cb[..]); m.cnl = 0; m.shkind = 0
+	else if m.shkind == 9:
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Appearance (49 themes)", m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 28.0
+		hw := (pw - 8.0) / 2.0
+		if hbtn(c, m, ui::rect(px, yy, hw, 36.0), "Original", if mob_look::LOOK.layout[..] == "original" { t.accent } else { t.bg_tertiary }, 0xFFFFFFFF as u32, 8.0, true): mob_look::LOOK.layout = str("original"); if s.uid > 0 { mob_look::save_pref(s) }
+		if hbtn(c, m, ui::rect(px + hw + 8.0, yy, hw, 36.0), "Amniview", if mob_look::LOOK.layout[..] == "amniview" { t.accent } else { t.bg_tertiary }, 0xFFFFFFFF as u32, 8.0, true): mob_look::LOOK.layout = str("amniview"); if s.uid > 0 { mob_look::save_pref(s) }
+		yy += 42.0; tw := (pw - 12.0) / 3.0
+		for di 3:
+			ds := if di == 0 { "compact" } else if di == 1 { "cozy" } else { "spacious" }
+			if hbtn(c, m, ui::rect(px + di as f32 * (tw + 6.0), yy, tw, 32.0), ds, if mob_look::LOOK.density[..] == ds { t.accent } else { t.bg_tertiary }, 0xFFFFFFFF as u32, 7.0, false): mob_look::LOOK.density = str(ds); if s.uid > 0 { mob_look::save_pref(s) }; mob_look::apply_ui(c)
+		yy += 38.0
+		if obtn(c, m, ui::rect(px, yy, hw, 34.0), if mob_look::LOOK.readable { "Atkinson: ON" } else { "Atkinson: OFF" }, t.text_primary, t.border, 7.0): mob_look::LOOK.readable = !mob_look::LOOK.readable; if s.uid > 0 { mob_look::save_pref(s) }
+		if obtn(c, m, ui::rect(px + hw + 8.0, yy, hw, 34.0), if mob_look::LOOK.contrast { "High Contrast: ON" } else { "High Contrast: OFF" }, t.text_primary, t.border, 7.0): mob_look::LOOK.contrast = !mob_look::LOOK.contrast; mob_look::HAS_ACTIVE = false; if s.uid > 0 { mob_look::save_pref(s) }; mob_look::apply_ui(c)
+		yy += 42.0
+		pc := mob_look::preset_count(); per := 3; cw := (pw - 12.0) / per as f32; top_l := yy; bot_l := sy + sh - 12.0; vis := max(120, (bot_l - top_l) as int); maxsc := max(0, ((pc + per - 1) / per) * 38 + 10 - vis)
+		mp := gfx::mouse_pos(); area := ui::rect(px, top_l, pw, bot_l - top_l)
+		if gfx::mouse_pressed(1) && inside(mp, area): m.mdrag = true; m.my0 = mp.y; m.msc0 = m.asc
+		if m.mdrag && gfx::mouse_down(1):
+			dy := mp.y - m.my0
+			if abs(dy) > 7.0: m.tdrag = true; m.asc = clamp(m.msc0 - (dy as int), 0, maxsc)
+		if m.mdrag && gfx::mouse_released(1): m.mdrag = false; m.tdrag = false
+		wh := gfx::mouse_wheel()
+		if wh != 0.0: m.asc = clamp(m.asc - (wh * 40.0) as int, 0, maxsc)
+		ly ~= top_l - m.asc as f32
+		for i pc:
+			rx := px + (i % per) as f32 * (cw + 6.0); ry := ly + (i / per) as f32 * 38.0
+			if ry < top_l - 2.0 || ry + 34.0 > bot_l: continue
+			act := mob_look::preset_key(i) == mob_look::LOOK.theme[..]; rc := ui::rect(rx, ry, cw, 34.0)
+			if hbtn(c, m, rc, clip(mob_look::preset_label(i), 12)[..], mob_look::preset_bg(i), mob_look::preset_fg(i), 7.0, act) && !m.tdrag:
+				mob_look::set_theme(mob_look::preset_key(i)); if s.uid > 0 { mob_look::save_pref(s) }; mob_look::apply_ui(c)
+			ui::fill_circle(c, ui::rect(rx + 6.0, ry + 11.0, 12.0, 12.0), mob_look::col_opaque(mob_look::preset_accent(i)))
+			if act: ui::stroke_rect(c, rc, 7.0, 2.0, mob_look::col_opaque(t.accent))
+	else if m.shkind == 10:
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Auto-Translate", m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 32.0
+		if hbtn(c, m, ui::rect(px, yy, pw, 42.0), if mob_xlat::ON { "Auto-Translate: ON" } else { "Auto-Translate: OFF" }, if mob_xlat::ON { t.accent } else { t.bg_tertiary }, 0xFFFFFFFF as u32, 8.0, true): mob_xlat::set_on(s, !mob_xlat::ON)
+		yy += 52.0; lgs := ["en", "pt", "es", "fr", "de", "it", "ja", "ko", "zh", "ru"]; lw := (pw - 24.0) / 5.0
+		for i 10:
+			if hbtn(c, m, ui::rect(px + (i % 5) as f32 * (lw + 6.0), yy + (i / 5) as f32 * 44.0, lw, 38.0), lgs[i], if mob_xlat::LANG[..] == lgs[i] { t.accent } else { t.bg_tertiary }, 0xFFFFFFFF as u32, 8.0, false): mob_xlat::set_lang(s, lgs[i])
+	else if m.shkind == 11:
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Voice & Video Call", m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 32.0
+		if !core::in_call(s):
+			if hbtn(c, m, ui::rect(px, yy, pw, 46.0), "Join Voice Channel", t.success, 0xFFFFFFFF as u32, 10.0, true): core::call_join(s, 0.0, false); m.shkind = 0
+		else:
+			if obtn(c, m, ui::rect(px, yy, pw, 42.0), if s.call[0].mute { "Unmute Mic" } else { "Mute Mic" }, t.text_primary, t.border, 8.0): core::call_mute(s)
+			yy += 48.0
+			if obtn(c, m, ui::rect(px, yy, pw, 42.0), if s.call[0].deaf { "Undeafen" } else { "Deafen" }, t.text_primary, t.border, 8.0): core::call_deafen(s)
+			yy += 48.0
+			if hbtn(c, m, ui::rect(px, yy, pw, 44.0), "Leave Call", t.danger, 0xFFFFFFFF as u32, 8.0, true): core::call_leave(s); m.shkind = 0
+	else if m.shkind == 12:
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "E2E Encryption", m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 32.0
+		st := if s.keys.on { "Unlocked & active (X25519 + ML-KEM/DSA)" } else { "Locked - sign in with password to unlock" }
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), st, m.f_r, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(if s.keys.on { t.success } else { t.warning }))
+	else if m.shkind == 17:
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Servers", m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 30.0
+		for i min(m.srv.len, 5):
+			lb := if m.srv[i].alias.len > 0 { m.srv[i].alias[..] } else { m.srv[i].base[..] }
+			if hbtn(c, m, ui::rect(px, yy, pw, 42.0), clip(lb, 36)[..], if i == m.at { t.accent } else { t.bg_tertiary }, 0xFFFFFFFF as u32, 8.0, i == m.at): m.at = i; m.restored = false; m.shkind = 0
+			yy += 48.0
+		if obtn(c, m, ui::rect(px, yy, pw, 42.0), "+ Add Server", t.accent, t.border, 8.0): m.shkind = 0; m.mode = 0; m.err.clear()
+		yy += 48.0
+		if m.srv.len > 0 && obtn(c, m, ui::rect(px, yy, pw, 42.0), "Sign Out", t.danger, t.border, 8.0):
+			m.srv[m.at].token.clear(); core::leave(m.srv[m.at]); save_srv(m); m.shkind = 0; m.mode = 1; m.restored = false
+	else if m.shkind == 18:
+		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Account Options", m.f_b, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 30.0
+		field_box(c, m, wx, wy, px, yy, pw, 42.0, m.totp[..], m.tl, "2FA code (if enabled)", 0, false); yy += 50.0
+		field_box(c, m, wx, wy, px, yy, pw, 42.0, m.rec_b[..], m.rcl, "Admin recovery key", 0, false); yy += 50.0
+		if hbtn(c, m, ui::rect(px, yy, pw, 42.0), "Recover Admin Access", t.accent, 0xFFFFFFFF as u32, 8.0, true) && m.rcl > 0:
+			base := origin(bstr(m.url[..], m.ul)); rb byte[>..] ~= []; rb.append("{\"recoveryKey\":"); json::format_string(rb, bstr(m.rec_b[..], m.rcl)); rb.push('}')
+			m.lreq.clear(); m.lreq.push(net::http_start("POST", str(base, "/api/auth/admin-recover")[..], "Content-Type: application/json\r\n", rb[..])); m.shkind = 0
+		yy += 50.0
+		if obtn(c, m, ui::rect(px, yy, pw, 42.0), "Continue as Guest", t.text_primary, t.border, 8.0):
+			base := origin(bstr(m.url[..], m.ul)); m.lreq.clear()
+			m.lreq.push(net::http_start("POST", str(base, "/api/auth/guest")[..], "Content-Type: application/json\r\n", "{}")); m.shkind = 0
+draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
+	s := m.srv[m.at]; t := mob_look::theme()
+	if !m.restored && s.uid > 0 && s.chans.len > 0:
+		m.restored = true; mob_look::load_pref(s); mob_xlat::reset(s); mob_look::apply_ui(c)
+		lc := prefs::get(s, "last_channel", "")
+		if lc.len > 0 && core::find_chan(s, lc[..]) >= 0 && lc[..] != s.cur[..]: core::enter(s, lc[..])
+	amni := mob_look::LOOK.layout[..] == "amniview"; wide := w >= 600.0
+	if !ui::begin(c, "HavenMob", ui::rect(x, y, w, h), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int): ui::end(c); return
+	ui::layout_space_begin(c, ui::STATIC as int, h, 20)
+	if amni && !wide && !m.at_chat:
+		draw_amni_home(c, m, s, x, y, w, h - 58.0)
+		draw_amni_tabs(c, m, x, y + h - 58.0, w)
+	else if amni && wide:
+		lw := min(300.0, w * 0.36)
+		draw_amni_home(c, m, s, x, y, lw, h - 58.0)
+		draw_amni_tabs(c, m, x, y + h - 58.0, lw)
+		cx := x + lw; cw := w - lw
+		draw_topbar(c, m, s, cx, y, cw, false); top := y + 52.0
+		if core::in_call(s): draw_voice_bar(c, m, s, cx, top, cw); top += 44.0
+		ch := draw_composer(c, m, s, x, y, cx, y + h, cw)
+		draw_msgs(c, m, s, cx, top, cw, max(60.0, y + h - ch - top))
+	else:
+		draw_topbar(c, m, s, x, y, w, amni && !wide); top := y + 52.0
+		if core::in_call(s): draw_voice_bar(c, m, s, x, top, w); top += 44.0
+		ch := draw_composer(c, m, s, x, y, x, y + h, w)
+		draw_msgs(c, m, s, x, top, w, max(60.0, y + h - ch - top))
+	if m.dleft: TAP_OK = true; draw_left_drawer(c, m, s, x, y, w, h)
+	if m.dright: TAP_OK = true; draw_right_drawer(c, m, s, x, y, w, h)
+	if m.shkind != 0: TAP_OK = true; draw_sheet(c, m, s, x, y, x, y, w, h)
+	tn := toast_now(m)
+	if tn.len > 0:
+		tw := min(w - 32.0, ui::text_width(m.f_sm, tn) + 28.0)
+		ui::fill_rect(c, ui::rect(x + (w - tw) / 2.0, y + 60.0, tw, 30.0), 15.0, mob_look::col_opaque(t.bg_active))
+		ui::draw_text(c, ui::rect(x + (w - tw) / 2.0 + 14.0, y + 67.0, tw - 20.0, 18.0), tn, m.f_sm, mob_look::col_opaque(t.bg_active), mob_look::col_opaque(t.text_primary))
+	if m.tools: m.tools = sheet::index(c, m.sh, s, w, h)
+	if m.sh.def >= 0: sheet::draw(c, m.sh, s, w, h)
+	ui::layout_space_end(c); ui::end(c)
+main():
+	m Mob ~= Mob{}; prepare(); IS_MOB = envs("HN_MOBILE").len > 0
+	m.url.resize(256, 0); m.user.resize(64, 0); m.pass.resize(128, 0); m.mask.resize(128, 0); m.regtok.resize(128, 0); m.totp.resize(16, 0)
+	m.draft.resize(2048, 0); m.tdraft.resize(2048, 0); m.search.resize(128, 0); m.cname.resize(64, 0); m.rname.resize(64, 0); m.ap_b.resize(512, 0); m.rec_b.resize(32, 0)
+	load_srv(m)
+	if !gfx::open("Haven", 412, 915, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int): print("no window: ", gfx::error()[..]); exit(1)
+	build_fonts(m, ui::Context{0}); c := ui::create_context(m.f_r); ui::set_scale(c, scale(m)); mob_look::apply_ui(c); st0 ~= ui::style(c); st0.window.padding = float2{0.0, 0.0}; st0.edit.border = 0.0; st0.edit.padding = float2{10.0, 10.0}; ui::set_style(c, st0); sheet::load(m.sh, defs::text()[..])
+	em := envs("HN_EMOJI"); shot := envs("HN_SHOT"); sfn := envs("HN_FRAMES"); sfv, sfok := parse_int(sfn[..]); maxf := if shot.len > 0 { if sfok && sfv > 4 { sfv } else { 40 } } else { 0 }
+	mdv := envs("HN_MODE")
+	if mdv[..] == "login": m.mode = 1; setbuf(m.url, m.ul, "https://haven.amni-scient.com")
+	if envs("HN_THEME").len > 0: mob_look::set_theme(envs("HN_THEME")[..]); mob_look::apply_ui(c)
+	if envs("HN_SHEET").len > 0:
+		shv, shok := parse_int(envs("HN_SHEET")[..])
+		if shok: m.shkind = shv
+	if em.len > 0: m.em.path = em; m.em.dir = str(dir(), "/emoji-cache")
+	last := clock()
+	while gfx::frame() && (maxf == 0 || m.fno < maxf):
+		now := clock(); dt := ((now - last) * 1000.0) as f32; last = now; m.fno += 1
+		if mob_look::step_rgb(dt): mob_look::apply_ui(c)
+		if m.last_sc != scale(m) || m.last_rd != mob_look::LOOK.readable || m.last_ms != mob_look::LOOK.msg_scale: build_fonts(m, c)
+		for i m.srv.len:
+			core::pump(m.srv[i])
+			if i == m.at && m.srv[i].st == core::S_AUTH && m.mode == 2: m.mode = 1; m.err = str(if m.srv[i].err.len > 0 { m.srv[i].err[..] } else { "Sign in required" })
+		if m.srv.len > 0 && m.mode == 2: mob_xlat::step(m.srv[m.at])
+		if m.lreq.len > 0 && net::http_pump(m.lreq[0]) != net::HTTP_PENDING:
+			st := m.lreq[0].status; bd := str(m.lreq[0].body[..]); m.lreq.clear(); m.busy = 0
+			d json::Doc ~= json::Doc{}; r, e := json::parse(bd[..], d)
+			tok := core::gs(d, r, "token")
+			if st == 200 && tok.len > 0: m.srv[m.at].token = tok; m.srv[m.at].st = core::S_OFF; save_srv(m); m.mode = 2
+			else: m.err = core::first(core::gs(d, r, "error"), str("Request failed"), str(""))
+		poll_links(m); poll_pick(m); af_poll(m); pump_pics(m)
+		if IS_MOB:
+			can := if m.shkind != 0 || m.tools || m.sh.def >= 0 || m.dleft || m.dright || m.reply != 0 || m.edit != 0 || (mob_look::LOOK.layout[..] == "amniview" && m.at_chat) { 1 } else { 0 }
+			if can != m.back_st: m.back_st = can; write_file_atomic(str(dir(), "/back-grab")[..], if can == 1 { "1" } else { "0" })
+		ev := gfx::events()
+		for i ev.len:
+			if ev[i].kind == gfx::EVENT_KEY && ev[i].down && gfx::key_name(ev[i].scancode as int)[..] == "Escape": back_action(m)
+		sc := scale(m); sa := gfx::safe_area()
+		sx := sa.x as f32 / sc; sy := sa.y as f32 / sc; sw := sa.z as f32 / sc; sh := sa.w as f32 / sc
+		bg := mob_look::theme().bg_primary
+		gfx::begin_pass(gfx::screen(), gfx::Texture{0}, float4{(((bg >> 16) & 0xFF) as f32) / 255.0, (((bg >> 8) & 0xFF) as f32) / 255.0, ((bg & 0xFF) as f32) / 255.0, 1.0}); gfx::end_pass()
+		TAP_OK = m.shkind == 0 && !m.dleft && !m.dright && !m.tools && m.sh.def < 0
+		ui::input_from_gfx(c)
+		if m.mode == 0: draw_connect(c, m, sx, sy, sw, sh)
+		else if m.mode == 1: draw_login(c, m, sx, sy, sw, sh)
+		else if m.srv.len > 0: draw_main(c, m, sx, sy, sw, sh)
+		ui::render(c, gfx::screen())
+		if shot.len > 0 && m.fno == maxf - 2: gfx::save_png(gfx::screen(), shot[..])
+		if m.mode == 2 && m.srv.len > 0 && m.srv[m.at].token.len > 0 && m.fno % 120 == 0: save_srv(m)
+		sleep_ms(if gfx::focused() { 16 } else { 40 })
+	gfx::close()
