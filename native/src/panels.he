@@ -81,10 +81,10 @@ results(s core::Srv&):
 	label = page::sub(label[..], "count", str(total)[..])
 	label = page::sub(label[..], "query", vfmt::e(QUERY[..])[..])
 	tags byte[>..] ~= []
-	for k ["from", "in", "has", "pinned", "after", "before", "during", "tag", "mentions"]:
+	for k ["from", "in", "has", "pinned", "after", "before", "during", "tag", "mentions", "reactions"]:
 		v := tagof(QUERY[..], k)
 		if v.len == 0 || k == "pinned" && v[..] != "true": continue
-		tags.append(str(if tags.len > 0 { " " } else { "" }, "<span class=\"search-filter-tag\">", if k == "pinned" { str("pinned") } else if k == "mentions" { str("mentions:me") } else { str(k, ":", if k == "in" { "#" } else { "" }, vfmt::e(v[if v[0] == '#' && k == "in" || v[0] == '@' && k == "from" { 1 } else { 0 }..v.len])[..]) }, "</span>")[..])
+		tags.append(str(if tags.len > 0 { " " } else { "" }, "<span class=\"search-filter-tag\">", if k == "pinned" { str("pinned") } else if k == "mentions" { str("mentions:me") } else if k == "reactions" { str("reactions:me") } else { str(k, ":", if k == "in" { "#" } else { "" }, vfmt::e(v[if v[0] == '#' && k == "in" || v[0] == '@' && k == "from" { 1 } else { 0 }..v.len])[..]) }, "</span>")[..])
 	page::fill(page::el("search-panel-count"), str(label, if tags.len > 0 { str("<div class=\"search-filter-tags\">", tags, "</div>") } else { str("") })[..])
 	copylabel := page::tr("common.copy")
 	spoiler := page::tr("app.messages.spoiler")
@@ -165,7 +165,7 @@ toggle_search():
 	if box != 0:
 		page::attr(box, "data-submit", "1")
 		hin::focus(box, false)
-mentions(s core::Srv&):
+mentions(s core::Srv&, kind const byte[:] = "mentions"):
 	k := core::find_chan(s, s.cur[..])
 	home ~= -1
 	if k < 0 || s.chans[k].dm:
@@ -174,7 +174,7 @@ mentions(s core::Srv&):
 		code := copy(s.chans[home].code)
 		core::enter(s, code[..])
 	if !SEARCH: toggle_search()
-	hin::setvalue(page::el("search-input"), "mentions:me")
+	hin::setvalue(page::el("search-input"), if kind == "reactions" { "reactions:me" } else { "mentions:me" })
 	run(s, 1)
 close_pins():
 	PINS = false
