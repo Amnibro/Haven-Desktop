@@ -1,20 +1,18 @@
 layout(location = 0) in vec2 v_p;
 layout(location = 1) in vec2 v_s;
-layout(location = 2) flat in vec4 f_size;
+layout(location = 2) flat in vec4 f_szex;
 layout(location = 3) flat in vec4 f_clip;
 layout(location = 4) flat in vec4 f_rclip;
 layout(location = 5) flat in vec4 f_radii;
 layout(location = 6) flat in vec4 f_cradii;
 layout(location = 7) flat in vec4 f_c0;
-layout(location = 8) flat in vec4 f_c1;
-layout(location = 9) flat in vec4 f_param;
-layout(location = 10) flat in vec4 f_uv;
-layout(location = 11) flat in vec4 f_ex;
-layout(location = 12) flat in vec4 f_fx;
-layout(location = 13) flat in vec4 f_p0;
-layout(location = 14) flat in vec4 f_p1;
-layout(location = 15) flat in vec4 f_p2;
-layout(location = 16) flat in vec4 f_p3;
+layout(location = 8) flat in vec4 f_param;
+layout(location = 9) flat in vec4 f_uv;
+layout(location = 10) flat in vec4 f_fx;
+layout(location = 11) flat in vec4 f_p0;
+layout(location = 12) flat in vec4 f_p1;
+layout(location = 13) flat in vec4 f_p2;
+layout(location = 14) flat in vec4 f_p3;
 layout(set = 2, binding = 0) uniform sampler2D atlas;
 layout(set = 2, binding = 1) uniform sampler2D lut;
 layout(set = 2, binding = 2) uniform sampler2D image;
@@ -90,9 +88,9 @@ float dashes(vec2 p, vec2 size, vec4 r, float bw, int side) {
 	return clamp(d + 0.5, 0.0, 1.0);
 }
 void main() {
-	int kind = int(f_ex.z + 0.5);
-	int flags = int(f_ex.w + 0.5);
-	vec2 size = f_size.zw;
+	int kind = int(f_szex.z + 0.5);
+	int flags = int(f_szex.w + 0.5);
+	vec2 size = f_szex.xy;
 	float clip = clamp(v_s.x - f_clip.x + 0.5, 0.0, 1.0) * clamp(v_s.y - f_clip.y + 0.5, 0.0, 1.0) * clamp(f_clip.z - v_s.x + 0.5, 0.0, 1.0) * clamp(f_clip.w - v_s.y + 0.5, 0.0, 1.0);
 	if (max(max(f_cradii.x, f_cradii.y), max(f_cradii.z, f_cradii.w)) > 0.0) clip *= cover(rbox(v_s - f_rclip.xy, f_rclip.zw - f_rclip.xy, f_cradii));
 	if (f_p3.z > 0.5) clip *= cover(poly(v_s, int(f_p3.z + 0.5)));

@@ -41,6 +41,14 @@ DRAGY ~= 0.0
 DRAGFROM ~= 0.0
 DRAGK ~= 0.0
 SLIDE ~= 0
+PAN ~= 0
+PANX ~= 0.0
+PANY ~= 0.0
+PANMOVED ~= false
+PANON ~= -1
+panon() bool:
+	if PANON < 0: v byte[>..] ~= []; env("HN_MOBILE", v); PANON = if v.len > 0 { 1 } else { 0 }
+	PANON == 1
 STYLES i32[>..] ~= []
 RELAYOUT ~= true
 REPAINT ~= true
@@ -592,6 +600,16 @@ slide():
 point(x real, y real):
 	MX = x; MY = y
 	if DRAGNODE != 0: drag(); return
+	if PAN != 0 && !SELECTING && SLIDE == 0:
+		dy := y - PANY; dx := x - PANX
+		if PANMOVED || abs(dy) > 8.0 * SC || abs(dx) > 8.0 * SC:
+			if !PANMOVED && DOWN != 0: states(DOWN, 0, dom::ACTIVE); DOWN = 0
+			PANMOVED = true; sn, sb := scroller(PAN)
+			if sn != 0: scrollby(sn, sb, -dy / SC)
+			if abs(dx) > 0.0:
+				hn, hb := scroller(PAN, true)
+				if hn != 0: scrollby(hn, hb, 0.0, -dx / SC)
+			PANX = x; PANY = y; return
 	n, k := under(x, y)
 	if SLIDE != 0: slide(); return
 	if SELECTING && field(FOCUSED):
@@ -623,10 +641,12 @@ press(button int, clicks int, shift bool):
 		if clicks >= 3: ANCHOR = 0; CARET = v.len
 		SELECTING = clicks < 2; BLINK = clock(); REPAINT = true
 	if f != 0 && dom::tagname(f) == "input" && dom::attrv(f, "type") == "range": SLIDE = f; slide()
+	if panon() && !field(f) && SLIDE == 0: PAN = n; PANX = MX; PANY = MY; PANMOVED = false
 	if clicks == 2: emit(DOUBLE, n)
 release(button int):
 	if button != 1: return
 	SELECTING = false
+	PAN = 0; PANMOVED = false
 	if DRAGNODE != 0: DRAGNODE = 0; return
 	if SLIDE != 0: emit(SUBMIT, SLIDE); SLIDE = 0
 	n, k := under(MX, MY)

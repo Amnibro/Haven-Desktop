@@ -348,17 +348,18 @@ welcome():
 	r := root()
 	page::open(r[..], "", "/index.html", sheet(r[..])[..], "/../i18n/own-EN.json", str(app::dir(), "/web-cache")[..])
 	view::reset()
-login(url const byte[:]):
+login(raw const byte[:]):
 	MODE = 2
 	reset()
-	URL = str(url)
+	url := neat(raw)
+	URL = copy(url)
 	page::OWN = str(pickcss())
 	page::PLUGINS.clear()
-	page::open(url, "", "/index.html", "/css/style.css", "en", str(app::dir(), "/web-cache")[..])
+	page::open(url[..], "", "/index.html", "/css/style.css", "en", str(app::dir(), "/web-cache")[..])
 	view::reset()
 	k ~= 0
 	for p ["/api/public-config", "/api/version", "/api/auth/registration-info", "/api/auth/guest-info"]:
-		REQ.push(net::http_start("GET", str(url, p)[..], "", "")); WHAT.push(k)
+		REQ.push(net::http_start("GET", str(url[..], p)[..], "", "")); WHAT.push(k)
 		k += 1
 start(a app::App&):
 	legacy()
@@ -715,6 +716,10 @@ bind():
 		if box != 0: page::attr(box, "data-submit", "1")
 		sel := page::el("language-select")
 		if sel != 0: la := page::tr("language.automatic"); page::fill(sel, str("<option value=\"auto\">", if la[..] == "language.automatic" { "Automatic" } else { la[..] }, "</option>")[..])
+		if app::envs("HN_MOBILE").len > 0:
+			show("card-host", false)
+			tg := view::classed(page::el("page-choose"), "tagline")
+			if tg != 0: page::text(tg, "Your private, self-hosted communication hub - now on your phone.")
 		if JOINING:
 			panel("page-join")
 			hin::setvalue(page::el("server-url"), URL[..])
