@@ -153,7 +153,7 @@ chan_delete(s core::Srv&, code const byte[:], first bool):
 	OVERCODE.clear(); OVERCODE.append(code)
 	if first: ask(4, s.chans[k].id, str("⚠️ ", page::tr("confirm.delete_channel"))[..], page::tr("confirm.delete_channel_sure")[..], page::tr("msg_toolbar.delete")[..], true)
 	else if names.len > 0: ask(6, s.chans[k].id, str("⚠️ ", page::tr("confirm.delete_channel_subs_title"))[..], page::t1("confirm.delete_channel_subs", "names", names[..])[..], page::tr("confirm.delete_channel_subs_btn")[..], true)
-	else: net::sio_emit(s.ss[0], "delete-channel", str("{\"code\":", core::jq(code)[..], "}")[..])
+	else: net::sio_emit(s.ss[0], if s.chans[k].parent != 0 { "delete-sub-channel" } else { "delete-channel" }, str("{\"code\":", core::jq(code)[..], "}")[..])
 chan_leave(s core::Srv&, code const byte[:]):
 	k := core::find_chan(s, code)
 	if k < 0: return
@@ -254,7 +254,9 @@ answer(s core::Srv&):
 	if kind == 62: ssrv::confirmed(s)
 	if kind == 63: cview::confirmed(s)
 	if kind == 70: packs::confirmed(s, app::dir()[..])
-	if kind == 6: net::sio_emit(s.ss[0], "delete-channel", str("{\"code\":", core::jq(code[..])[..], "}")[..])
+	if kind == 6:
+		dk := core::find_chan(s, code[..])
+		net::sio_emit(s.ss[0], if dk >= 0 && s.chans[dk].parent != 0 { "delete-sub-channel" } else { "delete-channel" }, str("{\"code\":", core::jq(code[..])[..], "}")[..])
 	if kind == 20 && typed.len > 0:
 		k := core::find_chan(s, code[..])
 		if k >= 0 && typed[..] != s.chans[k].name[..]: net::sio_emit(s.ss[0], "rename-channel", str("{\"code\":", core::jq(code[..])[..], ",\"name\":", core::jq(typed[..])[..], "}")[..])
