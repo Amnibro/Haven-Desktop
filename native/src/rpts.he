@@ -1,0 +1,219 @@
+namespace rpts
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use mtools
+use modals
+use panels
+use json
+OPEN_COUNT ~= 0
+STAFF ~= false
+STATUS byte[>..] ~= []
+MSGID ~= 0
+CAT byte[>..] ~= []
+POL byte[>..] ~= []
+PQ ~= -1
+RQ ~= -1
+HQ ~= -1
+SQ ~= -1
+SPQ ~= -1
+WMODE ~= 0
+JUMP_CODE byte[>..] ~= []
+JUMP_MSG ~= 0
+cats() const byte[:]: "harassment,hate,spam,sexual,violence,other"
+cat_label(c const byte[:]) byte[>..]:
+	if c == "harassment": page::tr("reports.cat_harassment")
+	else if c == "hate": page::tr("reports.cat_hate")
+	else if c == "spam": page::tr("reports.cat_spam")
+	else if c == "sexual": page::tr("reports.cat_sexual")
+	else if c == "violence": page::tr("reports.cat_violence")
+	else: page::tr("reports.cat_other")
+tab_label(s const byte[:]) byte[>..]:
+	if s == "resolved": page::tr("reports.tab_resolved")
+	else if s == "dismissed": page::tr("reports.tab_dismissed")
+	else: page::tr("reports.tab_open")
+overlay(id const byte[:], title const byte[:], body const byte[:]):
+	mtools::close_pop(id)
+	ov := dom::element("div")
+	page::attr(ov, "id", id)
+	page::attr(ov, "class", "modal-overlay reports-modal")
+	page::attr(ov, "style", "display:flex;z-index:100020")
+	dom::before(page::ROOT, ov, 0)
+	page::fill(ov, str("<div class=\"modal reports-modal-box\" role=\"dialog\" aria-modal=\"true\"><div class=\"reports-head\"><h3>", title, "</h3><button type=\"button\" class=\"btn-icon reports-close\" data-pop-close=\"", id, "\" aria-label=\"", vfmt::e(page::tr("reports.close")[..])[..], "\">✕</button></div>", body, "</div>")[..])
+	dom::DIRTY = 1
+badge():
+	btn := page::el("reports-btn")
+	n := page::el("reports-btn-count")
+	if btn != 0: page::setstyle(btn, "display", if STAFF { "" } else { "none" })
+	if n != 0:
+		page::text(n, if OPEN_COUNT > 99 { "99+" } else { str(OPEN_COUNT)[..] })
+		page::setstyle(n, "display", if OPEN_COUNT > 0 { "" } else { "none" })
+	dom::DIRTY = 1
+event(s core::Srv&, nm const byte[:], d json::Doc&, r int):
+	if nm != "reports-changed": return
+	OPEN_COUNT = core::gi(d, r, "open")
+	STAFF = core::gb(d, r, "staff") || core::gi(d, r, "staff") != 0
+	badge()
+	if page::el("reports-modal") != 0: load(s)
+open_report(s core::Srv&, mid int):
+	if mid <= 0: return
+	MSGID = mid
+	CAT = vfmt::cp("harassment")
+	WMODE = 1
+	PQ = net::sio_call(s.ss[0], "get-community-policy", "{}")
+draw_report():
+	o byte[>..] ~= []
+	o.append(str("<p class=\"settings-hint\">", vfmt::e(page::tr("reports.report_hint")[..])[..], "</p><div class=\"reports-cats\">")[..])
+	for c split(cats(), ','):
+		on := CAT[..] == c
+		o.append(str("<button type=\"button\" class=\"btn-sm report-cat-pick", if on { " btn-accent" } else { "" }, "\" data-rcat=\"", c, "\">", vfmt::e(cat_label(c)[..])[..], "</button>")[..])
+	o.append(str("</div><textarea id=\"report-reason\" class=\"settings-text-input\" rows=\"3\" maxlength=\"1000\" placeholder=\"", vfmt::e(page::tr("reports.reason_placeholder")[..])[..], "\"></textarea>")[..])
+	if POL.len > 0: o.append(str("<div class=\"reports-policy\"><div class=\"reports-policy-title\">📜 ", vfmt::e(page::tr("reports.policy_title")[..])[..], "</div><div class=\"reports-policy-text\">", vfmt::e(POL[..])[..], "</div></div>")[..])
+	o.append(str("<div class=\"reports-actions\"><button type=\"button\" class=\"btn-sm\" data-pop-close=\"report-modal\">", vfmt::e(page::tr("reports.cancel")[..])[..], "</button><button type=\"button\" class=\"btn-sm btn-accent\" id=\"report-send\">", vfmt::e(page::tr("reports.send")[..])[..], "</button></div>")[..])
+	overlay("report-modal", str("⚑ ", vfmt::e(page::tr("reports.report_title")[..])[..])[..], o[..])
+open_policy(s core::Srv&):
+	WMODE = 2
+	PQ = net::sio_call(s.ss[0], "get-community-policy", "{}")
+draw_policy():
+	body := if POL.len > 0 { str("<div class=\"reports-policy-text\">", vfmt::e(POL[..])[..], "</div>") } else { str("<p class=\"muted-text\">", vfmt::e(page::tr("reports.policy_none")[..])[..], "</p>") }
+	overlay("policy-modal", str("📜 ", vfmt::e(page::tr("reports.policy_title")[..])[..])[..], body[..])
+open_queue(s core::Srv&, st const byte[:]):
+	STATUS = vfmt::cp(if st.len > 0 { st } else { "open" })
+	o byte[>..] ~= []
+	o.append("<div class=\"reports-tabs\">")
+	for tab ["open", "resolved", "dismissed"]:
+		o.append(str("<button type=\"button\" class=\"btn-sm reports-tab", if STATUS[..] == tab { " active" } else { "" }, "\" data-rstatus=\"", tab, "\">", vfmt::e(tab_label(tab)[..])[..], "</button>")[..])
+	o.append(str("</div><div id=\"reports-list\" class=\"reports-list\"><p class=\"muted-text\">", vfmt::e(page::tr("reports.loading")[..])[..], "</p></div><div id=\"reports-policy-edit\"></div>")[..])
+	overlay("reports-modal", str("🚩 ", vfmt::e(page::tr("reports.queue_title")[..])[..])[..], o[..])
+	load(s)
+load(s core::Srv&):
+	RQ = net::sio_call(s.ss[0], "get-reports", str("{\"status\":", core::jq(if STATUS.len > 0 { STATUS[..] } else { "open" })[..], "}")[..])
+render_list(s core::Srv&, b const byte[:]):
+	list := page::el("reports-list")
+	if list == 0: return
+	d json::Doc ~= json::Doc{}
+	r0, e := json::parse(b, d)
+	root := if r0 >= 0 && json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }
+	er := core::gs(d, root, "error")
+	if er.len > 0: page::fill(list, str("<p class=\"muted-text\">", vfmt::e(er[..])[..], "</p>")[..]); return
+	o byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, root, "reports"))
+	cnt ~= 0
+	while c >= 0:
+		id := core::gi(d, c, "id")
+		cat := core::gs(d, c, "category")
+		ch := core::gs(d, c, "channel_name")
+		cc := core::gs(d, c, "channel_code")
+		mid := core::gi(d, c, "message_id")
+		rep := core::gs(d, c, "reporter_name")
+		aut := core::gs(d, c, "author_name")
+		rsn := core::gs(d, c, "reason")
+		snp := core::gs(d, c, "snapshot")
+		st := core::gs(d, c, "status")
+		hnd := core::gs(d, c, "handler_name")
+		exists := core::gi(d, c, "message_exists") != 0 || core::gb(d, c, "message_exists")
+		o.append(str("<div class=\"report-row\" data-rid=\"", id, "\"><div class=\"report-meta\"><span class=\"report-cat\">", vfmt::e(cat_label(cat[..])[..])[..], "</span> · #", vfmt::e(ch[..])[..], " · ", vfmt::e(if rep.len > 0 { rep[..] } else { "?" })[..], " → ", vfmt::e(if aut.len > 0 { aut[..] } else { "?" })[..], "</div>")[..])
+		if rsn.len > 0: o.append(str("<div class=\"report-reason\">", vfmt::e(rsn[..])[..], "</div>")[..])
+		o.append(str("<blockquote class=\"report-snapshot\">", if snp.len > 0 { vfmt::e(snp[0..min(snp.len, 700)])[..] } else { "—" }, "</blockquote><div class=\"report-actions\">")[..])
+		if exists: o.append(str("<button type=\"button\" class=\"btn-sm report-act\" data-ract=\"jump\" data-rcode=\"", vfmt::e(cc[..])[..], "\" data-rmsg=\"", mid, "\">", vfmt::e(page::tr("reports.jump")[..])[..], "</button>")[..])
+		else: o.append(str("<span class=\"muted-text\">", vfmt::e(page::tr("reports.message_gone")[..])[..], "</span>")[..])
+		if st[..] == "open": o.append(str("<button type=\"button\" class=\"btn-sm btn-accent report-act\" data-ract=\"resolved\" data-rid=\"", id, "\">", vfmt::e(page::tr("reports.resolve")[..])[..], "</button><button type=\"button\" class=\"btn-sm report-act\" data-ract=\"dismissed\" data-rid=\"", id, "\">", vfmt::e(page::tr("reports.dismiss")[..])[..], "</button>")[..])
+		else: o.append(str("<span class=\"muted-text\">", vfmt::e(hnd[..])[..], "</span><button type=\"button\" class=\"btn-sm report-act\" data-ract=\"open\" data-rid=\"", id, "\">", vfmt::e(page::tr("reports.reopen")[..])[..], "</button>")[..])
+		o.append("</div></div>")
+		cnt += 1
+		c = d.nodes[c].next
+	page::fill(list, if cnt > 0 { o[..] } else { str("<p class=\"muted-text\">", vfmt::e(page::tr("reports.empty")[..])[..], "</p>")[..] })
+	if core::gb(d, root, "canEditPolicy") || core::gi(d, root, "canEditPolicy") != 0:
+		WMODE = 3
+		PQ = net::sio_call(s.ss[0], "get-community-policy", "{}")
+	dom::DIRTY = 1
+draw_policy_edit():
+	box := page::el("reports-policy-edit")
+	if box == 0: return
+	page::fill(box, str("<div class=\"reports-policy\"><div class=\"reports-policy-title\">📜 ", vfmt::e(page::tr("reports.policy_edit")[..])[..], "</div><textarea id=\"community-policy-text\" class=\"settings-text-input\" rows=\"7\" maxlength=\"7000\">", vfmt::e(POL[..])[..], "</textarea><div class=\"reports-actions\"><button type=\"button\" class=\"btn-sm\" id=\"community-policy-starter\">", vfmt::e(page::tr("reports.policy_starter_btn")[..])[..], "</button><button type=\"button\" class=\"btn-sm btn-accent\" id=\"community-policy-save\">", vfmt::e(page::tr("reports.policy_save")[..])[..], "</button></div></div>")[..])
+	dom::DIRTY = 1
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "reports-btn"): open_queue(s, "open"); return true
+	cl := modal::owner(n, "data-pop-close")
+	if cl != 0:
+		tid := dom::attrv(cl, "data-pop-close")
+		if tid == "report-modal" || tid == "reports-modal" || tid == "policy-modal": mtools::close_pop(tid); return true
+	cp := modal::owner(n, "data-rcat")
+	if cp != 0:
+		CAT = vfmt::cp(dom::attrv(cp, "data-rcat"))
+		draw_report()
+		return true
+	if modal::named(n, "report-send"):
+		rs := hin::value(page::el("report-reason"))
+		SQ = net::sio_call(s.ss[0], "report-message", str("{\"messageId\":", MSGID, ",\"category\":", core::jq(CAT[..])[..], ",\"reason\":", core::jq(rs[..])[..], "}")[..])
+		return true
+	rt := modal::owner(n, "data-rstatus")
+	if rt != 0: open_queue(s, dom::attrv(rt, "data-rstatus")); return true
+	ra := modal::owner(n, "data-ract")
+	if ra != 0:
+		act := dom::attrv(ra, "data-ract")
+		if act == "jump":
+			JUMP_CODE = vfmt::cp(dom::attrv(ra, "data-rcode"))
+			mid, ok := parse_int(dom::attrv(ra, "data-rmsg"))
+			JUMP_MSG = if ok { mid } else { 0 }
+			mtools::close_pop("reports-modal")
+			return true
+		rid, ok := parse_int(dom::attrv(ra, "data-rid"))
+		if ok && rid > 0: HQ = net::sio_call(s.ss[0], "handle-report", str("{\"id\":", rid, ",\"status\":", core::jq(act)[..], "}")[..])
+		return true
+	if modal::named(n, "community-policy-starter"):
+		ta := page::el("community-policy-text")
+		if ta != 0 && vfmt::trim(hin::value(ta)[..]).len == 0: hin::setvalue(ta, page::tr("reports.policy_starter")[..])
+		return true
+	if modal::named(n, "community-policy-save"):
+		ta := page::el("community-policy-text")
+		tx := if ta != 0 { hin::value(ta) } else { str("") }
+		SPQ = net::sio_call(s.ss[0], "set-community-policy", str("{\"text\":", core::jq(tx[..])[..], "}")[..])
+		return true
+	false
+step(s core::Srv&):
+	if s.ss.len == 0: return
+	b byte[>..] ~= []
+	if PQ >= 0 && net::sio_ack(s.ss[0], PQ, b):
+		PQ = -1
+		d json::Doc ~= json::Doc{}
+		r0, e := json::parse(b[..], d)
+		root := if r0 >= 0 && json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }
+		POL = core::gs(d, root, "text")
+		if WMODE == 1: draw_report()
+		else if WMODE == 2: draw_policy()
+		else if WMODE == 3: draw_policy_edit()
+		WMODE = 0
+	b.clear()
+	if RQ >= 0 && net::sio_ack(s.ss[0], RQ, b):
+		RQ = -1
+		render_list(s, b[..])
+	b.clear()
+	if SQ >= 0 && net::sio_ack(s.ss[0], SQ, b):
+		SQ = -1
+		d json::Doc ~= json::Doc{}
+		r0, e := json::parse(b[..], d)
+		root := if r0 >= 0 && json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }
+		er := core::gs(d, root, "error")
+		if er.len > 0: panels::toast(er[..], "error")
+		else: panels::toast(page::tr("reports.sent")[..], "success"); mtools::close_pop("report-modal")
+	b.clear()
+	if HQ >= 0 && net::sio_ack(s.ss[0], HQ, b):
+		HQ = -1
+		d json::Doc ~= json::Doc{}
+		r0, e := json::parse(b[..], d)
+		root := if r0 >= 0 && json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }
+		er := core::gs(d, root, "error")
+		if er.len > 0: panels::toast(er[..], "error")
+		else: load(s)
+	b.clear()
+	if SPQ >= 0 && net::sio_ack(s.ss[0], SPQ, b):
+		SPQ = -1
+		d json::Doc ~= json::Doc{}
+		r0, e := json::parse(b[..], d)
+		root := if r0 >= 0 && json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }
+		er := core::gs(d, root, "error")
+		if er.len > 0: panels::toast(er[..], "error")
+		else: panels::toast(page::tr("reports.policy_saved")[..], "success")

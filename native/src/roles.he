@@ -113,6 +113,28 @@ perms(s core::Srv&, d json::Doc&, c int, compact bool) byte[>..]:
 		else: o.append(str("><span>", label[..], "</span>", box[..], "</label>")[..])
 	o
 note(level int) byte[>..]: rf(if level == 0 { "level_0_role_note" } else { "admin_only_note" })
+anc(d json::Doc&, r int, id int, target int) bool:
+	cur ~= id
+	for step 7:
+		node := find_role(d, r, cur)
+		if node < 0: return false
+		par := core::gi(d, node, "parent_role_id")
+		if par <= 0: return false
+		if par == target: return true
+		cur = par
+	false
+parent_select(d json::Doc&, r int, c int) byte[>..]:
+	id := core::gi(d, c, "id")
+	cur := core::gi(d, c, "parent_role_id")
+	o byte[>..] ~= []
+	o.append(str("<label class=\"settings-label\" style=\"margin-top:8px;\">", rf("inherits")[..], "</label><select class=\"settings-select\" id=\"role-edit-parent\"><option value=\"\">", rf("inherits_none")[..], "</option>")[..])
+	x ~= first(d, r)
+	while x >= 0:
+		oid := core::gi(d, x, "id")
+		if oid != id && !anc(d, r, oid, id): o.append(str("<option value=\"", oid, "\"", if oid == cur { " selected" } else { "" }, ">", vfmt::e(core::gs(d, x, "name")[..])[..], "</option>")[..])
+		x = d.nodes[x].next
+	o.append("</select>")
+	o
 form(s core::Srv&, d json::Doc&, c int) byte[>..]:
 	lv := core::gi(d, c, "level")
 	col := vmsg::safecolor(core::gs(d, c, "color")[..], "#aaaaaa")
@@ -137,7 +159,7 @@ form(s core::Srv&, d json::Doc&, c int) byte[>..]:
 	o.append(str("<button class=\"btn-sm\" id=\"role-icon-upload-btn\" type=\"button\">", ad("upload_btn")[..], "</button>")[..])
 	if icon.len > 0: o.append(str("<button class=\"btn-sm danger\" id=\"role-icon-remove-btn\" type=\"button\">", ad("remove_btn")[..], "</button>")[..])
 	o.append(str("</div>", hint("icon_hint")[..], toggle("", "role-edit-auto-assign", rf("auto_assign")[..], on(d, c, "auto_assign"), "", false)[..], hint("auto_assign_hint")[..])[..])
-	o.append(str("<div class=\"role-channel-access-section\"><h5 class=\"settings-section-subtitle\" style=\"margin-top:12px;\">", rf("channel_access")[..], "</h5>", hint("channel_access_hint")[..], "</div><h5 class=\"settings-section-subtitle\" style=\"margin-top:12px;\">", rf("permissions")[..], "</h5><p class=\"perm-admin-note\" id=\"perm-admin-note\">", note(lv)[..], "</p><div id=\"role-permissions-list\"", if lv == 0 { " style=\"display:none;\"" } else { "" }, ">")[..])
+	o.append(str("<div class=\"role-channel-access-section\"><h5 class=\"settings-section-subtitle\" style=\"margin-top:12px;\">", rf("channel_access")[..], "</h5>", hint("channel_access_hint")[..], "</div>", parent_select(d, parsed(d), c)[..], "<h5 class=\"settings-section-subtitle\" style=\"margin-top:12px;\">", rf("permissions")[..], "</h5><p class=\"perm-admin-note\" id=\"perm-admin-note\">", note(lv)[..], "</p><div id=\"role-permissions-list\"", if lv == 0 { " style=\"display:none;\"" } else { "" }, ">")[..])
 	o.append(perms(s, d, c, false)[..])
 	o.append(str("</div></div></div><div class=\"role-detail-actions\"><button class=\"btn-sm btn-accent\" id=\"role-members-btn\">👥 ", rf("members")[..], "</button><button class=\"btn-sm\" id=\"duplicate-role-btn\">📋 ", rf("duplicate")[..], "</button><button class=\"btn-sm danger\" id=\"delete-role-btn\">", rf("delete")[..], "</button></div>")[..])
 	o
@@ -221,8 +243,9 @@ save(s core::Srv&, small bool):
 	o.append(str("{\"roleId\":", id, ",\"name\":", core::jq(vfmt::trim(nm[..]))[..], ",\"level\":", lv, ",", colors(pre)[..], ",\"autoAssign\":", if ticked(str(pre, "-auto-assign")[..]) { "true" } else { "false" }, ",\"permissions\":[", picked(if small { "cr-perm-cb" } else { "role-perm-checkbox" })[..], "]")[..])
 	if !small:
 		cap := ctl::num(val("role-edit-upload-mb")[..])
+		par := ctl::num(val("role-edit-parent")[..])
 		icon := core::gs(d, c, "icon")
-		o.append(str(",\"transparent\":", if ticked("role-edit-transparent") { "true" } else { "false" }, ",\"mentionable\":", if ticked("role-edit-mentionable") { "true" } else { "false" }, ",\"showOnProfile\":", if ticked("role-edit-show-on-profile") { "true" } else { "false" }, ",\"icon\":", if icon.len > 0 { core::jq(icon[..]) } else { str("null") }, ",\"linkChannelAccess\":false,\"maxUploadMb\":", if cap > 0 { str(cap) } else { str("null") })[..])
+		o.append(str(",\"parentRoleId\":", if par > 0 { str(par) } else { str("null") }, ",\"transparent\":", if ticked("role-edit-transparent") { "true" } else { "false" }, ",\"mentionable\":", if ticked("role-edit-mentionable") { "true" } else { "false" }, ",\"showOnProfile\":", if ticked("role-edit-show-on-profile") { "true" } else { "false" }, ",\"icon\":", if icon.len > 0 { core::jq(icon[..]) } else { str("null") }, ",\"linkChannelAccess\":false,\"maxUploadMb\":", if cap > 0 { str(cap) } else { str("null") })[..])
 	o.push('}')
 	DONE = str(if small { "roles_updated" } else { "roles_saved" })
 	WQ = net::sio_call(s.ss[0], "update-role", o[..])

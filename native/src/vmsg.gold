@@ -108,6 +108,7 @@ icon(a const byte[:]) byte[>..]:
 	if a == "delete": return iconpair("🗑️", "<path d=\"M5 7h14\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path><path d=\"M9 7V5h6v2\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path><path d=\"M7 7l1 12h8l1-12\" stroke-width=\"1.8\" stroke-linejoin=\"round\"></path>")
 	if a == "copy-link": return iconpair("🔗", "<path d=\"M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path><path d=\"M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>")
 	if a == "nsfw": return iconpair("🔞", "<path d=\"M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z\" stroke-width=\"1.8\" stroke-linejoin=\"round\"></path><circle cx=\"12\" cy=\"12\" r=\"2.5\" stroke-width=\"1.8\"></circle><path d=\"M4 4l16 16\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path>")
+	if a == "report": return iconpair("⚑", "<path d=\"M5 3v18\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path><path d=\"M5 4h11l-2 4 2 4H5\" stroke-width=\"1.8\" stroke-linejoin=\"round\"></path>")
 	iconpair("⋯", "<circle cx=\"6\" cy=\"12\" r=\"1.6\" fill=\"currentColor\" stroke=\"none\"></circle><circle cx=\"12\" cy=\"12\" r=\"1.6\" fill=\"currentColor\" stroke=\"none\"></circle><circle cx=\"18\" cy=\"12\" r=\"1.6\" fill=\"currentColor\" stroke=\"none\"></circle>")
 button(action const byte[:], key const byte[:], art const byte[:], hidden bool) byte[>..]: str("<button data-action=\"", action, "\" title=\"", tr(key)[..], "\"", if hidden { " hidden" } else { "" }, ">", icon(art)[..], "</button>")
 toolbar(m core::Msg&, w Me&, r Room&, nsfw bool) byte[>..]:
@@ -123,6 +124,7 @@ toolbar(m core::Msg&, w Me&, r Room&, nsfw bool) byte[>..]:
 	if w.admin || has(w, "archive_messages"): list.push(if m.arch { button("unarchive", "app.messages.unprotect_btn", "archive", false) } else { button("archive", "app.messages.protect_btn", "archive", false) })
 	if (r.dm && mine) || (!r.dm && candel): list.push(if nsfw { button("unnsfw", "msg_toolbar.unmark_nsfw", "nsfw", false) } else { button("nsfw", "msg_toolbar.mark_nsfw", "nsfw", false) })
 	if mine: list.push(button("edit", "msg_toolbar.edit", "edit", false))
+	if !mine && !r.dm: list.push(button("report", "reports.report_title", "report", false))
 	if candel: list.push(button("delete", "msg_toolbar.delete", "delete", false))
 	o byte[>..] ~= []
 	o.append("<div class=\"msg-toolbar\"><div class=\"msg-toolbar-group\">")
@@ -336,7 +338,8 @@ system(kind const byte[:], d json::Doc&, n int, m core::Msg&, w Me&) byte[>..]:
 			safe := vfmt::e(name[..])
 			k := find(text[..], safe[..])
 			if k >= 0: text = str(text[0..k], "<span class=\"mention\" data-mention-user=\"", m.uid, "\">", safe[..], "</span>", text[k + safe.len..text.len])
-		return str("<div class=\"welcome-message\" data-type=\"welcome\"", id[..], ">", text[..], "</div>")
+		del := if m.id > 0 && (w.admin || has(w, "delete_message")) { str("<button type=\"button\" class=\"welcome-delete-btn\" title=\"", tr("app.messages.delete_welcome")[..], "\" aria-label=\"", tr("app.messages.delete_welcome")[..], "\">✕</button>") } else { str("") }
+		return str("<div class=\"welcome-message\" data-type=\"welcome\"", id[..], ">", text[..], del[..], "</div>")
 	if kind == "missed_call":
 		who := if m.uid == w.id { page::tr("calls.missed_own") } else { page::t1("calls.missed", "name", m.user[..]) }
 		return str("<div class=\"system-message missed-call-notice\" data-type=\"missed_call\"", id[..], ">", vfmt::e(who[..])[..], " · ", vfmt::e(stamp(m.at)[..])[..], "</div>")

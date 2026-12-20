@@ -1,0 +1,131 @@
+namespace bots
+use core
+use page
+use hv_dom
+use hv_input
+use vfmt
+use mtools
+use modals
+use panels
+use json
+CMDQ net::Http[>..] ~= []
+CQ ~= -1
+SQ ~= -1
+IQ ~= -1
+JUMP_CODE byte[>..] ~= []
+open(s core::Srv&):
+	if s.token.len == 0 || s.base.len == 0: return
+	mtools::close_pop("botdir-modal")
+	ov := dom::element("div")
+	page::attr(ov, "id", "botdir-modal")
+	page::attr(ov, "class", "modal-overlay reports-modal")
+	page::attr(ov, "style", "display:flex;z-index:100020")
+	dom::before(page::ROOT, ov, 0)
+	page::fill(ov, str("<div class=\"modal reports-modal-box\" role=\"dialog\" aria-modal=\"true\"><div class=\"reports-head\"><h3>🤖 ", vfmt::e(page::tr("bots.title")[..])[..], "</h3><button type=\"button\" class=\"btn-icon reports-close\" data-pop-close=\"botdir-modal\" aria-label=\"", vfmt::e(page::tr("reports.close")[..])[..], "\">✕</button></div><p class=\"settings-hint\">", vfmt::e(page::tr("bots.hint")[..])[..], "</p><div id=\"botdir-list\" class=\"botdir-list\"><p class=\"muted-text\">", vfmt::e(page::tr("reports.loading")[..])[..], "</p></div><h4 class=\"botdir-sub\">🛒 ", vfmt::e(page::tr("bots.catalog")[..])[..], "</h4><div id=\"botdir-catalog\" class=\"botdir-list\"><p class=\"muted-text\">", vfmt::e(page::tr("reports.loading")[..])[..], "</p></div></div>")[..])
+	dom::DIRTY = 1
+	CMDQ.clear()
+	CMDQ.push(net::http_start("GET", str(s.base, "/api/bot-commands")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
+	CQ = net::sio_call(s.ss[0], "bot-catalog", "{}")
+render_cmds(b const byte[:]):
+	box := page::el("botdir-list")
+	if box == 0: return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(b, d)
+	o byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, r, "commands"))
+	cnt ~= 0
+	while c >= 0:
+		bn := core::gs(d, c, "bot_name")
+		cn := core::gs(d, c, "channel_name")
+		cc := core::gs(d, c, "channel_code")
+		cmd := core::gs(d, c, "command")
+		dsc := core::gs(d, c, "description")
+		conv := core::gb(d, c, "conversational") || core::gi(d, c, "conversational") != 0
+		o.append(str("<div class=\"botdir-row\"><div class=\"botdir-head\"><strong>", vfmt::e(bn[..])[..], "</strong>")[..])
+		if cc.len > 0: o.append(str(" <button type=\"button\" class=\"btn-sm botdir-go\" data-botgo=\"", vfmt::e(cc[..])[..], "\">#", vfmt::e(cn[..])[..], "</button>")[..])
+		o.append(str("</div><div class=\"botdir-cmds\"><code>", if conv { "" } else { "/" }, vfmt::e(cmd[..])[..], "</code> ", vfmt::e(dsc[..])[..], if conv { str(" <span class=\"muted-text\">", vfmt::e(page::tr("bots.conversational")[..])[..], "</span>") } else { str("") }, "</div></div>")[..])
+		cnt += 1
+		c = d.nodes[c].next
+	page::fill(box, if cnt > 0 { o[..] } else { str("<p class=\"muted-text\">", vfmt::e(page::tr("bots.empty")[..])[..], "</p>")[..] })
+	dom::DIRTY = 1
+render_catalog(s core::Srv&, b const byte[:]):
+	box := page::el("botdir-catalog")
+	if box == 0: return
+	d json::Doc ~= json::Doc{}
+	r0, e := json::parse(b, d)
+	r := if r0 >= 0 && json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }
+	can_edit := core::gb(d, r, "canEdit") || core::gi(d, r, "canEdit") != 0
+	can_inst := core::gb(d, r, "canInstall") || core::gi(d, r, "canInstall") != 0
+	url := core::gs(d, r, "url")
+	er := core::gs(d, r, "error")
+	o byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, r, "bots"))
+	cnt ~= 0
+	while c >= 0:
+		nm := core::gs(d, c, "name")
+		dsc := core::gs(d, c, "description")
+		o.append(str("<div class=\"botdir-row\"><div class=\"botdir-head\"><strong>", vfmt::e(nm[..])[..], "</strong>")[..])
+		if can_inst && s.cur.len > 0: o.append(str(" <button type=\"button\" class=\"btn-sm btn-accent botdir-add\" data-botadd=\"", vfmt::e(nm[..])[..], "\">", vfmt::e(page::tr("bots.add_here")[..])[..], "</button>")[..])
+		o.append("</div>")
+		if dsc.len > 0: o.append(str("<div class=\"muted-text\">", vfmt::e(dsc[..])[..], "</div>")[..])
+		cm ~= core::kids(d, json::member(d, c, "commands"))
+		while cm >= 0:
+			cv := core::gb(d, cm, "conversational") || core::gi(d, cm, "conversational") != 0
+			o.append(str("<div><code>", if cv { "" } else { "/" }, vfmt::e(core::gs(d, cm, "command")[..])[..], "</code> ", vfmt::e(core::gs(d, cm, "description")[..])[..], "</div>")[..])
+			cm = d.nodes[cm].next
+		o.append("</div>")
+		cnt += 1
+		c = d.nodes[c].next
+	if er.len > 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("bots.catalog_error")[..])[..], "</p>")[..])
+	else if cnt == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr(if url.len > 0 { "bots.catalog_empty" } else { "bots.catalog_none" })[..])[..], "</p>")[..])
+	if can_edit: o.append(str("<div class=\"botdir-url\"><input type=\"text\" id=\"botdir-catalog-url\" class=\"settings-text-input\" placeholder=\"https://example.com/haven-bots.json\" value=\"", vfmt::e(url[..])[..], "\"><button type=\"button\" class=\"btn-sm\" id=\"botdir-catalog-save\">", vfmt::e(page::tr("modals.ferry.save")[..])[..], "</button></div>")[..])
+	page::fill(box, o[..])
+	dom::DIRTY = 1
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "bots-btn"): open(s); return true
+	cl := modal::owner(n, "data-pop-close")
+	if cl != 0 && dom::attrv(cl, "data-pop-close") == "botdir-modal": mtools::close_pop("botdir-modal"); return true
+	go := modal::owner(n, "data-botgo")
+	if go != 0: JUMP_CODE = vfmt::cp(dom::attrv(go, "data-botgo")); mtools::close_pop("botdir-modal"); return true
+	if modal::named(n, "botdir-catalog-save"):
+		inp := page::el("botdir-catalog-url")
+		u := if inp != 0 { hin::value(inp) } else { str("") }
+		SQ = net::sio_call(s.ss[0], "set-bot-catalog-url", str("{\"url\":", core::jq(u[..])[..], "}")[..])
+		return true
+	add := modal::owner(n, "data-botadd")
+	if add != 0 && s.cur.len > 0:
+		IQ = net::sio_call(s.ss[0], "bot-catalog-install", str("{\"name\":", core::jq(dom::attrv(add, "data-botadd"))[..], ",\"channelCode\":", core::jq(s.cur[..])[..], "}")[..])
+		return true
+	false
+step(s core::Srv&):
+	if CMDQ.len > 0 && net::http_pump(CMDQ[0]) != net::HTTP_PENDING:
+		st := CMDQ[0].status
+		body := str(CMDQ[0].body[..])
+		CMDQ.clear()
+		if st >= 200 && st < 300: render_cmds(body[..])
+		else: render_cmds("{\"commands\":[]}")
+	if s.ss.len == 0: return
+	b byte[>..] ~= []
+	if CQ >= 0 && net::sio_ack(s.ss[0], CQ, b):
+		CQ = -1
+		render_catalog(s, b[..])
+	b.clear()
+	if SQ >= 0 && net::sio_ack(s.ss[0], SQ, b):
+		SQ = -1
+		d json::Doc ~= json::Doc{}
+		r0, e := json::parse(b[..], d)
+		r := if r0 >= 0 && json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }
+		er := core::gs(d, r, "error")
+		if er.len > 0: panels::toast(er[..], "error")
+		else: CQ = net::sio_call(s.ss[0], "bot-catalog", "{}")
+	b.clear()
+	if IQ >= 0 && net::sio_ack(s.ss[0], IQ, b):
+		IQ = -1
+		d json::Doc ~= json::Doc{}
+		r0, e := json::parse(b[..], d)
+		r := if r0 >= 0 && json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }
+		er := core::gs(d, r, "error")
+		if er.len > 0: panels::toast(er[..], "error")
+		else:
+			tok := core::gs(d, r, "token")
+			panels::toast(if tok.len > 0 { str(page::tr("bots.added")[..], " · ", tok[..])[..] } else { page::tr("bots.added")[..] }, "success")
