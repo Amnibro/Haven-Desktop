@@ -43,7 +43,8 @@ atom(s const byte[:]) int:
 	id
 known(s const byte[:]) int: ATOM.get(s, -1 as i32)
 name(a int) const byte[:]: view(NAMES[a])
-tagname(n int) const byte[:]: view(NAMES[NODES[n].tag])
+valid(n int) bool: n > 0 && n < NODES.len
+tagname(n int) const byte[:]: if valid(n) { view(NAMES[NODES[n].tag]) } else { "" }
 make(tag int) int:
 	n ~= 0
 	if FREE.len > 0: n = FREE.pop()
@@ -59,11 +60,13 @@ textnode(s const byte[:]) int:
 	NODES[n].text = pool(s)
 	n
 attach(p int, c int):
+	if !valid(p) || !valid(c) || p == c: return
 	NODES[c].up = p; NODES[c].next = 0; NODES[c].prev = NODES[p].last
 	if NODES[p].last != 0: NODES[NODES[p].last].next = c
 	else: NODES[p].first = c
 	NODES[p].last = c; DIRTY = 1
 before(p int, c int, at int):
+	if !valid(p) || !valid(c) || p == c || (at != 0 && !valid(at)): return
 	if at == 0: attach(p, c); return
 	v := NODES[at].prev
 	NODES[c].up = p; NODES[c].prev = v; NODES[c].next = at
@@ -72,6 +75,7 @@ before(p int, c int, at int):
 	else: NODES[p].first = c
 	DIRTY = 1
 detach(n int):
+	if !valid(n): return
 	p := NODES[n].up
 	if p == 0: return
 	a := NODES[n].prev; b := NODES[n].next
@@ -90,10 +94,14 @@ recursive release(n int):
 	if k != 0 && IDS.get(k, 0 as i32) == n: IDS.remove(k)
 	NODES[n] = Node{..}
 	RELEASED.push(n as i32)
-drop(n int): detach(n); release(n)
+drop(n int):
+	if !valid(n): return
+	detach(n); release(n)
 empty(n int):
+	if !valid(n): return
 	while NODES[n].first != 0: drop(NODES[n].first)
 attr(n int, k int) Sp:
+	if !valid(n): return Sp{0, -1}
 	let d .= NODES[n]
 	for i d.at..d.at + d.an: if ATTRS[i].name == k: return ATTRS[i].val
 	Sp{0, -1}
@@ -115,6 +123,7 @@ note(n int, k int, val const byte[:]):
 	if k == atom("disabled"): d.flags |= DISABLED
 	DIRTY = 1
 put(n int, k int, val const byte[:]):
+	if !valid(n): return
 	let d .= NODES[n]
 	for i d.at..d.at + d.an:
 		if ATTRS[i].name == k:
@@ -125,6 +134,7 @@ put(n int, k int, val const byte[:]):
 	ATTRS.push(Attr{k, pool(val)}); d.at = a; d.an += 1; note(n, k, val)
 setattr(n int, s const byte[:], val const byte[:]): put(n, atom(s), val)
 unset(n int, s const byte[:]):
+	if !valid(n): return
 	k := atom(s); let d .= NODES[n]
 	if attr(n, k).n < 0: return
 	a := ATTRS.len
@@ -133,12 +143,13 @@ unset(n int, s const byte[:]):
 	if k == atom("checked"): d.flags &= 0x7ffffff7
 	if k == atom("disabled"): d.flags &= 0x7fffffef
 hascls(n int, k int) bool:
+	if !valid(n): return false
 	let d .= NODES[n]
 	for i d.ca..d.ca + d.cn: if CLS[i] == k: return true
 	false
 iscls(n int, s const byte[:]) bool: n != 0 && hascls(n, atom(s))
 cls(n int, s const byte[:], on bool):
-	if n == 0: return
+	if !valid(n): return
 	k := atom(s)
 	if hascls(n, k) == on: return
 	let d .= NODES[n]; a := CLS.len
@@ -146,12 +157,12 @@ cls(n int, s const byte[:], on bool):
 	if on: CLS.push(k as i32)
 	d.ca = a; d.cn = CLS.len - a; DIRTY = 1
 flag(n int, f int, on bool):
-	if n == 0: return
+	if !valid(n): return
 	let d .= NODES[n]
 	v := if on { d.flags | f } else { d.flags & (0x7fffffff ^ f) }
 	if v != d.flags: d.flags = v; DIRTY = 1
 text(n int, s const byte[:]):
-	if n == 0: return
+	if !valid(n): return
 	f := NODES[n].first
 	if f != 0 && NODES[f].tag == 0 && NODES[f].next == 0:
 		if view(NODES[f].text) != s: NODES[f].text = pool(s); DIRTY = 1
@@ -159,6 +170,7 @@ text(n int, s const byte[:]):
 	empty(n)
 	if s.len > 0: attach(n, textnode(s))
 step(n int, root int) int:
+	if !valid(n): return 0
 	if NODES[n].first != 0: return NODES[n].first
 	m ~= n
 	while m != root && m != 0:
@@ -166,6 +178,7 @@ step(n int, root int) int:
 		m = NODES[m].up
 	0
 upid(n int, id const byte[:]) int:
+	if !valid(n): return 0
 	m ~= n
 	while m != 0:
 		if attrv(m, "id") == id: return m
@@ -182,24 +195,28 @@ firstcls(root int, c const byte[:]) int:
 		n = step(n, root)
 	0
 up_cls(n int, c const byte[:]) int:
+	if !valid(n): return 0
 	k := atom(c); m ~= n
 	while m != 0:
 		if hascls(m, k): return m
 		m = NODES[m].up
 	0
 up_attr(n int, s const byte[:]) int:
+	if !valid(n): return 0
 	k := atom(s); m ~= n
 	while m != 0:
 		if attr(m, k).n >= 0: return m
 		m = NODES[m].up
 	0
 inside(n int, a int) bool:
+	if !valid(n): return false
 	m ~= n
 	while m != 0:
 		if m == a: return true
 		m = NODES[m].up
 	false
 content(n int, out byte[>..]&):
+	if !valid(n): return
 	if NODES[n].tag == 0: out.append(view(NODES[n].text)); return
 	m ~= step(n, n)
 	while m != 0:
@@ -308,11 +325,11 @@ parse(src const byte[:], parent int):
 		words_text(stack[stack.len - 1], src[i..j])
 		i = j
 inner(n int, html const byte[:]):
-	if n == 0: return
+	if !valid(n): return
 	empty(n)
 	parse(html, n)
 append_html(n int, html const byte[:]):
-	if n == 0: return
+	if !valid(n): return
 	parse(html, n)
 document(html const byte[:]) int:
 	init()

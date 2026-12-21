@@ -346,7 +346,7 @@ click(s core::Srv&, n int) bool:
 		if !modal::named(n, "dm-sort-btn"):
 			DMOPEN = false
 			page::setstyle(page::el("dm-sort-menu"), "display", "none")
-	if modal::named(n, "organize-channels-btn"): CMSEL.clear(); render_cm(s); modal::open("channel-manager-modal"); return true
+	if modal::named(n, "organize-channels-btn"): cm_open(s, ""); return true
 	if modal::named(n, "arrange-channels-btn"): open_org(s, "", true); return true
 	if modal::named(n, "organize-dms-btn"): open_dm_org(s); return true
 	if modal::named(n, "dm-sort-btn"): toggle_dm_sort(s, page::el("dm-sort-btn")); return true
@@ -419,31 +419,20 @@ click(s core::Srv&, n int) bool:
 			return true
 		return true
 	if modal::named(n, "channel-manager-modal"):
+		if ACK >= 0 || OWNER[..] != cm_owner(s)[..]: return true
 		if modal::named(n, "cm-cancel"): modal::close("channel-manager-modal"); return true
-		if modal::named(n, "cm-save"):
-			modal::close("channel-manager-modal"); s.rev += 1
-			panels::toast(page::tr("channel_manager.saved")[..], "success")
-			return true
+		if modal::named(n, "cm-save"): cm_save(s); render_cm(s); return true
 		if modal::named(n, "cm-sorting"): modal::close("channel-manager-modal"); open_org(s, "", true); return true
-		if modal::named(n, "cm-select-shown"):
-			CMSEL.clear()
-			for i s.chans.len:
-				if !s.chans[i].dm: CMSEL.push(vfmt::cp(s.chans[i].code[..]))
-			render_cm(s); return true
+		if modal::named(n, "cm-select-shown"): cm_all(vfmt::lower(vfmt::trim(hin::value(page::el("cm-filter"))[..]))[..]); render_cm(s); return true
 		if modal::named(n, "cm-clear"): CMSEL.clear(); render_cm(s); return true
-		if modal::named(n, "cm-tag-apply"):
-			tv := hin::value(page::el("cm-tag"))
-			t := vfmt::trim(tv[..])
-			for c CMSEL: net::sio_emit(s.ss[0], "set-channel-category", str("{\"code\":", core::jq(c[..])[..], ",\"category\":", core::jq(t)[..], "}")[..])
-			render_cm(s); return true
-		if modal::named(n, "cm-tag-remove"):
-			for c CMSEL: net::sio_emit(s.ss[0], "set-channel-category", str("{\"code\":", core::jq(c[..])[..], ",\"category\":\"\"}")[..])
-			render_cm(s); return true
+		if modal::named(n, "cm-tag-apply") || modal::named(n, "cm-tag-remove"):
+			if modal::named(n, "cm-tag-remove"): cm_tag("")
+			else: cm_tag(hin::value(page::el("cm-tag"))[..])
+			hin::setvalue(page::el("cm-tag"), ""); ERR.clear(); render_cm(s); return true
 		if modal::named(n, "cm-up") || modal::named(n, "cm-down"):
-			if CMSEL.len > 0: SEL = vfmt::cp(CMSEL[0][..]); org_move(s, if modal::named(n, "cm-up") { -1 } else { 1 }); render_cm(s)
-			return true
+			cm_shift(if modal::named(n, "cm-up") { -1 } else { 1 }); ERR.clear(); render_cm(s); return true
 		ci := modal::owner(n, "data-cm-code")
-		if ci != 0:
+		if ci != 0 && !dom::iscls(ci, "cm-locked"):
 			cc := dom::attrv(ci, "data-cm-code")
 			got ~= -1
 			for i CMSEL.len: if CMSEL[i][..] == cc: got = i
@@ -456,24 +445,156 @@ CMSEL byte[>..][>..] ~= []
 cm_has(code const byte[:]) bool:
 	for c CMSEL: if c[..] == code: return true
 	false
-cm_row(s core::Srv&, i int, q const byte[:], o byte[>..]&):
-	if q.len > 0 && find(vfmt::lower(s.chans[i].name[..])[..], q) < 0 && find(vfmt::lower(s.chans[i].cat[..])[..], q) < 0: return
-	on := cm_has(s.chans[i].code[..])
-	code := vfmt::e(s.chans[i].code[..])
-	o.append(str("<div class=\"cm-row ", if s.chans[i].parent != 0 { "cm-sub" } else { "cm-top" }, if on { " cm-selected" } else { "" }, "\" data-code=\"", code[..], "\" data-cm-code=\"", code[..], "\" role=\"option\" tabindex=\"0\" aria-selected=\"", if on { "true" } else { "false" }, "\"><input type=\"checkbox\" tabindex=\"-1\"", if on { " checked" } else { "" }, "><span class=\"cm-hash\">#</span><span class=\"cm-name\">", vfmt::e(s.chans[i].name[..])[..], "</span>", if s.chans[i].cat.len > 0 { str("<span class=\"cm-tag\">", vfmt::e(s.chans[i].cat[..])[..], "</span>") } else { str("") }, "</div>")[..])
+struct Plan { code byte[>..] = [], name byte[>..] = [], tag byte[>..] = [], old byte[>..] = [], id int = 0, parent int = 0, initial int = 0, pos int = 0, start int = 0, edit bool = false, take bool = false }
+ROWS Plan[>..] ~= []
+TOPEDIT ~= false
+ACK ~= -1
+SENT ~= 0.0
+OWNER byte[>..] ~= []
+ERR byte[>..] ~= []
+cm_owner(s core::Srv&) byte[>..]: str(s.base, "\n", s.uid, "\n", page::PAGES)
+cm_init(s core::Srv&, focus const byte[:]):
+	CMSEL.clear(); ROWS.clear(); ERR.clear(); ACK = -1; OWNER = cm_owner(s)
+	w ~= vmsg::me(s); TOPEDIT = vmsg::has(w, "create_channel")
+	for c s.chans:
+		if c.dm: continue
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(c.js[..], d)
+		take := w.admin || (r >= 0 && (core::gb(d, r, "canManageSubs") || core::gi(d, r, "canManageSubs") == 1))
+		ROWS.push(Plan{code: copy(c.code), name: copy(c.name), tag: copy(c.cat), old: copy(c.cat), id: c.id, parent: c.parent, initial: c.parent, pos: c.pos, start: c.pos, edit: TOPEDIT, take: take})
+	for i ROWS.len:
+		if ROWS[i].parent != 0:
+			found ~= false
+			for j ROWS.len:
+				if ROWS[j].id == ROWS[i].parent: found = true; ROWS[i].edit = TOPEDIT || ROWS[j].take; break
+			if !found: ROWS[i].parent = 0; ROWS[i].initial = 0
+		if ROWS[i].edit && ROWS[i].code[..] == focus: CMSEL.push(copy(ROWS[i].code))
+cm_open(s core::Srv&, focus const byte[:]):
+	cm_init(s, focus)
+	for id ["cm-filter", "cm-tag", "cm-move"]: hin::setvalue(page::el(id), "")
+	render_cm(s); modal::open("channel-manager-modal")
+dirty(i int) bool: ROWS[i].parent != ROWS[i].initial || ROWS[i].pos != ROWS[i].start || ROWS[i].tag[..] != ROWS[i].old[..]
+picked(i int) bool: ROWS[i].edit && cm_has(ROWS[i].code[..])
+visible(i int, q const byte[:]) bool: q.len == 0 || find(vfmt::lower(ROWS[i].name[..])[..], q) >= 0 || find(vfmt::lower(ROWS[i].tag[..])[..], q) >= 0
+cm_all(q const byte[:]):
+	for i ROWS.len: if visible(i, q) && ROWS[i].edit && !picked(i): CMSEL.push(copy(ROWS[i].code))
+cm_group(parent int) int[>..]:
+	list int[>..] ~= []
+	for i ROWS.len:
+		if ROWS[i].parent != parent: continue
+		j ~= list.len; list.push(i)
+		while j > 0:
+			k := list[j - 1]
+			if ROWS[k].pos < ROWS[i].pos || (ROWS[k].pos == ROWS[i].pos && ROWS[k].name[..] <= ROWS[i].name[..]): break
+			list[j] = k; j -= 1
+		list[j] = i
+	list
+cm_shift(dir int):
+	for p ROWS.len + 1:
+		if p > 0 && ROWS[p - 1].parent != 0: continue
+		list ~= cm_group(if p == 0 { 0 } else { ROWS[p - 1].id })
+		any ~= false
+		for k list.len:
+			i := if dir < 0 { k } else { list.len - 1 - k }; j := i + dir
+			if !picked(list[i]): continue
+			any = true
+			if j < 0 || j >= list.len || picked(list[j]): continue
+			b := list[j]; list[j] = list[i]; list[i] = b
+		if any:
+			for k list.len: ROWS[list[k]].pos = k
+cm_move(dest const byte[:]):
+	to ~= if dest == "__top__" && TOPEDIT { 0 } else { -1 }
+	for r ROWS: if r.take && r.parent == 0 && r.code[..] == dest: to = r.id
+	if to < 0: return
+	skip ~= 0
+	for i ROWS.len:
+		if !picked(i) || ROWS[i].parent == to: continue
+		bad ~= ROWS[i].id == to; pos ~= 0
+		for j ROWS.len:
+			if ROWS[j].parent == ROWS[i].id: bad = true
+			if ROWS[j].parent == to: pos = max(pos, ROWS[j].pos + 1)
+		if bad: skip += 1; continue
+		ROWS[i].parent = to; ROWS[i].pos = pos
+	if skip > 0: panels::toast(page::sub(page::tr("channel_manager.skipped_has_subs")[..], "count", str(skip)[..])[..], "info")
+cm_tag(raw const byte[:]):
+	t := vfmt::trim(raw); end ~= 0; count ~= 0
+	while end < t.len && count < 30:
+		end += 1
+		while end < t.len && (t[end] & 192) == 128: end += 1
+		count += 1
+	tag ~= str(t[..end])
+	for r ROWS: if vfmt::lower(r.tag[..])[..] == vfmt::lower(tag[..])[..]: tag = copy(r.tag); break
+	for i ROWS.len: if picked(i): ROWS[i].tag = copy(tag)
+cm_payload() byte[>..]:
+	o ~= str("{\"changes\":["); n ~= 0
+	for i ROWS.len:
+		if !dirty(i): continue
+		let r .= ROWS[i]
+		if n > 0: o.push(',')
+		n += 1; o.append("{\"code\":"); json::format_string(o, r.code[..])
+		moved := r.parent != r.initial
+		if moved:
+			o.append(",\"parentCode\":")
+			if r.parent == 0: o.append("null")
+			else:
+				for j ROWS.len: if ROWS[j].id == r.parent: json::format_string(o, ROWS[j].code[..]); break
+		if moved || r.tag[..] != r.old[..]:
+			o.append(",\"category\":")
+			if r.tag.len == 0: o.append("null")
+			else: json::format_string(o, r.tag[..])
+		if moved || r.pos != r.start: o.append(str(",\"position\":", r.pos)[..])
+		o.push('}')
+	o.append("]}")
+	if n == 0: o.clear()
+	o
+cm_save(s core::Srv&):
+	if ACK >= 0 || OWNER[..] != cm_owner(s)[..]: return
+	o := cm_payload()
+	if o.len == 0: return
+	if s.st == core::S_LIVE && s.ss.len > 0: ACK = net::sio_call(s.ss[0], "apply-channel-layout", o[..])
+	SENT = clock(); ERR.clear()
+	if ACK < 0: ERR = page::tr("channel_manager.failed")
+cm_poll(s core::Srv&):
+	if ACK < 0: return
+	if OWNER[..] != cm_owner(s)[..]: ACK = -1; return
+	b byte[>..] ~= []
+	if s.ss.len > 0 && net::sio_ack(s.ss[0], ACK, b):
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(b[..], d)
+		k := if r >= 0 { json::element(d, r, 0) } else { -1 }
+		ACK = -1
+		if k >= 0 && core::gb(d, k, "ok"):
+			modal::close("channel-manager-modal"); s.rev += 1
+			panels::toast(page::sub(page::tr("channel_manager.saved")[..], "count", str(core::gi(d, k, "changed"))[..])[..], "success")
+			return
+		if k >= 0: ERR = core::gs(d, k, "error")
+		if ERR.len == 0: ERR = page::tr("channel_manager.failed")
+	else if clock() - SENT >= 15.0: ACK = -1; ERR = page::tr("channel_manager.no_answer")
+	else: return
+	render_cm(s)
+cm_row(i int, q const byte[:], o byte[>..]&):
+	if !visible(i, q): return
+	on := picked(i); code := vfmt::e(ROWS[i].code[..])
+	box := if ROWS[i].edit { str("<input type=\"checkbox\" tabindex=\"-1\"", if on { " checked" } else { "" }, ">") } else { str("<span class=\"cm-lock\">🔒</span>") }
+	o.append(str("<div class=\"cm-row ", if ROWS[i].parent != 0 { "cm-sub" } else { "cm-top" }, if on { " cm-selected" } else { "" }, if !ROWS[i].edit { " cm-locked" } else { "" }, if dirty(i) { " cm-changed" } else { "" }, "\" data-code=\"", code[..], "\" data-cm-code=\"", code[..], "\" role=\"option\" tabindex=\"0\" aria-selected=\"", if on { "true" } else { "false" }, "\">", box[..], "<span class=\"cm-hash\">#</span><span class=\"cm-name\">", vfmt::e(ROWS[i].name[..])[..], "</span>", if ROWS[i].tag.len > 0 { str("<span class=\"cm-tag\">", vfmt::e(ROWS[i].tag[..])[..], "</span>") } else { str("") }, "</div>")[..])
 render_cm(s core::Srv&):
 	lst := page::el("cm-list")
-	if lst == 0: return
+	if lst == 0 || OWNER[..] != cm_owner(s)[..]: return
 	qv := hin::value(page::el("cm-filter"))
 	q := vfmt::lower(vfmt::trim(qv[..]))
 	o byte[>..] ~= []
-	mv ~= str("<option value=\"\">", vfmt::e(page::tr("channel_manager.move_to")[..])[..], "</option><option value=\"__top__\">", vfmt::e(page::tr("channel_manager.top_level")[..])[..], "</option>")
-	for i s.chans.len:
-		if s.chans[i].dm || s.chans[i].parent != 0: continue
-		cm_row(s, i, q[..], o)
-		mv.append(str("<option value=\"", vfmt::e(s.chans[i].code[..])[..], "\">", vfmt::e(page::sub(page::tr("channel_manager.under")[..], "name", s.chans[i].name[..])[..])[..], "</option>")[..])
-		for k s.chans.len:
-			if !s.chans[k].dm && s.chans[k].parent == s.chans[i].id: cm_row(s, k, q[..], o)
+	mv ~= str("<option value=\"\">", vfmt::e(page::tr("channel_manager.move_to")[..])[..], "</option>")
+	if TOPEDIT: mv.append(str("<option value=\"__top__\">", vfmt::e(page::tr("channel_manager.top_level")[..])[..], "</option>")[..])
+	for i cm_group(0):
+		cm_row(i, q[..], o)
+		if ROWS[i].take: mv.append(str("<option value=\"", vfmt::e(ROWS[i].code[..])[..], "\">", vfmt::e(page::sub(page::tr("channel_manager.under")[..], "name", ROWS[i].name[..])[..])[..], "</option>")[..])
+		for k cm_group(ROWS[i].id): cm_row(k, q[..], o)
+	n ~= 0
+	for i ROWS.len: if dirty(i): n += 1
+	status := if ERR.len > 0 { copy(ERR) } else if n > 0 { page::sub(page::tr("channel_manager.unsaved")[..], "count", str(n)[..]) } else { str("") }
+	page::text(page::el("cm-status"), status[..]); dom::cls(page::el("cm-status"), "cm-status-error", ERR.len > 0)
+	if n == 0 || ACK >= 0: dom::setattr(page::el("cm-save"), "disabled", "")
+	else: dom::unset(page::el("cm-save"), "disabled")
 	if o.len == 0: o.append(str("<p class=\"cm-empty\">", vfmt::e(page::tr("channel_manager.none_found")[..])[..], "</p>")[..])
 	page::fill(lst, o[..])
 	page::fill(page::el("cm-move"), mv[..])
@@ -490,8 +611,7 @@ changed(s core::Srv&, n int) bool:
 	if id == "cm-filter": render_cm(s); return true
 	if id == "cm-move":
 		dest := hin::value(n)
-		if dest.len > 0:
-			for c CMSEL: net::sio_emit(s.ss[0], "reparent-channel", str("{\"code\":", core::jq(c[..])[..], ",\"parentCode\":", if dest[..] == "__top__" { str("null") } else { core::jq(dest[..]) }, "}")[..])
+		if dest.len > 0 && ACK < 0: cm_move(dest[..]); hin::setvalue(n, ""); ERR.clear(); render_cm(s)
 		return true
 	if id == "cm-tag": return true
 	if id == "code-mode-select": sync_code_vis(); return true
@@ -513,4 +633,4 @@ changed(s core::Srv&, n int) bool:
 		thm::save(s, "dm_sort", v[..])
 		render_dm_org(s); s.rev += 1; return true
 	false
-step(s core::Srv&): sync_templates(s)
+step(s core::Srv&): sync_templates(s); cm_poll(s)

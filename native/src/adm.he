@@ -228,6 +228,7 @@ click(s core::Srv&, n int) bool:
 	save(s)
 	true
 imm(s core::Srv&):
+	if RT != page::PAGES: IN.clear(); IV.clear(); WAS = false; return
 	if IN.len == 0: return
 	es ~= false
 	for i IN.len:
@@ -269,10 +270,10 @@ step(s core::Srv&):
 	op := sett::opened()
 	if WAS && !op: apply(s)
 	WAS = op
-	if GEN != s.setgen || RT != page::ROOT:
+	if GEN != s.setgen || RT != page::PAGES:
 		GEN = s.setgen
-		fresh := RT != page::ROOT
-		RT = page::ROOT
+		fresh := RT != page::PAGES
+		RT = page::PAGES
 		apply(s)
 		if fresh && page::el("admin-mod-panel") != 0:
 			adl::open(s)

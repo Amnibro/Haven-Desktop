@@ -369,7 +369,7 @@ layout(p const byte[:]):
 PAGES ~= 0
 build():
 	css::reset(); dom::reset(); layout::reset(); hin::reset()
-	PAGES += 1
+	PAGES += 1; STICK = 0; KEEP = -1.0; BOTTOM = 0; STUCK = true
 	ROOT = dom::document(body(PAGE[..]))
 	ua::load()
 	seen byte[>..][>..] ~= []
@@ -498,7 +498,7 @@ begin(scale real):
 	paint::init(scale)
 el(id const byte[:]) int: dom::byid(id)
 text(n int, s const byte[:]):
-	if n == 0: return
+	if !dom::valid(n): return
 	now byte[>..] ~= []
 	dom::content(n, now)
 	if now[..] == s: return
@@ -508,7 +508,7 @@ text(n int, s const byte[:]):
 	dom::DIRTY = keep
 	hin::dirty(n)
 fill(n int, html const byte[:]):
-	if n == 0: return
+	if !dom::valid(n): return
 	v := copyof(html)
 	keep := dom::DIRTY
 	dom::inner(n, v[..])
@@ -516,7 +516,7 @@ fill(n int, html const byte[:]):
 	dom::DIRTY = keep
 	hin::dirty(n)
 more(n int, html const byte[:]):
-	if n == 0: return
+	if !dom::valid(n): return
 	v := copyof(html)
 	keep := dom::DIRTY
 	dom::append_html(n, v[..])
@@ -524,20 +524,20 @@ more(n int, html const byte[:]):
 	dom::DIRTY = keep
 	hin::dirty(n)
 cls(n int, c const byte[:], on bool):
-	if n == 0 || dom::iscls(n, c) == on: return
+	if !dom::valid(n) || dom::iscls(n, c) == on: return
 	keep := dom::DIRTY
 	dom::cls(n, c, on)
 	dom::DIRTY = keep
 	hin::dirty(dom::NODES[n].up as int)
 attr(n int, k const byte[:], v const byte[:]):
-	if n == 0 || (dom::hasattr(n, k) && dom::attrv(n, k) == v): return
+	if !dom::valid(n) || (dom::hasattr(n, k) && dom::attrv(n, k) == v): return
 	c := copyof(v)
 	keep := dom::DIRTY
 	dom::setattr(n, k, c[..])
 	dom::DIRTY = keep
 	hin::dirty(dom::NODES[n].up as int)
 noattr(n int, k const byte[:]):
-	if n == 0 || !dom::hasattr(n, k): return
+	if !dom::valid(n) || !dom::hasattr(n, k): return
 	keep := dom::DIRTY
 	dom::unset(n, k)
 	dom::DIRTY = keep
@@ -546,7 +546,7 @@ flag(n int, k const byte[:], on bool):
 	if on: attr(n, k, "")
 	else: noattr(n, k)
 setstyle(n int, prop const byte[:], val const byte[:]):
-	if n == 0: return
+	if !dom::valid(n): return
 	old := copyof(dom::attrv(n, "style"))
 	o byte[>..] ~= []
 	i ~= 0

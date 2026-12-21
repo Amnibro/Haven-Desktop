@@ -105,7 +105,7 @@ ATH byte[>..] ~= []
 ATR ~= -1
 attbar(s core::Srv&):
 	count := if s.attchan[..] == s.cur[..] { s.att.len } else { 0 }
-	if count == 0 && ATH.len == 0 && ATR == page::ROOT: return
+	if count == 0 && ATH.len == 0 && ATR == page::PAGES: return
 	h byte[>..] ~= []
 	for i count:
 		p := s.att[i][..]
@@ -116,8 +116,8 @@ attbar(s core::Srv&):
 		seg := if pic { str("<div class=\"image-queue-thumb\"><img src=\"file:", vfmt::e(p), "\" alt=\"", nm, "\">") } else { str("<div class=\"file-queue-chip\" title=\"", nm, "\"><span class=\"file-queue-chip-icon\">📎</span><span class=\"file-queue-chip-name\">", nm, "</span>") }
 		rmb := str(seg, "<button class=\"image-queue-remove\" data-att=\"", i, "\" title=\"Remove\">×</button></div>")
 		h.append(rmb[..])
-	if h[..] == ATH[..] && ATR == page::ROOT: return
-	ATH.clear(); ATH.append(h[..]); ATR = page::ROOT; page::LOCALS.clear()
+	if h[..] == ATH[..] && ATR == page::PAGES: return
+	ATH.clear(); ATH.append(h[..]); ATR = page::PAGES; page::LOCALS.clear()
 	for i count: q byte[>..] ~= []; q.append(s.att[i][..]); page::LOCALS.push(q)
 	bar := page::el("image-queue-bar")
 	if bar != 0: page::fill(bar, h[..]); page::show(bar, if h.len > 0 { "flex" } else { "none" })
@@ -196,6 +196,7 @@ chan_tool(a app::App&, what const byte[:], code const byte[:]):
 	cc := str(code)
 	OVERCODE.clear(); OVERCODE.append(cc[..])
 	if dmm::want(a.srv[a.at], what, cc[..]): return
+	if what == "manage-channels": org::cm_open(a.srv[a.at], cc[..]); return
 	if what == "channel-roles": roles::channel(a.srv[a.at], cc[..])
 	if what == "delete": chan_delete(a.srv[a.at], cc[..], true)
 	if what == "webhooks": chm::webhooks(a.srv[a.at], cc[..])
@@ -585,6 +586,7 @@ pend():
 		ask(40, 0, mem::AT[..], mem::AX[..], mem::AO[..], mem::AD, mem::AE, mem::AF[..], mem::AP); mem::AP = false
 submit(a app::App&, n int):
 	if dom::attrv(n, "type") == "range" || dom::iscls(n, "custom-sound-name-input"): adc::instant(a.srv[a.at], n); return
+	if named(n, "cm-tag"): org::click(a.srv[a.at], page::el("cm-tag-apply")); return
 	if named(n, "friends-find-input"): dmm::findfriend(a.srv[a.at]); return
 	if e2ui::submit(a.srv[a.at], n): return
 	if n == composer(): send(a)
@@ -947,6 +949,7 @@ open_page(a app::App&):
 	page::open(a.srv[a.at].base[..], a.srv[a.at].token[..], "/app.html", "/css/style.css", "en", str(app::dir(), "/web-cache")[..])
 	STAGED = false; REV = -1; OVER = 0; PICKER = 0; EDITID = 0; FIRSTID = 0; CURRENT.clear(); FLASH = 0; RESTORED = false
 	a.reply = 0; a.edit = 0; a.send = false; a.bl = 0; suggest::SEND = false
+	selpop::close(); colorpop::close(); ETARGET = 0
 	modal::OPEN.clear(); modal::MENU = 0; modal::MNODE = 0; dmm::reset()
 	panels::reset()
 	pick::reset()

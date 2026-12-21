@@ -9,6 +9,10 @@ use hv_dom
 use hv_input
 use hv_css
 use hv_value
+use org
+use adm
+use avt
+use look
 use net.sio
 check(ok bool, name const byte[:]):
 	if !ok: print("FAIL ", name); exit(1)
@@ -47,8 +51,54 @@ main():
 	gate::SAT = 0; gate::merge(fixture, "{}")
 	check(gate::SSTEP == 0 && gate::SYNC.len == 0, "malformed sync response cannot write")
 	check(gate::mine("") && gate::mine("http://127.0.0.1:3978"), "empty and local addresses stay private")
-	key := core::destination(a); a.attchan = copy(a.cur); a.att.push(str("note.png"))
+	a.info = str("{\"isAdmin\":true}")
+	a.chans.push(core::Chan{id: 1, name: str("Alpha"), code: str("a")})
+	a.chans.push(core::Chan{id: 2, name: str("Beta"), code: str("b"), pos: 1})
+	a.chans.push(core::Chan{id: 3, name: str("Other"), code: str("c"), dm: true})
+	org::cm_init(a, ""); org::cm_all("bet")
+	check(org::ROWS.len == 2 && org::CMSEL.len == 1 && org::picked(1), "filtered selection skips hidden channels and DMs")
+	nq := a.ss[0].outq.len
+	org::cm_tag(" Team "); org::cm_shift(-1)
+	check(org::ROWS[1].pos == 0 && org::ROWS[0].pos == 1 && org::ROWS[1].tag[..] == "Team" && a.chans[1].cat.len == 0 && a.ss[0].outq.len == nq, "channel edits stay local")
+	org::cm_init(a, "b")
+	check(org::cm_payload().len == 0 && a.ss[0].outq.len == nq, "discard channel changes")
+	org::cm_move("a"); org::cm_tag("Team")
+	check(org::cm_payload()[..] == "{\"changes\":[{\"code\":\"b\",\"parentCode\":\"a\",\"category\":\"Team\",\"position\":0}]}", "move and tag in one transaction")
+	org::cm_save(b)
+	check(org::ACK < 0, "channel edit blocked after server change")
+	org::cm_save(a)
+	check(org::ACK >= 0 && find(a.ss[0].outq[..], "apply-channel-layout") >= 0, "channel save waits for acknowledgment")
+	a.ss[0].ackid.push(org::ACK); a.ss[0].ackd.push(str("[{\"error\":\"denied\"}]")); org::cm_poll(a)
+	check(org::ACK < 0 && org::ERR[..] == "denied" && org::dirty(1), "rejected changes remain editable")
+	a.info = str("{}"); org::cm_init(a, "a"); org::cm_all("")
+	check(org::CMSEL.len == 0, "channel locks")
+	key := core::destination(a); check(core::stage_att(a, "note.png") && a.upq.len == 0, "attachment waits for Send")
 	a.cur = str("other"); core::flush_att(a)
+	check(!core::stage_att(a, "other.png"), "cannot combine files across chats")
 	check(a.upq.len == 0 && a.att.len == 1 && key[..] != core::destination(a)[..], "no cross-channel attachment")
 	a.cur = str("general"); core::flush_att(a)
 	check(a.upq.len == 1 && a.upq[0][..] == "#general\nnote.png" && a.att.len == 0, "queued destination")
+	a.remember = false; a.token = str("fixture"); a.wrap = str("fixture"); a.secret = str("fixture")
+	check(core::saved_token(a).len == 0 && a.token.len > 0, "session-only sign-in")
+	a.remember = true; check(core::saved_token(a)[..] == "fixture", "remembered sign-in")
+	core::clear_account(a)
+	check(a.uid == 0 && a.chans.len == 0 && a.users.len == 0 && a.upq.len == 0 && a.wrap.len == 0 && a.secret.len == 0 && a.token.len == 0 && a.base[..] == "https://alpha.invalid", "logout clears account state and retains server")
+	dom::reset(); page::PAGES += 1
+	page::ROOT = dom::document("<html><body><div></div><div></div><input type=\"checkbox\" id=\"automod-enabled\"></body></html>")
+	adm::RT = page::PAGES; adm::snap()
+	stale := page::el("automod-enabled"); oldroot := page::ROOT
+	look::PI = stale; look::BOUND = page::PAGES
+	dom::reset(); page::PAGES += 1; page::ROOT = dom::document("<html></html>")
+	check(page::ROOT == oldroot && stale >= dom::NODES.len, "smaller document reuses root index")
+	adm::imm(a)
+	check(adm::IN.len == 0 && adm::IV.len == 0, "discard old admin fields before polling")
+	look::bind(a)
+	check(look::PI == 0, "discard pending preference from old page")
+	check(dom::attrv(stale, "id").len == 0 && dom::up_attr(stale, "id") == 0, "stale attribute lookup is inert")
+	px byte[>..] ~= []
+	for v [255, 0, 0, 255, 0, 0, 255, 255]: px.push(v as! byte)
+	check(avt::palette(px[..], 2, 1) && avt::TOP[..] == "#ff0000" && avt::LOW[..] == "#0000ff", "two distinct avatar colors")
+	px[7] = 0
+	check(avt::palette(px[..], 2, 1) && avt::LOW[..] == "#590000", "transparent pixels ignored with dark fallback")
+	px[3] = 0
+	check(!avt::palette(px[..], 2, 1), "reject transparent avatar palette")

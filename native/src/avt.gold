@@ -14,6 +14,8 @@ use mgr
 use look
 use modals
 use ptheme
+use hv_img
+use colorpop
 use hv_value
 use panels
 use view
@@ -72,6 +74,52 @@ darker(h const byte[:]) byte[>..]:
 		v := if ok { round(value::chan(c, i) as real * 0.35) as int } else { 0 }
 		o.push("0123456789abcdef"[v / 16]); o.push("0123456789abcdef"[v % 16])
 	o
+choice(a const byte[:], b const byte[:], first bool):
+	for id [a, b]:
+		n := page::el(id); chosen := (id == a) == first
+		if n != 0:
+			dom::unset(n, "disabled"); page::cls(n, "active", chosen); page::attr(n, "aria-checked", if chosen { "true" } else { "false" })
+palette(px const byte[:], w int, h int) bool:
+	if w <= 0 || h <= 0 || px.len / 4 / w < h: return false
+	bins int[>..] ~= []; bins.resize(2048, 0)
+	keys int[>..] ~= []; total ~= 0
+	for y 48:
+		for x 48:
+			p := (((2 * y + 1) * h / 96) * w + (2 * x + 1) * w / 96) * 4
+			if px[p + 3] < 128: continue
+			k := (px[p] as int / 32 * 64 + px[p + 1] as int / 32 * 8 + px[p + 2] as int / 32) * 4
+			if bins[k] == 0: keys.push(k)
+			bins[k] += 1; total += 1
+			for j 3: bins[k + j + 1] += px[p + j] as int
+	if total == 0: return false
+	best ~= keys[0]
+	for k keys: if bins[k] > bins[best]: best = k
+	second ~= -1
+	for k keys:
+		if bins[k] * 25 < total || (second >= 0 && bins[k] <= bins[second]): continue
+		dist ~= 0.0
+		for j 3:
+			d := bins[k + j + 1] as real / bins[k] as real - bins[best + j + 1] as real / bins[best] as real
+			dist += d * d
+		if dist > 8100.0: second = k
+	for idx [best, second]:
+		if idx < 0: LOW = darker(TOP[..]); break
+		hex ~= str("#")
+		for j 3:
+			v := round(bins[idx + j + 1] as real / bins[idx] as real) as int
+			hex.push("0123456789abcdef"[v / 16]); hex.push("0123456789abcdef"[v % 16])
+		if idx == best: TOP = hex
+		else: LOW = hex
+	true
+sample_avatar(s core::Srv&):
+	p := mgr::picked(s, "11"); u := modal::info(s, "avatar")
+	if gone("1") || (p.len == 0 && u.len == 0): page::text(page::el("profile-theme-note"), page::tr("modals.edit_profile.theme_from_avatar_none")[..]); return
+	data byte[>..] ~= []; px byte[>..] ~= []
+	if p.len > 0: read_file(p[..], data)
+	else: data.append(page::body(page::resolve(u[..], "/")[..]))
+	w, h, ok := img::decode(data[..], px)
+	if !ok || !palette(px[..], w, h): page::text(page::el("profile-theme-note"), page::tr("modals.edit_profile.theme_from_avatar_failed")[..]); return
+	looks(s); unsure()
 saved(s core::Srv&, key const byte[:]) byte[>..]:
 	d json::Doc ~= json::Doc{}
 	root, e := json::parse(s.info[..], d)
@@ -81,7 +129,8 @@ saved(s core::Srv&, key const byte[:]) byte[>..]:
 looks(s core::Srv&):
 	box := page::el("banner-color-preview")
 	if box == 0: return
-	fall := str(vmsg::tint(modal::info(s, "username")[..]))
+	ac := modal::info(s, "avatarColor"); col, valid := ptheme::color(ac[..])
+	fall := if valid && !gone("1") && modal::info(s, "avatar").len > 0 { copy(ac) } else { str(vmsg::tint(modal::info(s, "username")[..])) }
 	shown := if TONE.len > 0 { str(TONE[..]) } else { fall }
 	page::setstyle(box, "--profile-banner", vmsg::safecolor(shown[..], "#000000")[..])
 	SHOWN.clear(); SHOWN.append(shown[..])
@@ -89,7 +138,7 @@ looks(s core::Srv&):
 	if field != 0: hin::setvalue(field, shown[..])
 	note := page::el("banner-color-note")
 	if note != 0: page::text(note, page::tr(if TONE.len > 0 { "modals.edit_profile.banner_color_picked" } else { "modals.edit_profile.banner_color_following" })[..])
-	enable("banner-color-auto-btn", TONE.len > 0)
+	choice("banner-color-auto-btn", "banner-color-custom-btn", TONE.len == 0)
 	on := TOP.len > 0
 	top := if on { str(TOP[..]) } else { str(shown[..]) }
 	low := if on { str(LOW[..]) } else { darker(shown[..]) }
@@ -100,7 +149,7 @@ looks(s core::Srv&):
 	a := page::el("profile-theme-top"); b := page::el("profile-theme-bottom")
 	if a != 0: hin::setvalue(a, top[..])
 	if b != 0: hin::setvalue(b, low[..])
-	enable("profile-theme-off-btn", on)
+	choice("profile-theme-off-btn", "profile-theme-on-btn", !on)
 	why := page::el("profile-theme-note")
 	if why != 0: page::text(why, page::tr(if on { "modals.edit_profile.theme_on_note" } else { "modals.edit_profile.theme_off_note" })[..])
 	hint := page::el("banner-hint")
@@ -217,13 +266,15 @@ click(s core::Srv&, n int) bool:
 				for i bs.len: page::cls(bs[i], "active", dom::attrv(bs[i], "data-shape") == SHAPE[..])
 			unsure()
 		return true
-	off := dom::up_cls(n, "btn-sm")
-	if off != 0 && (dom::attrv(off, "id") == "banner-color-auto-btn" || dom::attrv(off, "id") == "profile-theme-off-btn"):
-		if dom::hasattr(off, "disabled"): return true
-		if dom::attrv(off, "id") == "banner-color-auto-btn": TONE.clear()
+	if modal::named(n, "profile-theme-avatar-btn"): sample_avatar(s); return true
+	for id ["banner-color-auto-btn", "banner-color-custom-btn", "profile-theme-off-btn", "profile-theme-on-btn"]:
+		if !modal::named(n, id): continue
+		if id == "banner-color-auto-btn": TONE.clear()
+		else if id == "banner-color-custom-btn": TONE = copy(SHOWN)
+		else if id == "profile-theme-on-btn": TOP = copy(SHOWT); LOW = copy(SHOWB)
 		else: TOP.clear(); LOW.clear()
-		looks(s)
-		unsure()
+		looks(s); unsure()
+		if id == "banner-color-custom-btn" && page::el("banner-color-input") != 0: colorpop::open(page::el("banner-color-input"))
 		return true
 	for ln split(slots(), '\n'):
 		if dom::up_cls(n, "btn-sm") == 0 || dom::attrv(dom::up_cls(n, "btn-sm"), "id") != str(look::fld(ln, 1), "-remove-btn"): continue
