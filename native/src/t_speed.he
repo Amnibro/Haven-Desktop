@@ -4,6 +4,7 @@ use hv_layout
 use hv_paint
 use hv_value
 use hv_dom
+use hv_css
 use view
 use core
 use app
@@ -38,13 +39,15 @@ main():
 	page::begin(1.0)
 	page::open(argsv[1][..],"","/app.html","/css/style.css","en",argsv[2][..])
 	t0 := clock(); ready ~= false
-	for i 777:
+	for i 7777:
+		if !ready && clock()-t0 >= 17.0: break
 		if !gfx::frame(): exit(2)
 		page::loadstep()
 		if page::STAGE == 3 && !ready: ctl::sync(a); ready = true
 		page::render()
 		if ready && page::PENDING == 0 && i > 17: break
-	if !ready: exit(2)
+		if !ready: sleep_ms(7)
+	if !ready: print("FAIL benchmark load stage ",page::STAGE," pending ",page::PENDING); exit(2)
 	box := ctl::composer()
 	hin::focus(box,false); page::render()
 	print("nodes ",dom::NODES.len," boxes ",layout::BOXES.len," composer ",box," layout ",layout::boxof(box))
@@ -141,6 +144,7 @@ main():
 	rows.append("<div id=\"bench-list\" style=\"position:fixed;top:80px;left:300px;width:400px;height:500px;overflow:auto;background:var(--bg-secondary)\">")
 	for i 777: rows.append(str("<div style=\"display:flex;height:47px;padding:7px\"><span>Member ",i,"</span><button>Profile</button></div>")[..])
 	rows.append("</div>")
+	css::sheet(".bench-online { color:#dfb36e } .bench-tall { height:101px !important } .bench-ping + div { color:#dfb36e }")
 	page::more(view::body(),rows[..])
 	if !gfx::frame(): exit(2)
 	page::render()
@@ -161,6 +165,25 @@ main():
 		for k 27: hin::dirty(first); hin::dirty(panel)
 		page::render()
 	report("panel style batch",update,7,geometry)
+	batch := clock(); geometry = page::GEOMETRY
+	for j 17:
+		if !gfx::frame(): exit(2)
+		row ~= first
+		for k 27:
+			page::cls(row,"bench-online",j%2 == 0)
+			row = dom::NODES[row].next as int
+		page::render()
+	report("member status changes",batch,17,geometry)
+	target,_ := value::hexcolor("dfb36e")
+	if page::GEOMETRY != geometry || layout::st(layout::boxof(first)).color != target: print("FAIL member status"); exit(1)
+	if !gfx::frame(): exit(2)
+	second := dom::NODES[first].next as int
+	page::cls(second,"bench-online",false); page::cls(first,"bench-ping",true); page::cls(first,"bench-tall",true); page::render()
+	if page::GEOMETRY == geometry || layout::st(layout::boxof(second)).color != target: print("FAIL sibling"); exit(1)
+	if !gfx::frame(): exit(2)
+	geometry = page::GEOMETRY; page::cls(first,"bench-tall",false); page::render()
+	if page::GEOMETRY == geometry: print("FAIL size"); exit(1)
+	print("PASS member status, sibling and geometry")
 	start := clock(); geometry = page::GEOMETRY
 	for j 17:
 		if !gfx::frame(): exit(2)

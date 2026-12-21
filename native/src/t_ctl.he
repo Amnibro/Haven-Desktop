@@ -28,7 +28,11 @@ run(k int):
 settle():
 	quiet ~= 0
 	t0 := clock()
-	while quiet < 25 && clock() - t0 < 20.0: quiet = if tick() { 0 } else { quiet + 1 }
+	while quiet < 25 && clock()-t0 < 20.0:
+		geom := page::GEOMETRY
+		tick()
+		quiet = if page::STAGE == 3 && page::PENDING == 0 && page::GEOMETRY == geom { quiet+1 } else { 0 }
+		if quiet >= 7 && clock()-t0 > 0.47: break
 cut(s const byte[:], sep byte) byte[>..][>..]:
 	o byte[>..][>..] ~= []
 	w byte[>..] ~= []
@@ -211,6 +215,15 @@ scroll(sel const byte[:]):
 state():
 	let s .= A.srv[A.at]
 	print("STATE chan ", s.cur[..], " msgs ", s.msgs.len, " reply ", A.reply, " last ", if s.msgs.len > 0 { s.msgs[s.msgs.len - 1].text[..] } else { "" }, " snd ", ntf::N, ":", ntf::LAST[..])
+switches(times int):
+	if A.srv.len < 2 || A.at > 1 || times <= 0: print("FAIL switch setup"); exit(1)
+	for i times:
+		dest := 1-A.at
+		if A.srv[dest].st != core::S_LIVE || !aim(str("[data-idx=",dest,"]")[..]): print("FAIL switch target ",i); exit(1)
+		start := clock(); click(1)
+		if A.at != dest || A.srv[dest].st != core::S_LIVE || page::STAGE != 3 || ctl::switched(A) || ctl::composer() == 0 || A.srv[dest].msgs.len == 0: print("FAIL switch ",i," target ",dest," active ",A.at," stage ",page::STAGE); exit(1)
+		print("SWITCH ",i+1," target ",dest," ms ",((clock()-start)*1000.0) as int); flush_stdout()
+	print("PASS switches ",times)
 step(s const byte[:]):
 	c := find(s, ":")
 	verb := if c < 0 { s } else { s[0..c] }
@@ -253,6 +266,7 @@ step(s const byte[:]):
 		core::call_join(A.srv[A.at], 0.0, false)
 	else if verb == "key": key(arg)
 	else if verb == "scroll": scroll(arg)
+	else if verb == "switches": switches(ctl::num(arg))
 	else if verb == "wait": run(ctl::num(arg))
 	else if verb == "dump": dump(arg)
 	else if verb == "rects": rects(arg)
@@ -266,11 +280,20 @@ main():
 	testguard::check()
 	app::prepare()
 	A.keep = false; A.srv.push(core::Srv{}); testguard::login(A.srv[0])
+	peer := envs("HN_PEER_PORT")
+	if peer.len > 0:
+		port,ok := parse_int(peer[..])
+		if !ok || port < 1 || port > 65535 || peer[..] != str(port)[..]: exit(2)
+		url := str("http://127.0.0.1:",port)
+		if url[..] == envs("HN_URL")[..]: exit(2)
+		A.srv.push(core::Srv{kdir:envs("HN_DIR")}); core::sign_in(A.srv[1],url[..],envs("HN_USER")[..],envs("HN_PASS")[..])
 	if !gfx::open("t_ctl", 1280, 800, gfx::PRESENT_ON_WORK as int): exit(2)
 	app::start(A, G)
 	page::begin(1.0)
 	t0 := clock()
 	while clock() - t0 < 40.0 && !(page::STAGE == 3 && (A.srv.len == 0 || A.srv[0].st != core::S_LOGIN && A.srv[0].st != core::S_LINK && (A.srv[0].st != core::S_LIVE || A.srv[0].msgs.len > 0))): tick()
+	if peer.len > 0:
+		while clock()-t0 < 40.0 && (A.srv[1].st != core::S_LIVE || A.srv[1].msgs.len == 0): tick()
 	settle()
 	print("READY stage ", page::STAGE, " servers ", A.srv.len)
 	script := envs("CTL")

@@ -29,6 +29,10 @@ BYID ~= dictionary<i32, i32>{}
 BYCLS ~= dictionary<i32, i32>{}
 BYTAG ~= dictionary<i32, i32>{}
 HAS_FOCUS_WITHIN ~= false
+SKEY ~= dictionary<int, int>{}
+SANY ~= false
+SBUILT ~= 0
+SHARED_CLASS ~= dictionary<int, int>{}
 ident(c int) bool: dom::alpha(c) || (c >= '0' && c <= '9') || c == '-' || c == '_' || c >= 128
 skipws(s const byte[:], i int) int:
 	j ~= i
@@ -358,6 +362,7 @@ sheet(src const byte[:]):
 	uncomment(src, clean)
 	rules(clean[..], 0)
 reset():
+	SKEY = dictionary<int,int>{}; SHARED_CLASS = dictionary<int,int>{}; SANY = false; SBUILT = 0; HAS_FOCUS_WITHIN = false
 	SIMPLES.clear(); COMPOUNDS.clear(); SELS.clear(); LISTS.clear(); DECLS.clear(); KEYS.clear(); RULES.clear(); RNEXT.clear(); UNIV.clear(); MEDIA.clear(); FACES.clear(); BYID = dictionary<i32, i32>{}; BYCLS = dictionary<i32, i32>{}; BYTAG = dictionary<i32, i32>{}
 feature(t const byte[:], w real, h real) bool:
 	x ~= trim(t)
@@ -534,20 +539,31 @@ recursive matches(sel int, k int, n int) bool:
 selects(sel int, n int) bool:
 	S := SELS[sel]
 	S.n > 0 && matches(sel, S.n - 1, n)
-SKEY ~= dictionary<int, int>{}
-SANY ~= false
-SBUILT ~= 0
+recursive shared_compound(c Compound):
+	for t c.at..c.at+c.n:
+		sm := SIMPLES[t]
+		if sm.kind == 3: SHARED_CLASS.insert(sm.name as int,1)
+		if sm.kind == 5 && sm.n > 0:
+			for q sm.list..sm.list+sm.n:
+				sel := SELS[LISTS[q]]
+				for j sel.at..sel.at+sel.n: shared_compound(COMPOUNDS[j])
+shared_class(name const byte[:]) bool:
+	stateindex()
+	SHARED_CLASS.get(dom::known(name),0) != 0
 stateindex():
 	for i SBUILT..SELS.len:
 		S := SELS[i]
 		for k S.n as int:
 			C := COMPOUNDS[S.at + k]
-			dyn ~= false
+			side := k+1 < S.n as int && (COMPOUNDS[S.at+k+1].comb == '+' || COMPOUNDS[S.at+k+1].comb == '~')
+			shared ~= side; dyn ~= false
 			for t C.at..C.at + C.n:
 				sm := SIMPLES[t]
+				if sm.kind == 5 && sm.n > 0 && (sm.op == 17 || sm.op == 11 || sm.op == 19): shared = true
 				if sm.kind != 1 && sm.kind != 2 && sm.kind != 3 && sm.kind != 4 && sm.op >= 1 && sm.op <= 5: dyn = true
+			if shared: shared_compound(C)
 			if !dyn: continue
-			mark := if k + 1 < S.n as int && (COMPOUNDS[S.at + k + 1].comb == '+' || COMPOUNDS[S.at + k + 1].comb == '~') { 3 } else { 1 }
+			mark := if side { 3 } else { 1 }
 			key ~= 0
 			for t C.at..C.at + C.n:
 				sm := SIMPLES[t]

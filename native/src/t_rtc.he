@@ -11,6 +11,7 @@ tl(s core::Srv&, kind int) int:
 	n
 main():
 	testguard::check()
+	avd := envs("HN_EMULATOR")[..] == "1"
 	relay := envs("HN_TEST_RELAY").len > 0; routed ~= false; direct ~= false
 	s core::Srv ~= core::Srv{}; t0 := clock(); core::sign_in(s, envs("HN_URL")[..], envs("HN_USER")[..], envs("HN_PASS")[..]); hold, _ := parse_int(envs("HN_HOLD")[..]); joined ~= false; best ~= 0; hz ~= 0.0; st ~= 0; esen ~= false; e0 ~= -1; eaud ~= 0; tall ~= 0; tcam ~= 0; tscr ~= 0; tleft ~= -1; thid ~= 0.0; vs0 ~= false; vn ~= 0; vw ~= 0; vh ~= 0; lr ~= 0; lb ~= 0; rr ~= 0; rb ~= 0; why byte[>..] ~= []; vsent ~= false; vfn ~= 0; vok ~= false; up ~= 0.0; stl ~= false; ldn ~= false; lup ~= false
 	while clock() - t0 < (hold as real):
@@ -21,6 +22,7 @@ main():
 				core::ice_cfg(s)
 				if !s.call[0].ro || s.call[0].tuh[..] != "127.0.0.1": print("FAIL fixture relay policy missing"); exit(1)
 			s.sg.on = s.sg.on && envs("HN_NOE2").len == 0; core::call_join(s, 440.0, true); joined = true
+			if avd && !relay && s.call.len > 0: s.call[0].lip = 0x0a000202
 		if s.call.len > 0 && s.call[0].peers.len > 0:
 			if relay && s.call[0].peers[0].sip != 0:
 				routed = routed || (s.call[0].peers[0].via && s.call[0].peers[0].tst == 3)
@@ -43,7 +45,9 @@ main():
 	print(result(best > 50), " audio arrives from the other side: packets=", best)
 	want, wok := parse_int(envs("HN_WANT")[..]); wz := if wok && want > 0 { want as real } else { 660.0 }
 	if envs("HN_E2").len > 0: print(result(esen && eaud > 100), " the call is encrypted end to end and the other side's audio still decodes: encrypted=", esen, " packets=", eaud, " keys=", s.keys.on, " signing=", s.sg.on)
-	if envs("HN_E2").len == 0: print(result(hz > wz - 60.0 && hz < wz + 60.0), " the other side's ", wz as int, " Hz tone decodes: ", hz as int, " Hz")
+	if avd: print(result(vn > 5 && vw > 0 && vh > 0)," emulator camera frames=",vn," ",vw,"x",vh)
+	if envs("HN_E2").len == 0 && !avd: print(result(hz > wz - 60.0 && hz < wz + 60.0), " the other side's ", wz as int, " Hz tone decodes: ", hz as int, " Hz")
+	if envs("HN_BARS").len > 0: print(result(vn > 5 && vw == 320 && vh == 180)," synthetic camera frames=",vn," ",vw,"x",vh)
 	if envs("HN_VIDEO").len > 0: print(result(vn > 5 && vw == 320 && vh == 240 && lr > 180 && lb < 80 && rb > 180 && rr < 80), " the browser's video decodes: frames=", vn, " ", vw, "x", vh, " left r,b=", lr, ",", lb, " right r,b=", rr, ",", rb)
 	if s.call.len > 0 && s.call[0].peers.len > 0: print("video packets ", s.call[0].peers[0].vpk, " marks ", s.call[0].peers[0].vmk, " lost ", s.call[0].peers[0].vlost, " bad ", s.call[0].peers[0].vbad, " vpt ", s.call[0].peers[0].vpt)
 	if envs("HN_SEND").len > 0: print(result(vok && vfn > 20), " the other side accepts this side's video and frames go out: frames=", vfn, " accepted=", vok)
