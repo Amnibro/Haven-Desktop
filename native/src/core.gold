@@ -728,7 +728,8 @@ up_done(s Srv&):
 	if !ok: note(s, if er.len > 0 { er[..] } else { lang::t("The upload did not go through") })
 	s.up.clear(); s.rev += 1
 up_step(s Srv&):
-	if s.up.len == 0 && s.upq.len > 0 && s.st == S_LIVE:
+	if s.up.len == 0 && (s.upq.len == 0 || s.st != S_LIVE): return
+	if s.up.len == 0:
 		s.upt = 0; s.upc.clear()
 		head byte[>..] ~= []; head.append(s.upq[0][..])
 		s.grouped = starts_with(head[..],"+#")
@@ -742,10 +743,8 @@ up_step(s Srv&):
 			if sep > 0: s.upc.append(head[sep + 1..nl])
 			s.upt = v as int
 			rest byte[>..] ~= []; rest.append(head[nl..head.len]); s.upq[0] = rest
-	keep byte[>..] ~= []; keep.append(s.cur[..])
-	if s.upc.len > 0: s.cur.clear(); s.cur.append(s.upc[..])
-	up_run(s)
-	if s.upc.len > 0: s.cur.clear(); s.cur.append(keep[..])
+	if s.upc.len == 0 || s.upc[..] == s.cur[..]: up_run(s); return
+	keep := copy(s.cur); s.cur = copy(s.upc); up_run(s); s.cur = keep
 up_run(s Srv&):
 	if s.up.len > 0:
 		if net::http_pump(s.up[0]) != net::HTTP_PENDING: up_done(s)
