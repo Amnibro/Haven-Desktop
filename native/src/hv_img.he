@@ -12,6 +12,14 @@ use gfx.codec_png
 use gfx.codec_jpeg
 use gfx.codec_webp
 WANT i32[>..<] ~= []
+PRIVATE_IDS int[>..] ~= []
+PRIVATE_DATA byte[>..][>..] ~= []
+TOTAL ~= 0
+remember(a int, data const byte[:]):
+	if data.len > 33554432: return
+	while PRIVATE_DATA.len > 0 && (PRIVATE_DATA.len >= 77 || TOTAL + data.len > 33554432):
+		TOTAL -= PRIVATE_DATA[0].len; remove_at(PRIVATE_DATA, 0); remove_at(PRIVATE_IDS, 0)
+	b byte[>..] ~= []; b.append(data); PRIVATE_DATA.push(b); PRIVATE_IDS.push(a); TOTAL += data.len
 struct Anim { url int = 0, w int = 0, h int = 0, gn int = 0, p int = 0, disp int = 0, x int = 0, y int = 0, fw int = 0, fh int = 0, due real = 0.0 }
 ANIMS Anim[>..] ~= []
 DATA byte[>..][>..] ~= []
@@ -60,6 +68,7 @@ datauri(u const byte[:], out byte[>..]&) bool:
 			i += 1
 	true
 reset():
+	PRIVATE_IDS.clear(); PRIVATE_DATA.clear(); TOTAL = 0
 	for i ANIMS.len: discard(i)
 	LOOPS.clear(); INDEX.clear()
 	paint::clear_images(); WANT.clear(); ANIMS.clear(); DATA.clear(); CV.clear(); KEEP.clear()
@@ -77,6 +86,7 @@ admit(url const byte[:], data const byte[:]) bool:
 	paint::image(a, px[..], w, h)
 	layout::image(url, w, h)
 	if data[0] == 'G': animate(a, data, px[..], w, h)
+	if starts_with(url, "sealed:"): remember(a, data)
 	true
 animate(a int, data const byte[:], px const byte[:], w int, h int):
 	if w * h > 2097152: return

@@ -399,7 +399,14 @@ unseal(s core::Srv&, n int) bool:
 		if k >= 0: line.append(s.msgs[k].text[..])
 		else:
 			for i s.side.len: if s.side[i].id == id: line.append(s.side[i].text[..]); break
-	if room.len == 0 || !core::is_sealed(line[..]) || core::up_path(line[..])[..] != u[..]: return true
+	if room.len == 0: return true
+	if find(line[..], "\n") >= 0:
+		attachment byte[>..] ~= []
+		for part split(line[..], '\n'):
+			t := vfmt::trim(part)
+			if core::is_sealed(t) && core::up_path(t)[..] == u[..]: attachment = str(t); break
+		line = attachment
+	if !core::is_sealed(line[..]) || core::up_path(line[..])[..] != u[..]: return true
 	key := str("sealed:", room, "/", id, u)
 	if !img::known(dom::atom(key[..])):
 		j := want(u[..])
@@ -459,9 +466,10 @@ drop(g int):
 sheets():
 	css::sheet(ALLCSS[..]); css::sheet(dom::STYLES[..])
 	if PAGE[..] == "/index.html" && local(): css::sheet(":root{--bg:#0d0f12;--on-accent:#120c03;--surface:#161a20;--surface2:#20262e;--text:#edeff2;--text-dim:#b0b8c4;--text-muted:#909aa8;--titlebar:#08090b}#page-choose .tagline{max-width:31rem}#page-choose .card{border:1px solid #39414d;border-radius:15px;background:linear-gradient(145deg,#1c2128,#111418)}#page-choose .card:hover,#page-choose .card:focus-visible{border-color:var(--accent);background:linear-gradient(145deg,#30271b,#161a20)}#page-choose .card-icon{color:var(--accent)}#page-choose .card-desc{font-size:13px}")
-	css::sheet(":root:not([data-theme]),:root[data-theme=haven]{--bg-primary:#0d0f12;--bg-secondary:#111418;--bg-tertiary:#1b2027;--bg-hover:#20262e;--bg-active:#342b1d;--bg-input:#08090b;--bg-card:#161a20;--border:#252b33;--border-light:#39414d;--accent:#dfb36e;--accent-hover:#f0cc8e;--accent-dim:#987139;--accent-glow:rgba(200,155,78,.17);--accent-text:#120c03;--text-primary:#edeff2;--text-secondary:#b0b8c4;--text-muted:#909aa8;--text-link:#92cafa;--radius:9px;--radius-sm:5px;--font-main:Archivo,system-ui,sans-serif;--font-heading:Archivo,system-ui,sans-serif}")
-	css::sheet(":root:not([data-theme]) .server-bar,:root[data-theme=haven] .server-bar{background:#08090b}:root:not([data-theme]) .channel-header,:root[data-theme=haven] .channel-header{background:linear-gradient(110deg,#191d23,#101318);border-bottom:1px solid var(--border-light)}:root:not([data-theme]) .channel-item.active,:root[data-theme=haven] .channel-item.active{color:var(--accent);background:var(--bg-active);box-shadow:inset 3px 0 var(--accent)}")
-	css::sheet(":root:not([data-theme]) .message-input-area,:root[data-theme=haven] .message-input-area{background:var(--bg-secondary);border-top:1px solid var(--border)}:root:not([data-theme]) #message-input,:root[data-theme=haven] #message-input{border-radius:11px;border-color:var(--border-light)}:root:not([data-theme]) #message-input:focus,:root[data-theme=haven] #message-input:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-glow)}:root:not([data-theme]) .modal,:root[data-theme=haven] .modal{border:1px solid var(--border-light);border-radius:13px}")
+	if EXTRA.len == 0 && find(ALLCSS[..], "--bg-primary") < 0:
+		css::sheet(":root:not([data-theme]),:root[data-theme=haven]{--bg-primary:#0d0f12;--bg-secondary:#111418;--bg-tertiary:#1b2027;--bg-hover:#20262e;--bg-active:#342b1d;--bg-input:#08090b;--bg-card:#161a20;--border:#252b33;--border-light:#39414d;--accent:#dfb36e;--accent-hover:#f0cc8e;--accent-dim:#987139;--accent-glow:rgba(200,155,78,.17);--accent-text:#120c03;--text-primary:#edeff2;--text-secondary:#b0b8c4;--text-muted:#909aa8;--text-link:#92cafa;--radius:9px;--radius-sm:5px;--font-main:Archivo,system-ui,sans-serif;--font-heading:Archivo,system-ui,sans-serif}")
+		css::sheet(":root:not([data-theme]) .server-bar,:root[data-theme=haven] .server-bar{background:#08090b}:root:not([data-theme]) .channel-header,:root[data-theme=haven] .channel-header{background:linear-gradient(110deg,#191d23,#101318);border-bottom:1px solid var(--border-light)}:root:not([data-theme]) .channel-item.active,:root[data-theme=haven] .channel-item.active{color:var(--accent);background:var(--bg-active);box-shadow:inset 3px 0 var(--accent)}")
+		css::sheet(":root:not([data-theme]) .message-input-area,:root[data-theme=haven] .message-input-area{background:var(--bg-secondary);border-top:1px solid var(--border)}:root:not([data-theme]) #message-input,:root[data-theme=haven] #message-input{border-radius:11px;border-color:var(--border-light)}:root:not([data-theme]) #message-input:focus,:root[data-theme=haven] #message-input:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-glow)}:root:not([data-theme]) .modal,:root[data-theme=haven] .modal{border:1px solid var(--border-light);border-radius:13px}")
 	if EXTRA.len > 0: css::sheet(EXTRA[..])
 	css::sheet("html[data-compact-layout] .sidebar>#server-bar{flex-direction:row;width:100%;height:3.75rem;min-height:3.75rem;flex-shrink:0;overflow-x:auto;overflow-y:hidden;gap:.375rem;padding:.5rem .75rem;border-right:none;border-bottom:1px solid var(--border)}html[data-compact-layout] #server-list{display:flex;flex-direction:row;gap:.375rem}html[data-compact-layout] #server-bar>.server-separator{width:1px;height:1.75rem}html[data-compact-layout] #server-bar .server-icon{flex-shrink:0}html[data-compact-layout] #server-bar .server-icon.home.active{color:var(--accent-text)}")
 	src := if LAYOUT.len > 0 { body(LAYOUT[..]) } else { "" }
@@ -780,7 +788,7 @@ setstyle(n int, prop const byte[:], val const byte[:]):
 	if o.len > 0: dom::setattr(n, "style", o[..])
 	else: dom::unset(n, "style")
 	dom::DIRTY = keep
-	if prop == "color" || prop == "background" || prop == "background-color" || prop == "border-color" || prop == "opacity" || prop == "pointer-events" || prop == "visibility" || prop == "box-shadow": hin::dirty_hover(n)
+	if (prop == "transform" && dom::iscls(n, "lightbox-img")) || prop == "color" || prop == "background" || prop == "background-color" || prop == "border-color" || prop == "opacity" || prop == "pointer-events" || prop == "visibility" || prop == "box-shadow": hin::dirty_hover(n)
 	else: hin::dirty(n)
 show(n int, display const byte[:]): setstyle(n, "display", display)
 hide(n int): setstyle(n, "display", "none")

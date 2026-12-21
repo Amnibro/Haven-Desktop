@@ -38,6 +38,10 @@ use cfn
 use usr
 use prefs
 use view
+use lbox
+use lprev
+use mtools
+use picfile
 check(ok bool, name const byte[:]):
 	if !ok: print("FAIL ", name); exit(1)
 	print("PASS ", name)
@@ -99,7 +103,7 @@ test_dm_order():
 	s.chans.push(core::Chan{id:21,name:str("Nova"),code:str("second"),dm:true,latest:179})
 	s.chans.push(core::Chan{id:14,name:str("Aurora"),code:str("first"),dm:true,latest:7})
 	s.chans.push(core::Chan{id:9,name:str("Aurora"),code:str("also"),dm:true,latest:7})
-	prefs::set(s,"dm.sort","manual"); prefs::set(s,"dm.order","")
+	prefs::set(s,"dm.sort","manual"); prefs::set(s,"dm.order",""); prefs::set(s,"dm.tags","{}"); prefs::set(s,org::dm_fold_key("Team&Desk")[..],"0")
 	recent := org::dm_list(s)
 	check(recent.len == 4 && recent[0] == 1 && recent[1] == 3 && recent[2] == 2 && recent[3] == 0,"DM account recent uses latest message and stable name ties")
 	org::dm_mode_set(s,"manual")
@@ -117,7 +121,62 @@ test_dm_order():
 	check(find(o[..],"dm-pinned") >= 0 && find(o[..],"Team&amp;Desk") >= 0 && find(o[..],"dm-category-arrow collapsed") >= 0 && find(o[..],"__uncategorized__") >= 0,"DM categories escape and retain collapse state")
 	look::prefpatch(s,"dm_order",""); prefs::set(s,"dm.order","second,third,also")
 	check(org::dm_order_str(s)[..] == "[\"second\",\"third\",\"also\"]","legacy comma list migrates to JSON")
+test_images():
+	dom::reset(); page::PAGES += 1
+	page::ROOT = dom::document("<html><body><div id='messages'><img src='main' class='chat-image'></div><div id='thread-messages'><img src='a' class='chat-image'><img src='b' class='chat-image'><img id='copy' src='a' class='chat-image'></div><div id='dm-pip-messages'><img src='c' class='chat-image'><div class='media-grid'><img src='d' id='grid' class='chat-image'><img src='e' class='chat-image'></div></div><div id='image-lightbox'><button id='lightbox-prev'></button><img id='lightbox-img'><button id='lightbox-next'></button><button id='lightbox-zoom-out'></button><button id='lightbox-zoom-in'></button><button id='lightbox-zoom-reset'></button></div></body></html>")
+	page::TOP = 0
+	check(lbox::click(page::el("copy")) && lbox::IDX == 2 && lbox::IMAGES.len == 3 && dom::hasattr(page::el("lightbox-next"),"disabled"),"duplicate image keeps its position within the thread")
+	lbox::step(-1)
+	check(lbox::shown() == "b" && !dom::hasattr(page::el("lightbox-next"),"disabled"),"navigation follows the clicked conversation")
+	lbox::zoom(9.0)
+	check(lbox::ZOOM == 8.0 && dom::hasattr(page::el("lightbox-zoom-in"),"disabled") && lbox::axis(9999.0,500.0,500.0,1000.0) == 1750.0, "zoom limit and pan bounds")
+	lbox::step(1)
+	check(lbox::ZOOM == 1.0 && dom::hasattr(page::el("lightbox-zoom-out"),"disabled"), "each image starts fitted")
+	lbox::close()
+	check(lbox::click(page::el("grid")) && lbox::IMAGES.len == 2 && lbox::IDX == 0, "a photo grid stays inside the selected group in PiP")
+	s ~= core::Srv{base:str("https://example.test"), uid:77}
+	mtools::context(s,page::el("lightbox-img"),11,17)
+	check(page::el("image-context-menu") > 0 && mtools::dismiss() && lbox::OPEN, "closing image actions preserves the photo")
+	lbox::close()
+	check(!lbox::OPEN && lbox::IMAGES.len == 0 && lbox::shown().len == 0,"closing releases the active source")
+	img := "<img src=\"/uploads/a.png\" class=\"chat-image\"><img src=\"b\" class=\"chat-image\">"
+	lprev::hide(s,"/uploads/a.png")
+	html := lprev::dress(s,img)
+	check(find(html[..],"hidden-image") >= 0 && find(html[..],"<img src=\"b\"") >= 0,"hidden images collapse individually")
+	lprev::hide(s,"/uploads/b.enc")
+	check(find(lprev::held(s,"<img data-e2e-src=\"/uploads/b.enc\" class=\"chat-image e2e-img-pending\">")[..],"hidden-image") >= 0, "hidden encrypted image stays collapsed before decryption")
+	check(picfile::name("/uploads/name.jpg?t=7","GIF89a")[..] == "name.gif" && picfile::name("/uploads/../.profile","R")[..] == "haven-image.webp", "filename follows the decoded image type and strips paths")
+	dom::reset(); page::PAGES += 1; page::ROOT = 0
+test_groups():
+	s ~= core::Srv{base:str("http://127.0.0.1:1"),uid:77,st:core::S_LIVE}
+	s.ss.push(net::Sio{st:3,poll:true})
+	s.settings = str("{\"media_group_layout\":\"stacked\"}")
+	check(look::media_mode(s) == 2,"media default respects server settings")
+	look::media_set(s,"grid")
+	check(look::media_mode(s) == 1 && find(s.ss[0].outq[..],"set-preference") >= 0,"personal layout overrides server")
+	look::media_set(s,"")
+	check(look::media_mode(s) == 2 && find(s.ss[0].outq[..],"delete-preference") >= 0,"clearing personal layout follows server")
+	example := "A caption\n/uploads/a.png\n/uploads/b.webp\n/uploads/c.jpg"
+	wide := vfmt::format(example,"copy","spoiler")
+	stack := vfmt::format(example,"copy","spoiler",2)
+	check(find(wide[..],"grid-row:span 2") >= 0 && find(wide[..],"content-text-part") >= 0 && find(stack[..],"media-grid is-stacked") >= 0 && find(stack[..],"grid-row") < 0,"caption and grid or stacked tiles")
+	check(find(vfmt::format(example,"copy","spoiler",0)[..],"media-grid") < 0 && find(vfmt::format("/uploads/a.png\ncaption\n/uploads/b.jpg","copy","spoiler")[..],"media-grid") < 0,"no grouping through text or when disabled")
+	mixed := vfmt::format("spoiler-img:/uploads/a.png\n[file:movie.mp4](/uploads/clip.mp4|1 MB)\ne2e-img:image/png:/uploads/b.enc","copy","spoiler")
+	check(find(mixed[..],"data-video-src=\"/uploads/clip.mp4\"") >= 0 && find(mixed[..],"spoiler-media") >= 0 && find(mixed[..],"e2e-img-pending") >= 0,"video and concealed media in a group")
+	ten byte[>..] ~= []
+	for i 10: ten.append(str("/uploads/",i,".png\n")[..])
+	run := vfmt::format(ten[..],"copy","spoiler")
+	check(find(run[..],"mg-hidden") >= 0 && find(run[..],">+2</span>") >= 0,"the ninth tile opens all photos")
+	dom::reset(); page::PAGES += 1; layout::reset(); css::reset(); style::flush()
+	page::ROOT = dom::document("<html><body><div style='display:grid;width:384px;aspect-ratio:4 / 3;grid-template-columns:repeat(6,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:3px'><div id='first' style='min-height:0;grid-column:span 3;grid-row:span 2'></div><div id='upper' style='grid-column:span 3'></div><div id='lower' style='grid-column:span 3'></div></div></body></html>")
+	ua::load(); css::viewport(1280.0,800.0); style::restyle(page::ROOT)
+	page::TOP = layout::run(page::ROOT,1280.0,800.0)
+	a := modal::rectof(page::el("first")); b := modal::rectof(page::el("upper")); c := modal::rectof(page::el("lower"))
+	check(abs(a[3]-a[1]-288.0) < 0.01 && abs(b[0]-a[2]-3.0) < 0.01 && abs(c[0]-b[0]) < 0.01 && abs(c[1]-b[3]-3.0) < 0.01 && abs(c[3]-a[3]) < 0.01,"row spans reserve cells and keep the original gutters")
+	style::flush(); css::reset(); dom::reset(); layout::reset(); page::PAGES += 1; page::ROOT = 0; page::TOP = 0
 main():
+	test_groups()
+	test_images()
 	test_dm_order()
 	test_channel_menu()
 	test_people()

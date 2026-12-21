@@ -217,20 +217,27 @@ card(s core::Srv&, u const byte[:], slot int) byte[>..]:
 		ST.push(0)
 	else if ST[k] == 2: o = rich(s, u, DA[k][..], slot)
 	o
+hiddenkey(url const byte[:]) byte[>..]: str("media.hidden.", hash(url))
+hide(s core::Srv&, url const byte[:]):
+	if url.len == 0: return
+	drop(RV, url)
+	prefs::set(s, hiddenkey(url)[..], "1"); s.rev += 1
 held(s core::Srv&, html const byte[:]) byte[>..]:
+	all := opt(s, "hide-media-toggle")
 	o byte[>..] ~= []
 	p ~= 0
 	while p < html.len:
-		i := find(html[p..html.len], "<img src=\"")
+		i := find(html[p..html.len], "<img ")
 		if i < 0: break
 		a := p + i
 		g := find(html[a..html.len], ">")
 		if g < 0: break
 		tag := html[a..a + g + 1]
-		q := find(tag[10..tag.len], "\"")
-		url := unamp(tag[10..10 + q])
+		off := if starts_with(tag, "<img src=\"") { 10 } else if starts_with(tag, "<img data-e2e-src=\"") { 19 } else { 0 }
+		q := find(tag[off..tag.len], "\"")
+		url := if off > 0 && q > 0 { unamp(tag[off..off + q]) } else { str("") }
 		o.append(html[p..a])
-		if find(tag, "class=\"chat-image\"") >= 0 && idx(RV, url[..]) < 0:
+		if url.len > 0 && find(tag, "class=\"chat-image") >= 0 && ((all && idx(RV, url[..]) < 0) || prefs::get(s, hiddenkey(url[..])[..], "0")[..] == "1"):
 			eu := vfmt::e(url[..])
 			hint := vfmt::e(page::tr("app.messages.click_to_show")[..])
 			o.append(str("<span class=\"hidden-image\" role=\"button\" tabindex=\"0\" data-hidden-src=\"", eu[..], "\" title=\"", hint[..], "\"><svg class=\"eye-icon\" viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\"></path><line x1=\"1\" y1=\"1\" x2=\"23\" y2=\"23\"></line></svg> ", vfmt::e(page::tr("app.messages.image_hidden")[..])[..], ": ", hint[..], "</span>")[..])
@@ -239,7 +246,7 @@ held(s core::Srv&, html const byte[:]) byte[>..]:
 	o.append(html[p..html.len])
 	o
 dress(s core::Srv&, html const byte[:]) byte[>..]:
-	o := if opt(s, "hide-media-toggle") { held(s, html) } else { str(html) }
+	o := if find(html, "<img ") >= 0 { held(s, html) } else { str(html) }
 	if opt(s, "hide-embeds-toggle"): return o
 	seen byte[>..][>..] ~= []
 	p ~= 0
@@ -261,7 +268,7 @@ busy() bool: HS.len > 0 || MH.len > 0
 step(s core::Srv&):
 	if s.st != core::S_LIVE: return
 	if BS[..] != s.base[..]:
-		BS.clear()
+		BS.clear(); RV.clear()
 		BS.append(s.base[..])
 		MT.clear()
 		PX = 0
@@ -362,7 +369,10 @@ click(s core::Srv&, n int) bool:
 			return true
 	im := dom::up_cls(n, "hidden-image")
 	if im != 0:
-		RV.push(str(dom::attrv(im, "data-hidden-src")))
+		src := str(dom::attrv(im, "data-hidden-src"))
+		key := hiddenkey(src[..])
+		if prefs::has(s, key[..]): prefs::set(s, key[..], "0")
+		if idx(RV, src[..]) < 0: RV.push(src)
 		s.rev += 1
 		return true
 	cd := dom::up_cls(n, "link-preview")

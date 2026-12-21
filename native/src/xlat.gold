@@ -7,6 +7,7 @@ use std, json, os
 use core
 use hv_dom
 use vfmt
+use look
 use prefs
 use json
 use os
@@ -224,8 +225,8 @@ lname(code const byte[:], viewer const byte[:]) const byte[:]:
 body(s core::Srv&, m core::Msg&, copylabel const byte[:], spoiler const byte[:]) byte[>..]:
 	if m.burned: return str("<span class=\"muted-text burn-complete-label\" style=\"font-style:italic\">🔥 ", vfmt::e(copylabel)[..], "</span>")
 	k := if ON == 1 && eligible_chan(s) { find_i(TID, m.id) } else { -1 }
-	if k >= 0 && !TSAME[k] && TTXT[k].len > 0 && TRAW[k][..] == m.text[..] && !TORIG[k]: return vfmt::format(TTXT[k][..], copylabel, spoiler)
-	vfmt::format(m.text[..], copylabel, spoiler)
+	if k >= 0 && !TSAME[k] && TTXT[k].len > 0 && TRAW[k][..] == m.text[..] && !TORIG[k]: return vfmt::format(TTXT[k][..], copylabel, spoiler, if find(TTXT[k][..],"\n") >= 0 { look::media_mode(s) } else { 1 })
+	vfmt::format(m.text[..], copylabel, spoiler, if find(m.text[..],"\n") >= 0 { look::media_mode(s) } else { 1 })
 pill(s core::Srv&, m core::Msg&) byte[>..]:
 	if ON != 1 || m.burned || !eligible_chan(s): return str("")
 	k := find_i(TID, m.id)

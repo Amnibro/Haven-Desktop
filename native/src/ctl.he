@@ -748,6 +748,16 @@ dm_open(a app::App&, row int, twice bool):
 	enter(a, code[..])
 	if composer() != 0: hin::focus(composer(), false)
 recursive click(a app::App&, n int):
+	if mtools::img_action(a.srv[a.at], n): return
+	if lbox::OPEN && lbox::click(n): return
+	spoiled := upto(n, "spoiler-media")
+	if spoiled > 0 && !dom::iscls(spoiled,"revealed") && upto(n,"hidden-image") == 0:
+		dom::cls(spoiled,"revealed",true); dom::DIRTY = 1; return
+	media := upto(n,"media-grid-tile")
+	if media > 0 && dom::hasattr(media,"data-video-src"): page::playclip(dom::attrv(media,"data-video-src")); return
+	if media > 0 && upto(n,"media-grid-more") != 0:
+		photo := view::classed(media,"chat-image")
+		if photo > 0 && lbox::click(photo): return
 	if panels::RCARD != 0 && upto(n, "reaction-popout") == 0: panels::rclose()
 	if selpop::click(n): return
 	if colorpop::click(n): return
@@ -955,6 +965,8 @@ escape(a app::App&):
 keys(a app::App&, e gfx::Event) bool:
 	if e.kind != gfx::EVENT_KEY || !e.down: return false
 	kn := gfx::key_name(e.scancode as int)
+	if kn[..] == "Escape" && mtools::dismiss(): return true
+	if lbox::key(kn[..]): return true
 	ctrl := ((e.mods as int) & ((gfx::MOD_CTRL | gfx::MOD_GUI) as int)) != 0
 	if ctrl && (kn[..] == "C" || kn[..] == "Insert" || kn[..] == "A" || kn[..] == "X") && (hin::field(hin::FOCUSED) || hin::COPIED.len > 0): return false
 	if ((e.mods as int) & (gfx::MOD_ALT as int)) != 0 && !ctrl:
@@ -969,7 +981,6 @@ keys(a app::App&, e gfx::Event) bool:
 	if gifpick::key(a, kn[..]): return true
 	if vrec::key(a.srv[a.at], kn[..]): return true
 	if cmenu::key(kn[..]): return true
-	if lbox::key(kn[..]): return true
 	if gal::key(kn[..]): return true
 	if thr::key(kn[..]): return true
 	if modal::key(a.srv[a.at], kn[..]): return true
@@ -1023,10 +1034,10 @@ events(a app::App&):
 		else if o.kind == hin::CONTEXT && upto(n, "category-label") != 0: cat_ask(a.srv[a.at], upto(n, "category-label"))
 		else if o.kind == hin::CONTEXT && upto(n, "emoji-item") != 0: pick::fav(a.srv[a.at], upto(n, "emoji-item"))
 		else if o.kind == hin::CONTEXT && modal::named(n, "send-btn"): modal::sch_open(a.srv[a.at], "")
+		else if o.kind == hin::CONTEXT && mtools::context(a.srv[a.at],n, o.x as int, o.y as int): FIX = 3
 		else if o.kind == hin::CONTEXT && author(n) > 0 && (author(n) != a.srv[a.at].uid || vmsg::me(a.srv[a.at]).admin):
 			cmenu::close()
 			modal::user_menu(a.srv[a.at],author(n),float2{o.x as f32,o.y as f32},n)
-		else if o.kind == hin::CONTEXT && mtools::context(n, o.x as int, o.y as int): FIX = 3
 		else if o.kind == hin::CONTEXT && modal::owner(n, "data-msg-id") != 0 && dom::up_cls(n, "media-gallery-modal") == 0 && upto(n, "chat-image") == 0 && upto(n, "aud") == 0 && upto(n, "edit-textarea") == 0: modal::msg_menu(a.srv[a.at], n, o.x as int, o.y as int)
 	hin::OUT.clear()
 jumpbtn(s core::Srv&):
@@ -1057,7 +1068,7 @@ reload(a app::App&):
 clearmenus():
 	GONE = 0; cfn::reset(); cmenu::reset()
 open_page(a app::App&):
-	clearmenus()
+	clearmenus(); lbox::reset(); mtools::clear_image()
 	AFTERPASTE = -1; PASTETEXT.clear()
 	thr::reset(); dmpip::reset(); adm::reset(); gate::activate(a)
 	if gifpick::OPEN: gifpick::shut()
@@ -1159,6 +1170,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		if ev[i].down && (ev[i].kind == gfx::EVENT_MOUSE_BUTTON || ev[i].kind == gfx::EVENT_KEY): hin::brake()
 		if ready && ev[i].kind == gfx::EVENT_KEY && hin::field(hin::FOCUSED) && (gfx::IME_TEXT.len > 0 || (ev[i].mods & (gfx::MOD_CTRL | gfx::MOD_ALT)) == (gfx::MOD_CTRL | gfx::MOD_ALT)): continue
 		if ev[i].kind == gfx::EVENT_MOUSE_WHEEL: wheeled = true
+		if ready && lbox::pointer(ev[i]): continue
 		if ready && dtop::capture(a, ev[i]): continue
 		if ready && thm::nav(ev[i]): continue
 		if ready: thm::typed(ev[i])

@@ -7,9 +7,13 @@ use dtop
 use input_hook
 use page
 use hv_dom
+use hv_style
 use hv_layout
 use hv_input
 use core
+use lbox
+use picfile
+use mtools
 use gfx
 use os
 A app::App ~= app::App{}
@@ -273,6 +277,20 @@ step(s const byte[:]):
 	else if verb == "rects": rects(arg)
 	else if verb == "text": words(arg)
 	else if verb == "state": state()
+	else if verb == "computed":
+		for n visible(arg):
+			if n >= style::STY.len: continue
+			v := style::STY[n]
+			print("STYLE ",n," ",dom::attrv(n,"class")," bg ",v.bg," corner ",v.rtl.px," position ",v.position," filter ",v.fblur," box ",layout::boxof(n))
+	else if verb == "photo":
+		print("PHOTO open ",lbox::OPEN," item ",lbox::IDX," count ",lbox::IMAGES.len," scale ",lbox::ZOOM," pan ",lbox::TX," ",lbox::TY," geometry ",page::GEOMETRY," menu ",mtools::IMGGEN," copied ",picfile::CLIP.len," save ",picfile::PENDING.len)
+	else if verb == "zoom":
+		e := gfx::Event{kind:gfx::EVENT_MOUSE_WHEEL, scancode:0, keycode:0, mods:0, down:false, repeat:false, button:0, clicks:0, codepoint:0, x:0.0, y:ctl::num(arg) as f32}
+		if !lbox::pointer(e): print("FAIL wheel"); exit(1)
+		settle()
+	else if verb == "hold":
+		deadline := clock() + min(27, ctl::num(arg)) as real
+		while clock() < deadline: tick(); sleep_ms(7)
 	else if verb == "ctls": ctls()
 	else if verb == "shot": gfx::save_png(gfx::screen(), arg); print("SHOT ", arg)
 	else: print("UNKNOWN ", s)

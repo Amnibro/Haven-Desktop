@@ -1,0 +1,105 @@
+namespace picfile
+use page
+use hv_dom
+use hv_img
+use hv_paint
+use app
+use panels
+use gfx
+use gfx.codec_png
+use os
+use ffi
+extern "libSDL3.so.0" {
+	setclip(handler uint, clean uint, ctx uint, types uint, count uint) bool = "SDL_SetClipboardData";
+	pick(handler uint, ctx uint, win uint, filters uint, n i32, name uint) = "SDL_ShowSaveFileDialog";
+	exchange(slot uint, value uint) uint = "SDL_SetAtomicPointer";
+	dupstr(path uint) uint = "SDL_strdup";
+	freepath(path uint) = "SDL_free";
+}
+CLIP byte[>..] ~= []
+PENDING byte[>..] ~= []
+SUGGEST byte[>..] ~= []
+REPLY uint[1] ~= [0]
+OWNER ~= 0 as uint
+provide(owner uint, mime uint, size uint) uint:
+	if owner != OWNER || size == 0 || CLIP.len == 0: return 0
+	len uint[1] ~= [CLIP.len as uint]
+	ffi::write(size, bytes_of(len))
+	ffi::ptr(CLIP[..])
+clipboard(png const byte[:]) bool:
+	if !codec_png::is_png(png): return false
+	types uint[1] ~= [ffi::ptr("image/png\0")]
+	OWNER += 1; CLIP.clear(); CLIP.append(png)
+	if setclip(c_callback(provide), 0, OWNER, ffi::ptr(bytes_of(types)), 1): return true
+	CLIP.clear(); false
+pixels(u const byte[:]) byte[>..]:
+	k := paint::IKEYS.get(dom::atom(u) as i32, 0 as i32) as int
+	if k <= 0 || k > paint::IMGS.len: return []
+	w := paint::IMGS[k-1].w as int; h := paint::IMGS[k-1].h as int
+	if w <= 0 || h <= 0 || w * h > 33554432: return []
+	px ~= gfx::read_pixels(paint::IMGS[k-1].tex)
+	if px.len != w * h * 4: return []
+	for i w * h:
+		a := px[i * 4 + 3] as int
+		if a > 0 && a < 255: for c 3: px[i * 4 + c] = min(255, (px[i * 4 + c] as int * 255 + a / 2) / a) as byte
+	out byte[>..] ~= []
+	codec_png::encode(w, h, 4, px[..], out)
+	out
+source(u const byte[:]) byte[>..]:
+	if u.len == 0 || !paint::hasimage(dom::atom(u)): return []
+	b byte[>..] ~= []
+	if starts_with(u, "sealed:"):
+		for i img::PRIVATE_IDS.len: if img::PRIVATE_IDS[i] == dom::atom(u): return copy(img::PRIVATE_DATA[i])
+	else if starts_with(u, "data:image/"):
+		if img::datauri(u, b): return b
+	else:
+		k := page::job(page::resolve(u, "/")[..])
+		if k >= 0 && page::JOBS[k].st == 2 && page::JOBS[k].img[..] == u:
+			if page::JOBS[k].body.len > 0: return copy(page::JOBS[k].body)
+			if page::JOBS[k].cached && read_file(page::cachefile(page::JOBS[k].url[..])[..], b): return b
+	pixels(u)
+name(u const byte[:], data const byte[:]) byte[>..]:
+	ext := if data.len == 0 { "png" } else if data[0] == 'G' { "gif" } else if data[0] == 'R' { "webp" } else if data[0] as int == 255 { "jpg" } else { "png" }
+	start ~= 0; end ~= u.len
+	for i u.len:
+		if u[i] == '?' || u[i] == '#': end = i; break
+		if u[i] == '/': start = i + 1
+	dot ~= end
+	while dot > start && u[dot - 1] != '.': dot -= 1
+	if starts_with(u, "data:") || starts_with(u, "sealed:") || dot <= start + 1 || end - start > 80 || end - dot < 2 || end - dot > 5: return str("haven-image.", ext)
+	base := app::dl_name(u[start..dot-1])
+	if base[..] == "haven-download.bin": return str("haven-image.", ext)
+	str(base, ".", ext)
+chosen(slot uint, files uint, kind i32):
+	p uint[1] ~= [0]
+	if files != 0: ffi::read(files, bytes_of(p))
+	path := if p[0] != 0 { dupstr(p[0]) } else { 0 }
+	exchange(slot, if path != 0 { path } else if files != 0 && p[0] == 0 { 2 } else { 1 })
+save(u const byte[:], data const byte[:]):
+	if PENDING.len > 0: return
+	PENDING.append(data)
+	dir := str(app::envs(if os_kind() == 2 { "USERPROFILE" } else { "HOME" }), "/Downloads")
+	folder := if is_dir(dir[..]) { str(dir, "/") } else { str("") }
+	SUGGEST = str(folder, name(u, data), "\0")
+	pick(c_callback(chosen), ffi::ptr(bytes_of(REPLY)), gfx::WIN, 0, 0, ffi::ptr(SUGGEST[..]))
+fail(action const byte[:]):
+	k := if action == "save" { "media_runtime.image.save_failed" } else { "media_runtime.image.copy_failed" }
+	panels::toast(page::t1(k, "error", "Image unavailable")[..], "error")
+step():
+	if PENDING.len == 0: return
+	result := exchange(ffi::ptr(bytes_of(REPLY)), 0)
+	if result == 0: return
+	if result == 1: fail("save")
+	else if result == 2: panels::toast(page::tr("media_runtime.image.save_cancelled")[..], "info")
+	else:
+		path := ffi::cstr(result); freepath(result)
+		if write_file_atomic(path[..], PENDING[..]): panels::toast(page::t1("media_runtime.image.saved_to", "path", path[..])[..], "success")
+		else: fail("save")
+	PENDING = []; SUGGEST = []
+act(u const byte[:], action const byte[:]):
+	raw := source(u)
+	if raw.len == 0: fail(action); return
+	if action == "save": save(u, raw[..]); return
+	ok := if codec_png::is_png(raw[..]) { clipboard(raw[..]) } else { clipboard(pixels(u)[..]) }
+	if ok: panels::toast(page::tr("media_runtime.image.copied")[..], "success")
+	else: fail("copy")

@@ -203,7 +203,7 @@ groupbegin() int:
 	CUR = DEPTH
 	FRESH = true
 	prev
-groupend(prev int, alpha real, ctx int):
+groupend(prev int, alpha real, ctx int, sigma real):
 	layer := CUR
 	empty := FRESH
 	r := BOUNDS[DEPTH - 1]
@@ -211,7 +211,7 @@ groupend(prev int, alpha real, ctx int):
 	DEPTH -= 1
 	FRESH = false
 	if empty: return
-	if prev == 0 && BATCHES.len > 0:
+	if sigma <= 0.0 && prev == 0 && BATCHES.len > 0:
 		let one .= BATCHES[BATCHES.len - 1]
 		if one.target == layer && one.fresh && one.count == 1 && one.tex >= 0:
 			INSTS[one.first].fx.z *= (alpha * CTXS[ctx].alpha) as f32
@@ -219,7 +219,9 @@ groupend(prev int, alpha real, ctx int):
 	x := floor(max(r.x, 0.0)); y := floor(max(r.y, 0.0))
 	w := ceil(min(r.z, WIDTH as f32)) - x; h := ceil(min(r.w, HEIGHT as f32)) - y
 	if w <= 0.0 || h <= 0.0: return
-	composite(layer, alpha * CTXS[ctx].alpha, float4{x as f32, y as f32, w as f32, h as f32}, 0)
+	area := float4{x as f32, y as f32, w as f32, h as f32}
+	src := if sigma > 0.0 { blur_layer(layer,area,sigma) } else { layer }
+	composite(src, alpha * CTXS[ctx].alpha, area, 0)
 blurpass(target int, src int, kind int, area float4, dx real, dy real, sigma real):
 	keep := CUR; deep := DEPTH
 	CUR = target; DEPTH = 0
@@ -228,26 +230,15 @@ blurpass(target int, src int, kind int, area float4, dx real, dy real, sigma rea
 	push(10, kind, area, zero(), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{(dx / WIDTH) as f32, (dy / HEIGHT) as f32, sigma as f32, 0.0}, sz, 0, -(src + 1))
 	CUR = keep; DEPTH = deep
 	FRESH = false
-backdrop(b int, x real, y real, alpha real, ctx int):
-	let s .= layout::st(b)
-	let B .= layout::BOXES[b]
-	c := CTXS[ctx]
-	bx := x * S + c.ox; by := y * S + c.oy; bw := B.w * S; bh := B.h * S
-	sigma := s.bblur * S
-	if bw <= 0.0 || bh <= 0.0 || sigma <= 0.0: return
+blur_layer(here int, area float4, sigma real) int:
 	level := if sigma <= 3.0 { 0 } else if sigma <= 8.0 { 1 } else { 2 }
 	k := (1 << level) as real
-	m := ceil(sigma * 3.0)
-	gx := floor(max(bx - m, 0.0)); gy := floor(max(by - m, 0.0))
-	gw := ceil(min(bx + bw + m, WIDTH as real)) - gx; gh := ceil(min(by + bh + m, HEIGHT as real)) - gy
-	if gw <= 0.0 || gh <= 0.0: return
 	a := level * 2; z := level * 2 + 1
 	for i [a, z]:
 		if BLURTEX[i].id == 0: BLURTEX[i] = rendertex(LW >> level, LH >> level)
-	if SCENE.id == 0: SCENE = rendertex(LW, LH)
-	BLURRED = true
-	area := float4{gx as f32, gy as f32, gw as f32, gh as f32}
-	here := CUR
+	if here == 0:
+		if SCENE.id == 0: SCENE = rendertex(LW, LH)
+		BLURRED = true
 	last ~= here
 	if level > 0:
 		blurpass(200 + a, here, 1, area, k / 4.0, k / 4.0, 0.0)
@@ -258,6 +249,19 @@ backdrop(b int, x real, y real, alpha real, ctx int):
 		blurpass(200 + a, here, 0, area, 1.0, 0.0, sigma)
 		blurpass(200 + z, 200 + a, 0, area, 0.0, 1.0, sigma)
 		last = 200 + z
+	last
+backdrop(b int, x real, y real, alpha real, ctx int):
+	let s .= layout::st(b)
+	let B .= layout::BOXES[b]
+	c := CTXS[ctx]
+	bx := x * S + c.ox; by := y * S + c.oy; bw := B.w * S; bh := B.h * S
+	sigma := s.bblur * S
+	if bw <= 0.0 || bh <= 0.0 || sigma <= 0.0: return
+	m := ceil(sigma * 3.0)
+	gx := floor(max(bx - m, 0.0)); gy := floor(max(by - m, 0.0))
+	gw := ceil(min(bx + bw + m, WIDTH as real)) - gx; gh := ceil(min(by + bh + m, HEIGHT as real)) - gy
+	if gw <= 0.0 || gh <= 0.0: return
+	last := blur_layer(CUR,float4{gx as f32, gy as f32, gw as f32, gh as f32},sigma)
 	rx := (value::solve(s.rtl, B.w) * S) as f32
 	rr := float4{rx, rx, rx, rx}
 	sz := float4{(bx / WIDTH) as f32, (by / HEIGHT) as f32, ((bx + bw) / WIDTH) as f32, ((by + bh) / HEIGHT) as f32}
@@ -268,7 +272,7 @@ backdrop(b int, x real, y real, alpha real, ctx int):
 grouped(b int) bool:
 	let s .= layout::st(b)
 	let B .= layout::BOXES[b]
-	s.opacity < 0.999 && s.opacity > 0.001 && B.kind != layout::TEXT && B.kind != layout::INLINE && (B.first != 0 || B.kind == layout::REPLACED)
+	(s.opacity < 0.999 || s.fblur > 0.0) && s.opacity > 0.001 && B.kind != layout::TEXT && B.kind != layout::INLINE && (B.first != 0 || B.kind == layout::REPLACED)
 push(kind int, flags int, rect float4, radii float4, c0 float4, c1 float4, param float4, uv float4, ctx int, tex int):
 	c := CTXS[ctx]
 	if c.alpha <= 0.001: return
@@ -672,10 +676,10 @@ deferred(b int) bool:
 	let B .= layout::BOXES[b]
 	if B.kind == layout::TEXT || B.kind == layout::INLINE || B.kind == layout::BR: return false
 	let s .= layout::st(b)
-	s.position != style::P_STATIC || s.iso != 0 || s.poly > 0 || s.opacity < 1.0 || s.bblur > 0.0 || s.xform > 0 || s.gray > 0.0 || (s.bright > 0.0 && s.bright != 1.0) || (s.zauto == 0 && B.up != 0 && (layout::BOXES[B.up].kind == layout::FLEX || layout::BOXES[B.up].kind == layout::GRID))
+	s.position != style::P_STATIC || s.iso != 0 || s.poly > 0 || s.opacity < 1.0 || s.bblur > 0.0 || s.fblur > 0.0 || s.xform > 0 || s.gray > 0.0 || (s.bright > 0.0 && s.bright != 1.0) || (s.zauto == 0 && B.up != 0 && (layout::BOXES[B.up].kind == layout::FLEX || layout::BOXES[B.up].kind == layout::GRID))
 stackroot(b int) bool:
 	let s .= layout::st(b)
-	s.position == style::P_FIXED || s.position == style::P_STICKY || s.iso != 0 || s.poly > 0 || s.zauto == 0 || s.opacity < 1.0 || s.bblur > 0.0 || s.xform > 0 || s.gray > 0.0 || (s.bright > 0.0 && s.bright != 1.0)
+	s.position == style::P_FIXED || s.position == style::P_STICKY || s.iso != 0 || s.poly > 0 || s.zauto == 0 || s.opacity < 1.0 || s.bblur > 0.0 || s.fblur > 0.0 || s.xform > 0 || s.gray > 0.0 || (s.bright > 0.0 && s.bright != 1.0)
 addctx(c Ctx) int:
 	CTXS.push(c)
 	CTXS.len - 1
@@ -1137,7 +1141,7 @@ recursive stacking(b int, x real, y real, ctx int):
 			decorate(L.box, L.x, L.y, L.ctx)
 			flow(L.box, L.x, L.y, L.ctx)
 	LATER.resize(from, Later{..})
-	if g: groupend(prev, op, ctx)
+	if g: groupend(prev, op, ctx, layout::st(b).fblur * S)
 canvas(root int) u32:
 	h ~= dom::NODES[root].first as int
 	while h != 0 && dom::tagname(h) != "html": h = dom::NODES[h].next

@@ -5,6 +5,7 @@ use hv_dom
 use hv_input
 use hv_layout
 use vmsg
+use look
 use vfmt
 use view
 use tstamp
@@ -178,7 +179,7 @@ tmsg(s core::Srv&, k int, w vmsg::Me&, prev int, r vmsg::Room&) byte[>..]:
 	id := if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }
 	copy := page::tr("common.copy")
 	spoil := page::tr("app.messages.spoiler")
-	body0 := vmsg::body(m, copy[..], spoil[..])
+	body0 := vmsg::body(m, copy[..], spoil[..], if frm::blog_on(s) { 0 } else { look::media_mode(s) })
 	body1 := lprev::dress(s, body0[..])
 	pvh := if frm::blog_on(s) && frm::votes_mode(s) > 0 { frm::piece_votes_html(s, m.id) } else { str("") }
 	body := str("<div class=\"thread-msg-content\">", body1[..], "</div>", pvh[..], vmsg::reactions(m)[..])

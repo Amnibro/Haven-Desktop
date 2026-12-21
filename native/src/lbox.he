@@ -5,75 +5,178 @@ use hv_dom
 use hv_input
 use vfmt
 use modals
+use gfx
 OPEN ~= false
 IDX ~= -1
+SOURCE ~= 0
 ZOOM ~= 1.0
-list(out int[>..]&):
-	m := page::el("messages")
-	if m != 0: modal::all(m, "chat-image", out)
+TX ~= 0.0
+TY ~= 0.0
+CX ~= 0.0
+CY ~= 0.0
+IW ~= 0.0
+IH ~= 0.0
+SIZEAT ~= -1
+GEN ~= -1
+IMAGES byte[>..][>..] ~= []
+HELD ~= false
+MOVED ~= false
+FROM ~= 0
+X ~= 0.0
+Y ~= 0.0
+OX ~= 0.0
+OY ~= 0.0
+LAST ~= -1.0
+LX ~= 0.0
+LY ~= 0.0
+PINCH ~= 0.0
+MULTI ~= false
+reset():
+	IMAGES.clear(); OPEN = false; IDX = -1; SOURCE = 0; SIZEAT = -1; GEN = -1; ZOOM = 1.0; TX = 0.0; TY = 0.0; IW = 0.0; IH = 0.0; HELD = false; MOVED = false; LAST = -1.0; FROM = 0; PINCH = 0.0; MULTI = false
 shown() const byte[:]: dom::attrv(page::el("lightbox-img"), "src")
-sync():
-	imgs int[>..] ~= []
-	list(imgs)
-	pv := page::el("lightbox-prev")
-	nx := page::el("lightbox-next")
-	nav := imgs.len > 1 && IDX >= 0
-	page::setstyle(pv, "display", if nav { "" } else { "none" })
-	page::setstyle(nx, "display", if nav { "" } else { "none" })
-	if nav:
-		if IDX <= 0: dom::setattr(pv, "disabled", "")
-		else: dom::unset(pv, "disabled")
-		if IDX >= imgs.len - 1: dom::setattr(nx, "disabled", "")
-		else: dom::unset(nx, "disabled")
-	dom::DIRTY = 1
-zoom(f real):
-	ZOOM = if f <= 0.0 { 1.0 } else { min(max(ZOOM * f, 1.0), 16.0) }
+measure():
+	if SIZEAT == page::GEOMETRY: return
+	n := page::el("lightbox-img")
+	if !dom::valid(n) || page::TOP == 0: return
+	r := modal::rectof(n)
+	CX = (r[0] + r[2]) / 2.0; CY = (r[1] + r[3]) / 2.0; IW = r[2] - r[0]; IH = r[3] - r[1]; SIZEAT = page::GEOMETRY
+axis(t real, c real, size real, view real) real:
+	w := size * ZOOM
+	lo := min(0.0, c + size * 0.5 - w)
+	hi := max(view - w, c - size * 0.5)
+	min(hi, max(lo, c + t - w * 0.5)) - c + w * 0.5
+render(animate bool, level bool):
 	img := page::el("lightbox-img")
-	tf := if ZOOM == 1.0 { str("") } else { str("scale(", ZOOM, ")") }
+	box := page::el("image-lightbox")
+	if ZOOM <= 1.001: ZOOM = 1.0; TX = 0.0; TY = 0.0
+	else:
+		measure()
+		TX = axis(TX, CX, IW, page::WIDE as real / page::SCALE)
+		TY = axis(TY, CY, IH, page::TALL as real / page::SCALE)
+	tf := if ZOOM == 1.0 { str("") } else { str("translate(", TX, "px,", TY, "px) scale(", ZOOM, ")") }
+	page::cls(img, "lightbox-img-animate", animate)
 	page::setstyle(img, "transform", tf[..])
-	page::text(page::el("lightbox-zoom-reset"), str((ZOOM * 100.0) as int, "%")[..])
-	dom::DIRTY = 1
+	if !level: return
+	page::cls(box, "is-zoomed", ZOOM > 1.0)
+	page::flag(page::el("lightbox-zoom-out"), "disabled", ZOOM == 1.0)
+	page::flag(page::el("lightbox-zoom-in"), "disabled", ZOOM >= 8.0)
+	page::text(page::el("lightbox-zoom-reset"), str(floor(ZOOM * 100.0 + 0.5) as int, "%")[..])
+scale(f real, x real, y real, animate bool):
+	z := if f <= 0.0 { 1.0 } else { min(max(ZOOM * f, 1.0), 8.0) }
+	k := z / ZOOM
+	TX = x - CX - k * (x - CX - TX); TY = y - CY - k * (y - CY - TY); ZOOM = z
+	render(animate, true)
+zoom(f real):
+	measure()
+	scale(f, CX, CY, true)
 put(src const byte[:]):
 	img := page::el("lightbox-img")
 	page::attr(img, "src", src)
-	zoom(0.0)
-open(src const byte[:], scan bool):
+	nav := IMAGES.len > 1 && IDX >= 0
+	pv := page::el("lightbox-prev")
+	nx := page::el("lightbox-next")
+	page::setstyle(pv, "display", if nav { "" } else { "none" })
+	page::setstyle(nx, "display", if nav { "" } else { "none" })
+	page::flag(pv, "disabled", IDX <= 0)
+	page::flag(nx, "disabled", IDX >= IMAGES.len - 1)
+	SIZEAT = -1; ZOOM = 1.0; LAST = -1.0; HELD = false
+	page::cls(page::el("image-lightbox"), "is-panning", false)
+	render(false, true)
+open(src const byte[:], scan bool, picked int = 0):
 	box := page::el("image-lightbox")
 	if box == 0 || src.len == 0: return
-	imgs int[>..] ~= []
-	list(imgs)
-	IDX = -1
-	if scan: for i imgs.len: if dom::attrv(imgs[i], "src") == src: IDX = i; break
-	put(src)
+	u := vfmt::cp(src)
+	reset()
+	GEN = page::PAGES; SOURCE = picked
+	if scan:
+		grid := dom::up_cls(picked, "media-grid")
+		scope ~= grid
+		for id ["thread-messages","dm-pip-messages","messages"]:
+			if scope == 0 && (dom::upid(picked, id) != 0 || (picked == 0 && id == "messages")): scope = page::el(id)
+		imgs int[>..] ~= []
+		if scope != 0: modal::all(scope, "chat-image", imgs)
+		for i imgs.len:
+			sg := dom::attrv(imgs[i], "src")
+			if sg.len == 0: continue
+			if imgs[i] == picked || (picked == 0 && IDX < 0 && sg == u[..]): IDX = IMAGES.len
+			IMAGES.push(vfmt::cp(sg))
+	put(u[..])
 	page::setstyle(box, "display", "flex")
 	OPEN = true
-	sync()
 close():
-	box := page::el("image-lightbox")
-	if box != 0: page::setstyle(box, "display", "none")
-	OPEN = false
-	dom::DIRTY = 1
+	if GEN == page::PAGES:
+		page::setstyle(page::el("image-lightbox"), "display", "none")
+		page::noattr(page::el("lightbox-img"), "src")
+	reset()
 step(dir int):
-	imgs int[>..] ~= []
-	list(imgs)
 	k := IDX + dir
-	if imgs.len < 2 || IDX < 0 || k < 0 || k >= imgs.len: return
-	IDX = k
-	put(dom::attrv(imgs[k], "src"))
-	sync()
+	if IDX < 0 || k < 0 || k >= IMAGES.len: return
+	IDX = k; SOURCE = 0
+	u := copy(IMAGES[k])
+	put(u[..])
 click(n int) bool:
 	if n == 0: return false
 	if !OPEN:
-		if dom::tagname(n) == "img" && dom::iscls(n, "chat-image") && page::el("messages") != 0 && modal::inside(page::el("messages"), n):
-			open(str(dom::attrv(n, "src"))[..], true)
-			return true
-		return false
+		if dom::tagname(n) != "img" || !dom::iscls(n, "chat-image") || dom::iscls(n, "forum-thumb-img"): return false
+		open(dom::attrv(n, "src"), true, n)
+		return OPEN
 	if dom::upid(n, "lightbox-prev") != 0: step(-1)
 	else if dom::upid(n, "lightbox-next") != 0: step(1)
 	else if dom::upid(n, "lightbox-zoom-in") != 0: zoom(1.5)
 	else if dom::upid(n, "lightbox-zoom-out") != 0: zoom(1.0 / 1.5)
 	else if dom::upid(n, "lightbox-zoom-reset") != 0: zoom(0.0)
 	else if n == page::el("image-lightbox"): close()
+	true
+release(n int, x real, y real):
+	HELD = false
+	page::cls(page::el("image-lightbox"), "is-panning", false)
+	dx := abs(x - X); dy := abs(y - Y)
+	if ZOOM == 1.0 && dx >= 70.0 && dx >= dy * 1.5: step(if x < X { 1 } else { -1 }); return
+	if MOVED || n != FROM || dx > 4.0 || dy > 4.0: LAST = -1.0; return
+	if n == page::el("image-lightbox"): close(); return
+	now := clock()
+	if now - LAST < 0.35 && abs(x - LX) < 30.0 && abs(y - LY) < 30.0:
+		measure(); scale(if ZOOM > 1.0 { 0.0 } else { 2.5 }, x, y, true); LAST = -1.0
+	else: LAST = now; LX = x; LY = y
+pointer(e gfx::Event) bool:
+	if !OPEN: return false
+	if GEN != page::PAGES: reset(); return false
+	if e.kind == gfx::EVENT_FOCUS_LOST: HELD = false; PINCH = 0.0; MULTI = false; page::cls(page::el("image-lightbox"), "is-panning", false); return false
+	if e.kind == gfx::EVENT_FINGER_DOWN || e.kind == gfx::EVENT_FINGER_MOTION || e.kind == gfx::EVENT_FINGER_UP:
+		if gfx::FINGERS.len < 2: PINCH = 0.0; return false
+		a := gfx::FINGERS[0]; b := gfx::FINGERS[1]
+		dx := (b.x - a.x) as real; dy := (b.y - a.y) as real; d := sqrt(dx * dx + dy * dy)
+		x := (a.x + b.x) as real * 0.5 / page::SCALE; y := (a.y + b.y) as real * 0.5 / page::SCALE
+		if PINCH > 0.0 && d > 0.0:
+			measure(); TX += x - X; TY += y - Y; scale(d / PINCH, x, y, false)
+		MULTI = true; PINCH = d; X = x; Y = y; HELD = false; LAST = -1.0
+		return true
+	if e.kind == gfx::EVENT_MOUSE_WHEEL:
+		p := gfx::mouse_pos()
+		measure()
+		scale(exp(min(200.0, max(-200.0, e.y as real * 100.0)) * (if (gfx::mods() & gfx::MOD_CTRL) != 0 { 0.01 } else { 0.002 })), p.x as real / page::SCALE, p.y as real / page::SCALE, false)
+		return true
+	if e.kind != gfx::EVENT_MOUSE_MOTION && e.kind != gfx::EVENT_MOUSE_BUTTON: return false
+	x := e.x as real / page::SCALE; y := e.y as real / page::SCALE
+	if e.kind == gfx::EVENT_MOUSE_MOTION:
+		if !HELD: return false
+		if abs(x - X) > 4.0 || abs(y - Y) > 4.0: MOVED = true
+		if ZOOM > 1.0 && MOVED:
+			TX = OX + x - X; TY = OY + y - Y
+			page::cls(page::el("image-lightbox"), "is-panning", true)
+			render(false, false)
+		return true
+	if e.button != 1: return false
+	if MULTI:
+		if gfx::FINGERS.len > 0: return true
+		MULTI = false
+		if !e.down: return true
+	n, k := hin::under(e.x as real, e.y as real)
+	if !e.down:
+		if !HELD: return false
+		release(n, x, y); return true
+	if page::el("image-context-menu") != 0 || (n != page::el("lightbox-img") && n != page::el("image-lightbox")): return false
+	HELD = true; MOVED = false; FROM = n; X = x; Y = y; OX = TX; OY = TY
 	true
 key(name const byte[:]) bool:
 	if !OPEN: return false

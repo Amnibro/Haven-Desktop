@@ -17,6 +17,9 @@ use vmsg
 use tstamp
 use gifs
 use thm
+use lbox
+use picfile
+use lprev
 SEL int[>..] ~= []
 SELON ~= false
 PIPPIN ~= false
@@ -25,6 +28,11 @@ SEENQ ~= -1
 SEENID ~= 0
 SFP_MODE byte[>..] ~= []
 IMGURL byte[>..] ~= []
+IMGKEY byte[>..] ~= []
+IMGGEN ~= -1
+IMGMID ~= 0
+IMGAT ~= 0
+IMGFIT ~= false
 TAGMID ~= 0
 LAST_BURNDM ~= -1
 PIPCNT ~= -1
@@ -202,18 +210,75 @@ show_seen_pop(b const byte[:]):
 	dom::before(page::ROOT, ov, 0)
 	page::fill(ov, o[..])
 	dom::DIRTY = 1
-img_menu(url const byte[:], x int, y int):
-	close_pop("img-ctx-menu")
-	if url.len == 0: return
-	IMGURL = vfmt::cp(url)
+clear_image():
+	IMGURL.clear(); IMGKEY.clear(); IMGAT = 0; IMGMID = 0; IMGGEN = -1; IMGFIT = false
+dismiss() bool:
+	if IMGGEN < 0: return false
+	if IMGGEN == page::PAGES: close_pop("image-context-menu")
+	clear_image()
+	true
+img_button(o byte[>..]&, action const byte[:], icon const byte[:], k const byte[:]):
+	o.append(str("<button type=\"button\" data-action=\"", action, "\">", icon, " ", vfmt::e(page::tr(k)[..])[..], "</button>")[..])
+img_menu(s core::Srv&, n int, x int, y int):
+	dismiss()
+	IMGURL = vfmt::cp(dom::attrv(n, "src"))
+	if IMGURL.len == 0: return
+	IMGAT = if n == page::el("lightbox-img") { 0 } else { n }
+	IMGGEN = page::PAGES; IMGFIT = true
+	sealed := starts_with(IMGURL[..], "sealed:")
+	path := find(IMGURL[..], "/uploads/")
+	IMGKEY = if sealed && path >= 0 { str(IMGURL[path..IMGURL.len]) } else { copy(IMGURL) }
 	ov := dom::element("div")
-	page::attr(ov, "id", "img-ctx-menu")
-	page::attr(ov, "class", "context-menu")
-	page::attr(ov, "style", str("position:fixed;left:", max(4, x), "px;top:", max(4, y), "px;z-index:100025;display:flex;flex-direction:column")[..])
-	h := str("<button type=\"button\" class=\"ctx-item\" data-img-act=\"copy\">📋 ", vfmt::e(page::tr("common.copy_link")[..])[..], "</button><button type=\"button\" class=\"ctx-item\" data-img-act=\"open\">↗ ", vfmt::e(page::tr("common.open_browser")[..])[..], "</button><button type=\"button\" class=\"ctx-item\" data-img-act=\"save\">⬇ ", vfmt::e(page::tr("common.download")[..])[..], "</button>")
+	page::attr(ov, "id", "image-context-menu")
+	page::attr(ov, "class", "image-context-menu")
+	page::attr(ov, "style", str("left:", max(0, x), "px;top:", max(0, y), "px")[..])
+	o byte[>..] ~= []
+	if dom::iscls(n, "forum-thumb-img"): img_button(o, "view", "🔍", "media_runtime.image.view")
+	img_button(o, "save", "💾", "media_runtime.image.save")
+	img_button(o, "copy", "📋", "media_runtime.image.copy")
+	img_button(o, "open", "🔗", "media_runtime.image.open_new_tab")
+	row := modal::owner(n, "data-msg-id")
+	ch := core::find_chan(s, s.cur[..])
+	if row > 0 && ch >= 0 && !s.chans[ch].dm && dom::upid(n, "dm-pip-messages") == 0:
+		id, ok := parse_int(dom::attrv(row, "data-msg-id"))
+		uid, valid := parse_int(dom::attrv(row, "data-user-id"))
+		me ~= vmsg::me(s)
+		if ok && id > 0 && ((valid && uid == s.uid) || vmsg::has(me, "manage_tags")):
+			IMGMID = id as int
+			img_button(o, "edit-tags", "🏷️", "tags.edit")
+	img_button(o, "hide", "🙈", "app.messages.hide_image")
 	dom::before(page::ROOT, ov, 0)
-	page::fill(ov, h[..])
+	page::fill(ov, o[..])
 	dom::DIRTY = 1
+img_fit():
+	if !IMGFIT: return
+	if IMGGEN != page::PAGES: clear_image(); return
+	n := page::el("image-context-menu")
+	if !dom::valid(n): clear_image(); return
+	r := modal::rectof(n)
+	if r[2] <= r[0] || r[3] <= r[1]: return
+	IMGFIT = false
+	w := page::WIDE as real / page::SCALE; h := page::TALL as real / page::SCALE
+	if r[2] > w: page::setstyle(n, "left", str(max(0.0, w - r[2] + r[0] - 8.0), "px")[..])
+	if r[3] > h: page::setstyle(n, "top", str(max(0.0, h - r[3] + r[1] - 8.0), "px")[..])
+img_action(s core::Srv&, n int) bool:
+	if IMGGEN < 0: return false
+	if IMGGEN != page::PAGES: clear_image(); return false
+	if dom::upid(n, "image-context-menu") == 0: dismiss(); return false
+	ia := modal::owner(n, "data-action")
+	if ia == 0: return true
+	act := vfmt::cp(dom::attrv(ia, "data-action"))
+	u := copy(IMGURL); k := copy(IMGKEY); mid := IMGMID; at := IMGAT
+	dismiss()
+	if act[..] == "save" || act[..] == "copy": picfile::act(u[..], act[..])
+	else if act[..] == "view": lbox::open(u[..], true, at)
+	else if act[..] == "hide": lprev::hide(s, k[..]); lbox::close()
+	else if act[..] == "edit-tags" && mid > 0: open_tag_modal(s, mid)
+	else if act[..] == "open":
+		if starts_with(u[..], "sealed:") || starts_with(u[..], "data:") || starts_with(u[..], "file:"): lbox::open(u[..], false)
+		else if starts_with(u[..], "/"): app::open_url(s, str(s.base, u)[..])
+		else: app::open_url(s, u[..])
+	true
 open_tag_modal(s core::Srv&, mid int):
 	close_pop("tag-edit-modal")
 	TAGMID = mid
@@ -281,16 +346,6 @@ click(a app::App&, n int) bool:
 click_s(s core::Srv&, n int) bool:
 	pc := modal::owner(n, "data-pop-close")
 	if pc != 0: close_pop(dom::attrv(pc, "data-pop-close")); return true
-	ia := modal::owner(n, "data-img-act")
-	if ia != 0:
-		act := vfmt::cp(dom::attrv(ia, "data-img-act"))
-		u := vfmt::cp(IMGURL[..])
-		close_pop("img-ctx-menu")
-		if act[..] == "copy": gfx::set_clipboard(u[..])
-		else if act[..] == "open": app::open_url(s, u[..])
-		else if act[..] == "save": app::open_url(s, u[..])
-		return true
-	if page::el("img-ctx-menu") != 0 && !modal::inside(page::el("img-ctx-menu"), n): close_pop("img-ctx-menu")
 	if modal::named(n, "tag-edit-save"): save_tags(s); return true
 	if modal::named(n, "move-select-btn"):
 		if SELON: stop_select(s)
@@ -391,13 +446,13 @@ changed(s core::Srv&, n int) bool:
 	if modal::named(n, "tsm-cal-input"): sync_tsm_date(); return true
 	if modal::named(n, "poll-columns") || modal::named(n, "sch-year") || modal::named(n, "sch-month") || modal::named(n, "sch-day") || modal::named(n, "sch-hour") || modal::named(n, "sch-minute") || modal::named(n, "sch-second") || modal::named(n, "android-beta-dismiss-check") || modal::named(n, "desktop-promo-dismiss-check"): return true
 	false
-context(n int, x int, y int) bool:
-	im := dom::up_cls(n, "chat-image")
-	if im != 0:
-		u := dom::attrv(im, "src")
-		if u.len > 0: img_menu(u, x, y); return true
-	false
+context(s core::Srv&, n int, x int, y int) bool:
+	im := if dom::upid(n, "lightbox-img") != 0 { page::el("lightbox-img") } else { dom::up_cls(n, "chat-image") }
+	if im == 0 || dom::attrv(im,"src").len == 0: return false
+	img_menu(s, im, x, y)
+	true
 step(s core::Srv&):
+	picfile::step(); img_fit()
 	k := core::find_chan(s, s.cur[..])
 	bd := if k >= 0 && s.chans[k].dm { 1 } else { 0 }
 	if bd != LAST_BURNDM:

@@ -1559,6 +1559,13 @@ recursive gridflow(b int, cw real, ch real) real:
 		cols = 1
 		TW.push(cw as f32)
 	cb := CELLS.len
+	uniform ~= ch >= 0.0 && s.nrows > 0 && s.ncols > 0
+	if uniform:
+		for j s.nrows:
+			t := style::TRACKS[s.rows + j]
+			if !((t.kind == 3 && t.a == 1.0) || (t.kind == 5 && t.a == 0.0 && t.bk == 3 && t.b == 1.0)): uniform = false; break
+	busy int[>..] ~= []
+	if uniform: busy.resize(cols, 0)
 	col ~= 0; row ~= 0
 	for i n:
 		c := ORDER[from + i] as int
@@ -1567,18 +1574,28 @@ recursive gridflow(b int, cw real, ch real) real:
 		if cs.colstart > 0:
 			want := cs.colstart - 1
 			if want < col: row += 1
-			col = want
-		if col + span > cols:
-			row += 1; col = 0
+			col = min(want, cols - span)
+		if uniform:
+			if cs.rowstart > 0: row = min(cs.rowstart as int - 1, s.nrows as int)
+			while true:
+				if col + span > cols: row += 1; col = 0
+				next ~= col
+				for j col..col + span: if busy[j] > row: next = j + 1
+				if next == col: break
+				col = next
+			for j col..col + span: busy[j] = row + max(1, min(cs.rowspan as int, s.nrows as int))
+		else if col + span > cols: row += 1; col = 0
 		CELLS.push(Cell{c as i32, col as i32, row as i32, span as i32})
 		col += span
 		if col >= cols:
 			col = 0; row += 1
-	rows := if n > 0 { CELLS[CELLS.len - 1].row + 1 } else { 0 }
+	last := if n > 0 { CELLS[CELLS.len - 1].row as int + 1 } else { 0 }
+	rows := if uniform { max(last, s.nrows as int) } else { last }
+	unit := if uniform { max(0.0, (ch - rgap * (rows - 1)) / rows) } else { 0.0 }
 	y ~= 0.0
 	P := BOXES[b]
 	for r rows:
-		h ~= 0.0
+		h ~= unit
 		if s.nrows > r:
 			t := style::TRACKS[s.rows + r]
 			if t.kind == 1: h = t.a
@@ -1591,6 +1608,13 @@ recursive gridflow(b int, cw real, ch real) real:
 			w += cgap * (cell.span - 1)
 			edges(c, w)
 			let cs .= st(c)
+			if uniform:
+				d := min(max(1, cs.rowspan as int), rows - r)
+				high := unit * d + rgap * (d - 1)
+				fw := if cs.w.k == value::AUTO && cs.jself == 0 && !rigid(c) { limitw(c, w - BOXES[c].ml - BOXES[c].mr, w) } else { -1.0 }
+				fh := if cs.h.k == value::AUTO && alignof(c, s) == 0 && !rigid(c) { limith(c, high - BOXES[c].mt - BOXES[c].mb, high) } else { -1.0 }
+				layout(c, w, high, fw, fh, fw < 0.0)
+				continue
 			stretch := cs.w.k == value::AUTO && cs.jself == 0 && !rigid(c)
 			fwc ~= -1.0
 			if stretch: fwc = limitw(c, w - BOXES[c].ml - BOXES[c].mr, w)
@@ -1609,10 +1633,11 @@ recursive gridflow(b int, cw real, ch real) real:
 			let C .= BOXES[c]
 			let cs .= st(c)
 			a := alignof(c, s)
-			if a == 0 && cs.h.k == value::AUTO && !rigid(c): layout(c, w, h, C.w, limith(c, h - C.mt - C.mb, -1.0), false)
+			if !uniform && a == 0 && cs.h.k == value::AUTO && !rigid(c): layout(c, w, h, C.w, limith(c, h - C.mt - C.mb, -1.0), false)
 			dy ~= 0.0
-			if a == 1: dy = (h - C.h - C.mt - C.mb) / 2.0
-			if a == 2: dy = h - C.h - C.mt - C.mb
+			high := h + (if uniform { (min(max(1, cs.rowspan as int), rows - r) - 1) * (unit + rgap) } else { 0.0 })
+			if a == 1: dy = (high - C.h - C.mt - C.mb) / 2.0
+			if a == 2: dy = high - C.h - C.mt - C.mb
 			dx ~= 0.0
 			j := cs.jself
 			if j == 1: dx = (w - C.w - C.ml - C.mr) / 2.0
