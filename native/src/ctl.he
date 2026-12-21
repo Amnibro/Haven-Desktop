@@ -50,6 +50,7 @@ use gate
 use pickers
 use suggest
 use page
+use clips
 use core
 use chm
 use dmm
@@ -765,6 +766,7 @@ recursive click(a app::App&, n int):
 	if g > 0: return
 	if vrec::click(a.srv[a.at], n): return
 	if aplay::click(a.srv[a.at], n): return
+	if dom::tagname(n) == "video" && dom::hasattr(n, "src") && upto(n, "media-grid-item") == 0: page::playclip(dom::attrv(n, "src")); return
 	if lbox::click(n): return
 	if eyes::click(n): return
 	if ctx::click(a.srv[a.at], n):
@@ -800,6 +802,8 @@ recursive click(a app::App&, n int):
 	if gal::click(a.srv[a.at], n):
 		if gal::take()[..] == "delete": ask(8, 0, page::tr("modals.common.confirm")[..], page::t1("media_gallery.confirm_delete", "count", str(gal::nsel())[..])[..], page::tr("msg_toolbar.delete")[..], true)
 		return
+	tile := upto(n, "media-grid-item")
+	if tile != 0 && dom::attrv(tile, "data-action") == "video-lightbox": page::playclip(dom::attrv(tile, "data-url")); return
 	if cmenu::click(a.srv[a.at], n):
 		w := cmenu::take()
 		if w.len > 0: chan_tool(a, w[..], cmenu::CODE[..])
@@ -1121,6 +1125,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		page::STUCK = true
 	moved := page::loadstep()
 	if page::STAGE == 3:
+		if clips::FAILED: clips::FAILED = false; panels::toast("Could not play video. Use the filename to download it.", "error")
 		panels::tick(a.srv[a.at])
 		pick::fetch(a.srv[a.at])
 		pick::tick(a.srv[a.at])

@@ -59,6 +59,9 @@ HEIGHT ~= 0
 STAMP ~= 0
 FULL ~= false
 HITS Hit[>..] ~= []
+NEAR i32[>..<] ~= []
+MOVIES i32[>..<] ~= []
+PLAYING ~= -1
 EDITBOX ~= 0
 EDITSCROLL ~= 0.0
 SELR float4[>..] ~= []
@@ -930,6 +933,16 @@ scrollbar(b int, x real, y real, ctx int):
 	inset := if B.bar > 8.0 { 2.0 } else { 0.0 }
 	r := ((B.bar - 2.0 * inset) / 2.0 * S) as f32
 	fill(bx + inset, ty + inset, B.bar - 2.0 * inset, th - 2.0 * inset, float4{r, r, r, r}, thumb, ctx)
+lazyface(n int) bool: dom::iscls(n, "user-item-avatar-img") || dom::iscls(n, "message-avatar-img")
+playmark(x real, y real, w real, h real, ctx int, ready bool, busy bool):
+	if !ready: fill(x, y, w, h, zero(), 0xff382638, ctx)
+	if w < 40.0 || h < 40.0: return
+	mx := x + w * 0.5; my := y + h * 0.5
+	fill(mx - 20.0, my - 20.0, 40.0, 40.0, float4{20.0,20.0,20.0,20.0}, 0xdd291b17, ctx)
+	if busy:
+		for i 3: fill(mx - 9.0 + 7.0 * i, my - 2.0, 4.0, 4.0, zero(), 0xffffffff, ctx)
+	else:
+		for i 15: fill(mx - 5.0 + i, my - 9.0 + i * 0.57, 1.1, 18.0 - i * 1.14, zero(), 0xffffffff, ctx)
 replaced(b int, x real, y real, ctx int):
 	let B .= layout::BOXES[b]
 	let s .= layout::st(b)
@@ -950,10 +963,20 @@ replaced(b int, x real, y real, ctx int):
 			else: textrun(mono, o.h, fxp::glyph(o.g), cx as real + o.x, cy as real + o.y, o.c, 0.0, ctx)
 		return
 	if tag == "img" || tag == "video" || tag == "canvas":
-		src := if tag == "img" { dom::known(dom::attrv(B.node, "src")) } else { dom::known(dom::attrv(B.node, "data-hv-frame")) }
+		clip := tag == "video" && !dom::hasattr(B.node, "data-hv-frame") && dom::attrv(B.node, "src").len > 0
+		lazy := tag == "img" && lazyface(B.node)
+		if (lazy || clip) && unseen(cx, cy, cw, chh, if lazy { 77.0 } else { 0.0 }, ctx): return
+		url := dom::attrv(B.node, if clip || tag == "img" { "src" } else { "data-hv-frame" })
+		key := dom::known(url)
+		src := if key < 0 && (clip || lazy) && url.len > 0 { dom::atom(str(url)[..]) } else { key }
 		if src < 0: return
 		k := IKEYS.get(src as i32, 0 as i32)
 		vec := k == 0 && svg::docof(src) > 0
+		if lazy && k == 0 && !vec: NEAR.push(src as i32)
+		if clip && k == 0:
+			MOVIES.push(src as i32)
+			playmark(cx, cy, cw, chh, ctx, false, PLAYING == src)
+			return
 		if k == 0 && !vec: return
 		nw ~= 0.0; nh ~= 0.0
 		if vec: nw, nh = svg::extent(src)
@@ -973,6 +996,7 @@ replaced(b int, x real, y real, ctx int):
 		q := device(ix, iy, dw, dh)
 		e := device(cx, cy, cw, chh)
 		push(8, 0, q, radii(s, B.w, B.h), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{e.x - q.x, e.y - q.y, e.z, e.w}, float4{0.0, 0.0, 1.0, 1.0}, ctx, k)
+		if clip: playmark(cx, cy, cw, chh, ctx, true, PLAYING == src)
 		return
 	control(b, x, y, ctx)
 attrnumber(n int, k const byte[:], fallback real) real:
@@ -1118,6 +1142,7 @@ canvas(root int) u32:
 	if c != 0 && alpha(style::STY[c].bg) > 0: BACK = c; return style::STY[c].bg
 	0xffffffff as u32
 begin(w int, h int):
+	NEAR.clear(); MOVIES.clear()
 	READABLE.clear()
 	WIDTH = w; HEIGHT = h; STAMP += 1
 	INSTS.clear(); POLYS.clear(); BATCHES.clear(); CTXS.clear(); LATER.clear(); HITS.clear()

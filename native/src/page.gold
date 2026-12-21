@@ -14,6 +14,7 @@ use hv_anim
 use vfmt
 use hv_ua
 use hv_img
+use clips
 use hv_input
 use core
 extern "libSDL3.so.0" {
@@ -170,10 +171,12 @@ finish(i int, ok bool):
 	JOBS[i].h.clear()
 pump() bool:
 	if PENDING == 0: return false
+	until := clock() + 0.004
 	busy ~= 0
 	got ~= false
 	for i JOBS.len: if JOBS[i].st == 1: busy += 1
 	for i JOBS.len:
+		if got && STAGE == 3 && clock() >= until: break
 		if JOBS[i].st == 0 && busy < 7:
 			start(i)
 			if JOBS[i].st == 1: busy += 1
@@ -231,6 +234,7 @@ cancel(q net::Http[>..]&):
 	for i q.len: if q[i].c.fd >= 0: net::tls_close(q[i].c)
 	q.clear()
 open(base const byte[:], token const byte[:], page const byte[:], sheet const byte[:], lang const byte[:], cache const byte[:]):
+	clips::reset()
 	BASE = copyof(base); TOKEN = copyof(token); CACHE = copyof(cache); PAGE = copyof(page); SHEET = copyof(sheet)
 	make_dir(CACHE[..])
 	for i JOBS.len:
@@ -537,6 +541,7 @@ layout(p const byte[:]):
 	resheet()
 PAGES ~= 0
 build():
+	clips::reset()
 	SEALED.clear()
 	css::reset(); style::flush(); dom::reset(); layout::reset(); hin::reset(); img::reset()
 	font::WEB.clear(); font::SPECS.clear(); font::flush()
@@ -571,7 +576,13 @@ register():
 		path := if local() { str(BASE, full[..]) } else { cachefile(full[..]) }
 		q := find(path[..], "?")
 		font::web(u[..], if local() && q >= 0 { path[0..q] } else { path[..] })
+playclip(url const byte[:]):
+	u := copyof(url)
+	id := dom::atom(u[..])
+	if clips::ACTIVE == id && paint::PLAYING == id: clips::stop(); hin::REPAINT = true; return
+	clips::start(id, true, BASE[..], TOKEN[..], CACHE[..], local())
 loadstep() bool:
+	if STAGE == 3: clips::tick(BASE[..], TOKEN[..], CACHE[..], local())
 	got := pump()
 	if STAGE == 1:
 		for i JOBS.len: if JOBS[i].st < 2: return got
@@ -653,7 +664,7 @@ render() bool:
 	if STICK != 0 && STUCK && hin::fromend(STICK) > 0.5: hin::scrollend(STICK, 0.0)
 	if anim::RUNNING && (gfx::focused() || anim::FINITE) && clock() - LASTDRAW >= (if anim::FINITE { 0.016 } else { 0.033 }): hin::REPAINT = true
 	if gfx::focused() && img::play(clock()): hin::REPAINT = true
-	if !hin::REPAINT: return false
+	if !hin::REPAINT: faces(); return false
 	hin::caret()
 	anim::apply(clock())
 	paint::begin(WIDE, TALL)
@@ -663,9 +674,17 @@ render() bool:
 	LASTDRAW = clock()
 	AGAIN = paint::FULL && !AGAIN
 	hin::REPAINT = AGAIN
+	faces()
 	hin::reveal()
 	PAINTED += 1
 	true
+faces():
+	while paint::NEAR.len > 0 && PENDING + img::WANT.len < 7:
+		id := paint::NEAR.pop()
+		url := copyof(dom::name(id))
+		img::want(url[..])
+		if img::known(id): hin::REPAINT = true
+	if img::WANT.len > 0: images()
 begin(scale real):
 	SCALE = scale
 	font::init()

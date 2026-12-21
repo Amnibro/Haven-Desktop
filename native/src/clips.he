@@ -1,0 +1,100 @@
+namespace clips
+use proc
+use hv_dom
+use hv_paint
+use hv_img
+use hv_input
+use vfmt
+use os
+use net.http
+use net.tls
+use dictionary
+ACTIVE ~= -1
+CHILD ~= 0
+UNTIL ~= 0.0
+TOTAL ~= 0
+LIMIT := 2097152
+FORMATS := "mov,matroska,ogg,avi"
+TRIED ~= dictionary<i32, i32>{}
+HTTP net::Http[>..] ~= []
+PATH byte[>..] ~= []
+TEMP byte[>..] ~= []
+POSTER byte[>..] ~= []
+FAILED ~= false
+close_http():
+	if HTTP.len > 0 && HTTP[0].c.fd >= 0: net::tls_close(HTTP[0].c)
+	HTTP.clear()
+stop():
+	close_http()
+	if CHILD > 0:
+		proc::kill(CHILD, 9)
+		rc, done := proc::wait(CHILD)
+	if TEMP.len > 0: delete_file(TEMP[..])
+	if POSTER.len > 0: delete_file(POSTER[..])
+	TEMP.clear(); POSTER.clear(); PATH.clear()
+	ACTIVE = -1; CHILD = 0; TOTAL = 0; paint::PLAYING = -1
+reset():
+	stop(); TRIED = dictionary<i32, i32>{}; paint::MOVIES.clear(); FAILED = false
+finish(ok bool):
+	if paint::PLAYING >= 0 && !ok: FAILED = true
+	stop(); hin::REPAINT = true
+launch():
+	if paint::PLAYING >= 0:
+		CHILD = proc::spawn(["ffplay","-v","error","-autoexit","-window_title","Haven Video","-protocol_whitelist","file","-format_whitelist",FORMATS,PATH[..]], "")
+	else:
+		CHILD = proc::spawn(["ffmpeg","-nostdin","-v","error","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-i",PATH[..],"-an","-vf","scale=480:270:force_original_aspect_ratio=decrease,thumbnail=9","-frames:v","1","-threads","1","-y",POSTER[..]], "")
+		UNTIL = clock() + 7.0
+	if CHILD <= 0: finish(false)
+start(id int, play bool, base const byte[:], token const byte[:], cache const byte[:], local bool):
+	u := str(dom::name(id))
+	if !vfmt::uploadpath(u[..]) || cache.len == 0:
+		if play: FAILED = true
+		return
+	stop()
+	ACTIVE = id
+	if play: paint::PLAYING = id; hin::REPAINT = true
+	name := str(cache, "/clip-", proc::pid())
+	POSTER = str(name, ".png")
+	if local:
+		PATH = str(base, u); launch(); return
+	TEMP = str(name, ".media"); PATH = str(TEMP)
+	head ~= if token.len > 0 { str("Authorization: Bearer ", token, "\r\n") } else { str("") }
+	if !play: head.append(str("Range: bytes=0-", LIMIT - 1, "\r\n")[..])
+	HTTP.push(net::http_start("GET", str(base, u)[..], head[..], ""))
+	UNTIL = clock() + 17.0
+download():
+	let h .= HTTP[0]
+	r := net::http_pump(h)
+	preview := paint::PLAYING < 0
+	if r == net::HTTP_ERR || clock() > UNTIL || (h.status != 0 && h.status != 200 && !(preview && h.status == 206)) || h.raw.len > 8388608: finish(false); return
+	if h.body.len > 0:
+		n := if preview { min(h.body.len, LIMIT - TOTAL) } else { h.body.len }
+		if TOTAL + n > 1073741824 || (!preview && h.clen > 1073741824 - TOTAL): finish(false); return
+		ok := if TOTAL == 0 { write_file_atomic(PATH[..], h.body[..n]) } else { append_file(PATH[..], h.body[..n]) }
+		if !ok: finish(false); return
+		TOTAL += n
+		if h.clen >= 0 && !h.chunked: h.clen -= n
+		h.body.clear(); UNTIL = clock() + 17.0
+	if r == net::HTTP_PENDING && (!preview || TOTAL < LIMIT): return
+	if TOTAL == 0: finish(false); return
+	close_http(); launch()
+tick(base const byte[:], token const byte[:], cache const byte[:], local bool):
+	if HTTP.len > 0: download(); return
+	if CHILD > 0:
+		rc, done := proc::wait(CHILD, false)
+		if !done:
+			if paint::PLAYING < 0 && clock() > UNTIL: finish(false)
+			return
+		CHILD = 0
+		if paint::PLAYING < 0 && rc == 0:
+			raw byte[>..] ~= []
+			if read_file(POSTER[..], raw):
+				url := str(dom::name(ACTIVE))
+				img::admit(url[..], raw[..])
+		finish(rc == 0); return
+	while paint::MOVIES.len > 0:
+		id := paint::MOVIES.pop()
+		if TRIED.get(id as i32, 0 as i32) != 0: continue
+		TRIED.insert(id as i32, 1 as i32)
+		start(id, false, base, token, cache, local)
+		return

@@ -1,0 +1,92 @@
+into t_clips.he
+lang he
+use std, os, gfx, net.httpd
+```he
+use proc
+use page
+use clips
+use core
+use app
+use ctl
+use vfmt
+use hv_dom
+use hv_input
+use hv_paint
+check(ok bool, label const byte[:]):
+	if !ok: clips::reset(); print("FAIL ", label); exit(1)
+	print("PASS ", label)
+settle():
+	start := clock()
+	while gfx::frame() && clock() - start < 9.0:
+		page::loadstep()
+		page::render()
+		if page::STAGE == 3 && page::PENDING == 0 && paint::MOVIES.len == 0 && clips::ACTIVE < 0: return
+		sleep_ms(7)
+	check(false, "settle")
+remote(src const byte[:], root const byte[:]):
+	data byte[>..] ~= []
+	check(read_file(src,data), "video input")
+	host ~= net::httpd_start("127.0.0.1",0)
+	check(host.port > 0, "loopback server")
+	base := str("http://127.0.0.1:",host.port)
+	id := dom::atom("/uploads/remote.mp4")
+	for i 2:
+		clips::start(id,i == 1,base[..],"fixture",root,false)
+		sent ~= false
+		t := clock()
+		while clips::ACTIVE >= 0 && clock() - t < 9.0:
+			net::httpd_tick(host,0)
+			ev ~= default<net::HttpdEv>()
+			while net::httpd_next(host,ev):
+				if ev.kind != net::HD_REQUEST: continue
+				check(ev.req.path[..] == "/uploads/remote.mp4" && net::httpd_header(ev.req,"authorization")[..] == "Bearer fixture","authenticated upload")
+				check((net::httpd_header(ev.req,"range").len > 0) == (i == 0),"range only for poster")
+				sent = net::httpd_respond(host,ev.conn,if i == 0 { 206 } else { 200 },"Content-Type: video/mp4\r\n",data[..])
+			clips::tick(base[..],"fixture",root,false)
+			sleep_ms(7)
+		check(sent && !clips::FAILED && clips::ACTIVE < 0 && paint::hasimage(id) && (i == 0 || clock() - t > 0.5),"remote preview and playback")
+	net::httpd_stop(host)
+main():
+	a := args()
+	if a.len < 2 || !is_dir(a[1][..]): exit(2)
+	root := str(a[1], "/media-", proc::pid())
+	check(!is_dir(root[..]) && make_dir(root[..]) && make_dir(str(root,"/uploads")[..]), "fresh fixture")
+	src := str(root,"/uploads/demo.mp4")
+	r := proc::capture_simple(["ffmpeg","-nostdin","-loglevel","error","-f","lavfi","-i","testsrc2=size=480x270:rate=24","-t","1","-c:v","libx264","-threads","1","-movflags","+faststart",src[..]])
+	check(r.ok && file_exists(src[..]), "MP4 fixture")
+	html ~= str("<html><body>",vfmt::format("[file:demo.mp4](/uploads/demo.mp4|27 KB)","",""),"<div id='users'>")
+	for i 1000: html.append(str("<div><img class='user-item-avatar-img' src='/uploads/u",i,".png'></div>")[..])
+	html.append("</div></body></html>")
+	check(write_file(str(root,"/index.html")[..],html[..]) && write_file(str(root,"/style.css")[..],"body{background:white}video{display:block;width:480px;height:270px;background:black}#users{height:350px;overflow:auto}img{width:35px;height:35px}"), "fixture markup")
+	check(gfx::open("Haven test", 1280, 800, gfx::PRESENT_ON_WORK as int), "window")
+	page::begin(1.0)
+	page::open(root[..],"","/index.html","/style.css","",root[..])
+	settle()
+	id := dom::known("/uploads/demo.mp4")
+	check(id >= 0 && paint::hasimage(id), "video poster")
+	gfx::save_png(gfx::screen(),str(root,"/poster.png")[..])
+	n := page::JOBS.len
+	print("initial jobs ",n)
+	check(n < 27 && page::job("/uploads/u0.png") >= 0 && page::job("/uploads/u999.png") < 0, "viewport loading")
+	hin::scrollend(page::el("users"),0.0)
+	settle()
+	check(page::job("/uploads/u999.png") >= 0 && page::JOBS.len < n + 27, "scroll loads last rows")
+	page::playclip("/uploads/../other")
+	check(clips::FAILED && clips::CHILD == 0,"invalid path")
+	clips::FAILED = false
+	client app::App ~= app::App{}
+	client.srv.push(core::Srv{cur: str("test")})
+	target, kind := hin::under(177.0,117.0)
+	check(dom::tagname(target) == "video", "poster hit test")
+	ctl::click(client,target)
+	check(clips::CHILD > 0 && paint::PLAYING == id, "start playback")
+	t := clock()
+	settle()
+	check(!clips::FAILED && clock() - t > 0.5 && paint::PLAYING < 0, "finish playback")
+	page::playclip("/uploads/demo.mp4")
+	clips::reset()
+	check(clips::CHILD == 0 && paint::PLAYING < 0 && file_exists(src[..]), "cleanup preserves source")
+	remote(src[..],root[..])
+	clips::reset()
+	gfx::close()
+```
