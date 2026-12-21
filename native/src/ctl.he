@@ -103,12 +103,11 @@ upto(n int, class const byte[:]) int:
 	0
 ATH byte[>..] ~= []
 ATR ~= -1
-attbar(s core::Srv&):
-	count := if s.attchan[..] == s.cur[..] { s.att.len } else { 0 }
-	if count == 0 && ATH.len == 0 && ATR == page::PAGES: return
+att_markup(s core::Srv&, panel int) byte[>..]:
 	h byte[>..] ~= []
-	for i count:
-		p := s.att[i][..]
+	for i s.att.len:
+		if !core::attachment_here(s, i, panel): continue
+		p := s.att[i].path[..]
 		j ~= p.len
 		while j > 0 && p[j - 1] != '/' && p[j - 1] != '\\': j -= 1
 		nm := vfmt::e(p[j..p.len]); lo := vfmt::lower(p[j..p.len])
@@ -116,11 +115,20 @@ attbar(s core::Srv&):
 		seg := if pic { str("<div class=\"image-queue-thumb\"><img src=\"file:", vfmt::e(p), "\" alt=\"", nm, "\">") } else { str("<div class=\"file-queue-chip\" title=\"", nm, "\"><span class=\"file-queue-chip-icon\">📎</span><span class=\"file-queue-chip-name\">", nm, "</span>") }
 		rmb := str(seg, "<button class=\"image-queue-remove\" data-att=\"", i, "\" title=\"Remove\">×</button></div>")
 		h.append(rmb[..])
-	if h[..] == ATH[..] && ATR == page::PAGES: return
-	ATH.clear(); ATH.append(h[..]); ATR = page::PAGES; page::LOCALS.clear()
-	for i count: q byte[>..] ~= []; q.append(s.att[i][..]); page::LOCALS.push(q)
-	bar := page::el("image-queue-bar")
-	if bar != 0: page::fill(bar, h[..]); page::show(bar, if h.len > 0 { "flex" } else { "none" })
+	h
+attbar(s core::Srv&):
+	if s.att.len == 0 && ATH.len == 0 && ATR == page::PAGES: return
+	markup byte[>..][>..] ~= []; key byte[>..] ~= []
+	for panel 3:
+		h := att_markup(s, panel)
+		if h.len > 0: key.push((panel + 1) as byte); key.append(h[..])
+		markup.push(h)
+	if key[..] == ATH[..] && ATR == page::PAGES: return
+	ATH = key; ATR = page::PAGES; page::LOCALS.clear()
+	for i s.att.len: if core::attachment_here(s, i, s.att[i].panel): page::LOCALS.push(copy(s.att[i].path))
+	for panel 3:
+		bar := page::el(if panel == 1 { "thread-image-queue-bar" } else if panel == 2 { "dm-pip-image-queue-bar" } else { "image-queue-bar" })
+		if bar != 0: page::fill(bar, markup[panel][..]); page::show(bar, if markup[panel].len > 0 { "flex" } else { "none" })
 holding(n int, key const byte[:]) int:
 	m ~= n
 	while m != 0:
@@ -132,6 +140,22 @@ msgof(n int) int:
 	m := holding(n, "data-msg-id")
 	if m == 0 { 0 } else { num(dom::attrv(m, "data-msg-id")) }
 composer() int: page::el("message-input")
+save_draft(s core::Srv&):
+	box := composer()
+	if box == 0 || CURRENT.len == 0: return
+	i := core::find_chan(s, CURRENT[..])
+	if i >= 0: s.chans[i].draft = hin::value(box)
+change_draft(s core::Srv&):
+	if CURRENT[..] == s.cur[..]: return
+	save_draft(s)
+	CURRENT = copy(s.cur)
+	box := composer()
+	if box == 0: return
+	i := core::find_chan(s, CURRENT[..])
+	text := if i < 0 { str("") } else { copy(s.chans[i].draft) }
+	hin::setvalue(box, text[..]); page::setstyle(box, "height", ""); FIX = 3; suggest::close()
+	if hin::FOCUSED == box:
+		hin::UNDOV.clear(); hin::UNDOC.clear(); hin::CARET = text.len; hin::ANCHOR = text.len; hin::SELALL = false; hin::SELECTING = false; hin::HSCROLL = 0.0
 free_gone():
 	if GONE != 0: dom::release(GONE)
 	GONE = 0
@@ -377,7 +401,8 @@ send(a app::App&):
 	box := composer()
 	if box == 0: return
 	v := hin::value(box)
-	if v.len == 0 && (a.srv[a.at].att.len == 0 || a.srv[a.at].attchan[..] != a.srv[a.at].cur[..]): return
+	count, last := core::staged(a.srv[a.at])
+	if v.len == 0 && count == 0: return
 	if vfmt::trim(v[..]) == "/rules": hin::setvalue(box, ""); rpts::open_policy(a.srv[a.at]); return
 	tv := vfmt::trim(v[..])
 	if tv == "/timezone" || starts_with(tv, "/timezone "):
@@ -456,12 +481,12 @@ mobile_poll(a app::App&):
 		delete_file(lkp[..]); u := app::norm_url(lk[..])
 		if u.len > 0 && !core::follow(a.srv[a.at], u[..]): gate::hop(a, u[..])
 	sh byte[>..] ~= []; shp := str(app::dir(), "/incoming-share.txt")
-	if read_file(shp[..], sh):
+	if !switched(a) && CURRENT.len > 0 && CURRENT[..] == a.srv[a.at].cur[..] && read_file(shp[..], sh):
 		delete_file(shp[..])
 		if starts_with(sh[..], "text\n") && composer() != 0:
 			hin::setvalue(composer(), sh[5..sh.len]); FIX = 3; hin::focus(composer(), false)
 		else if starts_with(sh[..], "file\n") && sh.len > 5:
-			core::upload(a.srv[a.at], vfmt::trim(sh[5..sh.len]))
+			app::stage(a.srv[a.at], vfmt::trim(sh[5..sh.len]))
 enter(a app::App&, code const byte[:]):
 	mobile_close()
 	prefs::set(a.srv[a.at], "last_channel", code)
@@ -639,7 +664,7 @@ dock(a app::App&, n int) bool:
 	if dom::upid(n, "dm-pip-fullscreen") != 0:
 		code byte[>..] ~= []; code.append(a.srv[a.at].pip[..]); dmpip::close(a.srv[a.at]); enter(a, code[..]); return true
 	if dom::upid(n, "dm-pip-upload-btn") != 0:
-		if !a.pick: a.pickfor = 3; app::pick_file(a)
+		if !a.pick: a.pickfor = 3; app::pick_file(a, true)
 		return true
 	dmpip::click(a.srv[a.at], n)
 dm_open(a app::App&, row int, twice bool):
@@ -667,6 +692,12 @@ recursive click(a app::App&, n int):
 	if lr > 0: click(a, lr); return
 	if dmm::friendclick(a.srv[a.at], n): return
 	if usr::click(a.srv[a.at], n): return
+	rq := upto(n, "image-queue-remove")
+	if rq != 0:
+		v, vok := parse_int(dom::attrv(rq, "data-att"))
+		panel := if dom::upid(rq, "thread-image-queue-bar") != 0 { 1 } else if dom::upid(rq, "dm-pip-image-queue-bar") != 0 { 2 } else { 0 }
+		if vok: core::drop_att(a.srv[a.at], v as int, panel)
+		return
 	if dock(a, n): return
 	for which ["join", "create"]:
 		if named(n, str(which, "-section-toggle")[..]):
@@ -796,16 +827,9 @@ recursive click(a app::App&, n int):
 	if named(n, "send-btn"): send(a); return
 	if named(n, "join-channel-btn"): join(a); return
 	if named(n, "create-channel-btn"): create(a); return
-	rq := upto(n, "image-queue-remove")
-	if rq != 0:
-		v, vok := parse_int(dom::attrv(rq, "data-att"))
-		if vok && v >= 0 && v < a.srv[a.at].att.len:
-			path := copy(a.srv[a.at].att[v]); core::discardpaste(a.srv[a.at], path[..])
-			remove_at(a.srv[a.at].att, v)
-		return
 	if a.pick && (named(n, "upload-btn") || named(n, "thread-upload-btn")): return
-	if named(n, "upload-btn"): a.pickfor = 0; app::pick_file(a); return
-	if named(n, "thread-upload-btn"): a.pickfor = -1; app::pick_file(a); return
+	if named(n, "upload-btn"): a.pickfor = 0; app::pick_file(a, true); return
+	if named(n, "thread-upload-btn"): a.pickfor = -1; app::pick_file(a, true); return
 	if emojis(a, n): return
 	if named(n, "logout-btn"): core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1; return
 	if named(n, "mentions-btn"): panels::mentions(a.srv[a.at], "mentions"); return
@@ -902,7 +926,7 @@ events(a app::App&):
 		else if o.kind == hin::DOUBLE && chm::double(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::CHANGE && n == composer():
 			if hin::value(n).len > 0: core::typing(a.srv[a.at])
-			suggest::input(a.srv[a.at], n)
+			save_draft(a.srv[a.at]); suggest::input(a.srv[a.at], n)
 			FIX = 3
 		else if o.kind == hin::CHANGE && n == page::el("search-input"): panels::typed(a.srv[a.at])
 		else if (o.kind == hin::CHANGE && (dom::attrv(n, "type") == "checkbox" || dom::attrv(n, "type") == "range" || dom::tagname(n) == "select")) || (o.kind == hin::BLUR && dom::attrv(n, "type") != "range"): adc::instant(a.srv[a.at], n)
@@ -956,14 +980,14 @@ open_page(a app::App&):
 	suggest::reset()
 	view::reset()
 sync(a app::App&):
-	if a.srv[a.at].rev == REV: return
+	if a.srv[a.at].rev == REV && CURRENT[..] == a.srv[a.at].cur[..]: return
 	REV = a.srv[a.at].rev
 	msgs := page::el("messages")
 	first := if a.srv[a.at].msgs.len > 0 { a.srv[a.at].msgs[0].id } else { 0 }
 	if msgs != 0 && FIRSTID != 0 && first != FIRSTID && a.srv[a.at].cur[..] == CURRENT[..] && !page::STUCK: page::KEEP = hin::fromend(msgs)
 	FIRSTID = first
 	if CURRENT[..] != a.srv[a.at].cur[..]:
-		CURRENT = vfmt::cp(a.srv[a.at].cur[..])
+		change_draft(a.srv[a.at])
 		PICKER = 0; EDITID = 0
 		panels::rclose()
 		unreply(a)
@@ -1051,11 +1075,12 @@ tick(a app::App&, g app::Art&, n int) bool:
 		attbar(a.srv[a.at])
 		jumpbtn(a.srv[a.at])
 		mobile_poll(a)
+	if a.send && (switched(a) || CURRENT[..] != a.srv[a.at].cur[..]): a.send = false; a.bl = 0
 	sent := a.send
 	app::tail(a, g)
 	if sent && a.bl == 0:
 		if composer() != 0: hin::setvalue(composer(), ""); page::setstyle(composer(), "height", ""); FIX = 0
-		unreply(a); suggest::close(); dom::DIRTY = 1
+		save_draft(a.srv[a.at]); unreply(a); suggest::close(); dom::DIRTY = 1
 		page::STUCK = true
 	moved := page::loadstep()
 	if page::STAGE == 3:

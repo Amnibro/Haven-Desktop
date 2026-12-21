@@ -150,8 +150,11 @@ quote(s core::Srv&, id int):
 	hin::focus(input(), false)
 send(s core::Srv&):
 	v := hin::value(input())
-	if s.pip.len == 0 || blank(v[..]): return
-	if quick(s, v[..]): hin::setvalue(input(), ""); unreply()
+	count, last := core::staged(s, 2)
+	if s.pip.len == 0 || s.st != core::S_LIVE || s.ss.len == 0 || (blank(v[..]) && count == 0): return
+	if !blank(v[..]) && !quick(s, v[..]): return
+	if count > 0: core::flush_att(s, 2)
+	hin::setvalue(input(), ""); unreply()
 quick(s core::Srv&, t const byte[:]) bool:
 	if s.pip.len == 0: return false
 	core::swap_pip(s)

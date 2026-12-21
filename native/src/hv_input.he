@@ -75,10 +75,10 @@ under(x real, y real) int, int:
 	i ~= paint::HITS.len - 1
 	while i >= 0:
 		h := paint::HITS[i]
-		if x >= h.r.x && x < h.r.z && y >= h.r.y && y < h.r.w: return h.node as int, h.kind as int
+		if dom::valid(h.node as int) && x >= h.r.x && x < h.r.z && y >= h.r.y && y < h.r.w: return h.node as int, h.kind as int
 		i -= 1
 	return 0, 0
-up(n int) int: dom::NODES[n].up as int
+up(n int) int: if dom::valid(n) { dom::NODES[n].up as int } else { 0 }
 kindof(n int) const byte[:]: if n == 0 { "" } else { dom::attrv(n, "type") }
 field(n int) bool:
 	if n == 0: return false
@@ -505,8 +505,10 @@ start_ime(n int):
 	af_emit(n, k)
 reset():
 	if FOCUSED != 0: start_ime(0)
-	HOT = 0; HKIND = 0; DOWN = 0; FOCUSED = 0; CARET = 0; ANCHOR = 0; SELALL = false; SELECTING = false; HSCROLL = 0.0; DRAGNODE = 0; DRAGSIDE = false; SLIDE = 0; PAN = 0; PANMOVED = false; OUT.clear(); STYLES.clear(); HOVER_STYLES.clear(); UNDOV.clear(); UNDOC.clear()
+	paint::HITS.clear(); HOT = 0; HKIND = 0; DOWN = 0; FOCUSED = 0; CARET = 0; ANCHOR = 0; SELALL = false; SELECTING = false; HSCROLL = 0.0; DRAGNODE = 0; DRAGSIDE = false; SLIDE = 0; PAN = 0; PANMOVED = false; OUT.clear(); STYLES.clear(); HOVER_STYLES.clear(); UNDOV.clear(); UNDOC.clear()
 focus(n int, ring bool):
+	if n != 0 && !dom::valid(n): return
+	if FOCUSED != 0 && !dom::valid(FOCUSED): FOCUSED = 0; UNDOV.clear(); UNDOC.clear(); gfx::text_input(false)
 	if n == FOCUSED: return
 	old := FOCUSED
 	if old != 0:

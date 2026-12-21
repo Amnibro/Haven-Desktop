@@ -285,8 +285,9 @@ take() byte[>..]:
 send(s core::Srv&):
 	n := page::el("thread-input")
 	t := modal::clean(hin::value(n)[..])
-	if n == 0 || t.len == 0 || s.sparent <= 0: return
-	post_reply(s, t[..])
+	count, last := core::staged(s, 1)
+	if n == 0 || (t.len == 0 && count == 0) || s.sparent <= 0 || s.st != core::S_LIVE || s.ss.len == 0: return
+	post_reply(s, t[..]); if count > 0: core::flush_att(s, 1)
 	hin::setvalue(n, "")
 	reply_clear()
 post_reply(s core::Srv&, t const byte[:]):

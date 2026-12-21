@@ -400,7 +400,7 @@ af_poll(m Mob&):
 	if u.len > 0: setbuf(m.user, m.nl, u[..])
 	if p.len > 0: setbuf(m.pass, m.pl, p[..]); sync_mask(m)
 attach(m Mob&, path const byte[:]):
-	if !core::stage_att(SERVERS[m.at], path): toast(m, "Choose a chat or finish your other attachments first")
+	if !core::stage_att(SERVERS[m.at], path): toast(m, "Choose a chat before attaching a file")
 	else: m.at_chat = true; toast(m, "Attachment ready. Tap Send to upload.")
 pick_file(m Mob&, kind int):
 	if m.pick || m.at < 0 || m.at >= SERVERS.len: return
@@ -1374,17 +1374,17 @@ draw_voice_bar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32):
 	if ibtn(c, ui::rect(x + w - 88.0, y + 4.0, 38.0, 36.0), 22, 18.0, if s.call[0].deaf { t.warning } else { t.bg_tertiary }, if s.call[0].deaf { mob_look::on_color(t.warning) } else { t.text_primary }, 8.0): core::call_deafen(s)
 	if ibtn(c, ui::rect(x + w - 46.0, y + 4.0, 38.0, 36.0), 20, 17.0, t.danger, 0xFFFFFFFF as u32, 8.0): core::call_leave(s)
 draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32, w f32) f32:
-	files := s.att.len > 0 && s.attchan[..] == s.cur[..]
+	count, k := core::staged(s); files := count > 0
 	t := mob_look::theme(); extra := if m.reply > 0 || m.edit > 0 || m.burn_s > 0 || m.silent { 34.0 } else { 0.0 }; th := mob_look::tap(56.0) + extra + (if files { 34.0 } else { 0.0 }); yy := y - th
 	if gfx::mouse_pressed(1) && inside(mpos(), ui::rect(x, yy, w, th)): m.ime_hit = true
 	ui::fill_rect(c, ui::rect(x, yy, w, th), 0.0, mob_look::col_opaque(t.bg_primary))
 	if mob_look::LOOK.clear_edges: ui::fill_rect(c, ui::rect(x, yy, w, 1.0), 0.0, mob_look::col_opaque(t.border))
 	if files:
-		k := s.att.len - 1; start ~= 0
-		for i s.att[k].len: if s.att[k][i] == '/': start = i + 1
-		label := str(s.att.len, " · ", s.att[k][start..s.att[k].len])
+		start ~= 0
+		for i s.att[k].path.len: if s.att[k].path[i] == '/': start = i + 1
+		label := str(count, " · ", s.att[k].path[start..s.att[k].path.len])
 		ui::draw_text(c, ui::rect(x + 17.0, yy + 9.0, w - 70.0, 17.0), fit_text(m.f_sm, label[..], w - 70.0)[..], m.f_sm, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.accent))
-		if ibtn_clear(c, ui::rect(x + w - 44.0, yy + 3.0, 28.0, 28.0), 20, 18.0, t.text_muted): remove_at(s.att, k)
+		if ibtn_clear(c, ui::rect(x + w - 44.0, yy + 3.0, 28.0, 28.0), 20, 18.0, t.text_muted): core::drop_att(s, k)
 		yy += 34.0
 	if extra > 0.0:
 		ui::fill_rect(c, ui::rect(x, yy, w, 34.0), 0.0, mob_look::col_opaque(t.bg_secondary))

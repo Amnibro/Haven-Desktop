@@ -1170,7 +1170,6 @@ ATK ~= 0
 stage(s core::Srv&, p const byte[:]):
 	d := str(dir(), "/att"); make_dir(d[..]); ATK += 1
 	q := if p == str(dir(), "/pick.png")[..] { str(d, "/paste-", ATK, ".png") } else { str(p) }
-	if s.att.len > 0 && s.attchan[..] != s.cur[..]: core::note(s, "Finish the attachments in the previous chat first"); return
 	if q[..] != p: rename_file(p, q[..]); s.pastefiles.push(copy(q))
 	core::stage_att(s, q[..])
 picked(a App&):
@@ -1186,8 +1185,8 @@ picked(a App&):
 	if n > 0 && a.pickfor == 0:
 		for ln split(b[..], '\n'):
 			if ln.len > 0: stage(a.srv[a.at], ln)
-	if n > 0 && a.pickfor == 3: core::upload_as(a.srv[a.at], b[0..n], str("#", a.srv[a.at].pip[..])[..])
-	if n > 0 && a.pickfor < 0: core::upload_as(a.srv[a.at], b[0..n], str("@", a.srv[a.at].sparent)[..])
+	if n > 0 && (a.pickfor == 3 || a.pickfor < 0):
+		for ln split(b[..], '\n'): if ln.len > 0: core::stage_att(a.srv[a.at], ln, if a.pickfor == 3 { 2 } else { 1 })
 	if n > 0 && (a.pickfor == 4 || a.pickfor == 5):
 		picked_path byte[>..] ~= []; picked_path.append(b[0..n])
 		if a.pickfor == 4: a.srv[a.at].ficon.push(picked_path)
@@ -1390,6 +1389,10 @@ alive(a App&) bool:
 	if !ok && a.tray && shell::TR != 0: gfx::QUIT = false; shell::hide(); a.hid = true; return true
 	ok
 signed(a App&) bool: a.srv.len > 0 && a.srv[a.at].token.len > 0
+submit_chat(a App&):
+	tx byte[>..] ~= []; tx.append(a.box[0..a.bl]); command := a.bl > 0 && slash(a, tx[..]); ok := if a.bl == 0 { a.edit == 0 } else if command { true } else if a.edit > 0 { core::edit(a.srv[a.at], a.edit, tx[..]) } else { core::say(a.srv[a.at], tx[..], a.reply) }
+	if ok && !command && a.edit == 0 && a.srv[a.at].att.len > 0: core::flush_att(a.srv[a.at])
+	if ok: a.bl = 0; a.reply = 0; a.edit = 0; a.srv[a.at].bottom = true
 step(a App&, g Art&, n int) int:
 	sig ~= 0; rv ~= a.srv.len; drops := gfx::dropped_files()
 	for i a.srv.len: core::pump(a.srv[i]); sig += a.srv[i].token.len * (i + 1) + a.srv[i].tv * 31; rv += a.srv[i].rev * 7 + a.srv[i].st
@@ -1414,7 +1417,7 @@ step(a App&, g Art&, n int) int:
 	notify(a)
 	if live && sheet::step(g.sh, a.srv[a.at]): a.idle = 3
 	if live && a.pick && n % 20 == 0: picked(a)
-	if live { for i drops.len { core::upload(a.srv[a.at], drops[i][..]) } }
+	if live { for i drops.len { stage(a.srv[a.at], drops[i][..]) } }
 	rv
 tail(a App&, g Art&):
 	live := signed(a)
@@ -1430,10 +1433,7 @@ tail(a App&, g Art&):
 	if live && a.outl > 0: ot := sheet::own(a.out[0..a.outl]); a.outl = 0; core::say(a.srv[a.at], ot[..], 0)
 	if live && a.pfq > 0: a.prof = a.pfq; core::profile(a.srv[a.at], a.pfq)
 	a.pfq = 0
-	if live && a.send:
-		tx byte[>..] ~= []; tx.append(a.box[0..a.bl]); ok := if a.bl == 0 { a.edit == 0 } else if slash(a, tx[..]) { true } else if a.edit > 0 { core::edit(a.srv[a.at], a.edit, tx[..]) } else { core::say(a.srv[a.at], tx[..], a.reply) }
-		if ok && a.edit == 0 && a.srv[a.at].att.len > 0 && a.srv[a.at].cur[..] == a.srv[a.at].attchan[..]: core::flush_att(a.srv[a.at])
-		if ok: a.bl = 0; a.reply = 0; a.edit = 0; a.srv[a.at].bottom = true
+	if live && a.send: submit_chat(a)
 	a.send = false
 	rc byte[>..] ~= []; jn := a.ring == 1 || a.ring == 4
 	if live && jn: vapply(a)
