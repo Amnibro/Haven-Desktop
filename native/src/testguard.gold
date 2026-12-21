@@ -1,0 +1,18 @@
+into testguard.he
+lang he
+namespace testguard
+use std, os
+
+```he
+use core
+setting(k const byte[:]) byte[>..]: b byte[>..] ~= []; env(k, b); b
+check():
+	u := setting("HN_URL"); d := setting("HN_DIR"); h := setting("HOME")
+	p := "http://127.0.0.1:"
+	if !starts_with(u[..], p) || !starts_with(h[..], "/tmp/") || h.len <= 5 || find(h[..], "..") >= 0 || !starts_with(d[..], str(h, "/")[..]) || find(d[..], "..") >= 0: print("Use a loopback fixture and isolated HOME and HN_DIR"); exit(2)
+	port, ok := parse_int(u[p.len..u.len])
+	if !ok || port < 1 || port > 65535 || u[..] != str(p, port)[..]: exit(2)
+login(s core::Srv&):
+	s.kdir = setting("HN_DIR")
+	core::sign_in(s, setting("HN_URL")[..], setting("HN_USER")[..], setting("HN_PASS")[..])
+```

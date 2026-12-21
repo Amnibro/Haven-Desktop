@@ -1,3 +1,4 @@
+use testguard
 use core
 use os
 envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
@@ -14,6 +15,7 @@ spin(s core::Srv&, sec real):
 	t0 := clock()
 	while clock() - t0 < sec: core::pump(s); sleep_ms(5)
 main():
+	testguard::check()
 	s core::Srv ~= core::Srv{}; s.kdir = envs("HN_DIR")
 	core::sign_in(s, envs("HN_URL")[..], envs("HN_USER")[..], "wrong-on-purpose")
 	print(if wait(s, 9.0, -1) && s.err.len > 0 { "PASS" } else { "FAIL" }, " bad password refused: ", s.err[..])

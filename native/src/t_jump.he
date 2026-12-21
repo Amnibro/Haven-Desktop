@@ -1,3 +1,4 @@
+use testguard
 use core
 use os
 envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
@@ -5,6 +6,7 @@ spin(s core::Srv&, sec real):
 	t0 := clock()
 	while clock() - t0 < sec: core::pump(s); sleep_ms(5)
 main():
+	testguard::check()
 	s core::Srv ~= core::Srv{}; s.kdir = envs("HN_DIR"); core::sign_in(s, envs("HN_URL")[..], envs("HN_USER")[..], envs("HN_PASS")[..]); spin(s, 5.0); gen := copy(s.cur); dm ~= -1; n ~= 0
 	for i s.chans.len { if s.chans[i].dm && !s.chans[i].group { dm = i } }
 	last := s.msgs[s.msgs.len - 1].id; first := s.msgs[0].id; core::older(s); spin(s, 2.0); old := s.msgs[0].id; core::enter(s, gen[..]); spin(s, 2.0)

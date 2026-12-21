@@ -1,3 +1,4 @@
+use testguard
 use app
 use core
 use os
@@ -12,7 +13,8 @@ has(g app::Art&, pre const byte[:], shown bool) bool:
 	for i g.pics.len { if core::begins(g.pics[i].url[..], pre) && g.pics[i].st == 2 && g.pics[i].show == shown { k = true } }
 	k
 main():
-	a app::App ~= app::App{}; app::load(a); f ~= 0; live ~= 0; fin ~= 0; b byte[>..] ~= []; cx := app::envs("HN_CX"); cy := app::envs("HN_CY"); fx := app::envs("HN_FX"); fy := app::envs("HN_FY")
+	testguard::check()
+	a app::App ~= app::App{}; a.keep = false; a.srv.push(core::Srv{}); testguard::login(a.srv[0]); f ~= 0; live ~= 0; fin ~= 0; b byte[>..] ~= []; cx := app::envs("HN_CX"); cy := app::envs("HN_CY"); fx := app::envs("HN_FX"); fy := app::envs("HN_FY")
 	if !gfx::open("Haven", 1280, 800, gfx::PRESENT_ON_WORK as int): print("no window: ", gfx::error()[..]); exit(1)
 	g app::Art ~= app::Art{}; c := app::start(a, g); a.all = true
 	while gfx::frame() && f < 3000 && fin == 0:

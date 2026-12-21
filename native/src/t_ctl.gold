@@ -3,6 +3,7 @@ lang he
 use std, gfx, os
 
 ```he
+use testguard
 use app
 use look
 use ntf
@@ -265,14 +266,9 @@ step(s const byte[:]):
 	else: print("UNKNOWN ", s)
 	flush_stdout()
 main():
+	testguard::check()
 	app::prepare()
-	url := envs("HN_URL")
-	if url.len == 0: app::load(A)
-	else:
-		A.keep = false
-		A.srv.push(core::Srv{})
-		A.srv[0].kdir = app::dir()
-		core::sign_in(A.srv[0], url[..], envs("HN_USER")[..], envs("HN_PASS")[..])
+	A.keep = false; A.srv.push(core::Srv{}); testguard::login(A.srv[0])
 	if !gfx::open("t_ctl", 1280, 800, gfx::PRESENT_ON_WORK as int): exit(2)
 	app::start(A, G)
 	page::begin(1.0)

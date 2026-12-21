@@ -3,6 +3,7 @@ lang he
 use std, os, net.http
 
 ```he
+use testguard
 use core
 envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
 spin(s core::Srv&, sec real):
@@ -11,6 +12,7 @@ spin(s core::Srv&, sec real):
 same(a const byte[:], b const byte[:]) bool: a.len == b.len && a.len > 0 && a == b
 plain(s core::Srv&, m const byte[:], out byte[>..]&) bool: h := net::http_json("GET", str(s.base, core::up_path(m))[..], s.token[..], "", 9000); h.status == 200 && core::blob_get(s, m, h.body[..], out)
 main():
+	testguard::check()
 	s core::Srv ~= core::Srv{}; s.kdir = envs("HN_DIR"); f byte[>..] ~= []; o byte[>..] ~= []; read_file(envs("HN_PIC")[..], f)
 	core::sign_in(s, envs("HN_URL")[..], envs("HN_USER")[..], envs("HN_PASS")[..]); spin(s, 5.0); dmk ~= -1; pair ~= -1; keyed ~= -1; card ~= -1
 	for i s.chans.len { if s.chans[i].dm && !s.chans[i].group { dmk = i } }
