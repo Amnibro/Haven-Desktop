@@ -143,21 +143,34 @@ typed(s core::Srv&):
 		WAIT = 0.0
 		return
 	WAIT = clock() + 0.4
-toast(text const byte[:], kind const byte[:]):
+toast(text const byte[:], kind const byte[:], act const byte[:] = "", data const byte[:] = "", dur real = 4.0):
 	holder := page::el("toast-container")
 	if holder == 0 || text.len == 0: return
 	n := dom::element("div")
 	page::attr(n, "class", str("toast ", kind)[..])
 	dom::before(holder, n, 0)
-	page::text(n, text)
-	TOASTS.push(n); UNTIL.push(clock() + 4.0)
+	if dur != 4.0: page::setstyle(n, "animation", str("toastIn 0.25s ease, toastOut 0.3s ease ", ((dur - 0.3) * 1000.0) as int, "ms forwards")[..])
+	if act.len > 0:
+		page::setstyle(n, "display", "flex"); page::setstyle(n, "align-items", "center"); page::setstyle(n, "gap", "10px")
+		page::fill(n, str("<span style=\"flex:1\">", vfmt::e(text)[..], "</span><button class=\"toast-action-btn\" data-toast-act=\"", act, "\" data-toast-data=\"", vfmt::e(data)[..], "\">", vfmt::e(page::tr(act)[..])[..], "</button>")[..])
+	else: page::text(n, text)
+	TOASTS.push(n); UNTIL.push(clock() + dur)
 	dom::DIRTY = 1
 tick(s core::Srv&):
+	for i s.says.len:
+		let y .= s.says[i]
+		NOTED = y.at
+		words := if y.slot.len > 0 { page::t1(y.key[..], y.slot[..], page::tr(y.val[..])[..]) } else { page::tr(y.key[..]) }
+		toast(words[..], y.kind[..], y.act[..], y.data[..], y.dur)
+	s.says.clear()
 	if s.noted != NOTED:
 		NOTED = s.noted
 		toast(s.note[..], if s.nbad { "error" } else { "info" })
-	while TOASTS.len > 0 && clock() >= UNTIL[0]:
-		dom::detach(TOASTS[0]); remove_at(TOASTS, 0); remove_at(UNTIL, 0)
+	k ~= TOASTS.len
+	while k > 0:
+		k -= 1
+		if clock() < UNTIL[k]: continue
+		dom::detach(TOASTS[k]); remove_at(TOASTS, k); remove_at(UNTIL, k)
 		dom::DIRTY = 1
 	if WAIT > 0.0 && clock() >= WAIT:
 		WAIT = 0.0
@@ -328,6 +341,7 @@ profile(s core::Srv&):
 	CARD = dom::element("div")
 	dom::setattr(CARD, "id", "profile-popup")
 	dom::setattr(CARD, "class", if PEEK { "profile-popup profile-popup-hover" } else { "profile-popup" })
+	dom::setattr(CARD, "data-anim-play", "1")
 	look ~= str("left:-2000px;top:0px")
 	pcard::theme(CARD, d, root, look)
 	dom::setattr(CARD, "style", look[..])

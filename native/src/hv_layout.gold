@@ -416,6 +416,9 @@ natural(b int) real, real:
 		w ~= attrnum(n, "width", (dim >> 32) as real)
 		h ~= attrnum(n, "height", (dim & 0xffffffff) as real)
 		return w, h
+	if tag == "video":
+		src := dom::known(dom::attrv(n, "data-hv-frame")); dim := if src >= 0 { IMAGES.get(src as i32, 0) } else { 0 }
+		if dim != 0: return (dim >> 32) as real, (dim & 0xffffffff) as real
 	if tag == "svg":
 		w ~= attrnum(n, "width", -1.0); h ~= attrnum(n, "height", -1.0)
 		vb := dom::attrv(n, "viewBox")
@@ -1705,16 +1708,28 @@ uncull(b int):
 	while p != 0:
 		BOXES[p].flags &= 127
 		p = BOXES[p].up as int
+holder(b int) int:
+	p ~= BOXES[b].up as int
+	while p != 0:
+		if BOXES[p].node > 0 && holds(st(p)): return p
+		p = BOXES[p].up as int
+	0
+holds(s style::Style&) bool: s.hold != 0 || s.xform > 0 || s.bblur > 0.0 || s.gray > 0.0
 recursive place(b int, ox real, oy real, cx real, cy real, cw real, ch real):
 	let B .= BOXES[b]
 	let s .= st(b)
 	ax ~= ox + B.x; ay ~= oy + B.y
 	if (B.flags & OOF) != 0:
 		fixed := s.position == style::P_FIXED
-		bx := if fixed { 0.0 } else { cx }
-		by := if fixed { 0.0 } else { cy }
-		bw := if fixed { VW } else { cw }
-		bh := if fixed { VH } else { ch }
+		host := if fixed { holder(b) } else { 0 }
+		bx ~= if fixed { 0.0 } else { cx }
+		by ~= if fixed { 0.0 } else { cy }
+		bw ~= if fixed { VW } else { cw }
+		bh ~= if fixed { VH } else { ch }
+		if host != 0:
+			let H .= BOXES[host]
+			hx, hy := origin(host)
+			bx = hx + H.bl; by = hy + H.bt; bw = H.w - H.bl - H.br; bh = H.h - H.bt - H.bb
 		edges(b, bw)
 		hasl := s.left.k != value::AUTO; hasr := s.right.k != value::AUTO
 		hast := s.top.k != value::AUTO; hasb := s.bottom.k != value::AUTO

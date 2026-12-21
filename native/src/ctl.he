@@ -27,6 +27,7 @@ use mgr
 use look
 use ntf
 use sdat
+use mdef
 use adm
 use mem
 use adl
@@ -320,6 +321,8 @@ answer(s core::Srv&):
 	if kind == 5: chan_leave(s, code[..])
 	if kind == 8: gal::confirmed(s)
 	if kind == 30: sdat::forget(s, id)
+	if kind == 78 || kind == 79: mdef::confirmed(s, kind)
+	if kind == 80: org::del_template(s)
 	if kind == 40: mem::confirmed(s, code[..], typed[..])
 	if kind == 41: cat_save(s, code[..], typed[..])
 	if kind >= 42 && kind <= 46: chm::confirmed(s, kind, id, code[..])
@@ -594,7 +597,7 @@ panel(a app::App&, n int) bool:
 		page::setstyle(view::classed(card, "profile-bio-full"), "display", "")
 		page::setstyle(upto(n, "profile-bio-toggle"), "display", "none")
 	else if upto(n, "profile-popup") != 0: return true
-	else if upto(n, "message-author") != 0 || upto(n, "message-avatar") != 0 || upto(n, "user-item") != 0:
+	else if upto(n, "message-author") != 0 || upto(n, "message-avatar") != 0 || (upto(n, "user-item") != 0 && (upto(n, "voice-user-item") == 0 || upto(n, "user-item-name") != 0)):
 		panels::open_profile(a.srv[a.at], num(dom::attrv(holding(n, "data-user-id"), "data-user-id")), n)
 	else:
 		panels::close_profile()
@@ -648,10 +651,11 @@ create(a app::App&):
 		if sm > 0: b.append(str(",\"slowMode\":", sm)[..])
 	hours := num(hin::value(page::el("new-channel-duration"))[..])
 	b.append(str(",\"duration\":", if hours > 0 { hours } else { 24 }, "}")[..])
+	if b[b.len - 1] == '}': b.pop()
+	b.append(if org::ANNOUNCE { ",\"announcement\":true}" } else { "}" })
 	core::fire(a.srv[a.at], "create-channel", b[..])
 	hin::setvalue(box, "")
-	if page::el("new-channel-topic") != 0: hin::setvalue(page::el("new-channel-topic"), "")
-	for id ["new-channel-private", "new-channel-encrypted", "new-channel-temporary", "new-channel-add-all", "new-channel-forum", "new-channel-calendar", "new-channel-overview", "new-channel-bracket", "new-channel-docs", "new-channel-readonly"]: dom::unset(page::el(id), "checked")
+	org::created(a.srv[a.at])
 	dom::DIRTY = 1
 pend():
 	if mem::AK > 0:
@@ -710,12 +714,6 @@ dock(a app::App&, n int) bool:
 	if avt::click(a.srv[a.at], n): return true
 	if named(n, "save-rename-btn") && !avt::commit(a.srv[a.at]): return true
 	if !dmpip::inside(n): return false
-	if named(n,"hv-pip-video") || named(n,"hv-pip-voice"):
-		if core::in_call(a.srv[a.at]) || !vcui::voice_allowed(a.srv[a.at],a.srv[a.at].pip[..]): return true
-		video := named(n,"hv-pip-video"); code := str(a.srv[a.at].pip[..])
-		dmpip::close(a.srv[a.at]); enter(a,code[..])
-		if a.srv[a.at].cur[..] == code[..]: a.ring = if video { 10 } else { 1 }
-		return true
 	if dom::upid(n, "dm-pip-fullscreen") != 0:
 		code byte[>..] ~= []; code.append(a.srv[a.at].pip[..]); dmpip::close(a.srv[a.at]); enter(a, code[..]); return true
 	dmpip::click(a.srv[a.at], n)
@@ -734,6 +732,7 @@ recursive click(a app::App&, n int):
 	if colorpop::click(n): return
 	if suggest::click(n): return
 	if OVER != 0:
+		if named(n, "confirm-modal-ok") && OVERKIND == 77: close(); vcui::confirmed(a)
 		if named(n, "confirm-modal-ok") && OVERKIND == 9: gate::forget(a, OVERID); rail::drop(a, OVERID); close()
 		else if named(n, "confirm-modal-ok") || named(n, "prompt-modal-ok"): answer(a.srv[a.at])
 		else if named(n, "confirm-modal-cancel") || named(n, "prompt-modal-cancel") || n == OVER: close()
@@ -809,6 +808,7 @@ recursive click(a app::App&, n int):
 	if vrec::click(a.srv[a.at], n): return
 	if aplay::click(a.srv[a.at], n): return
 	if dom::tagname(n) == "video" && dom::hasattr(n, "src") && upto(n, "media-grid-item") == 0: page::playclip(dom::attrv(n, "src")); return
+	if upto(n, "media-grid-tile") != 0 && dom::hasattr(upto(n, "media-grid-tile"), "data-video-src"): page::playclip(dom::attrv(upto(n, "media-grid-tile"), "data-video-src")); return
 	if lbox::click(n): return
 	if eyes::click(n): return
 	if ctx::click(a.srv[a.at], n):
@@ -910,6 +910,8 @@ recursive click(a app::App&, n int):
 	if cat != 0: fold(str("cat:", vfmt::lower(dom::attrv(cat, "data-category")))[..]); return
 	tag := upto(n, "sub-tag-label")
 	if tag != 0: fold(str("tag:", dom::attrv(tag, "data-parent-code"), ":", dom::attrv(tag, "data-tag-name"))[..]); return
+	if upto(n, "hidden-channels-bar") != 0: org::open_hidden(a.srv[a.at]); return
+	if upto(n, "temp-channel-create-btn") != 0: org::tempform(); return
 	arrow := upto(n, "sub-collapse-arrow")
 	if arrow != 0: fold(str("sub:", dom::attrv(upto(arrow, "channel-item"), "data-code"))[..]); return
 	row := upto(n, "channel-item")
@@ -919,6 +921,7 @@ recursive click(a app::App&, n int):
 escape(a app::App&):
 	if mobile_close(): return
 	if close(): return
+	if vcui::escape(a): return
 	if view::layesc(): return
 	if acct::cancel(): return
 	if lprev::close(): return
@@ -973,6 +976,8 @@ events(a app::App&):
 		n := o.node
 		if o.kind == hin::CLICK: click(a, n)
 		else if o.kind == hin::DOUBLE && upto(n, "dm-item") != 0: dm_open(a, upto(n, "dm-item"), true)
+		else if o.kind == hin::DOUBLE && vcui::double(a, n): FIX = 3
+		else if o.kind == hin::CONTEXT && vcui::context(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::SUBMIT && cfn::submit(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::SUBMIT: submit(a, n)
 		else if o.kind == hin::BLUR && cfn::blur(a.srv[a.at], n): FIX = 3
@@ -1197,7 +1202,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		LASTPOST = clock()
 		land(a)
 		fit()
-		pick::settle(); modal::settle(a.srv[a.at]); cmenu::fit(); thr::step(a.srv[a.at]); gal::step(a.srv[a.at]); sett::step(a.srv[a.at]); eyes::step(); look::step(a.srv[a.at]); nav::step(a.srv[a.at]); tzm::step(a.srv[a.at]); thm::step(a.srv[a.at]); fx::step(a.srv[a.at]); thc::step(a.srv[a.at]); avt::step(a.srv[a.at]); colorpop::step(); for ni a.srv.len { ntf::step(a.srv[ni]); acct::step(a.srv[ni]) }; lprev::step(a.srv[a.at]); xlat::step(a.srv[a.at], a.lang[..]); rpts::step(a.srv[a.at]); bots::step(a.srv[a.at]); avail::step(a.srv[a.at]); packs::step(a.srv[a.at], app::dir()[..]); if packs::ASKED { packs::ASKED = false; ask(70, 0, packs::ASKT[..], packs::ASKB[..], page::tr("modals.common.confirm")[..], false) }; dmpip::step(a.srv[a.at]); if acct::GONE { acct::GONE = false; core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1 }; adm::step(a.srv[a.at]); mem::step(a.srv[a.at]); ctx::step(a.srv[a.at]); abk::step(a.srv[a.at]); alg::step(a.srv[a.at]); mlg::step(a.srv[a.at]); usr::step(a.srv[a.at]); rac::step(a.srv[a.at]); pend(); adt::step(a.srv[a.at]); sdat::step(a.srv[a.at]); gifpick::step(a.srv[a.at]); vrec::step(a.srv[a.at]); aplay::step(a.srv[a.at])
+		pick::settle(); modal::settle(a.srv[a.at]); cmenu::fit(); thr::step(a.srv[a.at]); gal::step(a.srv[a.at]); sett::step(a.srv[a.at]); eyes::step(); look::step(a.srv[a.at]); nav::step(a.srv[a.at]); tzm::step(a.srv[a.at]); thm::step(a.srv[a.at]); fx::step(a.srv[a.at]); thc::step(a.srv[a.at]); avt::step(a.srv[a.at]); colorpop::step(); for ni a.srv.len { ntf::step(a.srv[ni]); acct::step(a.srv[ni]) }; lprev::step(a.srv[a.at]); xlat::step(a.srv[a.at], a.lang[..]); rpts::step(a.srv[a.at]); bots::step(a.srv[a.at]); avail::step(a.srv[a.at]); packs::step(a.srv[a.at], app::dir()[..]); if packs::ASKED { packs::ASKED = false; ask(70, 0, packs::ASKT[..], packs::ASKB[..], page::tr("modals.common.confirm")[..], false) }; dmpip::step(a.srv[a.at]); if acct::GONE { acct::GONE = false; core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1 }; adm::step(a.srv[a.at]); mem::step(a.srv[a.at]); ctx::step(a.srv[a.at]); abk::step(a.srv[a.at]); alg::step(a.srv[a.at]); mlg::step(a.srv[a.at]); usr::step(a.srv[a.at]); rac::step(a.srv[a.at]); pend(); adt::step(a.srv[a.at]); sdat::step(a.srv[a.at]); mdef::step(a.srv[a.at]); if a.srv[a.at].uid > 0 && RESTORED && view::LNOW[..] != view::laykey(a.srv[a.at])[..] { view::laywear(a.srv[a.at]) }; gifpick::step(a.srv[a.at]); vrec::step(a.srv[a.at]); aplay::step(a.srv[a.at])
 		if sdat::want(a.srv[a.at]): app::open_url(a.srv[a.at], sdat::OPEN[..])
 		if a.ask == 4 || a.ask == 5 || a.ask == 6:
 			code := a.ask

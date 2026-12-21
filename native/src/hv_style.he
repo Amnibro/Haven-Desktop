@@ -13,7 +13,7 @@ struct Track { kind byte, bk byte, a f32, b f32 }
 struct Style {
 	display byte, position byte, boxs byte, appear byte, swidth byte, scheme byte, sthumb u32, strack u32, vis byte, ovx byte, ovy byte, fdir byte, fwrap byte,
 	jc byte, ai byte, selfa byte, ac byte, ofit byte, tover byte, deco byte, valign byte,
-	talign byte, ttrans byte, ws byte, wbreak byte, cursor byte, pe byte, italic byte, zauto byte, iso byte, poly int, mask int, anim int,
+	talign byte, ttrans byte, ws byte, wbreak byte, cursor byte, pe byte, italic byte, zauto byte, iso byte, hold byte, poly int, mask int, anim int,
 	fabs byte, list byte, usel byte, bst byte, bsr byte, bsb byte, bsl byte, bcur byte, jself byte,
 	weight i32, family i32, fsize f32, lh f32, lhm f32, ls f32, indent f32,
 	color u32, bg u32, caret u32, fill u32, stroke u32, strokew f32, accent u32,
@@ -24,7 +24,7 @@ struct Style {
 	rtl value::Len, rtr value::Len, rbr value::Len, rbl value::Len,
 	opacity f32, z i32,
 	layers i32, nlayers i32, shadows i32, nshadows i32, tshadows i32, ntshadows i32,
-	xform i32, bright f32, gray f32, bblur f32, bsat f32, fblur f32, rsz byte,
+	xform i32, bright f32, gray f32, bblur f32, bsat f32, fblur f32, rsz byte, tclip byte, tfill byte, tgrad i32,
 	grow f32, shrink f32, basis value::Len, order i32, rgap value::Len, cgap value::Len,
 	cols i32, ncols i32, rows i32, nrows i32, colstart i32, colspan i32, rowstart i32, rowspan i32,
 	content i32, outw f32, outc u32, outoff f32, aspect f32, clampn i32,
@@ -98,6 +98,7 @@ inherit(p Style) Style:
 	s.color = p.color; s.talign = p.talign; s.ttrans = p.ttrans; s.ws = p.ws; s.vis = p.vis; s.cursor = p.cursor; s.wbreak = p.wbreak
 	s.italic = p.italic; s.pe = p.pe; s.usel = p.usel; s.list = p.list; s.deco = p.deco; s.caret = p.caret; s.fill = p.fill; s.stroke = p.stroke; s.strokew = p.strokew
 	s.tshadows = p.tshadows; s.ntshadows = p.ntshadows; s.accent = p.accent; s.scope = p.scope
+	s.tfill = p.tfill; s.tgrad = if p.tclip == 1 && p.nlayers > 0 { p.layers + 1 } else { p.tgrad }
 	s
 lookup(scope int, name int, out byte[>..]&) int:
 	s ~= scope
@@ -470,7 +471,7 @@ addlayer(v const byte[:], fs real, cur u32, bg u32&) bool:
 		a = e
 	false
 background(s Style&, v const byte[:], fs real, cur u32):
-	s.bg = 0; s.nlayers = 0
+	s.bg = 0; s.nlayers = 0; s.tclip = 0
 	if v == "none" || v == "initial" || v == "unset": return
 	at := LAYERS.len
 	p ~= 0
@@ -803,6 +804,8 @@ decls_apply(s Style&, parent Style, key const byte[:], v const byte[:], n int):
 		if ok: s.bg = c
 		return
 	if key == "background-image": images(s, v, fs, cur); return
+	if key == "background-clip" || key == "-webkit-background-clip": s.tclip = if v == "text" { 1 } else if v == "padding-box" { 2 } else { 0 }; return
+	if key == "-webkit-text-fill-color": s.tfill = if v == "transparent" { 1 } else if v == "unset" || v == "inherit" { parent.tfill } else { 0 }; return
 	if key == "background-size": held(PSIZE, v); return
 	if key == "background-position": held(PPOS, v); return
 	if key == "background-repeat": held(PREP, v); return
@@ -992,6 +995,7 @@ decls_apply(s Style&, parent Style, key const byte[:], v const byte[:], n int):
 	if key == "mask-size" || key == "-webkit-mask-size":
 		if s.mask > 0: masksize(s.mask, v, fs)
 		return
+	if key == "contain": s.hold = if v == "strict" || v == "content" || find(v, "paint") >= 0 || find(v, "layout") >= 0 { 1 } else { 0 }; return
 	if key == "isolation": s.iso = if v == "isolate" { 1 } else { 0 }; return
 	if key == "box-sizing": s.boxs = if v == "border-box" { 1 } else { 0 }; return
 	if key == "box-shadow":

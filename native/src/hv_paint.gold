@@ -16,7 +16,10 @@ struct View { vp float4 }
 struct Batch { first i32, count i32, tex i32, target i32, fresh bool }
 struct Ctx { clip float4, rclip float4, cradii float4, m float4, ox f32, oy f32, alpha f32, bright f32, gray f32, poly f32 }
 struct Slot { x i32, y i32, w i32, h i32, left i32, top i32, color bool }
-struct Img { tex gfx::Texture, w i32, h i32, at int, changing bool, frame gfx::Texture }
+struct Img { tex gfx::Texture, w i32, h i32, at int, changing bool, frame gfx::Texture, run int = 0 }
+FROZEN := 16777216
+PFPLOOP ~= 1
+CHATLOOP ~= 0
 struct Hit { node i32, kind i32, r float4 }
 struct Later { box i32, x f32, y f32, ctx i32, z i32, ctxroot bool }
 INSTS Inst[>..<] ~= []
@@ -129,6 +132,24 @@ image(url int, rgba byte[:], w int, h int, opaque bool = false):
 	IMGS.push(Img{t, w as i32, h as i32, 0, false, gfx::Texture{0}})
 	IKEYS.insert(url as i32, IMGS.len as i32);
 hasimage(url int) bool: IKEYS.get(url as i32, 0 as i32) > 0
+playing(url int) bool:
+	k := IKEYS.get(url as i32, 0 as i32)
+	k > 0 && IMGS[k - 1].run == STAMP
+moving(n int) bool:
+	m := dom::attrv(n, "data-animate")
+	if m.len > 0:
+		if m != "trigger" || PFPLOOP == 2: return false
+		if PFPLOOP == 0: return true
+		c ~= n
+		while c != 0:
+			if dom::hasattr(c, "data-anim-play") || ((dom::iscls(c, "message") || dom::iscls(c, "message-compact")) && (dom::NODES[c].flags & dom::HOVER) != 0): return true
+			c = dom::NODES[c].up as int
+		return false
+	if CHATLOOP == 0 || !(dom::iscls(n, "chat-image") || dom::iscls(n, "custom-emoji") || dom::iscls(n, "sticker-img")): return true
+	CHATLOOP == 1 && (dom::NODES[n].flags & dom::HOVER) != 0
+feels(old int, new int) bool:
+	if PFPLOOP != 1 && CHATLOOP != 1: return false
+	(CHATLOOP == 1 && ((old != 0 && dom::tagname(old) == "img") || (new != 0 && dom::tagname(new) == "img"))) || (PFPLOOP == 1 && (dom::up_cls(old, "message") != dom::up_cls(new, "message") || dom::up_cls(old, "message-compact") != dom::up_cls(new, "message-compact")))
 shown(url int) bool:
 	k := IKEYS.get(url as i32, 0 as i32)
 	k > 0 && IMGS[k - 1].at == STAMP
@@ -487,7 +508,7 @@ layers(s style::Style, x real, y real, w real, h real, bt real, br real, bb real
 					ty += dh; rows += 1
 					if !tall: break
 			if k == 0: continue
-			IMGS[k - 1].at = STAMP
+			IMGS[k - 1].at = STAMP; IMGS[k - 1].run = STAMP
 			m := IMGS[k - 1]
 			nw := m.w as real; nh := m.h as real
 			dw ~= nw; dh ~= nh
@@ -536,8 +557,14 @@ box(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, b
 	if s.vis == 1 || w <= 0.0 && h <= 0.0 && s.outw <= 0.0: return
 	r := radii(s, w, h)
 	shadows(s, x, y, w, h, r, false, bt, br, bb, bl, ctx)
-	fill(x, y, w, h, r, s.bg, ctx)
-	layers(s, x, y, w, h, bt, br, bb, bl, r, ctx)
+	if s.tclip == 1: TGAT = s.layers + 1; TGX = x; TGY = y; TGW = w; TGH = h
+	else if s.tclip == 2:
+		k := inset4(r, bt, br, bb, bl)
+		fill(x + bl, y + bt, w - bl - br, h - bt - bb, k, s.bg, ctx)
+		layers(s, x + bl, y + bt, w - bl - br, h - bt - bb, 0.0, 0.0, 0.0, 0.0, k, ctx)
+	else:
+		fill(x, y, w, h, r, s.bg, ctx)
+		layers(s, x, y, w, h, bt, br, bb, bl, r, ctx)
 	shadows(s, x, y, w, h, r, true, bt, br, bb, bl, ctx)
 	border(x, y, w, h, r, bt, br, bb, bl, s.bct, s.bcr, s.bcb, s.bcl, if s.bst >= 2 { 1 } else { 0 }, ctx)
 	outline(s, x, y, w, h, r, ctx)
@@ -608,6 +635,36 @@ textrun(ch int, size real, src const byte[:], x real, base real, c u32, ls real,
 		k := glyphslot(gl.face, gl.id as int, size * S, sub, color)
 		if k >= 0: glyphquad(k, ix, by - floor(gl.y * S + 0.5), cc, color, ctx)
 	run.width + (if ls != 0.0 { ls * countchars(src) } else { 0.0 })
+blend(a u32, b u32, f real) u32:
+	m real[4] ~= [0.0; 4]
+	for q 4: m[q] = (value::chan(a, q) as real) + ((value::chan(b, q) as real) - (value::chan(a, q) as real)) * f + 0.5
+	value::rgba(m[0] as int, m[1] as int, m[2] as int, m[3] as int)
+TGAT ~= 0 as i32
+TGX ~= 0.0
+TGY ~= 0.0
+TGW ~= 0.0
+TGH ~= 0.0
+gradrun(ch int, s style::Style, src const byte[:], x real, base real, ctx int) real:
+	L := style::LAYERS[s.tgrad - 1]
+	k := min(L.n as int, 32)
+	if L.kind != 1 || k <= 0 || TGAT != s.tgrad: return textrun(ch, s.fsize, src, x, base, if k > 0 { style::STOPS[L.at].color } else { s.color }, s.ls, ctx)
+	a := L.angle * 3.14159265358979 / 180.0
+	dx := sin(a); dy := -cos(a)
+	len := max(abs(TGW * dx) + abs(TGH * dy), 1.0)
+	pos real[32] ~= [0.0; 32]
+	col u32[32] ~= [0; 32]
+	stops(L.at as int, k, len, pos, col)
+	w := font::run(ch, s.fsize, src).width + (if s.ls != 0.0 { s.ls * countchars(src) } else { 0.0 })
+	at ~= floor(x * S) - 3.0
+	while at < (x + w) * S + 3.0:
+		t := (((at + 1.5) / S - TGX - TGW * 0.5) * dx + (base - s.fsize * 0.35 - TGY - TGH * 0.5) * dy) / len + 0.5
+		i ~= 1
+		while i < k - 1 && t > pos[i]: i += 1
+		j := min(i, k - 1); p := max(j - 1, 0)
+		f := max(0.0, min(1.0, (t - pos[p]) / max(pos[j] - pos[p], 0.0001)))
+		textrun(ch, s.fsize, src, x, base, blend(col[p], col[j], f), s.ls, cliprect(float4{at as f32, ((base - s.fsize * 1.5) * S) as f32, 3.0, (s.fsize * 2.3 * S) as f32}, ctx))
+		at += 3.0
+	w
 countchars(src const byte[:]) int:
 	n ~= 0
 	for c src: if (c & 192) != 128: n += 1
@@ -653,7 +710,9 @@ textfrag(i int, ox real, oy real, ctx int):
 				ddx real := (if q < 2 { -1.0 } else { 1.0 }) * sh.blur * 0.25
 				ddy real := (if q % 2 == 0 { -1.0 } else { 1.0 }) * sh.blur * 0.25
 				textrun(ch, s.fsize, src, x + sh.x + ddx, base + sh.y + ddy, soft, s.ls, ctx)
-	w := textrun(ch, s.fsize, src, x, base, s.color, s.ls, ctx)
+	grad := s.tgrad > 0 && (s.tfill == 1 || alpha(s.color) == 0)
+	if s.tfill == 1 && !grad: return
+	w := if grad { gradrun(ch, s, src, x, base, ctx) } else { textrun(ch, s.fsize, src, x, base, s.color, s.ls, ctx) }
 	if s.deco != 0:
 		pos, th := font::underline(ch, s.fsize)
 		thick := max(th, 1.0)
@@ -822,7 +881,7 @@ recursive collect(b int, x real, y real, ctx int, pctx int):
 					nx, ny := stick(c, cx, cy)
 					cx = nx; cy = ny
 				if s.display != style::D_NONE:
-					base := if s.position == style::P_FIXED { 0 } else if s.position == style::P_ABS { apctx } else { inner }
+					base := if s.position == style::P_FIXED { if layout::holder(c) != 0 { apctx } else { 0 } } else if s.position == style::P_ABS { apctx } else { inner }
 					cc := effects(c, cx, cy, base)
 					root := stackroot(c)
 					LATER.push(Later{c as i32, cx as f32, cy as f32, cc as i32, if s.zauto != 0 { 0 } else { s.z }, root})
@@ -1001,10 +1060,12 @@ replaced(b int, x real, y real, ctx int):
 		if vec:
 			vector(0, src, cx + (cw - dw) / 2.0, cy + (chh - dh) / 2.0, dw, dh, 0xff000000, ctx)
 			return
+		run := tag != "img" || moving(B.node)
+		if run && IMGS[k - 1].at == STAMP: IMGS[k - 1].run = STAMP
 		ix := cx + (cw - dw) / 2.0; iy := cy + (chh - dh) / 2.0
 		q := device(ix, iy, dw, dh)
 		e := device(cx, cy, cw, chh)
-		push(8, 0, q, radii(s, B.w, B.h), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{e.x - q.x, e.y - q.y, e.z, e.w}, float4{0.0, 0.0, 1.0, 1.0}, ctx, k)
+		push(8, 0, q, radii(s, B.w, B.h), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{e.x - q.x, e.y - q.y, e.z, e.w}, float4{0.0, 0.0, 1.0, 1.0}, ctx, if run { k as int } else { k as int + FROZEN })
 		if clip && (PLAYING != src || !RUNNING || PAUSED): playmark(cx, cy, cw, chh, ctx, true, PLAYING == src && !RUNNING)
 		return
 	control(b, x, y, ctx)
@@ -1198,7 +1259,7 @@ stable(clear u32) int:
 	cut ~= 0; limit ~= 0
 	for i BATCHES.len:
 		b := BATCHES[i]
-		if b.tex > 0 && IMGS[b.tex - 1].changing: break
+		if b.tex > 0 && b.tex < FROZEN && IMGS[b.tex - 1].changing: break
 		limit = i + 1
 		if !same || i >= HISTORY.len: continue
 		h := HISTORY[i]
@@ -1281,7 +1342,7 @@ draw(target gfx::Texture, clear u32):
 			gfx::uniforms(gfx::VERTEX, 0, View{float4{(n * 12) as f32, HEIGHT as f32, 2.0 / WIDTH as f32, 2.0 / HEIGHT as f32}})
 		gfx::bind_texture(gfx::FRAGMENT, 0, ATLAS, SMP)
 		gfx::bind_texture(gfx::FRAGMENT, 1, LUT, SMP)
-		gfx::bind_texture(gfx::FRAGMENT, 2, if B.tex > 0 { if IMGS[B.tex - 1].frame.id != 0 { IMGS[B.tex - 1].frame } else { IMGS[B.tex - 1].tex } } else if B.tex < 0 { surface(-B.tex - 1, main, target) } else { BLANK }, SMP)
+		gfx::bind_texture(gfx::FRAGMENT, 2, if B.tex > FROZEN { IMGS[B.tex - FROZEN - 1].tex } else if B.tex > 0 { if IMGS[B.tex - 1].frame.id != 0 { IMGS[B.tex - 1].frame } else { IMGS[B.tex - 1].tex } } else if B.tex < 0 { surface(-B.tex - 1, main, target) } else { BLANK }, SMP)
 		gfx::draw(4, B.count, 0, B.first)
 	if open >= 0: gfx::end_pass()
 	else if !cleared && gfx::begin_pass(target, gfx::Texture{0}, float4{c.x, c.y, c.z, 1.0}): gfx::end_pass()

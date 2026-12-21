@@ -1,0 +1,231 @@
+into mdef.he
+lang he
+namespace mdef
+use std, json, net.sio
+
+```he
+use core
+use page
+use hv_dom
+use hv_input
+use modals
+use prefs
+use look
+use thm
+use lprev
+use sdat
+use vfmt
+use vmsg
+use panels
+use ctl
+rows() const byte[:]: "theme|t|theme|haven|app.theme.title|\neffects|e|effects|auto|app.theme.effect_overlay|\nlayout|l|layout||app.theme.layout|\ndensity|p|density-picker|cozy|settings.layout.density.title|settings.layout.density.\nzoom|n|ui-zoom-slider|100|settings.zoom.title|\ntext_size|n|text-size-slider|100|settings.accessibility.text_size.title|\nreaction_size|p|emoji-size-picker|normal|settings.reaction_size.title|settings.reaction_size.\ninterface_icons|p|toolbar-icon-picker|mono|settings.toolbar_icons.title|settings.toolbar_icons.\nrole_display|p|role-display-picker|colored-name|settings.role_display.title|settings.role_display.\nimage_mode|p|image-mode-picker|thumbnail|settings.image_display.image_mode.title|settings.image_display.image_mode.\nembed_size|m|embed.size|medium|settings.embed_display.title|settings.embed_display.\nanimate_pfp|p|animate-pfp-picker|hover|settings.image_display.animate_pfp.title|settings.image_display.animate_pfp.\nanimate_chat|p|animate-chat-picker|always|settings.image_display.animate_chat.title|settings.image_display.animate_chat.\ntoggle_style|p|toggle-style-picker|switch|settings.toggle_style.title|settings.toggle_style.\nchannel_scroll|p|channel-scroll-picker|separate|settings.layout.channel_scrolling.title|settings.layout.channel_scrolling.\ncompact_composer|b|compact-composer|0|settings.layout.composer.compact|\nhide_send|b|hide-send-btn|0|settings.layout.composer.hide_send|\nblur_nsfw|b|blur-nsfw-topics|1|settings.nsfw.blur|\nhover_profile_card|b|hover-profile-card|1|settings.chat_behavior.hover_profile_card|\nemote_words|b|emote-words-toggle|0|settings.chat_behavior.emote_words|"
+GEN ~= -1
+OWNER byte[>..] ~= []
+RAW byte[>..] ~= []
+OPEN ~= false
+SINCE real ~= 0.0
+PICKS byte[>..][>..] ~= []
+PICKED ~= false
+SIG byte[>..] ~= []
+CHECK real ~= 0.0
+PAGE ~= -1
+fld(l const byte[:], k int) const byte[:]: look::fld(l, k)
+off(s core::Srv&) bool: prefs::get(s, "ctl.hide-embeds-toggle", "0")[..] == "1"
+read(s core::Srv&, r const byte[:]) byte[>..]:
+	k := fld(r, 1)
+	if k == "t": return thm::saved(s, "theme", "haven")
+	if k == "e": return thm::mode(s)
+	if k == "l": return prefs::get(s, "layout", "")
+	if k == "m": return if off(s) { str("off") } else { prefs::get(s, "embed.size", "medium") }
+	prefs::get(s, str(if k == "p" { "pk." } else { "ctl." }, fld(r, 2))[..], fld(r, 3))
+offered(key const byte[:]) bool: key.len == 0 || find(sdat::PB[..], str("\"", key, ".plugin.js\"")[..]) >= 0
+write(s core::Srv&, r const byte[:], v const byte[:]) bool:
+	k := fld(r, 1); id := fld(r, 2)
+	if k == "l":
+		if !offered(v): return false
+		prefs::set(s, "layout", v); sdat::laymark(s); return true
+	if k == "p":
+		for p split(look::pk(), '\n'): if look::fld(p, 0) == id: look::pick(s, p, v, true); return true
+		return false
+	if k == "m":
+		if v == "off": prefs::set(s, "ctl.hide-embeds-toggle", "1"); look::BOUND = -1
+		else: lprev::picked(s, v)
+		return true
+	n, ok := parse_int(v)
+	if !ok: return false
+	lo := if id == "ui-zoom-slider" { 70 } else { 80 }; hi := if id == "ui-zoom-slider" { 150 } else { 200 }
+	nv := if k == "n" { str(clamp(n as int, lo, hi)) } else { str(v) }
+	prefs::set(s, str("ctl.", id)[..], nv[..])
+	look::BOUND = -1
+	true
+plain(d json::Doc&, n int) byte[>..]:
+	raw := core::node(d, n)
+	t, ok := json::as_string(d, n)
+	if ok { str(t[..]) } else if raw[..] == "true" { str("1") } else if raw[..] == "false" { str("0") } else { str(raw[..]) }
+row(key const byte[:]) const byte[:]:
+	for r split(rows(), '\n'): if fld(r, 0) == key: return r
+	""
+snapshot(keys byte[>..][>..]&, vals byte[>..][>..]&) int:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(RAW[..], d)
+	if root < 0: return 0
+	c ~= core::kids(d, json::member(d, root, "s"))
+	while c >= 0:
+		k := str(json::name_of(d, c))
+		if row(k[..]).len > 0: keys.push(copy(k)); vals.push(plain(d, c))
+		c = d.nodes[c].next
+	core::gi(d, root, "v")
+version(text const byte[:]) int:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(text, d)
+	if root < 0 { -1 } else { core::gi(d, root, "v") }
+applied(rec const byte[:], key const byte[:], v byte[>..]&) bool:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(rec, d)
+	if root < 0: return false
+	at := json::member(d, json::member(d, root, "a"), key)
+	if at < 0: return false
+	t := plain(d, at)
+	v.clear(); v.append(t[..])
+	true
+apply(s core::Srv&):
+	keys byte[>..][>..] ~= []; vals byte[>..][>..] ~= []
+	v := snapshot(keys, vals)
+	if keys.len == 0: return
+	acc := look::prefstr(s, "member_defaults_applied")
+	mine ~= false
+	for k keys: if k[..] == "theme" || k[..] == "effects": mine = true
+	if mine && version(acc[..]) < v: net::sio_emit(s.ss[0], "apply-member-defaults", "")
+	rec := prefs::get(s, "mdef.rec", "")
+	if version(rec[..]) >= v: return
+	o byte[>..] ~= []
+	old byte[>..] ~= []
+	for r split(rows(), '\n'):
+		k := fld(r, 1)
+		if k == "t" || k == "e": continue
+		at ~= -1
+		for i keys.len: if keys[i][..] == fld(r, 0): at = i
+		cur := read(s, r)
+		had := applied(rec[..], fld(r, 0), old)
+		same := had && old[..] == cur[..]
+		if at < 0:
+			if same: o.append(str(if o.len > 0 { "," } else { "" }, core::jq(fld(r, 0))[..], ":", core::jq(cur[..])[..])[..])
+			continue
+		if !(same || (if k == "l" { !prefs::has(s, "layout") } else { cur[..] == fld(r, 3) })): continue
+		if cur[..] == vals[at][..] || write(s, r, vals[at][..]): o.append(str(if o.len > 0 { "," } else { "" }, core::jq(fld(r, 0))[..], ":", core::jq(vals[at][..])[..])[..])
+	prefs::set(s, "mdef.rec", str("{\"v\":", v, ",\"a\":{", o[..], "}}")[..])
+	s.rev += 1; dom::DIRTY = 1
+took(s core::Srv&, data const byte[:]):
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(data, d)
+	if root < 0: return
+	for k ["effects", "theme"]:
+		v := core::gs(d, root, k)
+		if v.len > 0: look::prefpatch(s, k, v[..])
+	s.rev += 1
+manager(s core::Srv&) bool: vmsg::has(vmsg::me(s), "manage_server")
+sharable(r const byte[:], v const byte[:]) bool: fld(r, 1) != "t" || (v.len > 0 && v != "custom")
+titled(sel const byte[:], attr const byte[:], v const byte[:]) byte[>..]:
+	host := page::el(sel)
+	if host == 0: return str(v)
+	n ~= dom::step(host, host)
+	while n != 0:
+		if dom::NODES[n].tag != 0 && dom::hasattr(n, attr) && dom::attrv(n, attr) == v:
+			if dom::hasattr(n, "title"): return str(dom::attrv(n, "title"))
+		n = dom::step(n, host)
+	str(v)
+shown(r const byte[:], v const byte[:]) byte[>..]:
+	k := fld(r, 1); id := fld(r, 0)
+	if k == "b": return page::tr(if v == "1" { "settings.admin.member_defaults.on" } else { "settings.admin.member_defaults.off" })
+	if k == "n": return str(v, "%")
+	if k == "l": return if v.len == 0 { page::tr("app.theme.layout_original") } else if v.len > 7 && v[v.len - 7..] == "Layout" { sdat::layname(v) } else { str(v) }
+	if k == "t": return if v.len > 15 && starts_with(v, "file:") { str(v[5..v.len - 10]) } else { titled("theme-selector", "data-theme", v) }
+	if k == "e":
+		if v == "auto" || v == "none": return page::tr(if v == "auto" { "app.theme.match_theme" } else { "app.theme.no_effects" })
+		d json::Doc ~= json::Doc{}
+		root, err := json::parse(v, d)
+		o byte[>..] ~= []
+		c ~= if root >= 0 { core::kids(d, root) } else { -1 }
+		while c >= 0:
+			t, ok := json::as_string(d, c)
+			if ok: o.append(str(if o.len > 0 { ", " } else { "" }, titled("effect-selector", "data-effect", t[..])[..])[..])
+			c = d.nodes[c].next
+		return if o.len > 0 { o } else { str(v) }
+	tail := if id == "embed_size" && v == "off" { "hide" } else if id == "reaction_size" && v == "x-large" { "xl" } else if id == "interface_icons" && v == "mono" { "monochrome" } else if id == "interface_icons" && v == "emoji" { "colorful" } else if id == "role_display" && v != "dot" { "colored_name" } else { v }
+	page::tr(str(fld(r, 5), tail)[..])
+picked(key const byte[:]) bool:
+	for p PICKS: if p[..] == key: return true
+	false
+render(s core::Srv&):
+	host := page::el("member-defaults-list")
+	if host == 0 || !manager(s): return
+	keys byte[>..][>..] ~= []; vals byte[>..][>..] ~= []
+	v := snapshot(keys, vals)
+	if !PICKED:
+		PICKS.clear()
+		if keys.len > 0:
+			for k keys: PICKS.push(copy(k))
+		else:
+			for r split(rows(), '\n'): PICKS.push(str(fld(r, 0)))
+	sig := str(page::PAGES, "|", RAW[..], "|")
+	o byte[>..] ~= []
+	for r split(rows(), '\n'):
+		cur := read(s, r); ok := sharable(r, cur[..])
+		text := if ok { shown(r, cur[..]) } else { page::tr("settings.admin.member_defaults.not_shareable") }
+		o.append(str("<label class=\"member-defaults-row", if ok { "" } else { " is-disabled" }, "\"><input type=\"checkbox\" data-key=\"", fld(r, 0), "\"", if ok && picked(fld(r, 0)) { " checked" } else { "" }, if ok { "" } else { " disabled" }, "><span class=\"member-defaults-name\">", vfmt::e(page::tr(fld(r, 4))[..])[..], "</span><span class=\"member-defaults-value\">", vfmt::e(text[..])[..], "</span></label>")[..])
+	sig.append(o[..])
+	if sig[..] == SIG[..]: return
+	SIG = copy(sig)
+	page::fill(host, o[..])
+	sum := page::el("member-defaults-summary")
+	b byte[>..] ~= []
+	for i keys.len: b.append(str(if i > 0 { " · " } else { "" }, vfmt::e(page::tr(fld(row(keys[i][..]), 4))[..])[..], ": <strong>", vfmt::e(shown(row(keys[i][..]), vals[i][..])[..])[..], "</strong>")[..])
+	line := if keys.len == 0 { vfmt::e(page::tr("settings.admin.member_defaults.none_saved")[..]) } else { str("<span class=\"member-defaults-summary-label\">", vfmt::e(page::t1("settings.admin.member_defaults.saved_label", "count", str(keys.len)[..])[..])[..], "</span><span>", b[..], "</span>") }
+	page::fill(sum, line[..])
+	page::flag(page::el("member-defaults-push"), "disabled", keys.len == 0)
+	page::flag(page::el("member-defaults-clear"), "disabled", keys.len == 0)
+capture(s core::Srv&):
+	o byte[>..] ~= []
+	for r split(rows(), '\n'):
+		cur := read(s, r); k := fld(r, 1)
+		if !picked(fld(r, 0)) || !sharable(r, cur[..]): continue
+		v := if k == "b" { str(if cur[..] == "1" { "true" } else { "false" }) } else if k == "n" { copy(cur) } else { core::jq(cur[..]) }
+		o.append(str(if o.len > 0 { "," } else { "" }, core::jq(fld(r, 0))[..], ":", v[..])[..])
+	if o.len == 0: panels::toast(page::tr("settings.admin.member_defaults.pick_one")[..], "error")
+	else: net::sio_emit(s.ss[0], "set-member-defaults", str("{\"settings\":{", o[..], "}}")[..])
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "member-defaults-capture"): capture(s); return true
+	if modal::named(n, "member-defaults-clear"):
+		if !dom::hasattr(page::el("member-defaults-clear"), "disabled"): ctl::ask(78, 0, page::tr("settings.admin.member_defaults.clear_confirm")[..], "", page::tr("modals.common.confirm")[..], true)
+		return true
+	if modal::named(n, "member-defaults-push"):
+		if !dom::hasattr(page::el("member-defaults-push"), "disabled"): ctl::ask(79, 0, page::tr("settings.admin.member_defaults.push_confirm_title")[..], page::tr("settings.admin.member_defaults.push_confirm")[..], page::tr("settings.admin.member_defaults.push")[..], false)
+		return true
+	false
+confirmed(s core::Srv&, kind int): net::sio_emit(s.ss[0], if kind == 78 { "clear-member-defaults" } else { "push-member-defaults" }, "")
+changed(n int) bool:
+	host := page::el("member-defaults-list")
+	if host == 0 || !dom::hasattr(n, "data-key") || !modal::inside(host, n): return false
+	k := str(dom::attrv(n, "data-key"))
+	PICKED = true
+	keep byte[>..][>..] ~= []
+	for p PICKS: if p[..] != k[..]: keep.push(copy(p))
+	if dom::hasattr(n, "checked"): keep.push(copy(k))
+	PICKS.clear()
+	for p keep: PICKS.push(copy(p))
+	true
+step(s core::Srv&):
+	if page::ROOT == 0 || s.uid <= 0 || s.settings.len == 0 || s.pref.len == 0: return
+	who := str(s.base[..], "#", s.uid)
+	if who[..] != OWNER[..]: OWNER = copy(who); GEN = -1; RAW.clear(); PICKED = false; OPEN = true; SINCE = clock(); sdat::PB.clear(); sdat::plugs(s)
+	if GEN != s.setgen:
+		GEN = s.setgen
+		d json::Doc ~= json::Doc{}
+		root, err := json::parse(s.settings[..], d)
+		now := if root >= 0 { core::gs(d, root, "member_defaults") } else { str("") }
+		if now[..] != RAW[..]: RAW = copy(now); PICKED = false; OPEN = true; SINCE = clock()
+	if OPEN && (sdat::PB.len > 0 || clock() - SINCE > 10.0): OPEN = false; apply(s)
+	if modal::top() == 0 || modal::top() != page::el("settings-modal") || clock() - CHECK < 0.24: return
+	CHECK = clock()
+	render(s)
+```

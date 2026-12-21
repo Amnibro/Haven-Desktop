@@ -17,6 +17,7 @@ use thm
 use look
 use rail
 use proc
+use mdef
 use gfx
 use json
 use os
@@ -326,18 +327,7 @@ click_s(s core::Srv&, n int) bool:
 		net::sio_emit(s.ss[0], "create-badge", "{\"name\":\"Badge\",\"emoji\":\"⭐\"}")
 		panels::toast(page::tr("settings.admin.badge_created")[..], "success")
 		return true
-	if modal::named(n, "member-defaults-capture"):
-		net::sio_emit(s.ss[0], "set-member-defaults", "{\"capture\":true}")
-		panels::toast(page::tr("settings.admin.member_defaults.captured")[..], "success")
-		return true
-	if modal::named(n, "member-defaults-clear"):
-		net::sio_emit(s.ss[0], "set-member-defaults", "{\"clear\":true}")
-		panels::toast(page::tr("settings.admin.member_defaults.cleared")[..], "info")
-		return true
-	if modal::named(n, "member-defaults-push"):
-		net::sio_emit(s.ss[0], "apply-member-defaults", "{}")
-		panels::toast(page::tr("settings.admin.member_defaults.pushed")[..], "success")
-		return true
+	if mdef::click(s, n): return true
 	if modal::named(n, "test-connectivity-btn") || modal::named(n, "wizard-check-port-btn"): open_port_check(s); return true
 	if modal::named(n, "admin-giphy-key-remove"):
 		set_srv(s, "giphy_api_key", "")
@@ -457,6 +447,7 @@ click_s(s core::Srv&, n int) bool:
 		return true
 	false
 changed(s core::Srv&, n int) bool:
+	if mdef::changed(n): return true
 	id := dom::attrv(n, "id")
 	if id == "role-members-search":
 		v := hin::value(n); render_role_members(RMEM_DATA[..], v[..]); return true

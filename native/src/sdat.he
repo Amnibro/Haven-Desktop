@@ -521,10 +521,20 @@ pcard(nm const byte[:], ds const byte[:], mt const byte[:], key const byte[:], d
 fb(key const byte[:], def const byte[:]) byte[>..]:
 	v := page::tr(key)
 	if v[..] == key { str(def) } else { v }
+layname(key const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(PB[..], d)
+	c ~= if root >= 0 { core::kids(d, root) } else { -1 }
+	while c >= 0:
+		if core::gs(d, c, "file")[..] == str(key, ".plugin.js")[..]:
+			ln := core::gs(d, c, "name")
+			return if ln.len > 7 && ln[ln.len - 7..] == " Layout" { str(ln[0..ln.len - 7]) } else { str(ln[..]) }
+		c = d.nodes[c].next
+	str(key)
 laymark(s core::Srv&):
 	pk := page::el("layout-picker")
 	if pk == 0: return
-	cur := prefs::get(s, "layout", "CompactLayout")
+	cur := prefs::get(s, "layout", "")
 	m ~= dom::step(pk, pk)
 	while m != 0:
 		if dom::NODES[m].tag != 0 && dom::iscls(m, "layout-opt"):
@@ -660,6 +670,11 @@ plugins(s core::Srv&):
 		o2.append(str("<p class=\"plugin-empty\">", vfmt::e(nt[..])[..], "</p>")[..])
 	page::fill(tl, o2[..])
 	look::BOUND = -1
+plugs(s core::Srv&):
+	PR.clear()
+	PR.push(net::http_start("GET", str(s.base[..], "/api/plugins")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	TR.clear()
+	TR.push(net::http_start("GET", str(s.base[..], "/api/themes")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
 refresh(s core::Srv&):
 	net::sio_emit(s.ss[0], "get-sessions", "")
 	net::sio_emit(s.ss[0], "get-connections", "")
@@ -667,10 +682,7 @@ refresh(s core::Srv&):
 	AB = net::sio_call(s.ss[0], "get-blocked-users", "{}")
 	AD = net::sio_call(s.ss[0], "get-data-controls", "{}")
 	rest(s, "/api/auth/recovery-codes/status")
-	PR.clear()
-	PR.push(net::http_start("GET", str(s.base[..], "/api/plugins")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
-	TR.clear()
-	TR.push(net::http_start("GET", str(s.base[..], "/api/themes")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	plugs(s)
 	SR.clear()
 	SR.push(net::http_start("GET", str(s.base[..], "/api/sounds")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
 	AL = net::sio_call(s.ss[0], "get-layout-votes", "{}")
@@ -883,10 +895,6 @@ cfits():
 			page::setstyle(n, "margin-right", str(extra, "px")[..]); page::attr(n, "data-thread-inset", "1")
 		else if dom::hasattr(n, "data-thread-inset"): page::setstyle(n, "margin-right", ""); dom::unset(n, "data-thread-inset")
 	else if dom::hasattr(n, "data-thread-inset"): page::setstyle(n, "margin-right", ""); dom::unset(n, "data-thread-inset")
-	if wide <= 0.0: return
-	if wide < 707.0 && !dom::hasattr(top, "data-compact-composer"): dom::setattr(top, "data-compact-composer", "auto"); dom::DIRTY = 1
-	else if wide >= 707.0 && dom::attrv(top, "data-compact-composer") == "auto": cclose(); dom::unset(top, "data-compact-composer"); dom::DIRTY = 1
-	page::flag(n, "data-dense-tools", wide < 847.0 && !dom::hasattr(top, "data-compact-composer"))
 cstep(s core::Srv&):
 	cfits()
 	l := page::el("composer-buttons-list")

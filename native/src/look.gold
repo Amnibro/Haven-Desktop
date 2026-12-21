@@ -27,7 +27,46 @@ CV byte[>..][>..] ~= []
 PDOC json::Doc ~= json::Doc{}
 PROOT ~= -1
 PRAW byte[>..] ~= []
-pk() const byte[:]: "density-picker|data-density|data-density|cozy\nchannel-scroll-picker|data-channel-scroll|data-channel-scroll|separate\nline-spacing-picker|data-line-spacing|data-line-spacing|normal\nletter-spacing-picker|data-letter-spacing|data-letter-spacing|normal\nemoji-size-picker|data-emojisize|data-emojisize|normal\nrole-display-picker|data-roledisplay|data-roledisplay|colored-name\ntoolbar-icon-picker|data-toolbaricons|data-toolbaricons|mono\ntoggle-style-picker|data-togglestyle|data-toggle-style|switch\ntext-align-picker|data-text-align|data-text-align|left"
+pk() const byte[:]: "density-picker|data-density|data-density|cozy\nchannel-scroll-picker|data-channel-scroll|data-channel-scroll|separate\nline-spacing-picker|data-line-spacing|data-line-spacing|normal\nletter-spacing-picker|data-letter-spacing|data-letter-spacing|normal\nemoji-size-picker|data-emojisize|data-emojisize|normal\nrole-display-picker|data-roledisplay|data-roledisplay|colored-name\ntoolbar-icon-picker|data-toolbaricons|data-toolbaricons|mono\ntoggle-style-picker|data-togglestyle|data-toggle-style|switch\ntext-align-picker|data-text-align|data-text-align|left\nreduce-motion-picker|data-reduce-motion|data-reduce-motion|system\nimage-mode-picker|data-image-mode||thumbnail\nanimate-pfp-picker|data-animpfp||hover\nanimate-chat-picker|data-animchat||always"
+SYSMOTION ~= -1
+MSIG byte[>..] ~= []
+sysmotion() bool:
+	if SYSMOTION < 0:
+		SYSMOTION = 0
+		hm byte[>..] ~= []
+		env("HOME", hm)
+		for v ["4.0", "3.0"]:
+			ini byte[>..] ~= []
+			if SYSMOTION == 0 && read_file(str(hm[..], "/.config/gtk-", v, "/settings.ini")[..], ini): SYSMOTION = if find(ini[..], "gtk-enable-animations=false") >= 0 || find(ini[..], "gtk-enable-animations=0") >= 0 { 1 } else { 0 }
+	SYSMOTION == 1
+motion(s core::Srv&):
+	v := prefs::get(s, "pk.reduce-motion-picker", "system")
+	less := dom::iscls(tag("html"), "lite-mode") || v[..] == "on" || (v[..] == "system" && sysmotion())
+	page::cls(tag("html"), "reduce-motion", less)
+	p := prefs::get(s, "pk.animate-pfp-picker", "hover"); c := prefs::get(s, "pk.animate-chat-picker", "always")
+	paint::PFPLOOP = if p[..] == "never" { 2 } else if p[..] == "always" && !less { 0 } else { 1 }
+	paint::CHATLOOP = if c[..] == "never" { 2 } else if c[..] == "hover" || less { 1 } else { 0 }
+	hin::REPAINT = true
+grouping(s core::Srv&):
+	mine := prefstr(s, "media_group_layout")
+	hide := prefs::get(s, "ctl.hide-media-toggle", "0")
+	sig := str(page::PAGES, "|", s.base[..], "|", s.setgen, "|", mine[..], "|", hide[..])
+	if sig[..] == MSIG[..]: return
+	MSIG = copy(sig)
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(s.settings[..], d)
+	dflt := if root >= 0 && core::gs(d, root, "media_group_layout")[..] == "stacked" { "stacked" } else { "grid" }
+	own := mine[..] == "grid" || mine[..] == "stacked"
+	kind := if own { mine[..] } else { dflt }
+	was := vfmt::GRID
+	vfmt::GRID = if hide[..] == "1" { 0 } else if kind == "stacked" { 2 } else { 1 }
+	if was != vfmt::GRID: s.rev += 1
+	host := page::el("media-layout-picker")
+	if host == 0: return
+	mark(host, "data-media-layout", if own { mine[..] } else { "" })
+	bs int[>..] ~= []
+	modal::all(host, "density-btn", bs)
+	for b bs: if dom::attrv(b, "data-media-layout").len == 0: dom::setattr(b, "title", page::t1("settings.image_display.media_layout.default_hint", "layout", page::tr(str("settings.image_display.media_layout.", dflt)[..])[..])[..])
 df() const byte[:]: "pause-offscreen-media|1\ncs.voiceVolume|100\ncs.cameraQuality|480\ncs.noiseMode|gate\ncs.noiseSensitivity|10\ncs.screenResolution|1080\ncs.screenBitrate|8000 Kbps\ncs.screenFrameRate|30\nofficial-style-select|text\nofficial-mode-toggle|1\nwhats-new-select|minor\nshow-status-bar|1\nmouse-nav-toggle|1"
 sp() const byte[:]: "notif-server-mute-mode|server_mute|m\nshare-activity|share_activity|B\nshare-game-activity|share_game_activity|B\nshare-music-activity|share_music_activity|B\nhide-own-score|hide_score_badge|b\nhide-nsfw-channels|hide_nsfw|b\ndms-first-toggle|dms_first|o\nread-receipts-toggle|read_receipts|o\nchannel-receipts-toggle|channel_read_receipts|o\nlistening-enabled|-|l"
 fx() const byte[:]: "notif-popup-cooldown|dispeq|notif-popup-custom-row|custom\na11y-lite-mode|cls|html|lite-mode\na11y-high-contrast|attr|data-contrast|high\na11y-underline-links|attr|data-underline-links|on\na11y-large-targets|attr|data-large-targets|on\nreadable-font-select|attrv|data-readable-font|\nemoji-style-select|attrv|data-emoji-style|\nhide-embeds-toggle|cls|body|hide-embeds\nui-zoom-slider|scale|--ui-scale|ui-zoom-value\ncs.noiseMode|dispeq|noise-gate-row|gate\nshare-activity|disp|activity-suboptions|\ntext-size-slider|tscale|data-text-size|text-size-value\nhide-send-btn|attr|data-hide-send-btn|1\ncompact-composer|attr|data-compact-composer|1\nhide-voice-panel|dispoff|right-sidebar-voice|\nshow-status-bar|attroff|data-hide-statusbar|1"
@@ -69,17 +108,19 @@ mark(picker int, battr const byte[:], val const byte[:]):
 		dom::setattr(bs[i], "aria-pressed", if on { "true" } else { "false" })
 pick(s core::Srv&, row const byte[:], val const byte[:], save bool):
 	id := fld(row, 0)
-	setattr(tag("html"), fld(row, 2), val)
+	if fld(row, 2).len > 0: setattr(tag("html"), fld(row, 2), val)
 	mark(page::el(id), fld(row, 1), val)
+	if id == "image-mode-picker": page::cls(tag("body"), "image-mode-full", val == "full")
 	if id == "toolbar-icon-picker":
 		setattr(tag("html"), "data-icon-pack", val); page::iconmode(val)
 		if save: prefs::set(s, "ctl.pl.p.HavenGlyphs.plugin.js", if val == "glyphs" { "1" } else { "0" })
 	if save: prefs::set(s, str("pk.", id)[..], val)
+	if save && (id == "reduce-motion-picker" || starts_with(id, "animate-")): motion(s)
 restore(s core::Srv&):
 	for row split(pk(), '\n'):
-		dflt := if fld(row, 0) == "toolbar-icon-picker" && page::body("/js/icon-packs-data.js").len > 0 { "glyphs" } else { fld(row, 3) }
-		v := prefs::get(s, str("pk.", fld(row, 0))[..], dflt)
+		v := prefs::get(s, str("pk.", fld(row, 0))[..], fld(row, 3))
 		pick(s, row, v[..], false)
+	motion(s)
 spbound(id const byte[:]) bool:
 	for row split(sp(), '\n'): if fld(row, 0) == id: return true
 	false
@@ -164,7 +205,9 @@ apply(s core::Srv&, id const byte[:], n int, v const byte[:]):
 		a := fld(row, 2)
 		b := fld(row, 3)
 		on := v == "1"
-		if k == "cls": page::cls(if a == "body" { tag("body") } else { tag("html") }, b, on)
+		if k == "cls":
+			page::cls(if a == "body" { tag("body") } else { tag("html") }, b, on)
+			if b == "lite-mode": motion(s)
 		else if k == "attr": setattr(tag("html"), a, if on { b } else { "" })
 		else if k == "attrv": setattr(tag("html"), a, v)
 		else if k == "dispeq": page::setstyle(page::el(a), "display", if v == b { "" } else { "none" })
@@ -284,6 +327,12 @@ click(s core::Srv&, n int) bool:
 	k ~= 0
 	while p != 0 && k < 3:
 		id := dom::attrv(p, "id")
+		if id == "media-layout-picker":
+			v := str(dom::attrv(btn, "data-media-layout"))
+			if v.len > 0: net::sio_emit(s.ss[0], "set-preference", str("{\"key\":\"media_group_layout\",\"value\":", core::jq(v[..])[..], "}")[..])
+			else: net::sio_emit(s.ss[0], "delete-preference", "{\"key\":\"media_group_layout\"}")
+			prefpatch(s, "media_group_layout", v[..])
+			return true
 		for row split(pk(), '\n'):
 			if fld(row, 0) == id:
 				v := dom::attrv(btn, fld(row, 1))
@@ -297,6 +346,7 @@ step(s core::Srv&):
 		SEEN = page::PAGES
 		restore(s)
 	if BOUND != page::PAGES && page::ROOT != 0: bind(s)
+	if page::ROOT != 0: grouping(s)
 	if BOUND == page::PAGES && (PL[..] != s.pref[..] || LG != s.lisgen): PL.clear(); PL.append(s.pref[..]); LG = s.lisgen; sync(s)
 	poll(s)
 ```

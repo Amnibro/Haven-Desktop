@@ -1,0 +1,272 @@
+into musui.he
+lang he
+namespace musui
+use std, json, gfx
+```he
+use core
+use hv_dom
+use hv_input
+use modals
+use page
+use panels
+use prefs
+use tiles
+use vfmt
+use view
+use vmsg
+MIN ~= false
+POP ~= 0
+MVOL ~= 80
+PREV ~= 80
+GEN ~= 0
+TRACK byte[>..] ~= []
+QHTML byte[>..] ~= []
+RGEN ~= 0
+DRAGE byte[>..] ~= []
+OVER ~= 0
+FULL ~= false
+mmss(t real) byte[>..]:
+	v := max(0, t as int)
+	str(v / 60, ":", if v % 60 < 10 { "0" } else { "" }, v % 60)
+clip(t const byte[:], most int) byte[>..]:
+	n ~= 0; e ~= 0; i ~= 0
+	while i < t.len:
+		if n == most - 1: e = i
+		n += 1; i += 1
+		while i < t.len && (t[i] & 0xc0) == 0x80: i += 1
+	if n <= most { str(t) } else { str(vfmt::trim(t[..e])[..], "…") }
+word(t const byte[:], a int) int:
+	i ~= a
+	while i < t.len && ((t[i] >= 'a' && t[i] <= 'z') || (t[i] >= 'A' && t[i] <= 'Z') || (t[i] >= '0' && t[i] <= '9') || t[i] == '-' || t[i] == '_'): i += 1
+	i
+local(s core::Srv&, u const byte[:]) byte[>..]: if s.base.len > 0 && find(u, s.base[..]) == 0 && find(u, "/uploads/") == s.base.len { str(u[s.base.len..]) } else { str(u) }
+isfile(u const byte[:]) bool:
+	if find(u, "/uploads/") != 0: return false
+	for x [".mp3", ".ogg", ".oga", ".wav", ".m4a", ".aac", ".flac", ".opus", ".weba"]: if u.len > x.len + 9 && lower(u[u.len - x.len..])[..] == x: return true
+	false
+tube(u const byte[:]) byte[>..]:
+	for x ["youtube.com/watch?v=", "youtu.be/", "youtube.com/shorts/"]:
+		k := find(u, x)
+		if k >= 0 && word(u, k + x.len) >= k + x.len + 11: return str(u[k + x.len..k + x.len + 11])
+	str("")
+playlist(u const byte[:]) byte[>..], bool:
+	k := find(u, "list=")
+	if k <= 0 || (u[k - 1] != '?' && u[k - 1] != '&') || (find(u, "youtube.com/") < 0 && find(u, "youtu.be/") < 0): return str(""), false
+	id := str(u[k + 5..word(u, k + 5)]); only := find(u, "/playlist") >= 0
+	if id.len == 0 || (!only && tube(u).len == 0): return str(""), false
+	return id, only
+embeds(u const byte[:]) bool:
+	if isfile(u) || tube(u).len > 0 || find(u, "soundcloud.com/") >= 0: return true
+	for x ["track/", "album/", "playlist/", "episode/", "show/"]:
+		k := find(u, str("open.spotify.com/", x)[..])
+		if k >= 0 && word(u, k + 17 + x.len) > k + 17 + x.len: return true
+	false
+platform(u const byte[:]) byte[>..]:
+	if isfile(u) { page::tr("voice.music_file_platform") } else if find(u, "spotify.com") >= 0 { str("Spotify") } else if find(u, "music.youtube.com") >= 0 { str("YouTube Music") } else if find(u, "youtube.com") >= 0 || find(u, "youtu.be") >= 0 { str("YouTube") } else if find(u, "soundcloud.com") >= 0 { str("SoundCloud") } else { page::tr("voice.music") }
+icon(u const byte[:]) const byte[:]:
+	if isfile(u) { "🎵" } else if find(u, "spotify.com") >= 0 { "🟢" } else if find(u, "soundcloud.com") >= 0 { "🟠" } else { "🔴" }
+allowed(s core::Srv&) bool:
+	w := vmsg::me(s)
+	w.admin || s.mus.uid == s.uid || vmsg::has(w, "manage_music_queue")
+manages(s core::Srv&) bool:
+	w := vmsg::me(s)
+	w.admin || vmsg::has(w, "manage_music_queue")
+buttons(u const byte[:]):
+	id, only := playlist(u)
+	tiles::show("share-music-btn", !only); tiles::show("share-music-playlist-btn", id.len > 0)
+preview(s core::Srv&, raw const byte[:]):
+	u := local(s, raw); box := page::el("music-link-preview"); id, only := playlist(u[..]); on := id.len > 0 || embeds(u[..])
+	body := if id.len > 0 { page::tr(if only { "voice_runtime.youtube_playlist_ready" } else { "voice_runtime.youtube_playlist_video" }) } else if on { str(icon(u[..]), " <strong>", platform(u[..]), "</strong>: ", page::tr("voice.music_ready")) } else { str("") }
+	page::fill(box, body[..]); page::cls(box, "active", on); buttons(u[..]); dom::DIRTY = 1
+open(s core::Srv&):
+	if !core::in_call(s): panels::toast(page::tr("toasts.join_voice_first")[..], "error"); return
+	hin::setvalue(page::el("music-link-input"), ""); preview(s, "")
+	modal::open("music-modal"); hin::focus(page::el("music-link-input"), false)
+share(s core::Srv&, list bool):
+	raw := hin::value(page::el("music-link-input")); u := local(s, vfmt::trim(raw[..])[..]); id, only := playlist(u[..])
+	bad := if u.len == 0 { "toasts.paste_music_link" } else if list && id.len == 0 { "toasts.playlist_not_found" } else if !list && !embeds(u[..]) { "toasts.unsupported_music_link" } else if !core::in_call(s) { "toasts.join_voice_required" } else { "" }
+	if bad.len > 0: panels::toast(page::tr(bad)[..], "error"); return
+	if list { core::mus_emit(s, "music-share-playlist", str(",\"playlistId\":", core::jq(id[..]))[..]) } else { core::mus_emit(s, "music-share", str(",\"url\":", core::jq(u[..]))[..]) }
+	modal::close("music-modal")
+play(s core::Srv&, arg const byte[:]):
+	u := local(s, arg)
+	if u.len == 0: panels::toast(page::tr("commands.play_usage")[..], "error"); return
+	if !core::in_call(s): panels::toast(page::tr("toasts.join_voice_first")[..], "error"); return
+	if embeds(u[..]): core::mus_emit(s, "music-share", str(",\"url\":", core::jq(u[..]))[..]); return
+	core::mus_search(s, u[..], 0); panels::toast(page::tr("toasts.searching")[..], "info")
+closepick():
+	n := page::el("music-search-picker")
+	if n != 0: dom::detach(n); dom::DIRTY = 1
+pick(s core::Srv&):
+	closepick(); n ~= 0; o byte[>..] ~= []
+	for i s.mus.res.len:
+		let r .= s.mus.res[i]
+		if r.id.len != 11 || word(r.id[..], 0) != 11: continue
+		n += 1
+		ttl := if r.title.len > 0 { vfmt::e(r.title[..]) } else { vfmt::e(page::t1("voice_runtime.result", "number", str(s.mus.roff + i + 1)[..])[..]) }
+		o.append(str("<div class=\"music-search-picker-item\" data-video-id=\"", r.id, "\" data-title=\"", ttl, "\"><div class=\"music-search-picker-thumb\">", if r.url.len > 0 { str("<img src=\"", vfmt::e(r.url[..]), "\" alt=\"\">") } else { str("<span>🎵</span>") }, "</div><div class=\"music-search-picker-info\"><div class=\"music-search-picker-title\">", ttl, "</div><div class=\"music-search-picker-meta\">", vfmt::e(r.by[..]), "</div></div><button class=\"music-search-picker-play\" title=\"", vfmt::e(page::tr("voice_runtime.play_this")[..]), "\">▶</button></div>")[..])
+	if n == 0:
+		words := if s.mus.roff > 0 { page::tr("toasts.no_more_results") } else { page::t1("toasts.no_results_for", "query", s.mus.rq[..]) }
+		panels::toast(words[..], "error"); return
+	cancel := vfmt::e(page::tr("modals.common.cancel")[..]); bold := str("<strong>", vfmt::e(s.mus.rq[..]), "</strong>")
+	box := view::made("div", "music-search-picker", "music-search-picker", str("<div class=\"music-search-picker-header\"><span>", page::t1("voice_runtime.results_for", "query", bold[..]), "</span><button class=\"music-search-picker-close\" title=\"", cancel, "\">✕</button></div><div class=\"music-search-picker-list\">", o, "</div><div class=\"music-search-picker-footer\"><button class=\"music-search-picker-more\">", vfmt::e(page::tr("voice_runtime.more_results")[..]), "</button><button class=\"music-search-picker-cancel\">", cancel, "</button></div>")[..])
+	dom::before(page::el("message-area"), box, 0); dom::DIRTY = 1
+popin(s core::Srv&):
+	if POP == 0: return
+	if FULL: big()
+	w := tiles::kid(POP, "music-embed-wrapper"); to := page::el("music-embed-container")
+	if w != 0 && to != 0: dom::detach(w); dom::before(to, w, 0)
+	dom::detach(POP); POP = 0; MIN = false; dom::DIRTY = 1; s.rev += 1
+big():
+	FULL = !FULL; keep := gfx::set_fullscreen(FULL)
+	page::setstyle(POP, "inset", if FULL { "0" } else { "" }); page::setstyle(POP, "width", if FULL { "100vw" } else { "" }); page::setstyle(POP, "height", if FULL { "100vh" } else { "" })
+	b := page::el("music-pip-fullscreen"); page::text(b, if FULL { "⤡" } else { "⤢" }); page::attr(b, "title", page::tr(if FULL { "media.exit_fullscreen" } else { "media.fullscreen" })[..]); dom::DIRTY = 1
+popout(s core::Srv&):
+	if POP != 0: popin(s); return
+	w := tiles::kid(page::el("music-embed-container"), "music-embed-wrapper")
+	if w == 0: panels::toast(page::tr("toasts.no_music_playing")[..], "error"); return
+	op := tiles::opacity(s); b byte[>..] ~= []
+	b.append(str("<div class=\"music-pip-header\" id=\"music-pip-drag\"><button class=\"music-pip-btn\" id=\"music-pip-popin\" title=\"", vfmt::e(page::tr("media.music_pip_minimize")[..]), "\">─</button><div class=\"music-pip-copy\"><span class=\"music-pip-label\"><span class=\"music-pip-label-icon\" aria-hidden=\"true\">🎶</span> ", vfmt::e(platform(s.mus.url[..])[..]), "</span><span class=\"music-up-next music-pip-up-next\" id=\"music-pip-up-next\"></span></div><span class=\"music-activity-hint\" id=\"music-pip-activity-hint\"></span>")[..])
+	for x [["music-pip-queue-btn", "media.music_queue", "☰"], ["music-pip-fullscreen", "media.fullscreen", "⤢"], ["music-pip-close", "media.music_stop", "✕"]]: b.append(str("<button class=\"music-pip-btn\" id=\"", x[0], "\" title=\"", vfmt::e(page::tr(x[1])[..]), "\">", x[2], "</button>")[..])
+	b.append(str("</div><div class=\"music-pip-embed\" id=\"music-pip-embed\"></div><div class=\"music-pip-controls\"><button class=\"music-pip-btn\" id=\"music-pip-pp\"></button><span class=\"music-pip-vol-icon\" id=\"music-pip-mute\" title=\"", vfmt::e(page::tr("media.music_mute")[..]), "\">🔊</span><input type=\"range\" class=\"music-pip-vol\" id=\"music-pip-vol\" min=\"0\" max=\"100\" value=\"", MVOL, "\"><span class=\"pip-opacity-divider\"></span><span class=\"music-pip-vol-icon\" id=\"music-pip-opacity-icon\" title=\"", vfmt::e(page::tr("voice_runtime.window_opacity")[..]), "\">👁</span><input type=\"range\" class=\"music-pip-vol pip-opacity-slider\" id=\"music-pip-opacity\" min=\"20\" max=\"100\" value=\"", op, "\"></div>")[..])
+	POP = view::made("div", "music-pip-overlay", "music-pip-overlay", b[..]); page::setstyle(POP, "opacity", str(op as real / 100.0)[..])
+	dom::before(view::body(), POP, 0); dom::detach(w); dom::before(tiles::kid(POP, "music-pip-embed"), w, 0); dom::DIRTY = 1; MIN = true; s.rev += 1
+embed(s core::Srv&) byte[>..]:
+	let m .= s.mus
+	if isfile(m.url[..]):
+		k ~= m.url.len
+		while k > 0 && m.url[k - 1] != '/': k -= 1
+		return str("<div class=\"music-embed-wrapper music-file-wrapper\"><span class=\"music-file-icon\" aria-hidden=\"true\">🎵</span><span class=\"music-file-title\">", if m.title.len > 0 { vfmt::e(m.title[..]) } else { vfmt::e(m.url[k..]) }, "</span></div>")
+	id := tube(m.url[..])
+	if id.len > 0: return str("<div class=\"music-embed-wrapper\"><img src=\"https://i.ytimg.com/vi/", id, "/hqdefault.jpg\" alt=\"\" title=\"", vfmt::e(m.title[..]), "\" style=\"display:block;width:100%;height:200px;object-fit:contain\"></div>")
+	str("<div class=\"music-embed-wrapper music-file-wrapper\"><span class=\"music-file-icon\" aria-hidden=\"true\">", icon(m.url[..]), "</span><span class=\"music-file-title\">", if m.title.len > 0 { vfmt::e(m.title[..]) } else { vfmt::e(m.url[..]) }, "</span></div>")
+queue(s core::Srv&):
+	body := page::el("music-queue-body"); can := manages(s); n := s.mus.q.len; o byte[>..] ~= []
+	page::cls(dom::up_cls(body, "music-queue-table"), "music-queue-readonly", !can)
+	tiles::show("shuffle-music-queue-btn", can && n > 1)
+	head := if n > 0 { tiles::count("voice_runtime.queued", n) } else { page::tr("media.music_queue_empty_summary") }
+	page::text(page::el("music-queue-summary"), head[..])
+	if n == 0: o.append(str("<tr><td colspan=\"5\" class=\"music-queue-empty\">", vfmt::e(page::tr("media.music_queue_is_empty")[..]), "</td></tr>")[..])
+	for i n:
+		let q .= s.mus.q[i]
+		by := if q.by.len > 0 { copy(q.by) } else { page::tr("app.messages.unknown_user") }; ttl := if q.title.len > 0 { copy(q.title) } else { page::tr("voice_runtime.untitled_track") }
+		o.append(str("<tr class=\"music-queue-row\" data-entry-id=\"", vfmt::e(q.id[..]), "\" draggable=\"", if can { "true" } else { "false" }, "\"><td class=\"music-queue-col-handle\">", if can { str("<span class=\"music-queue-drag-handle\" title=\"", vfmt::e(page::tr("voice_runtime.drag_reorder")[..]), "\">⋮⋮</span>") } else { str("") }, "</td><td class=\"music-queue-col-pos\"><span class=\"music-queue-pos\">", i + 1, "</span></td><td class=\"music-queue-col-requested-by\"><span class=\"music-queue-requestor\" title=\"", vfmt::e(by[..]), "\">", vfmt::e(clip(by[..], 24)[..]), "</span></td>")[..])
+		o.append(str("<td class=\"music-queue-title-cell\"><div class=\"music-queue-title\" title=\"", vfmt::e(ttl[..]), "\">", vfmt::e(clip(ttl[..], 80)[..]), "</div></td><td class=\"music-queue-col-actions\">", if can { str("<button class=\"music-queue-remove-btn\" title=\"", vfmt::e(page::tr("voice_runtime.remove_queue")[..]), "\">✕</button>") } else { str("") }, "</td></tr>")[..])
+	if o[..] == QHTML[..] || DRAGE.len > 0: return
+	QHTML = copy(o); page::fill(body, o[..]); dom::DIRTY = 1
+drag(s core::Srv&):
+	if DRAGE.len == 0:
+		h := if hin::DOWN == 0 { 0 } else { dom::up_cls(hin::DOWN, "music-queue-drag-handle") }; r := if h == 0 { 0 } else { dom::up_cls(h, "music-queue-row") }
+		if r != 0: DRAGE = str(dom::attrv(r, "data-entry-id")); page::cls(r, "dragging", true); dom::DIRTY = 1
+		return
+	r := if hin::HOT == 0 { 0 } else { dom::up_cls(hin::HOT, "music-queue-row") }
+	if hin::DOWN != 0:
+		if r != OVER:
+			if OVER != 0: page::cls(OVER, "drag-over", false)
+			OVER = if r != 0 && dom::attrv(r, "data-entry-id") != DRAGE[..] { r } else { 0 }
+			if OVER != 0: page::cls(OVER, "drag-over", true)
+			dom::DIRTY = 1
+		return
+	if OVER != 0: core::mus_move(s, DRAGE[..], dom::attrv(OVER, "data-entry-id"))
+	DRAGE.clear(); OVER = 0; QHTML.clear(); s.rev += 1
+lock(id const byte[:], k const byte[:], can bool):
+	n := page::el(id)
+	if n == 0: return
+	page::flag(n, "disabled", !can); page::attr(n, "title", page::tr(if can { k } else { "toasts.music_stop_forbidden" })[..])
+volume(s core::Srv&, v int):
+	MVOL = clamp(v, 0, 100); prefs::set(s, "music.volume", str(MVOL)[..]); s.rev += 1
+sync(s core::Srv&):
+	on := core::in_call(s) && s.mus.on
+	if s.mus.rgen != RGEN: RGEN = s.mus.rgen; pick(s)
+	if !on:
+		if POP != 0: popin(s)
+		tiles::show("music-panel", false); page::fill(page::el("music-embed-container"), ""); TRACK.clear(); MIN = false; GEN = s.mus.gen
+		n := page::el("music-indicator")
+		if n != 0: dom::detach(n); dom::DIRTY = 1
+		return
+	spot := find(s.mus.url[..], "spotify.com") >= 0; cloud := find(s.mus.url[..], "soundcloud.com") >= 0; can := allowed(s)
+	if s.mus.gen != GEN || TRACK[..] != s.mus.tid[..]:
+		fresh := s.mus.gen != GEN; GEN = s.mus.gen; TRACK = copy(s.mus.tid); MIN = POP != 0
+		page::fill(if POP != 0 { tiles::kid(POP, "music-pip-embed") } else { page::el("music-embed-container") }, embed(s)[..]); dom::DIRTY = 1
+		by := if s.mus.by.len > 0 { copy(s.mus.by) } else { page::tr("voice.someone") }; plat := platform(s.mus.url[..])
+		words := if s.mus.from[..] == "spotify" { page::t1("voice.music_shared_spotify", "user", by[..]) } else { page::sub(page::t1("voice.music_shared", "platform", plat[..])[..], "user", by[..]) }
+		page::fill(page::el("music-panel-label"), str("<span class=\"music-pip-label-icon\" aria-hidden=\"true\">🎶</span> ", vfmt::e(words[..]))[..])
+		who := if s.mus.uid == s.uid { page::tr("voice_runtime.you_shared") } else { page::t1("voice_runtime.user_shared", "user", by[..]) }; via := if s.mus.from[..] == "spotify" { str("Spotify (via YouTube)") } else { copy(plat) }
+		if fresh: panels::toast(page::sub(page::t1("voice_runtime.shared_platform", "who", who[..])[..], "platform", via[..])[..], "info")
+	tiles::show("music-panel", !MIN && POP == 0, "flex")
+	ind ~= page::el("music-indicator"); head := dom::firstcls(page::TOP, "voice-controls")
+	if !MIN && ind != 0: dom::detach(ind); dom::DIRTY = 1
+	if MIN && ind == 0 && head != 0: ind = view::made("button", "music-indicator", "music-indicator", str("🎵 ", vfmt::e(page::tr("voice.music_playing")[..]))[..]); page::attr(ind, "title", page::tr("voice.music_show_player")[..]); dom::before(head, ind, 0); dom::DIRTY = 1
+	next := if s.mus.q.len > 0 { page::t1("voice_runtime.up_next", "title", clip(s.mus.q[0].title[..], 54)[..]) } else { page::tr("media.music_up_next_empty") }; tip := if s.mus.q.len > 0 { copy(s.mus.q[0].title) } else { page::tr("voice_runtime.nothing_queued") }
+	for id ["music-up-next", "music-pip-up-next"]: page::text(page::el(id), next[..]); page::attr(page::el(id), "title", tip[..])
+	hint := if s.mus.hint.len == 0 { str("") } else { page::t1(s.mus.hint[..], "user", s.mus.hwho[..]) }
+	for id ["music-activity-hint", "music-pip-activity-hint"]: page::text(page::el(id), hint[..])
+	for id ["music-play-pause-btn", "music-pip-pp"]: page::text(page::el(id), if s.mus.play { "⏸" } else { "▶" }); lock(id, "media.music_play_pause", can)
+	for id ["music-play-pause-btn", "music-seek-slider", "music-time-current", "music-time-duration"]: tiles::show(id, !spot)
+	tiles::show("music-next-btn", !spot && (cloud || s.mus.q.len > 0))
+	lock("music-seek-slider", "media.music_seek", can); lock("music-next-btn", "media.music_next", can); lock("music-stop-btn", "media.music_stop", can); lock("music-pip-close", "media.music_stop", can)
+	pos := core::mus_pos(s); page::text(page::el("music-time-current"), mmss(pos)[..]); page::text(page::el("music-time-duration"), mmss(s.mus.dur)[..])
+	sk := page::el("music-seek-slider"); pct := if s.mus.dur > 0.0 { clamp(pos * 100.0 / s.mus.dur, 0.0, 100.0) } else { 0.0 }; tenth := str((pct * 10.0) as int / 10, ".", (pct * 10.0) as int % 10)
+	if sk != 0 && hin::SLIDE != sk && hin::value(sk)[..] != tenth[..]: hin::setvalue(sk, tenth[..])
+	for id ["music-volume-slider", "music-pip-vol"]:
+		v := page::el(id)
+		if v != 0 && hin::SLIDE != v && hin::value(v)[..] != str(MVOL)[..]: hin::setvalue(v, str(MVOL)[..])
+	for id ["music-mute-btn", "music-pip-mute"]: page::text(page::el(id), if MVOL == 0 { "🔇" } else { "🔊" })
+	for id ["music-volume-slider", "music-mute-btn"]: page::flag(page::el(id), "disabled", spot)
+	page::attr(page::el("music-volume-slider"), "title", page::tr(if spot { "media.spotify_volume_hint" } else { "media.music_volume" })[..]); page::attr(page::el("music-mute-btn"), "title", page::tr(if spot { "media.spotify_volume_hint" } else { "media.mute_unmute" })[..])
+	pb := page::el("music-popout-btn"); page::text(pb, if POP != 0 { "⧈" } else { "⧉" }); page::attr(pb, "title", page::tr(if POP != 0 { "media.pop_back_in" } else { "media.music_popout" })[..])
+	if modal::isopen("music-queue-modal"): queue(s)
+mounted(s core::Srv&):
+	MIN = false; POP = 0; FULL = false; TRACK.clear(); QHTML.clear(); DRAGE.clear(); OVER = 0; GEN = s.mus.gen; RGEN = s.mus.rgen
+	raw := prefs::get(s, "music.volume", "80"); v, ok := parse_int(raw[..]); MVOL = if ok { clamp(v, 0, 100) } else { 80 }
+stop(s core::Srv&):
+	if allowed(s) { core::mus_stop(s) } else { panels::toast(page::tr("toasts.music_stop_forbidden")[..], "error") }
+click(s core::Srv&, n int) bool:
+	off := modal::owner(n, "disabled") != 0
+	if modal::named(n, "voice-listen-together-btn") || modal::named(n, "music-share-btn"): if !off { open(s) }; return true
+	if modal::named(n, "cancel-music-btn"): modal::close("music-modal"); return true
+	if modal::named(n, "share-music-btn"): share(s, false); return true
+	if modal::named(n, "share-music-playlist-btn"): share(s, true); return true
+	if modal::named(n, "close-music-queue-btn"): modal::close("music-queue-modal"); return true
+	if modal::named(n, "shuffle-music-queue-btn"): core::mus_shuffle(s); return true
+	if modal::named(n, "music-indicator"):
+		if POP != 0 { popin(s) } else { MIN = false }
+		s.rev += 1; return true
+	if dom::up_cls(n, "music-queue-remove-btn") != 0: core::mus_rm(s, dom::attrv(dom::up_cls(n, "music-queue-row"), "data-entry-id")); return true
+	if modal::named(n, "music-search-picker"):
+		it := dom::up_cls(n, "music-search-picker-item")
+		if it != 0: core::mus_emit(s, "music-share", str(",\"url\":\"https://www.youtube.com/watch?v=", dom::attrv(it, "data-video-id"), "\",\"title\":", core::jq(dom::attrv(it, "data-title")))[..]); closepick()
+		if dom::up_cls(n, "music-search-picker-more") != 0: q := copy(s.mus.rq); core::mus_search(s, q[..], s.mus.roff + 5); closepick(); panels::toast(page::tr("toasts.loading_more")[..], "info")
+		if dom::up_cls(n, "music-search-picker-close") != 0 || dom::up_cls(n, "music-search-picker-cancel") != 0: closepick()
+		return true
+	if !modal::named(n, "music-panel") && !modal::named(n, "music-pip-overlay"): return false
+	if off: return true
+	if modal::named(n, "music-play-pause-btn") || modal::named(n, "music-pip-pp"): core::mus_ctl(s, !s.mus.play)
+	if modal::named(n, "music-next-btn"): core::mus_done(s, true, s.mus.dur)
+	if modal::named(n, "music-stop-btn") || modal::named(n, "music-pip-close"): stop(s)
+	if modal::named(n, "music-close-btn"): MIN = true; s.rev += 1
+	if modal::named(n, "music-popout-btn") || modal::named(n, "music-pip-popin"): popout(s)
+	if modal::named(n, "music-pip-fullscreen"): big()
+	if modal::named(n, "music-queue-btn") || modal::named(n, "music-pip-queue-btn"): QHTML.clear(); queue(s); modal::open("music-queue-modal")
+	if modal::named(n, "music-mute-btn") || modal::named(n, "music-pip-mute"):
+		if MVOL > 0: PREV = MVOL; volume(s, 0)
+		else: volume(s, PREV)
+	true
+double(n int) bool:
+	if POP == 0 || !modal::named(n, "music-pip-embed"): return false
+	big(); true
+changed(s core::Srv&, n int) bool:
+	id := dom::attrv(n, "id"); raw := hin::value(n); v, ok := parse_int(raw[..])
+	if id == "music-volume-slider" || id == "music-pip-vol": if ok { volume(s, v) }; return true
+	if id == "music-pip-opacity": if ok { prefs::set(s, "pip.opacity", str(v)[..]); page::setstyle(POP, "opacity", str(v as real / 100.0)[..]) }; return true
+	if id == "music-seek-slider":
+		x, fine := parse_flt(raw[..])
+		if fine && s.mus.dur > 0.0 && allowed(s): core::mus_seek(s, s.mus.dur * clamp(x, 0.0, 100.0) / 100.0)
+		return true
+	if id == "music-link-input": preview(s, vfmt::trim(raw[..])[..]); return true
+	false
+escape(s core::Srv&) bool:
+	if FULL: big(); return true
+	if page::el("music-search-picker") != 0: closepick(); return true
+	false
+```

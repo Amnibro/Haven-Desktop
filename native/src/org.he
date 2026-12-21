@@ -4,6 +4,7 @@ use page
 use hv_dom
 use hv_input
 use modals
+use ctl
 use panels
 use prefs
 use vfmt
@@ -21,6 +22,7 @@ SRVL ~= true
 CSORT byte[>..] ~= []
 TPLGEN ~= -1
 DMOPEN ~= false
+ANNOUNCE ~= false
 opt(v const byte[:], lb const byte[:], sel bool) byte[>..]: str("<option value=\"", vfmt::e(v)[..], "\"", if sel { " selected" } else { "" }, ">", vfmt::e(lb)[..], "</option>")
 dm_sort_mode(s core::Srv&) byte[>..]:
 	v := prefs::get(s, "dm.sort", "")
@@ -226,8 +228,11 @@ render_hidden(s core::Srv&):
 	o byte[>..] ~= []
 	for i s.chans.len:
 		if s.chans[i].dm || !core::coded(s, 1, s.chans[i].code[..]): continue
-		o.append(str("<div class=\"organize-item\" style=\"display:flex;align-items:center;justify-content:space-between\"><span># ", vfmt::e(s.chans[i].name[..])[..], "</span><button type=\"button\" class=\"btn-sm unhide-ch-btn\" data-unhide-code=\"", vfmt::e(s.chans[i].code[..])[..], "\">", vfmt::e(page::tr("channels.unhide")[..])[..], "</button></div>")[..])
-	if o.len == 0: o.append(str("<p class=\"muted-text\" style=\"text-align:center;padding:20px\">", vfmt::e(page::tr("channels.no_hidden")[..])[..], "</p>")[..])
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(s.chans[i].js[..], d)
+		if o.len == 0: o.append(str("<button type=\"button\" class=\"btn-sm\" style=\"margin-bottom:10px\" data-unhide-all=\"1\">", vfmt::e(page::tr("channels.show_all_hidden")[..])[..], "</button>")[..])
+		o.append(str("<div style=\"display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--border-color,rgba(255,255,255,0.08))\"><span style=\"flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\">", if core::gi(d, r, "is_private") != 0 || core::gb(d, r, "is_private") { "🔒 " } else { "# " }, vfmt::e(s.chans[i].name[..])[..], "</span><button type=\"button\" class=\"btn-sm\" data-unhide-code=\"", vfmt::e(s.chans[i].code[..])[..], "\">", vfmt::e(page::tr("channels.unhide_channel")[..])[..], "</button></div>")[..])
+	if o.len == 0: o.append(str("<p style=\"opacity:0.6;font-size:0.85rem;text-align:center;padding:16px\">", vfmt::e(page::tr("channels.no_hidden_channels")[..])[..], "</p>")[..])
 	page::fill(page::el("hidden-channels-content"), o[..])
 open_code_settings(s core::Srv&, code const byte[:]):
 	k := core::find_chan(s, code)
@@ -284,7 +289,9 @@ sync_templates(s core::Srv&):
 apply_template(s core::Srv&, val const byte[:]):
 	delbtn := page::el("new-channel-template-del")
 	if delbtn != 0: page::setstyle(delbtn, "display", if starts_with(val, "s:") { "" } else { "none" })
-	for id ["new-channel-private", "new-channel-forum", "new-channel-readonly", "new-channel-temporary"]: dom::unset(page::el(id), "checked")
+	ANNOUNCE = val == "b:announcements"
+	for id ["new-channel-private", "new-channel-forum", "new-channel-readonly", "new-channel-temporary", "new-channel-add-all"]: dom::unset(page::el(id), "checked")
+	if val == "b:announcements" || val == "b:event": dom::setattr(page::el("new-channel-add-all"), "checked", "")
 	for id ["new-channel-media", "new-channel-voice"]: dom::setattr(page::el(id), "checked", "")
 	hin::setvalue(page::el("new-channel-slowmode"), "0")
 	hin::setvalue(page::el("new-channel-topic"), "")
@@ -304,7 +311,11 @@ apply_template(s core::Srv&, val const byte[:]):
 		while c >= 0:
 			if core::gs(td, c, "name")[..] == nm:
 				f := json::member(td, c, "fields")
+				ANNOUNCE = core::gb(td, f, "announcement")
 				if core::gb(td, f, "isPrivate"): dom::setattr(page::el("new-channel-private"), "checked", "")
+				if core::gb(td, f, "temporary"): dom::setattr(page::el("new-channel-temporary"), "checked", "")
+				if core::gb(td, f, "addAllMembers") && !core::gb(td, f, "isPrivate"): dom::setattr(page::el("new-channel-add-all"), "checked", "")
+				if core::gi(td, f, "duration") > 0: hin::setvalue(page::el("new-channel-duration"), str(core::gi(td, f, "duration"))[..])
 				if core::gb(td, f, "isForum"): dom::setattr(page::el("new-channel-forum"), "checked", "")
 				if core::gb(td, f, "readOnly"): dom::setattr(page::el("new-channel-readonly"), "checked", "")
 				if json::member(td, f, "mediaEnabled") >= 0 && !core::gb(td, f, "mediaEnabled"): dom::unset(page::el("new-channel-media"), "checked")
@@ -312,7 +323,30 @@ apply_template(s core::Srv&, val const byte[:]):
 				hin::setvalue(page::el("new-channel-slowmode"), str(core::gi(td, f, "slowMode"))[..])
 				hin::setvalue(page::el("new-channel-topic"), core::gs(td, f, "topic")[..])
 			c = td.nodes[c].next
+	slow := hin::value(page::el("new-channel-slowmode"))
+	topic := hin::value(page::el("new-channel-topic"))
+	if topic.len > 0 || (slow.len > 0 && slow[..] != "0") || dom::hasattr(page::el("new-channel-readonly"), "checked") || !dom::hasattr(page::el("new-channel-media"), "checked") || !dom::hasattr(page::el("new-channel-voice"), "checked"): page::attr(page::el("new-channel-more"), "open", "")
+	duration()
 	dom::DIRTY = 1
+duration():
+	page::setstyle(page::el("temp-channel-duration-row"), "display", if dom::hasattr(page::el("new-channel-temporary"), "checked") { "" } else { "none" })
+	dom::DIRTY = 1
+tempform():
+	page::setstyle(page::el("create-section-body"), "display", "")
+	page::cls(page::el("create-section-body"), "collapsed", false)
+	page::text(page::el("create-section-arrow"), "▾")
+	page::attr(page::el("new-channel-temporary"), "checked", "")
+	duration()
+	hin::focus(page::el("new-channel-name"), false)
+created(s core::Srv&):
+	for id ["new-channel-private", "new-channel-temporary", "new-channel-add-all", "new-channel-calendar"]: page::noattr(page::el(id), "checked")
+	forum := dom::hasattr(page::el("new-channel-forum"), "checked")
+	apply_template(s, "b:chat")
+	if forum: page::attr(page::el("new-channel-forum"), "checked", "")
+	hin::setvalue(page::el("new-channel-template"), "b:chat")
+drop_template(s core::Srv&):
+	v := hin::value(page::el("new-channel-template"))
+	if starts_with(v[..], "s:"): ctl::ask(80, 0, page::tr("app.sidebar.templates.delete_title")[..], page::t1("app.sidebar.templates.delete_prompt", "name", v[2..])[..], page::tr("modals.common.delete")[..], true)
 del_template(s core::Srv&):
 	v := hin::value(page::el("new-channel-template"))
 	if !starts_with(v[..], "s:"): return
@@ -352,7 +386,7 @@ click(s core::Srv&, n int) bool:
 	if modal::named(n, "dm-sort-btn"): toggle_dm_sort(s, page::el("dm-sort-btn")); return true
 	if modal::named(n, "sub-channel-panel-btn"): open_sub_panel(s); return true
 	if modal::named(n, "channel-code-settings-btn"): open_code_settings(s, s.cur[..]); return true
-	if modal::named(n, "new-channel-template-del"): del_template(s); return true
+	if modal::named(n, "new-channel-template-del"): drop_template(s); return true
 	if modal::named(n, "code-settings-modal"):
 		if modal::named(n, "code-settings-cancel-btn"): modal::close("code-settings-modal"); return true
 		if modal::named(n, "code-rotate-now-btn"): net::sio_emit(s.ss[0], "rotate-channel-code", core::arg(CSCODE[..], "")[..]); panels::toast(page::tr("channels.code_rotated")[..], "success"); return true
@@ -376,6 +410,10 @@ click(s core::Srv&, n int) bool:
 		return true
 	if modal::named(n, "hidden-channels-modal"):
 		if modal::named(n, "hidden-channels-close-btn"): modal::close("hidden-channels-modal"); return true
+		if modal::owner(n, "data-unhide-all") != 0:
+			for i s.chans.len: if core::coded(s, 1, s.chans[i].code[..]): core::codeflip(s, 1, s.chans[i].code[..])
+			modal::close("hidden-channels-modal"); s.rev += 1
+			return true
 		ub := modal::owner(n, "data-unhide-code")
 		if ub != 0:
 			uc := dom::attrv(ub, "data-unhide-code")
@@ -618,6 +656,10 @@ changed(s core::Srv&, n int) bool:
 	if id == "new-channel-template":
 		v := hin::value(n)
 		apply_template(s, v[..])
+		return true
+	if id == "new-channel-temporary": duration(); return true
+	if id == "new-channel-forum" || id == "new-channel-calendar":
+		if dom::hasattr(n, "checked"): page::noattr(page::el(if id == "new-channel-forum" { "new-channel-calendar" } else { "new-channel-forum" }), "checked")
 		return true
 	if id == "organize-global-sort":
 		v := hin::value(n)

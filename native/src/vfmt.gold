@@ -7,6 +7,7 @@ use std, os
 use core
 use tstamp
 use lang
+use page
 struct Names { name byte[>..] = [], to byte[>..] = [], id int = 0 }
 PEOPLE Names[>..] ~= []
 ROOMS Names[>..] ~= []
@@ -632,6 +633,47 @@ medialine(l const byte[:]) bool:
 	if uploadimage(t) || starts_with(t, "e2e-file:"): return true
 	nm byte[>..] ~= []; u byte[>..] ~= []; z byte[>..] ~= []
 	filematch(t, nm, u, z)
+GRID ~= 1
+videoname(u const byte[:]) bool:
+	l := lower(u)
+	for x [".mp4", ".webm", ".mov", ".m4v"]: if l.len > x.len && l[l.len - x.len..] == x: return true
+	false
+gridkind(l const byte[:]) int:
+	t ~= trim(l)
+	nm byte[>..] ~= []; u byte[>..] ~= []; z byte[>..] ~= []
+	if filematch(t, nm, u, z): return if videoname(u[..]) { 2 } else { 0 }
+	if starts_with(t, "spoiler-img:"): t = t[12..t.len]
+	if uploadimage(t) || (starts_with(t, "e2e-img:image/") && find(t, ":/uploads/") > 0) { 1 } else { 0 }
+gridrows(n int) const byte[:]: if n == 2 { "2" } else if n == 4 { "22" } else if n == 5 { "23" } else if n == 6 { "33" } else if n == 7 { "133" } else if n == 8 { "233" } else { "333" }
+gridratio(n int) const byte[:]: if n == 2 { "2 / 1" } else if n == 3 || n == 4 { "4 / 3" } else if n == 5 { "6 / 5" } else if n == 6 { "3 / 2" } else { "1 / 1" }
+gridspan(n int, i int) byte[>..]:
+	if i >= n: return str("grid-column:span 1;grid-row:span 1")
+	if n == 3: return str("grid-column:span 3;grid-row:span ", if i == 0 { 2 } else { 1 })
+	at ~= i
+	for c gridrows(n):
+		k := (c - '0') as int
+		if at < k: return str("grid-column:span ", 6 / k, ";grid-row:span 1")
+		at -= k
+	str("")
+recursive mediagrid(run const byte[>..][:], copylabel const byte[:], spoilerlabel const byte[:]) byte[>..]:
+	n := run.len as int
+	wide := GRID == 2
+	top := min(n, 9)
+	more := if n > 9 && !wide { n - 8 } else { 0 }
+	box := if wide { str("") } else { str(" style=\"aspect-ratio:", gridratio(top), ";grid-template-rows:repeat(", if top == 3 { 2 } else { gridrows(top).len as int }, ",minmax(0,1fr))\"") }
+	o ~= str("<div class=\"media-grid", if wide { " is-stacked" } else { "" }, "\" data-count=\"", n, "\" data-layout=\"", if wide { "stacked" } else { "grid" }, "\" role=\"group\" aria-label=\"", e(page::t1("media_grid.label", "count", str(n)[..])[..])[..], "\"", box[..], ">")
+	for i n:
+		clip := gridkind(run[i][..]) == 2
+		nm byte[>..] ~= []; u byte[>..] ~= []; z byte[>..] ~= []
+		if clip: filematch(trim(run[i][..]), nm, u, z)
+		o.append(str("<div class=\"media-grid-tile", if clip { " is-video" } else { "" }, if !wide && i >= top { " mg-hidden" } else { "" }, "\"")[..])
+		if !wide: o.append(str(" style=\"", gridspan(top, i)[..], "\"")[..])
+		if clip: o.append(str(" data-video-src=\"", e(u[..])[..], "\" role=\"button\" tabindex=\"0\" title=\"", e(page::tr("media_grid.play_video")[..])[..], "\"><video class=\"media-grid-video\" src=\"", e(u[..])[..], "\" preload=\"metadata\" muted playsinline></video><span class=\"media-grid-play\" aria-hidden=\"true\">▶</span>")[..])
+		else: o.append(str(">", format(trim(run[i][..]), copylabel, spoilerlabel)[..])[..])
+		if more > 0 && i == top - 1: o.append(str("<span class=\"media-grid-more\" title=\"", e(page::t1("media_grid.more", "count", str(more)[..])[..])[..], "\">+", more, "</span>")[..])
+		o.append("</div>")
+	o.append("</div>")
+	o
 trim(s const byte[:]) const byte[:]:
 	a ~= 0
 	b ~= s.len
@@ -664,8 +706,17 @@ recursive format(src const byte[:], copylabel const byte[:], spoilerlabel const 
 		for k at.len - 1: if medialine(s[at[k]..min(at[k + 1] - 1, s.len)]): media = true
 		if media:
 			text byte[>..] ~= []
+			run byte[>..][>..] ~= []
 			for k at.len - 1:
 				l := s[at[k]..min(at[k + 1] - 1, s.len)]
+				if GRID > 0 && gridkind(l) > 0:
+					pair := run.len > 0 || (k + 2 < at.len && gridkind(s[at[k + 1]..min(at[k + 2] - 1, s.len)]) > 0)
+					if pair:
+						if run.len == 0 && trim(text[..]).len > 0: o.append(str("<div class=\"content-text-part\">", format(text[..], copylabel, spoilerlabel)[..], "</div>")[..])
+						text.clear()
+						run.push(cp(l))
+						if k + 2 >= at.len || gridkind(s[at[k + 1]..min(at[k + 2] - 1, s.len)]) == 0: o.append(mediagrid(run[..], copylabel, spoilerlabel)[..]); run.clear()
+						continue
 				if !medialine(l):
 					if text.len > 0: text.push('\n')
 					text.append(l)

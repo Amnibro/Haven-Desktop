@@ -1,0 +1,594 @@
+namespace tiles
+use core
+use calls
+use page
+use hv_dom
+use hv_input
+use hv_layout
+use hv_paint
+use modals
+use prefs
+use usr
+use view
+use vfmt
+use json
+use gfx
+struct Live { uid int, kind int, tick int, at real, seen bool, w int, h int }
+struct Tile { uid int = 0, kind int = 1, node int = 0, hid bool = false, shut bool = false, mute bool = false, mini bool = false, pop int = 0, live bool = false, born real = 0.0 }
+RING ~= 0
+FRAMES Live[>..] ~= []
+TILES Tile[>..] ~= []
+SEENS int[>..] ~= []
+OFFERS int[>..] ~= []
+CMIN ~= false
+SMIN ~= false
+FOCUSC ~= 0
+FOCUSS ~= 0
+FULL ~= 0
+FSEL int[>..] ~= []
+FFOC ~= 0
+FALL ~= false
+FKEY int[>..] ~= []
+FPOP ~= 0
+FAT ~= 0.0
+FMX ~= 0.0
+FMY ~= 0.0
+FSIG byte[>..] ~= []
+FLAY byte[>..] ~= []
+PFULL ~= 0
+GRAB ~= 0
+GNODE ~= 0
+GX ~= 0.0
+GY ~= 0.0
+framekey(uid int, kind int) byte[>..]: str("haven-call-", uid, "-", kind)
+key(uid int, kind int) int: uid * 4 + kind
+slot(k int) int:
+	for i TILES.len: if key(TILES[i].uid, TILES[i].kind) == k: return i
+	-1
+of(n int) int:
+	for i TILES.len: if n != 0 && (modal::inside(TILES[i].node, n) || (TILES[i].pop != 0 && modal::inside(TILES[i].pop, n))): return i
+	-1
+has(l int[>..]&, v int) bool:
+	for x l: if x == v: return true
+	false
+drop(l int[>..]&, v int):
+	i ~= l.len
+	while i > 0:
+		i -= 1
+		if l[i] == v: remove_at(l, i)
+grid(kind int) int: page::el(if kind == 1 { "webcam-grid" } else { "screen-share-grid" })
+box(kind int) int: page::el(if kind == 1 { "webcam-container" } else { "screen-share-container" })
+kid(n int, c const byte[:]) int: if n == 0 { 0 } else { dom::firstcls(n, c) }
+who(s core::Srv&, uid int, own bool = true) byte[>..]:
+	if uid == s.uid: return if own { page::tr("voice_runtime.you") } else { copy(s.me) }
+	k := core::vu_at(s, uid)
+	nm := if k >= 0 { copy(s.vu[k].name) } else { core::uname(s, uid) }; nick := usr::nick(s, uid, nm[..])
+	if nick.len > 0 { nick } else { page::tr("voice.someone") }
+label(s core::Srv&, i int) byte[>..]: str(who(s, TILES[i].uid, false)[..], " · ", page::tr(if TILES[i].kind == 1 { "voice.panel.camera" } else { "voice.screen_share" })[..])
+video(uid int, kind int, css const byte[:]) byte[>..]: str("<video data-hv-frame=\"", framekey(uid, kind)[..], "\" style=\"", css, "\"></video>")
+button(c const byte[:], k const byte[:], icon const byte[:]) byte[>..]:
+	t := page::tr(k)
+	str("<button class=\"", c, "\" title=\"", vfmt::e(t[..])[..], "\" aria-label=\"", vfmt::e(t[..])[..], "\">", icon, "</button>")
+upload(uid int, kind int, tick int, at real, px byte[:], w int, h int):
+	k ~= -1
+	for i FRAMES.len: if FRAMES[i].uid == uid && FRAMES[i].kind == kind: k = i
+	if k < 0: k = FRAMES.len; FRAMES.push(Live{uid, kind, -1, 0.0, true, 0, 0})
+	FRAMES[k].seen = true
+	if FRAMES[k].tick == tick && FRAMES[k].at == at: return
+	FRAMES[k].tick = tick; FRAMES[k].at = at
+	fk := framekey(uid, kind)
+	paint::image(dom::atom(fk[..]), px, w, h, true); hin::REPAINT = true
+	if FRAMES[k].w == w && FRAMES[k].h == h: return
+	FRAMES[k].w = w; FRAMES[k].h = h; layout::image(fk[..], w, h)
+	t := slot(key(uid, kind))
+	if t >= 0: hin::dirty(TILES[t].node)
+seenby(uid int, kind int) bool:
+	i := slot(key(uid, kind))
+	if i < 0: return false
+	if TILES[i].pop != 0 || has(FSEL, key(uid, kind)): return true
+	!TILES[i].hid && !TILES[i].mini && !(if kind == 1 { CMIN } else { SMIN })
+frames(s core::Srv&):
+	for i FRAMES.len: FRAMES[i].seen = false
+	if core::in_call(s) && TILES.len > 0:
+		for i s.call[0].peers.len:
+			let p .= s.call[0].peers[i]
+			for j p.vs.len:
+				let v .= p.vs[j]
+				if j > 7 || v.n == 0 || clock() - v.at > 3.0 || v.rgba.len != v.w * v.h * 4: continue
+				kind := core::tile_kind(s, i, j)
+				if seenby(p.id, kind): upload(p.id, kind, v.n, v.at, v.rgba[..], v.w, v.h)
+		if s.call[0].vid > 0 && s.call[0].src.len > 0 && s.call[0].vfn > 0 && seenby(s.uid, s.call[0].vid):
+			let own .= s.call[0].src[0]
+			upload(s.uid, s.call[0].vid, s.call[0].vfn, 0.0, own.px[..], own.w, own.h)
+	i ~= FRAMES.len
+	while i > 0:
+		i -= 1
+		if FRAMES[i].seen: continue
+		empty byte[>..] ~= []; empty.resize(4, 0)
+		paint::image(dom::atom(framekey(FRAMES[i].uid, FRAMES[i].kind)[..]), empty[..], 1, 1); hin::REPAINT = true; remove_at(FRAMES, i)
+show(id const byte[:], on bool, d const byte[:] = ""):
+	n := page::el(id)
+	if n != 0: page::setstyle(n, "display", if on { d } else { "none" })
+make(s core::Srv&, uid int, kind int) int:
+	cam := kind == 1; o byte[>..] ~= []
+	o.append(video(uid, kind, if cam && uid == s.uid { "transform:scaleX(-1)" } else { "" })[..])
+	o.append(str("<div class=\"", if cam { "webcam" } else { "screen-share" }, "-tile-label\"></div>")[..])
+	if !cam:
+		vol := core::vol_of(s, 0 - uid)
+		o.append(str("<div class=\"stream-audio-controls\" id=\"stream-controls-", uid, "\">", button("stream-mute-btn", "media.stream_mute", "🔊")[..], "<input type=\"range\" class=\"stream-vol-slider\" min=\"0\" max=\"200\" value=\"", vol, "\" title=\"", vfmt::e(page::tr("media.stream_volume")[..])[..], "\"><span class=\"stream-vol-pct\">", vol, "%</span></div>")[..])
+	o.append(button("stream-popout-btn", if cam { "media.pop_out_camera" } else { "media.pop_out_stream" }, "⧉")[..])
+	o.append(button("stream-fullscreen-btn", "media.fullscreen", "⛶")[..])
+	o.append(button("stream-minimize-btn", if cam { "media.minimize" } else { "media.stream_minimize" }, "─")[..])
+	o.append(button("stream-close-btn", if cam { "media.close_camera" } else { "media.stream_close" }, "✕")[..])
+	n := view::made("div", str(if cam { "webcam" } else { "screen" }, "-tile-", uid)[..], if cam { "webcam-tile" } else { "screen-share-tile" }, o[..])
+	dom::before(grid(kind), n, 0); dom::DIRTY = 1
+	n
+want(s core::Srv&, uid int, kind int, hid bool):
+	i ~= slot(key(uid, kind))
+	if i < 0:
+		if grid(kind) == 0: return
+		TILES.push(Tile{uid: uid, kind: kind, node: make(s, uid, kind), born: clock()}); i = TILES.len - 1
+		if kind == 1: CMIN = false
+		else: SMIN = false
+	TILES[i].live = true
+	if kind == 2 && uid != s.uid: TILES[i].hid = hid
+quiet(s core::Srv&, i int):
+	if TILES[i].uid == s.uid || TILES[i].kind != 2: return
+	on := TILES[i].mute || (TILES[i].hid && TILES[i].shut)
+	if core::hushed(s, 0 - TILES[i].uid) != on: core::hush(s, 0 - TILES[i].uid, on)
+unpop(i int):
+	if TILES[i].pop == 0: return
+	if PFULL == TILES[i].pop: pipfull(PFULL)
+	dom::detach(TILES[i].pop); dom::DIRTY = 1; TILES[i].pop = 0
+gone(s core::Srv&, i int):
+	k := key(TILES[i].uid, TILES[i].kind)
+	unpop(i)
+	drop(FSEL, k)
+	if FULL == k: leave(s)
+	if FOCUSC == TILES[i].node: focus(s, 1, 0)
+	if FOCUSS == TILES[i].node: focus(s, 2, 0)
+	TILES[i].mute = false; TILES[i].hid = false; quiet(s, i)
+	dom::detach(TILES[i].node); dom::DIRTY = 1; remove_at(TILES, i)
+hide(s core::Srv&, i int, hid bool, shut bool = false):
+	TILES[i].hid = hid; TILES[i].shut = shut
+	if TILES[i].uid != s.uid: core::tile_set(s, TILES[i].uid, 2, hid)
+	quiet(s, i)
+	if hid:
+		if FULL == key(TILES[i].uid, 2): leave(s)
+		drop(FSEL, key(TILES[i].uid, 2))
+		if FOCUSS == TILES[i].node: focus(s, 2, 0)
+	s.rev += 1
+reveal(s core::Srv&):
+	for i TILES.len: if TILES[i].kind == 2 && TILES[i].hid: hide(s, i, false)
+	SMIN = false; s.rev += 1
+watch(s core::Srv&, uid int):
+	k := core::vst_find(s, uid)
+	if k < 0 || !s.vst[k].scron: core::tell(s, "voice.sharing_ended", "info", page::t1("voice.sharing_ended", "who", who(s, uid)[..])[..], "who", who(s, uid)[..]); return
+	drop(OFFERS, uid)
+	core::tile_set(s, uid, 2, false); SMIN = false
+	i := slot(key(uid, 2))
+	if i >= 0: hide(s, i, false)
+	s.rev += 1
+watched(uid int) bool:
+	i := slot(key(uid, 2))
+	i >= 0 && !TILES[i].hid && !SMIN
+offer(s core::Srv&, uid int):
+	if has(SEENS, uid): return
+	SEENS.push(uid)
+	if prefs::get(s, "ctl.auto-accept-streams", "1")[..] != "0": return
+	OFFERS.push(uid); core::tile_set(s, uid, 2, true)
+	core::tell(s, "voice.sharing_started", "info", page::t1("voice.sharing_started", "who", who(s, uid)[..])[..], "who", who(s, uid)[..], "voice_runtime.join", str(uid)[..], 8.0)
+size(s core::Srv&, kind int, always bool = false):
+	raw := prefs::get(s, if kind == 1 { "webcam.size" } else { "stream.size" }, if !always { "" } else if kind == 1 { "25" } else { "50" })
+	vh, ok := parse_int(raw[..])
+	foc := (if kind == 1 { FOCUSC } else { FOCUSS }) != 0
+	if !ok && !foc: return
+	tall := if foc { str("") } else { str(vh, "vh") }; mid := if foc { str("") } else { str(vh - 2, "vh") }; low := if foc { str("") } else { str(vh - 4, "vh") }; wide := if foc { str("") } else { str(max(vh as real * 1.33, 15.0), "vw") }
+	page::setstyle(box(kind), "max-height", tall[..])
+	page::setstyle(grid(kind), "max-height", mid[..])
+	for i TILES.len:
+		if TILES[i].kind != kind: continue
+		if TILES[i].node != 0 && dom::NODES[TILES[i].node].first != 0: page::setstyle(dom::NODES[TILES[i].node].first as int, "max-height", low[..])
+		if kind == 1: page::setstyle(TILES[i].node, "max-width", wide[..])
+focus(s core::Srv&, kind int, n int):
+	cam := kind == 1; old := if cam { FOCUSC } else { FOCUSS }
+	now := if n == old { 0 } else { n }
+	if old != 0: page::cls(old, if cam { "webcam-focused" } else { "stream-focused" }, false)
+	if cam { FOCUSC = now } else { FOCUSS = now }
+	if now != 0: page::cls(now, if cam { "webcam-focused" } else { "stream-focused" }, true)
+	page::cls(box(kind), if cam { "webcam-focus-mode" } else { "stream-focus-mode" }, now != 0)
+	size(s, kind, true); dom::DIRTY = 1
+layouts(s core::Srv&, kind int):
+	mode := prefs::get(s, if kind == 1 { "webcam.layout" } else { "stream.layout" }, "auto")
+	for m ["vertical", "side-by-side", "grid-2x2"]: page::cls(grid(kind), str("layout-", m)[..], mode[..] == m)
+	o := page::el(if kind == 1 { "webcam-layout-menu" } else { "stream-layout-menu" })
+	c ~= if o == 0 { 0 } else { dom::NODES[o].first as int }
+	while c != 0: page::cls(c, "active", dom::attrv(c, "data-layout") == mode[..]); c = dom::NODES[c].next as int
+indicator(id const byte[:], on bool, text const byte[:]):
+	n ~= page::el(id)
+	if !on:
+		if n != 0: dom::detach(n); dom::DIRTY = 1
+		return
+	if n == 0:
+		head := dom::up_cls(page::el("channel-header-name"), "channel-header")
+		if head == 0: return
+		n = view::made("button", id, "screen-share-indicator", ""); dom::before(head, n, 0); dom::DIRTY = 1
+	page::text(n, text)
+chip(p int, c const byte[:], on bool, tag const byte[:], html const byte[:], title const byte[:]):
+	n ~= kid(p, c)
+	if !on:
+		if n != 0: dom::detach(n); dom::DIRTY = 1
+		return
+	if n != 0 && dom::attrv(n, "data-k") == html && dom::attrv(n, "title") == title: return
+	if n == 0: n = view::made(tag, "", c, html); dom::before(p, n, 0); dom::DIRTY = 1
+	else: page::fill(n, html)
+	page::attr(n, "data-k", html)
+	if title.len > 0: page::attr(n, "title", title)
+count(k const byte[:], n int) byte[>..]: page::t1(str(k, if n == 1 { "_one" } else { "_other" })[..], "count", str(n)[..])
+dress(s core::Srv&, i int):
+	let t .= TILES[i]
+	cam := t.kind == 1; own := t.uid == s.uid; nm := who(s, t.uid); vk := core::vu_at(s, t.uid)
+	if FULL != key(t.uid, t.kind): page::text(kid(t.node, if cam { "webcam-tile-label" } else { "screen-share-tile-label" }), nm[..])
+	chip(t.node, "stream-link-down", vk >= 0 && s.vu[vk].lost, "button", str("⚠️ ", vfmt::e(page::t1("voice.link_down", "name", nm[..])[..])[..])[..], "")
+	pb := kid(t.node, "stream-popout-btn")
+	page::text(pb, if t.pop != 0 { "⧈" } else { "⧉" })
+	page::attr(pb, "title", page::tr(if t.pop != 0 { if cam { "media.pop_in_camera" } else { "media.pop_in_stream" } } else if cam { "media.pop_out_camera" } else { "media.pop_out_stream" })[..])
+	page::cls(t.node, if cam { "webcam-popped-out" } else { "stream-popped-out" }, t.pop != 0)
+	if cam:
+		page::cls(t.node, "webcam-minimized", t.mini)
+		page::setstyle(dom::NODES[t.node].first as int, "display", if t.mini { "none" } else { "" })
+		page::setstyle(t.node, "height", if t.mini { "28px" } else { "" }); page::setstyle(t.node, "min-height", if t.mini { "0" } else { "" })
+		return
+	page::setstyle(t.node, "display", if t.hid { "none" } else { "" })
+	if t.hid { page::attr(t.node, "data-hidden", "true") } else { page::noattr(t.node, "data-hidden") }
+	sk := core::vst_find(s, t.uid)
+	aud := if own { 2 } else if sk >= 0 { s.vst[sk].aud } else { 0 }
+	chip(t.node, "stream-audio-badge", aud == 1, "div", str("🔊 ", vfmt::e(page::tr("voice_runtime.audio")[..])[..])[..], "")
+	chip(t.node, "stream-no-audio-badge", aud == 2, "div", str("🔇 ", vfmt::e(page::tr("voice_runtime.no_audio")[..])[..])[..], "")
+	ctl := kid(t.node, "stream-audio-controls")
+	page::setstyle(ctl, "display", if aud == 2 { "none" } else { "" })
+	mb := kid(t.node, "stream-mute-btn"); sl := kid(t.node, "stream-vol-slider"); vol := core::vol_of(s, 0 - t.uid)
+	page::text(mb, if t.mute { "🔇" } else { "🔊" }); page::attr(mb, "data-muted", if t.mute { "true" } else { "false" }); page::cls(mb, "muted", t.mute)
+	if sl != 0 && hin::SLIDE != sl && hin::value(sl)[..] != str(vol)[..]: hin::setvalue(sl, str(vol)[..])
+	page::text(kid(t.node, "stream-vol-pct"), str(vol, "%")[..])
+	view := if own { core::my_view(s) } else if sk >= 0 { copy(s.vst[sk].view) } else { str("") }
+	eyes ~= if view.len > 0 { 1 } else { 0 }
+	for c view: eyes += if c == ',' { 1 } else { 0 }
+	chip(t.node, "stream-viewer-badge", eyes > 0, "div", str("<span class=\"viewer-eye\">👁</span> ", eyes)[..], page::t1("users.watching_stream_title", "names", view[..])[..])
+sync(s core::Srv&):
+	for i TILES.len: TILES[i].live = false
+	if core::in_call(s):
+		for i s.vst.len:
+			uid := s.vst[i].id
+			if uid == s.uid: continue
+			if s.vst[i].scron: offer(s, uid)
+			else: drop(SEENS, uid); drop(OFFERS, uid)
+			if !s.vst[i].camon: s.vst[i].hidec = false
+			if s.vst[i].camon && !s.vst[i].hidec: want(s, uid, 1, false)
+			if s.vst[i].scron && !has(OFFERS, uid): want(s, uid, 2, s.vst[i].hide)
+		if s.call[0].vid > 0: want(s, s.uid, s.call[0].vid, false)
+	else: SEENS.clear(); OFFERS.clear(); CMIN = false; SMIN = false
+	i ~= TILES.len
+	while i > 0: i -= 1; if !TILES[i].live { gone(s, i) }
+	nc ~= 0; ns ~= 0; nh ~= 0; np ~= 0
+	for i TILES.len:
+		dress(s, i)
+		if TILES[i].kind == 1: nc += 1
+		else: ns += 1; nh += if TILES[i].hid { 1 } else { 0 }; np += if TILES[i].pop != 0 { 1 } else { 0 }
+	CMIN = CMIN && nc > 0; SMIN = SMIN && ns > 0
+	show("webcam-container", nc > 0 && !CMIN, "flex")
+	if nc > 0: page::text(page::el("webcam-label"), str("📷 ", count("voice_runtime.camera", nc))[..])
+	indicator("webcam-indicator", CMIN, str("📷 ", count("voice_runtime.camera_hidden", nc))[..])
+	show("screen-share-container", ns > nh && !SMIN, "flex")
+	page::cls(box(2), "all-streams-popped", ns > 0 && np == ns)
+	if ns > nh: page::text(page::el("screen-share-label"), str("🖥️ ", count("voice_runtime.stream", ns - nh), if nh > 0 { str(" ", page::t1("voice_runtime.hidden_count", "count", str(nh)[..])) } else { str("") })[..])
+	indicator("screen-share-indicator", SMIN, str("🖥️ ", count("media.hidden_streams", ns))[..])
+	bar ~= page::el("hidden-streams-bar"); hv := dom::firstcls(page::TOP, "voice-controls")
+	if nh == 0 && bar != 0: dom::detach(bar); dom::DIRTY = 1
+	if nh > 0 && hv != 0:
+		if bar == 0: bar = view::made("div", "hidden-streams-bar", "hidden-streams-bar", ""); dom::before(hv, bar, 0); dom::DIRTY = 1
+		chip(bar, "hidden-stream-restore-btn", true, "button", str("🖥 ", vfmt::e(count("media.hidden_streams", nh)[..])[..])[..], page::tr("media.show_hidden_streams")[..])
+	if FULL != 0: full(s)
+mounted(s core::Srv&):
+	TILES.clear(); FRAMES.clear(); SEENS.clear(); CMIN = false; SMIN = false; FOCUSC = 0; FOCUSS = 0; FULL = 0; FSEL.clear(); FFOC = 0; FPOP = 0; PFULL = 0; GRAB = 0
+	for k [1, 2]:
+		layouts(s, k)
+		sl := page::el(if k == 1 { "webcam-size-slider" } else { "stream-size-slider" }); v := prefs::get(s, if k == 1 { "webcam.size" } else { "stream.size" }, "")
+		if sl != 0 && v.len > 0: hin::setvalue(sl, v[..])
+opacity(s core::Srv&) int:
+	raw := prefs::get(s, "pip.opacity", "100"); v, ok := parse_int(raw[..])
+	if ok { clamp(v, 20, 100) } else { 100 }
+pop(s core::Srv&, i int):
+	if TILES[i].pop != 0: unpop(i); s.rev += 1; return
+	cam := TILES[i].kind == 1; uid := TILES[i].uid; op := opacity(s); nm := who(s, uid); o byte[>..] ~= []
+	o.append(str("<div class=\"music-pip-embed stream-pip-video\">", video(uid, TILES[i].kind, str("width:100%;height:100%;object-fit:", if cam { "cover" } else { "contain" }, ";display:block;", if cam && uid == s.uid { "transform:scaleX(-1);" } else { "" })[..])[..], "</div><div class=\"music-pip-controls\">", button("music-pip-btn stream-pip-popin", "media.pop_back_in", "⧈")[..])[..])
+	o.append(str("<span class=\"music-pip-label\"><span class=\"music-pip-label-icon\" aria-hidden=\"true\">", if cam { "📷" } else { "🖥️" }, "</span> ", vfmt::e(nm[..])[..], "</span><span class=\"music-pip-vol-icon stream-pip-opacity-icon\" title=\"", vfmt::e(page::tr("voice_runtime.window_opacity")[..])[..], "\">👁</span><input type=\"range\" class=\"music-pip-vol pip-opacity-slider stream-pip-opacity\" min=\"20\" max=\"100\" value=\"", op, "\">")[..])
+	if !cam: o.append(button("music-pip-btn stream-pip-maximize", "voice_runtime.maximize", "⛶")[..])
+	o.append(str(button("music-pip-btn stream-pip-fullscreen", "media.fullscreen", "⤢")[..], button("music-pip-btn stream-pip-close", "modals.common.close", "✕")[..], "</div>")[..])
+	n := view::made("div", str(if cam { "webcam" } else { "stream" }, "-pip-", uid)[..], str("music-pip-overlay ", if cam { "webcam" } else { "stream" }, "-pip-overlay")[..], o[..])
+	page::setstyle(n, "opacity", str(op as real / 100.0)[..])
+	if !cam: page::setstyle(n, "width", "480px"); page::setstyle(n, "min-height", "320px")
+	dom::before(view::body(), n, 0); dom::DIRTY = 1; TILES[i].pop = n; s.rev += 1
+pipfull(p int):
+	on := PFULL == 0
+	v := if on { kid(p, "stream-pip-video") } else { kid(view::body(), "haven-manual-fullscreen") }
+	if v == 0: PFULL = 0; return
+	page::cls(v, "haven-manual-fullscreen", on)
+	dom::detach(v); dom::before(if on { view::body() } else { p }, v, if on { 0 } else { dom::NODES[p].first as int }); dom::DIRTY = 1
+	PFULL = if on { p } else { 0 }
+	keep := gfx::set_fullscreen(on)
+float():
+	d := hin::DOWN; p := if d == 0 { 0 } else { dom::up_cls(d, "music-pip-overlay") }
+	if p == 0: GRAB = 0; return
+	mx := hin::MX / hin::SC; my := hin::MY / hin::SC
+	if GRAB == 0:
+		r := modal::rectof(p); hd := kid(p, "music-pip-header")
+		GRAB = if mx > r[2] - 14.0 && my > r[3] - 14.0 { 2 } else if (hd == 0 || modal::inside(hd, d)) && dom::up_cls(d, "music-pip-btn") == 0 && dom::tagname(d) != "input" && dom::tagname(d) != "button" { 1 } else { -1 }
+		GNODE = p; GX = if GRAB == 2 { mx - (r[2] - r[0]) } else { mx - r[0] }; GY = if GRAB == 2 { my - (r[3] - r[1]) } else { my - r[1] }
+		if GRAB > 0: page::setstyle(p, "left", str(r[0], "px")[..]); page::setstyle(p, "top", str(r[1], "px")[..]); page::setstyle(p, "right", "auto"); page::setstyle(p, "bottom", "auto")
+		return
+	if GRAB < 0 || p != GNODE: return
+	x := mx - GX; y := my - GY
+	page::setstyle(p, if GRAB == 1 { "left" } else { "width" }, str(if GRAB == 1 { clamp(x, 0.0, max(0.0, layout::VW as real - 40.0)) } else { max(x, 260.0) }, "px")[..])
+	page::setstyle(p, if GRAB == 1 { "top" } else { "height" }, str(if GRAB == 1 { clamp(y, 0.0, max(0.0, layout::VH as real - 40.0)) } else { max(y, 140.0) }, "px")[..])
+	dom::DIRTY = 1
+alive(o int[>..]&):
+	for kind [1, 2]:
+		for i TILES.len: if TILES[i].kind == kind && !TILES[i].hid && !TILES[i].mini && !(kind == 1 && CMIN): o.push(key(TILES[i].uid, kind))
+enter(s core::Srv&, i int):
+	if FULL != 0: leave(s); return
+	n := TILES[i].node; o byte[>..] ~= []
+	FULL = key(TILES[i].uid, TILES[i].kind); FSEL.clear(); FSEL.push(FULL); FFOC = 0; FALL = false; FPOP = 0; FAT = clock(); FKEY.clear(); FSIG.clear(); FLAY.clear()
+	for b [["mute", "voice.mute", "🎙️"], ["deafen", "voice.deafen", "🔊"], ["camera", "voice.panel.camera", "📷"], ["share", "voice.screen_share", "🖥️"], ["streams", "voice_runtime.streams", ""], ["grid", "voice_runtime.back_to_grid", "▦"]]: o.append(button(str("fullscreen-call-control fullscreen-call-", b[0])[..], b[1], b[2])[..])
+	o.append(str("<div class=\"fullscreen-stream-popover\" role=\"group\" hidden><label class=\"fullscreen-stream-choice fullscreen-stream-choice-all\"><input type=\"checkbox\" class=\"fullscreen-stream-all\"><span>", vfmt::e(page::tr("voice_runtime.show_all_streams")[..])[..], "</span></label><div class=\"fullscreen-stream-choices\"></div></div>", button("fullscreen-call-control fullscreen-call-audio", "voice.panel.call_settings", "⚙️")[..], "<div class=\"fullscreen-audio-popover\" role=\"group\" hidden></div>")[..])
+	o.append(str(button("fullscreen-call-control fullscreen-call-leave", "voice.disconnect", "✕")[..], button("fullscreen-call-control fullscreen-call-exit", "media.exit_fullscreen", "⛶")[..])[..])
+	g := view::made("div", "", "fullscreen-stream-grid", ""); page::attr(g, "hidden", ""); page::attr(g, "role", "group"); dom::before(n, g, 0)
+	b := view::made("div", "", "fullscreen-call-toolbar", o[..]); page::attr(b, "role", "group"); page::attr(b, "aria-label", page::tr("voice.panel.call_controls")[..]); dom::before(n, b, 0)
+	dom::detach(n); dom::before(view::body(), n, 0); page::cls(n, "is-fullscreen", true); dom::DIRTY = 1
+	keep := gfx::set_fullscreen(true)
+	full(s)
+leave(s core::Srv&):
+	i := slot(FULL); FULL = 0; FSEL.clear(); FFOC = 0; FALL = false; FPOP = 0
+	keep := gfx::set_fullscreen(false)
+	if i < 0: return
+	n := TILES[i].node; next ~= 0
+	for c ["is-fullscreen", "fullscreen-stream-focused", "fullscreen-grid-active", "fullscreen-controls-idle", "fullscreen-popup-open"]: page::cls(n, c, false)
+	for c ["fullscreen-stream-grid", "fullscreen-call-toolbar"]: dom::detach(kid(n, c))
+	source(s, n, i)
+	j ~= TILES.len
+	while j > i + 1: j -= 1; if TILES[j].kind == TILES[i].kind { next = TILES[j].node }
+	dom::detach(n); dom::before(grid(TILES[i].kind), n, next); dom::DIRTY = 1; s.rev += 1
+source(s core::Srv&, n int, i int):
+	v := if dom::tagname(n) == "video" { n } else { dom::NODES[n].first as int }
+	page::attr(v, "data-hv-frame", framekey(TILES[i].uid, TILES[i].kind)[..])
+	page::setstyle(v, "transform", if TILES[i].kind == 1 && TILES[i].uid == s.uid { "scaleX(-1)" } else { "" })
+state(b int, icon const byte[:], k const byte[:], c const byte[:], on bool, dead bool):
+	if b == 0: return
+	page::text(b, icon); page::attr(b, "title", page::tr(k)[..]); page::attr(b, "aria-pressed", if on { "true" } else { "false" }); page::cls(b, c, on); page::flag(b, "disabled", dead)
+full(s core::Srv&):
+	i := slot(FULL)
+	if i < 0: leave(s); return
+	lv int[>..] ~= []; alive(lv)
+	q ~= FSEL.len
+	while q > 0: q -= 1; if !has(lv, FSEL[q]) { remove_at(FSEL, q) }
+	if FSEL.len == 0:
+		if lv.len == 0: leave(s); return
+		FSEL.push(lv[0])
+	if FALL: for k lv: if !has(FSEL, k): FSEL.push(k)
+	if FSEL.len < 2 || !has(FSEL, FFOC): FFOC = 0
+	n := TILES[i].node; g := kid(n, "fullscreen-stream-grid"); one := FSEL.len < 2 || FFOC != 0
+	src := slot(if FFOC != 0 { FFOC } else if one { FSEL[0] } else { FULL })
+	page::cls(n, "fullscreen-stream-focused", FFOC != 0); page::cls(n, "fullscreen-grid-active", !one)
+	if src >= 0: source(s, n, src); page::text(kid(n, if TILES[i].kind == 1 { "webcam-tile-label" } else { "screen-share-tile-label" }), label(s, src)[..])
+	gb := kid(n, "fullscreen-call-grid"); page::flag(gb, "hidden", FFOC == 0 && !(lv.len > 1 && FSEL.len < lv.len)); page::attr(gb, "title", page::tr(if FFOC != 0 { "voice_runtime.back_to_grid" } else { "voice_runtime.show_all_streams_now" })[..])
+	page::flag(g, "hidden", one)
+	if !one: cells(s, g, lv)
+	else if FFOC == 0 && dom::NODES[g].first != 0: page::fill(g, ""); FLAY.clear()
+	sig byte[>..] ~= []; rows byte[>..] ~= []
+	for k lv:
+		t := vfmt::e(label(s, slot(k))[..])
+		sig.append(str(k, t, ";")[..]); rows.append(str("<label class=\"fullscreen-stream-choice\"><input type=\"checkbox\" class=\"fullscreen-stream-option\" value=\"", k, "\"><span class=\"fullscreen-stream-choice-label\">", t, "</span></label>")[..])
+	list := kid(n, "fullscreen-stream-choices")
+	if sig[..] != FSIG[..]: FSIG = copy(sig); page::fill(list, rows[..])
+	r ~= dom::NODES[list].first as int
+	while r != 0:
+		b := kid(r, "fullscreen-stream-option"); k, ok := parse_int(dom::attrv(b, "value")); on := ok && has(FSEL, k)
+		page::flag(b, "checked", on); page::flag(b, "disabled", on && FSEL.len < 2); r = dom::NODES[r].next as int
+	page::flag(kid(n, "fullscreen-stream-all"), "checked", FALL)
+	st := kid(n, "fullscreen-call-streams")
+	cap := if FSEL.len > 1 { page::t1("voice_runtime.stream_other", "count", str(FSEL.len)[..]) } else if slot(FSEL[0]) >= 0 { label(s, slot(FSEL[0])) } else { page::tr("voice_runtime.streams") }; page::text(st, cap[..]); page::flag(st, "disabled", lv.len < 2); page::attr(st, "aria-expanded", if FPOP == 1 { "true" } else { "false" })
+	page::flag(kid(n, "fullscreen-stream-popover"), "hidden", FPOP != 1); page::flag(kid(n, "fullscreen-audio-popover"), "hidden", FPOP != 2); page::cls(n, "fullscreen-popup-open", FPOP != 0); page::attr(kid(n, "fullscreen-call-audio"), "aria-expanded", if FPOP == 2 { "true" } else { "false" })
+	inc := core::in_call(s); mt := inc && s.call[0].mute; df := inc && s.call[0].deaf; vd := if inc { s.call[0].vid } else { 0 }; off := !inc || !core::room(s, s.call[0].code[..], "streams_enabled")
+	state(kid(n, "fullscreen-call-mute"), "🎙️", if mt { "voice.unmute" } else { "voice.mute" }, "muted", mt, !inc)
+	state(kid(n, "fullscreen-call-deafen"), if df { "🔇" } else { "🔊" }, if df { "voice.undeafen" } else { "voice.deafen" }, "deafened", df, !inc)
+	state(kid(n, "fullscreen-call-camera"), if vd == 1 { "🛑" } else { "📷" }, if off { "voice.streams_disabled" } else if vd == 1 { "voice.stop_camera" } else { "voice.panel.camera" }, "sharing", vd == 1, off)
+	state(kid(n, "fullscreen-call-share"), if vd == 2 { "🛑" } else { "🖥️" }, if off { "voice.streams_disabled" } else if vd == 2 { "voice.stop_share" } else { "voice.screen_share" }, "sharing", vd == 2, off)
+cellof(g int, k int) int:
+	c ~= dom::NODES[g].first as int; v := str(k)
+	while c != 0 && dom::attrv(c, "data-source-id") != v[..]: c = dom::NODES[c].next as int
+	c
+cells(s core::Srv&, g int, lv int[>..]&):
+	keep int[>..] ~= []
+	for k lv:
+		if !has(FSEL, k): continue
+		i := slot(k); nm := label(s, i); cam := TILES[i].kind == 1; c ~= cellof(g, k)
+		if c == 0:
+			c = view::made("div", "", "fullscreen-stream-cell", str("<video class=\"fullscreen-stream-cell-video\"></video><button type=\"button\" class=\"fullscreen-stream-cell-focus\"></button><span class=\"fullscreen-stream-cell-label\"></span><input type=\"range\" class=\"fullscreen-stream-cell-volume\" min=\"0\" max=\"200\"><button type=\"button\" class=\"fullscreen-stream-cell-remove\">✕</button>")[..])
+			page::attr(c, "data-source-id", str(k)[..]); source(s, dom::NODES[c].first as int, i)
+		page::text(kid(c, "fullscreen-stream-cell-label"), nm[..])
+		page::attr(kid(c, "fullscreen-stream-cell-focus"), "title", page::t1("voice_runtime.focus_stream", "name", nm[..])[..])
+		page::attr(kid(c, "fullscreen-stream-cell-remove"), "title", page::t1("voice_runtime.remove_from_view", "name", nm[..])[..])
+		v := kid(c, "fullscreen-stream-cell-volume"); vol := str(if cam { core::vol_of(s, TILES[i].uid) } else if TILES[i].mute { 0 } else { core::vol_of(s, 0 - TILES[i].uid) })
+		page::flag(v, "hidden", TILES[i].uid == s.uid); page::attr(v, "title", page::t1(if cam { "voice_runtime.voice_volume_of" } else { "voice_runtime.stream_volume_of" }, "name", nm[..])[..])
+		if hin::SLIDE != v && hin::value(v)[..] != vol[..]: hin::setvalue(v, vol[..])
+		keep.push(c)
+	c ~= dom::NODES[g].first as int; q ~= 0; same ~= true
+	while c != 0: same = same && q < keep.len && keep[q] == c; q += 1; c = dom::NODES[c].next as int
+	if !same || q != keep.len:
+		while dom::NODES[g].first != 0: dom::detach(dom::NODES[g].first as int)
+		for m keep: dom::before(g, m, 0)
+		dom::DIRTY = 1; FLAY.clear()
+rate(r real[>..]&, z int[>..]&, w real, h real, o real[>..]&) real:
+	o.clear(); at ~= 0; total ~= 0.0; score ~= 0.0
+	sums real[>..] ~= []
+	for n z:
+		sum ~= 0.0
+		for q n: sum += r[at + q]
+		at += n; sums.push(sum); o.push(max(0.0, w - 8.0 * (n - 1) as real) / sum); total += o[o.len - 1]
+	room := max(0.0, h - 8.0 * (z.len - 1) as real)
+	for q o.len: o[q] = if total > room { o[q] * room / total } else { o[q] }; score += o[q] * o[q] * sums[q]
+	score
+place(s core::Srv&):
+	i := slot(FULL)
+	g := if i < 0 { 0 } else { kid(TILES[i].node, "fullscreen-stream-grid") }
+	if g == 0 || dom::hasattr(g, "hidden"): return
+	b := layout::boxof(g); w := if b != 0 { layout::BOXES[b].w as real } else { layout::VW as real }; h := if b != 0 { layout::BOXES[b].h as real } else { layout::VH as real }
+	r real[>..] ~= []; sig ~= str(w as int, "x", h as int); c ~= dom::NODES[g].first as int
+	while c != 0:
+		k, ok := parse_int(dom::attrv(c, "data-source-id")); v ~= 16.0 / 9.0
+		for f FRAMES: if key(f.uid, f.kind) == k && f.w > 0 && f.h > 0: v = f.w as real / f.h as real
+		r.push(v); sig.append(str("/", k, ":", v)[..]); c = dom::NODES[c].next as int
+	if r.len == 0 || w <= 0.0 || h <= 0.0 || sig[..] == FLAY[..]: return
+	FLAY = copy(sig); n := r.len; best int[>..] ~= []; top ~= -1.0; hs real[>..] ~= []; z int[>..] ~= []
+	for m if n <= 10 { 1 << (n - 1) } else { n }:
+		z.clear(); run ~= 1
+		if n <= 10:
+			for q n - 1:
+				if (m >> q) & 1 != 0: z.push(run); run = 1
+				else: run += 1
+			z.push(run)
+		else: for q m + 1: z.push(n / (m + 1) + (if q < n % (m + 1) { 1 } else { 0 }))
+		v := rate(r, z, w, h, hs)
+		if v > top: top = v; best = copy(z)
+	sum ~= 0
+	for v FKEY: sum += v
+	if sum == n && top <= rate(r, FKEY, w, h, hs) * 1.1: best = copy(FKEY)
+	FKEY = copy(best); keep := rate(r, best, w, h, hs)
+	tall ~= 8.0 * (best.len - 1) as real
+	for v hs: tall += v
+	y ~= max(0.0, (h - tall) / 2.0); q ~= 0; c = dom::NODES[g].first as int
+	for j best.len:
+		wide ~= 8.0 * (best[j] - 1) as real
+		for p best[j]: wide += hs[j] * r[q + p]
+		x ~= max(0.0, (w - wide) / 2.0)
+		for p best[j]:
+			cw := hs[j] * r[q]
+			page::setstyle(c, "left", str(x / w * 100.0, "%")[..]); page::setstyle(c, "top", str(y / h * 100.0, "%")[..]); page::setstyle(c, "width", str(cw / w * 100.0, "%")[..]); page::setstyle(c, "height", str(hs[j] / h * 100.0, "%")[..])
+			x += cw + 8.0; q += 1; c = dom::NODES[c].next as int
+		y += hs[j] + 8.0
+	dom::DIRTY = 1
+setvol(s core::Srv&, i int, v int):
+	if TILES[i].kind == 1: core::call_vol(s, TILES[i].uid, v)
+	else: core::call_vol(s, 0 - TILES[i].uid, v); TILES[i].mute = v == 0; quiet(s, i)
+fullclick(s core::Srv&, n int) bool:
+	i := slot(FULL)
+	if i < 0 || !modal::inside(TILES[i].node, n): return false
+	b := dom::up_cls(n, "fullscreen-call-control"); c := dom::up_cls(n, "fullscreen-stream-cell")
+	if b != 0 && dom::hasattr(b, "disabled"): return true
+	if dom::up_cls(n, "fullscreen-stream-popover") != 0 || dom::up_cls(n, "fullscreen-audio-popover") != 0: return false
+	was := FPOP; FPOP = 0; FAT = clock()
+	if b != 0:
+		if dom::iscls(b, "fullscreen-call-mute"): RING = 3
+		if dom::iscls(b, "fullscreen-call-deafen"): RING = 7
+		if dom::iscls(b, "fullscreen-call-camera"): RING = 8
+		if dom::iscls(b, "fullscreen-call-share"): RING = 9
+		if dom::iscls(b, "fullscreen-call-streams"): FPOP = if was == 1 { 0 } else { 1 }
+		if dom::iscls(b, "fullscreen-call-audio"):
+			FPOP = if was == 2 { 0 } else { 2 }
+			p := kid(TILES[i].node, "fullscreen-audio-popover")
+			if FPOP == 2 && dom::NODES[p].first == 0: page::fill(p, calls::panel()); page::translate(p); dom::DIRTY = 1
+		if dom::iscls(b, "fullscreen-call-grid"):
+			if FFOC != 0 { FFOC = 0 } else { FALL = true }
+		if dom::iscls(b, "fullscreen-call-leave"): RING = 2; leave(s); return true
+		if dom::iscls(b, "fullscreen-call-exit"): leave(s); return true
+	else if c != 0:
+		k, ok := parse_int(dom::attrv(c, "data-source-id"))
+		if ok && dom::up_cls(n, "fullscreen-stream-cell-remove") != 0 && FSEL.len > 1: drop(FSEL, k); FALL = false
+		else if ok && dom::up_cls(n, "fullscreen-stream-cell-focus") != 0: FFOC = k
+	else if FFOC != 0: FFOC = 0
+	full(s); true
+click(s core::Srv&, n int) bool:
+	if FULL != 0 && fullclick(s, n): return true
+	for kind [1, 2]:
+		m := page::el(if kind == 1 { "webcam-layout-menu" } else { "stream-layout-menu" }); o := dom::up_cls(n, "stream-layout-opt")
+		if m == 0: continue
+		if o != 0 && modal::inside(m, o): prefs::set(s, if kind == 1 { "webcam.layout" } else { "stream.layout" }, dom::attrv(o, "data-layout")); layouts(s, kind)
+		tog := modal::named(n, if kind == 1 { "webcam-layout-btn" } else { "stream-layout-btn" }) && !dom::iscls(m, "open")
+		if dom::iscls(m, "open") != tog: page::cls(m, "open", tog); dom::DIRTY = 1
+	if modal::named(n, "webcam-layout-btn") || modal::named(n, "stream-layout-btn") || dom::up_cls(n, "stream-layout-opt") != 0: return true
+	if modal::named(n, "webcam-collapse-btn"): CMIN = true; s.rev += 1; return true
+	if modal::named(n, "webcam-indicator"): CMIN = false; if FOCUSC != 0 { focus(s, 1, 0) }; s.rev += 1; return true
+	if modal::named(n, "webcam-close-btn"):
+		if core::in_call(s) && s.call[0].vid == 1: RING = 8
+		for i s.vst.len: if s.vst[i].camon { s.vst[i].hidec = true }
+		s.rev += 1; return true
+	if modal::named(n, "screen-share-minimize"): SMIN = true; if FOCUSS != 0 { focus(s, 2, 0) }; s.rev += 1; return true
+	if modal::named(n, "screen-share-indicator") || dom::up_cls(n, "hidden-stream-restore-btn") != 0: reveal(s); return true
+	if modal::named(n, "screen-share-close"):
+		for i TILES.len: if TILES[i].kind == 2 && !TILES[i].hid: hide(s, i, true, true)
+		return true
+	i := of(n)
+	if i < 0: return false
+	cam := TILES[i].kind == 1
+	if TILES[i].pop != 0 && modal::inside(TILES[i].pop, n):
+		if dom::up_cls(n, "stream-pip-popin") != 0: unpop(i); s.rev += 1
+		else if dom::up_cls(n, "stream-pip-close") != 0: unpop(i); s.rev += 1; if !cam { hide(s, i, true, true) }
+		else if dom::up_cls(n, "stream-pip-fullscreen") != 0: pipfull(TILES[i].pop)
+		else if dom::up_cls(n, "stream-pip-maximize") != 0:
+			b := dom::up_cls(n, "stream-pip-maximize"); on := !dom::iscls(TILES[i].pop, "stream-pip-maximized")
+			page::cls(TILES[i].pop, "stream-pip-maximized", on); page::cls(b, "active", on); page::attr(b, "title", page::tr(if on { "voice_runtime.restore" } else { "voice_runtime.maximize" })[..]); dom::DIRTY = 1
+		return true
+	if dom::up_cls(n, "stream-popout-btn") != 0 || (TILES[i].pop != 0 && !cam && dom::up_cls(n, "stream-close-btn") == 0): pop(s, i); return true
+	if dom::up_cls(n, "stream-fullscreen-btn") != 0: enter(s, i); return true
+	if dom::up_cls(n, "stream-minimize-btn") != 0:
+		if cam: TILES[i].mini = !TILES[i].mini; s.rev += 1
+		else: hide(s, i, true)
+		return true
+	if dom::up_cls(n, "stream-close-btn") != 0:
+		if !cam: hide(s, i, true, true); return true
+		if TILES[i].uid == s.uid: RING = 8
+		else: core::tile_set(s, TILES[i].uid, 1, true)
+		return true
+	if dom::up_cls(n, "stream-mute-btn") != 0: TILES[i].mute = !TILES[i].mute; quiet(s, i); s.rev += 1; return true
+	dom::up_cls(n, "stream-audio-controls") != 0
+double(s core::Srv&, n int) bool:
+	i := of(n)
+	if i < 0 || FULL != 0 || TILES[i].mini || TILES[i].pop != 0 || dom::tagname(n) == "button" || dom::tagname(n) == "input": return false
+	focus(s, TILES[i].kind, TILES[i].node); true
+changed(s core::Srv&, n int) bool:
+	c := dom::attrv(n, "class"); id := dom::attrv(n, "id"); raw := hin::value(n); v, ok := parse_int(raw[..]); i := of(n)
+	if id == "stream-size-slider" || id == "webcam-size-slider":
+		kind := if id == "webcam-size-slider" { 1 } else { 2 }
+		prefs::set(s, if kind == 1 { "webcam.size" } else { "stream.size" }, raw[..])
+		if (if kind == 1 { FOCUSC } else { FOCUSS }) != 0: focus(s, kind, 0)
+		size(s, kind); return true
+	if c == "stream-vol-slider" && i >= 0 && ok: setvol(s, i, v); return true
+	if find(c, "stream-pip-opacity") >= 0 && i >= 0 && ok: prefs::set(s, "pip.opacity", str(v)[..]); page::setstyle(TILES[i].pop, "opacity", str(v as real / 100.0)[..]); return true
+	if c == "fullscreen-stream-cell-volume":
+		k, fine := parse_int(dom::attrv(dom::up_cls(n, "fullscreen-stream-cell"), "data-source-id"))
+		if fine && ok && slot(k) >= 0: setvol(s, slot(k), v)
+		return true
+	if c == "fullscreen-stream-all":
+		FALL = dom::hasattr(n, "checked"); FFOC = 0
+		if !FALL: FSEL.clear(); FSEL.push(FULL)
+		full(s); return true
+	if c == "fullscreen-stream-option":
+		on := dom::hasattr(n, "checked")
+		if ok && on && !has(FSEL, v): FSEL.push(v)
+		if ok && !on && FSEL.len > 1: drop(FSEL, v)
+		FFOC = 0; FALL = false; full(s); return true
+	false
+escape(s core::Srv&) bool:
+	if FULL != 0 && FPOP != 0: FPOP = 0; full(s); return true
+	if FULL != 0: leave(s); return true
+	if PFULL != 0: pipfull(PFULL); return true
+	false
+step(s core::Srv&):
+	frames(s); float()
+	if FULL == 0: return
+	i := slot(FULL)
+	if i < 0: leave(s); return
+	if hin::MX != FMX || hin::MY != FMY: FMX = hin::MX; FMY = hin::MY; FAT = clock(); page::cls(TILES[i].node, "fullscreen-controls-idle", false)
+	bar := kid(TILES[i].node, "fullscreen-call-toolbar")
+	if clock() - FAT > 3.2 && FPOP == 0 && !modal::inside(bar, hin::HOT): page::cls(TILES[i].node, "fullscreen-controls-idle", true)
+	place(s)

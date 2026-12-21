@@ -2,402 +2,294 @@ namespace vcui
 use core
 use app
 use calls
-use page
+use ctl
+use dmpip
+use dtop
 use hv_dom
 use hv_input
-use hv_paint
-use modals
-use panels
-use prefs
+use hv_layout
+use rtc
 use mgr
+use modals
+use musui
+use page
+use panels
+use pcard
+use prefs
+use sett
+use tiles
+use usr
 use vfmt
-use vmsg
 use view
-use dmpip
+use vmsg
 use json
 use gfx
 VSOPEN ~= false
 VSMOUNTED ~= false
-MMIN ~= false
-MMUTE ~= false
-MVOL ~= 80
-MVOL0 ~= 80
-WMIN ~= false
-SMIN ~= false
 OLOPEN ~= false
 URLSHOW ~= false
+COPIED ~= 0.0
 LASTREV ~= -1
 LASTSEC ~= -1
-ROSTER byte[>..] ~= []
-CAMHTML byte[>..] ~= []
-SCRHTML byte[>..] ~= []
-WCURL byte[>..] ~= []
-struct Live { uid int, kind int, tick int, at real, seen bool }
-FRAMES Live[>..] ~= []
 VPAGE ~= -1
-framekey(uid int, kind int) byte[>..]: str("haven-call-", uid, "-", kind)
-player(uid int, kind int) byte[>..]:
-	str("<video data-hv-frame=\"", framekey(uid, kind)[..], "\" style=\"display:block;width:", if kind == 1 { "17rem;height:9.5rem" } else { "100%;height:35vh" }, ";max-width:100%;object-fit:contain\"></video>")
-upload(uid int, kind int, tick int, at real, px byte[:], w int, h int):
-	k ~= -1
-	for i FRAMES.len: if FRAMES[i].uid == uid && FRAMES[i].kind == kind: k = i
-	if k < 0: k = FRAMES.len; FRAMES.push(Live{uid, kind, -1, 0.0, true})
-	FRAMES[k].seen = true
-	if FRAMES[k].tick == tick && FRAMES[k].at == at: return
-	FRAMES[k].tick = tick; FRAMES[k].at = at
-	paint::image(dom::atom(framekey(uid, kind)[..]), px, w, h, true); hin::REPAINT = true
-frames(s core::Srv&):
-	for i FRAMES.len: FRAMES[i].seen = false
-	if core::in_call(s):
-		ids int[>..] ~= []; core::tiles(s, ids)
-		for q ids.len:
-			i := ids[q] / 8; j := ids[q] % 8; kind := core::tile_kind(s, i, j)
-			if (kind == 1 && WMIN) || (kind == 2 && SMIN): continue
-			let v .= s.call[0].peers[i].vs[j]
-			upload(s.call[0].peers[i].id, kind, v.n, v.at, v.rgba[..], v.w, v.h)
-		if ((s.call[0].vid == 1 && !WMIN) || (s.call[0].vid == 2 && !SMIN)) && s.call[0].src.len > 0 && s.call[0].vfn > 0:
-			let own .= s.call[0].src[0]
-			upload(s.uid, s.call[0].vid, s.call[0].vfn, 0.0, own.px[..], own.w, own.h)
-	i ~= FRAMES.len
-	while i > 0:
-		i -= 1
-		if FRAMES[i].seen: continue
-		empty byte[>..] ~= []; empty.resize(4, 0)
-		paint::image(dom::atom(framekey(FRAMES[i].uid, FRAMES[i].kind)[..]), empty[..], 1, 1); hin::REPAINT = true; remove_at(FRAMES, i)
-show(id const byte[:], on bool, d const byte[:] = ""):
-	n := page::el(id)
-	if n != 0: page::setstyle(n, "display", if on { d } else { "none" })
-mmss(t real) byte[>..]:
-	v := max(0, t as int)
-	str(v / 60, ":", if v % 60 < 10 { "0" } else { "" }, v % 60)
+ROSTER byte[>..] ~= []
+RINGS byte[>..] ~= []
+TALK int[>..] ~= []
+MENU ~= 0
+MUID ~= 0
+MFIT ~= false
+RINGT ~= 0.0
 voice_allowed(s core::Srv&, code const byte[:]) bool:
 	k := core::find_chan(s, code)
 	if k < 0 || !s.chans[k].voice || s.st != core::S_LIVE: return false
 	w := vmsg::me(s)
-	if vmsg::has(w,"use_voice"): return true
-	d ~= json::Doc{}; r,e := json::parse(s.info[..],d)
-	if r < 0 || !core::gb(d,r,"isGuest"): return false
-	p ~= json::Doc{}; t,err := json::parse(s.settings[..],p)
-	t >= 0 && core::gs(p,t,"guests_allow_voice")[..] != "false"
-mount(parent int, at int, id const byte[:], style const byte[:], body const byte[:]):
-	if parent == 0 || page::el(id) != 0: return
-	n := view::made("div",id,"",body)
-	page::attr(n,"style",style); dom::before(parent,n,at); dom::DIRTY = 1
-controls(s core::Srv&, live bool):
-	head := dom::up_cls(page::el("channel-header-name"),"channel-header")
-	pip := page::el("dm-pip-fullscreen")
-	mount(head,0,"hv-calls","display:none;align-items:center;gap:7px;margin-left:auto;flex-shrink:0","<button type=\"button\" id=\"hv-voice\" class=\"btn-sm\" title=\"Join voice\">Voice</button><button type=\"button\" id=\"hv-video\" class=\"btn-sm btn-accent\" title=\"Start a video call\">Video call</button><button type=\"button\" id=\"hv-restore\" class=\"btn-sm\">Show video</button><button type=\"button\" id=\"hv-camera\" class=\"btn-sm\">Camera on</button><button type=\"button\" id=\"hv-end\" class=\"btn-sm btn-danger-fill\">Hang up</button>")
-	if pip != 0: mount(hin::up(pip),pip,"hv-pip","display:none;align-items:center;gap:5px;flex-shrink:0","<button id=\"hv-pip-voice\" type=\"button\" class=\"btn-sm\">Voice</button><button id=\"hv-pip-video\" type=\"button\" class=\"btn-sm btn-accent\">Video call</button>")
-	if s.rcode.len > 0:
-		mount(page::ROOT,0,"hv-ring","position:fixed;top:71px;right:17px;z-index:100077;padding:15px;width:275px;max-width:90vw;background:var(--bg-secondary);border:1px solid var(--accent);border-radius:14px;color:var(--text-primary)","<div id=\"hv-caller\" style=\"font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\"></div><div style=\"display:flex;gap:7px;margin-top:12px\"><button id=\"hv-answer\" class=\"btn-sm btn-accent\" type=\"button\">Answer with audio</button><button id=\"hv-decline\" class=\"btn-sm\" type=\"button\">Decline</button></div>")
-		page::text(page::el("hv-caller"),str(s.rwho," is calling")[..])
-	show("hv-ring",s.rcode.len > 0,"block")
-	show("hv-calls",live || voice_allowed(s,s.cur[..]),"flex")
-	show("hv-pip",!live && s.pip.len > 0 && voice_allowed(s,s.pip[..]),"flex")
-	for id ["hv-voice","hv-video"]: show(id,!live,"inline-flex")
-	for id ["hv-camera","hv-end"]: show(id,live,"inline-flex")
-	if !live: show("hv-restore",false)
+	if vmsg::has(w, "use_voice"): return true
+	d ~= json::Doc{}; r, e := json::parse(s.info[..], d)
+	if r < 0 || !core::gb(d, r, "isGuest"): return false
+	p ~= json::Doc{}; t, err := json::parse(s.settings[..], p)
+	t >= 0 && core::gs(p, t, "guests_allow_voice")[..] != "false"
+here(s core::Srv&) bool: core::in_call(s) && s.call[0].code[..] == s.cur[..]
+on(s core::Srv&, k const byte[:], def const byte[:]) bool: prefs::get(s, k, def)[..] == "1"
+tip(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
+buttons(s core::Srv&, live bool):
+	can := !live && voice_allowed(s, s.cur[..]); side := on(s, "ctl.sidebar-voice-controls", "0"); k := core::find_chan(s, s.cur[..])
+	tiles::show("voice-join-btn", can, "inline-flex"); tiles::show("voice-join-mobile", can); tiles::show("voice-active-indicator", live, "inline-flex"); tiles::show("voice-panel", live, "flex")
+	page::text(view::seek(page::el("voice-join-btn"), "data-i18n", "voice.join"), page::tr(if k < 0 || !s.chans[k].dm { "voice.join" } else if s.chans[k].vc > 0 { "calls.join" } else { "calls.start" })[..])
+	mt := live && s.call[0].mute; df := live && s.call[0].deaf; held := mt && dtop::PTMHELD
+	for id ["voice-mute-btn", "voice-mute-btn-header"]: b := page::el(id); tiles::show(id, live && side == (id == "voice-mute-btn")); page::text(b, "🎙️"); page::cls(b, "muted", mt); page::cls(b, "ptm-held", held); page::attr(b, "title", page::tr(if held { "voice.push_to_mute_held" } else if mt { "voice.unmute" } else { "voice.mute" })[..])
+	for id ["voice-deafen-btn", "voice-deafen-btn-header"]: b := page::el(id); tiles::show(id, live && side == (id == "voice-deafen-btn")); page::text(b, if df { "🔇" } else { "🔊" }); page::cls(b, "muted", df); page::attr(b, "title", page::tr(if df { "voice.undeafen" } else { "voice.deafen" })[..])
+	code := if live { copy(s.call[0].code) } else { str("") }; wait := live && s.call[0].video_due > 0.0; vid := if live { s.call[0].vid } else { 0 }; st := !live || core::room(s, code[..], "streams_enabled"); mu := !live || core::room(s, code[..], "music_enabled")
+	cb := page::el("voice-cam-btn"); page::text(cb, if vid == 1 { "🛑" } else { "📷" }); page::cls(cb, "sharing", vid == 1); page::flag(cb, "disabled", wait || !st); page::attr(cb, "title", page::tr(if !st { "voice.streams_disabled" } else if vid == 1 { "voice.stop_camera" } else { "voice.panel.camera" })[..])
+	sb := page::el("screen-share-btn"); page::text(sb, if vid == 2 { "🛑" } else { "🖥️" }); page::cls(sb, "sharing", vid == 2); page::flag(sb, "disabled", wait || !st); page::attr(sb, "title", page::tr(if !st { "voice.streams_disabled" } else if vid == 2 { "voice.stop_share" } else { "voice.screen_share" })[..])
+	lb := page::el("voice-listen-together-btn"); page::flag(lb, "disabled", !mu); page::attr(lb, "title", page::tr(if mu { "voice.panel.listen_together" } else { "voice.music_disabled" })[..])
+	ck := core::find_chan(s, code[..]); tiles::show("voice-soundboard-btn", ck < 0 || !s.chans[ck].nosb)
+	vp := page::el("voice-settings-panel")
+	if live && !VSMOUNTED && vp != 0: page::fill(vp, calls::panel()); page::translate(vp); VSMOUNTED = true
+	if !live: VSOPEN = false
+	tiles::show("voice-settings-panel", VSOPEN); page::cls(page::el("voice-settings-toggle"), "active", VSOPEN)
+	tiles::show("right-sidebar-voice", !on(s, "ctl.hide-voice-panel", "0"))
+bar(s core::Srv&, live bool):
+	b := page::el("voice-bar"); page::cls(page::el("status-voice-led"), "on", live); page::text(page::el("status-voice-text"), page::tr(if live { "voice.status_active" } else { "voice.status_off" })[..])
+	o byte[>..] ~= []; pills byte[>..] ~= []
 	if live:
-		pending := s.call[0].video_due > 0.0
-		page::text(page::el("hv-camera"),if pending { "Connecting…" } else if s.call[0].vid == 1 { "Stop video" } else { "Start video" })
-		page::flag(page::el("hv-camera"),"disabled",pending)
-		page::flag(page::el("voice-cam-btn"),"disabled",pending)
-		page::flag(page::el("screen-share-btn"),"disabled",pending)
-		page::cls(page::el("hv-camera"),"btn-accent",s.call[0].vid == 1)
-refresh(id const byte[:], prev byte[>..]&, markup const byte[:]):
-	if prev[..] == markup: return
-	n := page::el(id)
-	if n != 0: page::fill(n,markup); prev = str(markup)
-sync_voice(a app::App&, s core::Srv&):
-	in_c := core::in_call(s)
-	controls(s,in_c)
-	for id ["voice-join-btn","voice-join-mobile","voice-active-indicator"]: show(id,false)
-	show("voice-panel", in_c, "flex")
-	for id ["voice-mute-btn", "voice-deafen-btn", "voice-mute-btn-header", "voice-deafen-btn-header"]: show(id, in_c, "")
-	if in_c:
-		mt := s.call[0].mute
-		df := s.call[0].deaf
-		for id ["voice-mute-btn", "voice-mute-btn-header"]:
-			b := page::el(id)
-			if b != 0: page::text(b, if mt { "🔇" } else { "🎙️" }); page::cls(b, "active", mt); page::cls(b, "muted", mt)
-		for id ["voice-deafen-btn", "voice-deafen-btn-header"]:
-			b := page::el(id)
-			if b != 0: page::text(b, if df { "🔕" } else { "🔊" }); page::cls(b, "active", df); page::cls(b, "deafened", df)
-		cb := page::el("voice-cam-btn")
-		if cb != 0: page::cls(cb, "active", s.call[0].vid == 1)
-		sb := page::el("screen-share-btn")
-		if sb != 0: page::cls(sb, "active", s.call[0].vid == 2)
-		k := core::find_chan(s, s.call[0].code[..])
-		d json::Doc ~= json::Doc{}
-		r, e := json::parse(if k >= 0 { s.chans[k].js[..] } else { "" }, d)
-		show("screen-share-btn", r < 0 || json::member(d, r, "streams_enabled") < 0 || core::gi(d, r, "streams_enabled") != 0, "")
-		show("voice-listen-together-btn", r < 0 || json::member(d, r, "music_enabled") < 0 || core::gi(d, r, "music_enabled") != 0, "")
-		show("voice-soundboard-btn", k < 0 || !s.chans[k].nosb, "")
-		if !VSMOUNTED && page::el("voice-settings-panel") != 0:
-			page::fill(page::el("voice-settings-panel"), calls::panel())
-			page::translate(page::el("voice-settings-panel"))
-			VSMOUNTED = true
-	else:
-		VSOPEN = false
-		show("voice-settings-panel", false)
-	sync_roster(s)
-	sync_tiles(s)
-sync_roster(s core::Srv&):
-	el := page::el("voice-users")
-	if el == 0: return
-	if !core::in_call(s) || s.vu.len == 0:
-		empty := if core::in_call(s) { str("<p class=\"muted-text\">Connecting…</p>") } else { str("<p class=\"muted-text\">",vfmt::e(page::tr("right_sidebar.no_one_in_voice")[..])[..],"</p>") }
-		refresh("voice-users",ROSTER,empty[..])
-		return
-	w := vmsg::me(s)
-	cank := w.admin || w.level >= 25 || vmsg::has(w, "kick_user")
+		k := core::find_chan(s, s.call[0].code[..]); name := if k < 0 { str("") } else if s.chans[k].dm { str("@ ", usr::nick(s, s.chans[k].peer, s.chans[k].name[..])) } else { str("# ", s.chans[k].name) }
+		if dtop::PTMHELD { pills.append(str("<span class=\"voice-bar-badge voice-bar-badge-ptm\">", tip("voice.status_push_to_mute"), "</span>")[..]) } else if s.call[0].mute { pills.append(str("<span class=\"voice-bar-badge\">", tip("voice.status_muted"), "</span>")[..]) }
+		if s.call[0].deaf: pills.append(str("<span class=\"voice-bar-badge\">", tip("voice.status_deafened"), "</span>")[..])
+		o = str("<div class=\"voice-bar-top\"><div class=\"voice-bar-status\"><span class=\"voice-bar-icon\" aria-hidden=\"true\">🔊</span><div class=\"voice-bar-status-copy\"><span class=\"voice-bar-status-text\">", tip("voice.bar_connected"), "</span><span class=\"voice-bar-channel\">", vfmt::e(name[..]), "</span></div></div><div class=\"voice-bar-actions\"><button class=\"voice-bar-leave\" id=\"voice-bar-leave-btn\" title=\"", tip("voice.disconnect"), "\">", tip("voice.disconnect"), "</button>", if pills.len > 0 { str("<div class=\"voice-bar-badges\">", pills, "</div>") } else { str("") }, "</div></div>")
+	tiles::show("voice-bar", live, "flex")
+	if BAR[..] != o[..]: BAR = copy(o); page::fill(b, o[..]); dom::DIRTY = 1
+BAR byte[>..] ~= []
+row(s core::Srv&, v core::Voice&, talk bool, live bool) byte[>..]:
+	c1 := vmsg::safecolor(v.role[..], ""); c2 := vmsg::safecolor(v.role2[..], ""); name := usr::nick(s, v.id, v.name[..]); other := v.id != s.uid; u ~= -1; o byte[>..] ~= []
+	for i s.users.len: if s.users[i].id == v.id: u = i
+	fill := if c2.len > 0 { str("linear-gradient(90deg, ", c1, ", ", c2, ")") } else { str(c1) }
+	o.append(str("<div class=\"user-item voice-user-item", if talk { " talking" } else { "" }, "\" data-user-id=\"", v.id, "\" data-is-bot=\"", if v.bot { "true" } else { "false" }, "\"", if c1.len > 0 { str(" style=\"--voice-dot-color:", c1, "\"") } else { str("") }, "><span class=\"user-dot voice\"", if c1.len > 0 { str(" style=\"background:", fill, ";--voice-dot-color:", c1, "\"") } else { str("") }, "></span>")[..])
+	if u >= 0: d ~= json::Doc{}; r, e := json::parse(s.users[u].js[..], d); o.append(if r >= 0 { pcard::mark(core::gs(d, r, "birthday")[..]) } else { "" })
+	o.append(str("<span class=\"user-item-name\"", if name[..] != v.name[..] { str(" title=\"", vfmt::e(v.name[..]), "\"") } else { str("") }, ">", vfmt::e(name[..]), "</span>", if v.bot { "<span class=\"bot-badge\">BOT</span>" } else { "" }, "<span class=\"voice-status-icons\">", if v.mute { str("<span class=\"voice-status-icon is-muted\" title=\"", tip("voice.status_muted"), "\">🎙️</span>") } else { str("") }, if v.deaf { str("<span class=\"voice-status-icon is-deafened\" title=\"", tip("voice.status_deafened"), "\">🔊</span>") } else { str("") }, "</span>")[..])
+	k := if live { core::vst_find(s, v.id) } else { -1 }; own := live && !other
+	share := (own && s.call[0].vid == 2) || (k >= 0 && s.vst[k].scron); cam := (own && s.call[0].vid == 1) || (k >= 0 && s.vst[k].camon)
+	if share:
+		seen := if own { core::my_view(s) } else { copy(s.vst[k].view) }; n ~= if seen.len > 0 { 1 } else { 0 }
+		for i seen.len: if seen[i] == ',': n += 1
+		words := str(if n > 0 { tiles::count("users.streaming_viewers", n) } else { page::tr("users.streaming_no_viewers") }, if n > 0 { ": " } else { "" }, seen, if other { ". " } else { "" }, if other { page::tr("users.stream_click_to_watch") } else { str("") })
+		o.append(str("<span class=\"voice-stream-badge live\" title=\"", vfmt::e(words[..]), "\">🔴 ", if n > 0 { str(n) } else { str("") }, "</span>")[..])
+	if cam: o.append(str("<span class=\"voice-stream-badge webcam\" title=\"", tip("users.camera_on"), "\">📹</span>")[..])
+	if live && other && v.lost: o.append(str("<button type=\"button\" class=\"voice-link-badge\" title=\"", vfmt::e(page::t1("voice.link_down", "name", name[..])[..]), "\">⚠️</button>")[..])
+	eye ~= 0; names byte[>..] ~= []
+	if live:
+		for i s.vst.len: if s.vst[i].scron && lists(s.vst[i].view[..], v.name[..]): eye += 1; names.append(str(if names.len > 0 { ", " } else { "" }, tiles::who(s, s.vst[i].id))[..])
+		if s.call[0].vid == 2 && lists(core::my_view(s)[..], v.name[..]): eye += 1; names.append(str(if names.len > 0 { ", " } else { "" }, tiles::who(s, s.uid))[..])
+	if eye > 0: o.append(str("<span class=\"voice-stream-badge watching\" title=\"", vfmt::e(page::t1("users.watching_stream_title", "names", names[..])[..]), "\">👁 ", eye, "</span>")[..])
+	if other && !v.bot: o.append(str("<button class=\"voice-user-menu-btn\" data-user-id=\"", v.id, "\" data-username=\"", vfmt::e(v.name[..]), "\" title=\"", tip("users.more_actions"), "\">⋯</button>")[..])
+	o.append("</div>"); o
+lists(l const byte[:], name const byte[:]) bool: name.len > 0 && find(str(", ", l, ", "), str(", ", name, ", ")[..]) >= 0
+roster(s core::Srv&):
+	box := page::el("voice-users"); live := here(s); n := if live { s.vu.len } else if s.vrc[..] == s.cur[..] { s.vru.len } else { 0 }; mine ~= !live; o byte[>..] ~= []
+	if box == 0: return
+	for i n: v := if live { copy(s.vu[i]) } else { copy(s.vru[i]) }; mine = mine || v.id == s.uid; o.append(row(s, v, live && core::talking(s, i), live)[..])
+	if !mine: v := core::Voice{id: s.uid, name: copy(s.me), mute: s.call[0].mute, deaf: s.call[0].deaf}; o.append(row(s, v, s.call[0].talk, true)[..])
+	if o.len == 0: o = str("<p class=\"muted-text\">", tip("right_sidebar.no_one_in_voice"), "</p>")
+	if ROSTER[..] == o[..]: return
+	ROSTER = copy(o); page::fill(box, o[..]); TALK.clear(); dom::DIRTY = 1
+lost(s core::Srv&):
+	now int[>..] ~= []
+	if core::in_call(s): for i s.vu.len: if s.vu[i].lost && s.vu[i].id != s.uid: now.push(s.vu[i].id)
+	for i now.len: if !tiles::has(LOST, now[i]): panels::toast(page::t1("voice.link_down", "name", tiles::who(s, now[i])[..])[..], "error", "voice.link_details", str(now[i])[..], 17.0)
+	LOST = now
+LOST int[>..] ~= []
+talk(s core::Srv&, force bool):
+	now int[>..] ~= []
+	if core::in_call(s): for i s.vu.len: if core::talking(s, i): now.push(s.vu[i].id)
+	same ~= now.len == TALK.len
+	for i now.len: same = same && now[i] == TALK[i]
+	if same && !force: return
+	TALK = copy(now); l int[>..] ~= []
+	modal::all(page::el("voice-users"), "voice-user-item", l); modal::all(view::body(), "channel-voice-user", l)
+	for i l.len: uid, ok := parse_int(dom::attrv(l[i], "data-user-id")); page::cls(l[i], "talking", ok && tiles::has(now, uid))
+	dom::DIRTY = 1
+rings(s core::Srv&):
+	o byte[>..] ~= []; loud ~= false
+	for i s.rings.len:
+		let r .= s.rings[i]
+		who := usr::nick(s, r.uid, r.who[..]); sub := if r.group { page::t1("calls.incoming_group", "name", who[..]) } else { page::tr("calls.incoming") }; ttl := if !r.group { copy(who) } else if r.title.len > 0 { copy(r.title) } else { page::tr("calls.group") }; loud = loud || (!usr::muted(s, r.uid) && !core::coded(s, 0, r.code[..]))
+		o.append(str("<div class=\"call-ring\" role=\"alertdialog\" data-ring=\"", vfmt::e(r.code[..]), "\"><div class=\"call-ring-pulse\">📞</div><div class=\"call-ring-text\"><div class=\"call-ring-title\">", vfmt::e(ttl[..]), "</div><div class=\"call-ring-sub\">", vfmt::e(sub[..]), "</div></div><button type=\"button\" class=\"call-ring-accept\">", tip("calls.accept"), "</button><button type=\"button\" class=\"call-ring-decline\">", tip("calls.decline"), "</button></div>")[..])
+	if !loud: RINGT = 0.0
+	if loud && clock() >= RINGT: RINGT = clock() + 2.6; s.cues.push(str("call_ring"))
+	if o[..] == RINGS[..]: return
+	RINGS = copy(o); box ~= page::el("call-ring-stack")
+	if o.len == 0: dom::detach(box); dom::DIRTY = 1; return
+	if box == 0: box = view::made("div", "call-ring-stack", "", ""); dom::before(view::body(), box, 0)
+	page::fill(box, o[..]); dom::DIRTY = 1
+menu_close():
+	if MENU != 0: dom::detach(MENU); MENU = 0; MUID = 0; dom::DIRTY = 1
+action(act const byte[:], cls const byte[:], icon const byte[:], k const byte[:], hint const byte[:]) byte[>..]: str("<button class=\"voice-user-menu-action", cls, "\" data-action=\"", act, "\"", if hint.len > 0 { str(" title=\"", tip(hint), "\"") } else { str("") }, ">", icon, " ", tip(k), "</button>")
+menu(s core::Srv&, uid int, at int):
+	menu_close()
+	if uid <= 0 || uid == s.uid || at == 0: return
+	r := modal::rectof(at); vol := core::vol_of(s, uid); quiet := core::hushed(s, uid); k := core::vst_find(s, uid); w := vmsg::me(s); b byte[>..] ~= []
+	b.append(str("<div class=\"voice-user-menu-header\">", vfmt::e(tiles::who(s, uid)[..]), "</div><div class=\"voice-user-menu-row\"><span class=\"voice-user-menu-label\">🔊 ", tip("users.voice_menu.volume"), "</span><input type=\"range\" class=\"volume-slider voice-user-vol-slider\" min=\"0\" max=\"200\" value=\"", vol, "\" data-vvol=\"", uid, "\" title=\"", vfmt::e(page::t1("users.voice_menu.volume_title", "vol", str(vol)[..])[..]), "\"><span class=\"voice-user-vol-value\">", vol, "%</span></div><div class=\"voice-user-menu-actions\">")[..])
+	if k >= 0 && s.vst[k].scron && !tiles::watched(uid): b.append(action("watch-stream", "", "🖥", "users.voice_menu.watch_stream", "")[..])
+	b.append(action("mute-user", if vol == 0 { " active" } else { "" }, if vol == 0 { "🔊" } else { "🔇" }, if vol == 0 { "users.voice_menu.unmute" } else { "users.voice_menu.mute" }, "")[..])
+	b.append(action("deafen-user", if quiet { " active" } else { "" }, if quiet { "🔊" } else { "🔇" }, if quiet { "users.voice_menu.undeafen" } else { "users.voice_menu.deafen" }, "")[..])
+	if w.admin || vmsg::has(w, "kick_user"): b.append(action("voice-kick", " danger", "🚪", "users.voice_menu.voice_kick", "users.voice_menu.voice_kick_title")[..])
+	b.append(str("</div><div class=\"voice-user-menu-hint\"><small>", tip("users.voice_menu.mute_hint"), "</small><small>", tip("users.voice_menu.deafen_hint"), "</small></div>")[..])
+	MENU = view::made("div", "", "voice-user-menu", b[..]); MUID = uid; MFIT = true
+	page::attr(MENU, "style", str("top:", (r[3] + 4.0) as int, "px;left:", (r[0] - 140.0) as int, "px")[..]); page::attr(MENU, "data-top", str(r[1] as int)[..]); dom::before(view::body(), MENU, 0); dom::DIRTY = 1
+menu_fit():
+	if MENU == 0 || !MFIT: return
+	r := modal::rectof(MENU)
+	if r[2] <= r[0]: return
+	MFIT = false; top, ok := parse_int(dom::attrv(MENU, "data-top")); left := if r[2] > layout::VW - 8.0 { layout::VW - 8.0 - r[2] + r[0] } else { r[0] }
+	page::setstyle(MENU, "left", str(max(8, left as int), "px")[..])
+	if r[3] > layout::VH - 8.0: page::setstyle(MENU, "top", str(top - 4 - (r[3] - r[1]) as int, "px")[..])
+	dom::DIRTY = 1
+menu_click(s core::Srv&, n int) bool:
+	if MENU == 0: return false
+	if !modal::inside(MENU, n): menu_close(); return false
+	b := modal::owner(n, "data-action")
+	if b == 0: return true
+	act := str(dom::attrv(b, "data-action")); uid := MUID; name := tiles::who(s, uid); menu_close()
+	if act[..] == "watch-stream": tiles::watch(s, uid)
+	if act[..] == "mute-user": core::call_vol(s, uid, if core::vol_of(s, uid) == 0 { 100 } else { 0 })
+	if act[..] == "voice-kick": core::call_kick(s, uid)
+	if act[..] == "deafen-user": off := !core::hushed(s, uid); core::hush(s, uid, off); panels::toast(page::t1(if off { "users.cannot_hear" } else { "users.can_hear_again" }, "name", name[..])[..], "info")
+	true
+details(s core::Srv&, uid int):
+	if !core::in_call(s): return
+	p := rtc::find_peer(s.call[0], uid); name := tiles::who(s, uid); near := p >= 0 && s.call[0].peers[p].ldn; up := p >= 0 && s.call[0].peers[p].tx.len > 0; bad := p >= 0 && s.call[0].peers[p].bad
+	st := if p < 0 { "closed" } else if bad || near { "failed" } else if up { "connected" } else { "connecting" }; ice := if p < 0 { "closed" } else if bad { "failed" } else if near { "disconnected" } else if up { "connected" } else { "checking" }
+	turn := rtc::relayed(s.call[0]); mine := if p >= 0 { rtc::routes(s.call[0], p, true) } else { str("-") }; theirs := if p >= 0 { rtc::routes(s.call[0], p, false) } else { str("-") }
+	text := str(page::t1("voice.link_down", "name", name[..]), "\n\n", page::t1(if near { "voice.link_local" } else { "voice.link_remote" }, "name", name[..]), "\n\n", page::sub(page::sub(page::t1("voice.link_state", "connection", st)[..], "ice", ice)[..], "signaling", if p < 0 { "closed" } else { "stable" }), "\n\n", page::sub(page::t1("voice.link_routes", "mine", mine[..])[..], "theirs", theirs[..]), "\n\n", page::tr(if turn { "voice.link_hint_turn" } else { "voice.link_hint_no_turn" }))
+	boss := vmsg::me(s).admin
+	ctl::ask(77, uid, "", text[..], page::tr(if boss { "voice.link_open_setting" } else { "modals.common.ok" })[..], false)
+	if boss { page::text(page::el("confirm-modal-cancel"), page::tr("modals.common.ok")[..]) } else { dom::detach(page::el("confirm-modal-cancel")) }
+	dom::DIRTY = 1
+confirmed(a app::App&):
+	if !vmsg::me(a.srv[a.at]).admin: return
+	sett::open(a.srv[a.at]); n := view::seek(view::body(), "data-target", "section-connectivity")
+	if n != 0: hit := sett::click(a.srv[a.at], n)
+online(s core::Srv&):
 	o byte[>..] ~= []
-	o.append(str("<div class=\"voice-protection\" style=\"font-size:12px;padding:5px 7px;color:var(", if !s.call[0].e2 || (s.vu.len > 1 && !s.call[0].sen) { "--warning, #e5a157" } else { "--text-secondary" }, ")\">", core::call_protection(s), "</div>")[..])
-	for i s.vu.len:
-		let v .= s.vu[i]
-		tk := core::talking(s, i)
-		vol := core::vol_of(s, v.id)
-		st := str(if v.deaf { " 🔕" } else if v.mute { " 🔇" } else { "" }, if v.listen { " 🎧" } else { "" }, if v.lost { " ⚠️" } else { "" })
-		o.append(str("<div class=\"user-item voice-user-item", if tk { " speaking" } else { "" }, "\" data-voice-uid=\"", v.id, "\"><span class=\"voice-user-dot", if tk { " speaking" } else { "" }, "\">●</span><span class=\"user-item-name\">", vfmt::e(v.name[..])[..], st[..], "</span>")[..])
-		if v.id != s.uid:
-			o.append(str("<input type=\"range\" class=\"voice-user-vol\" data-vvol=\"", v.id, "\" min=\"0\" max=\"200\" value=\"", vol, "\" style=\"width:58px\">")[..])
-			if cank: o.append(str("<button type=\"button\" class=\"btn-xs voice-kick-btn\" data-vkick=\"", v.id, "\" title=\"", vfmt::e(page::tr("voice.kick")[..])[..], "\">✕</button>")[..])
-		o.append("</div>")
-	refresh("voice-users",ROSTER,o[..])
-sync_tiles(s core::Srv&):
-	if !core::in_call(s):
-		WMIN = false; SMIN = false
-		show("webcam-container", false)
-		show("screen-share-container", false)
-		return
-	cams byte[>..] ~= []; scrs byte[>..] ~= []
-	nc ~= 0; ns ~= 0; hidden ~= false
-	for i s.vst.len:
-		let t .= s.vst[i]
-		hidden = hidden || (t.camon && t.hidec) || (t.scron && t.hide)
-		nm := core::uname(s, t.id)
-		if t.camon && !t.hidec:
-			nc += 1
-			cams.append(str("<div class=\"webcam-tile\" data-tile-uid=\"", t.id, "\">", player(t.id, 1)[..], "<div class=\"tile-badge\" style=\"position:absolute;left:5px;bottom:5px;background:rgba(0,0,0,.7);color:white;padding:3px 5px;border-radius:5px;pointer-events:none\">📷 ", vfmt::e(nm[..])[..], "</div><button type=\"button\" class=\"btn-xs tile-hide-btn\" style=\"position:absolute;top:5px;right:5px\" data-thide-cam=\"", t.id, "\">✕</button></div>")[..])
-		if t.scron && !t.hide:
-			ns += 1
-			scrs.append(str("<div class=\"screen-share-tile\" data-tile-uid=\"", t.id, "\">", player(t.id, 2)[..], "<div class=\"tile-badge\" style=\"position:absolute;left:5px;bottom:5px;background:rgba(0,0,0,.7);color:white;padding:3px 5px;border-radius:5px;pointer-events:none\">🖥️ ", vfmt::e(nm[..])[..], "</div><button type=\"button\" class=\"btn-xs tile-hide-btn\" style=\"position:absolute;top:5px;right:5px\" data-thide-scr=\"", t.id, "\">✕</button></div>")[..])
-	if s.call[0].vid == 1: nc += 1; cams.append(str("<div class=\"webcam-tile own-tile\">", player(s.uid, 1)[..], "<div class=\"tile-badge\" style=\"position:absolute;left:5px;bottom:5px;background:rgba(0,0,0,.7);color:white;padding:3px 5px;border-radius:5px;pointer-events:none\">📷 ", vfmt::e(s.me[..])[..], " (live)</div></div>")[..])
-	if s.call[0].vid == 2: ns += 1; scrs.append(str("<div class=\"screen-share-tile own-tile\">", player(s.uid, 2)[..], "<div class=\"tile-badge\" style=\"position:absolute;left:5px;bottom:5px;background:rgba(0,0,0,.7);color:white;padding:3px 5px;border-radius:5px;pointer-events:none\">🖥️ ", vfmt::e(s.me[..])[..], " (live)</div></div>")[..])
-	if nc == 0: WMIN = false
-	if ns == 0: SMIN = false
-	show("hv-restore",WMIN || SMIN || hidden,"inline-flex")
-	show("webcam-container", nc > 0 && !WMIN, "block")
-	refresh("webcam-grid",CAMHTML,cams[..])
-	show("screen-share-container", ns > 0 && !SMIN, "block")
-	refresh("screen-share-grid",SCRHTML,scrs[..])
-sync_music(a app::App&, s core::Srv&):
-	on := core::in_call(s) && s.mus.on
-	show("music-panel", on && !MMIN, "block")
-	if !on: MMIN = false; return
-	ttl := if s.mus.title.len > 0 { s.mus.title[..] } else { s.mus.url[..] }
-	page::text(page::el("music-panel-label"), str("🎶 ", ttl)[..])
-	up := if s.mus.q.len > 0 { str(page::tr("media.music_up_next")[..], ": ", s.mus.q[0].title[..]) } else { page::tr("media.music_up_next_empty") }
-	page::text(page::el("music-up-next"), up[..])
-	pp := page::el("music-play-pause-btn")
-	if pp != 0: page::text(pp, if s.mus.play { "⏸" } else { "▶" })
-	show("music-next-btn", s.mus.q.len > 0, "")
-	pos := core::mus_pos(s)
-	page::text(page::el("music-time-current"), mmss(pos)[..])
-	page::text(page::el("music-time-duration"), mmss(s.mus.dur)[..])
-	sk := page::el("music-seek-slider")
-	if sk != 0 && hin::SLIDE != sk && s.mus.dur > 0.0:
-		pct := clamp(pos * 100.0 / s.mus.dur, 0.0, 100.0)
-		hin::setvalue(sk, str(pct as int)[..])
-	mb := page::el("music-mute-btn")
-	if mb != 0: page::text(mb, if MMUTE || a.mvol == 0 { "🔇" } else { "🔊" })
-	if modal::isopen("music-queue-modal"): render_queue(s)
-render_queue(s core::Srv&):
-	sum := if s.mus.q.len == 0 { page::tr("media.music_queue_empty_summary") } else { str(s.mus.q.len, " queued") }
-	page::text(page::el("music-queue-summary"), sum[..])
-	show("shuffle-music-queue-btn", s.mus.q.len > 1, "")
-	o byte[>..] ~= []
-	if s.mus.q.len == 0: o.append(str("<tr><td colspan=\"5\" class=\"music-queue-empty\">", vfmt::e(page::tr("media.music_queue_is_empty")[..])[..], "</td></tr>")[..])
-	for i s.mus.q.len:
-		let q .= s.mus.q[i]
-		o.append(str("<tr><td><button type=\"button\" class=\"btn-xs mq-up\" data-mq-i=\"", i, "\">▲</button></td><td>", i + 1, "</td><td>", vfmt::e(q.by[..])[..], "</td><td>", vfmt::e(if q.title.len > 0 { q.title[..] } else { q.url[..] })[..], "</td><td><button type=\"button\" class=\"btn-xs mq-rm\" data-mq-id=\"", vfmt::e(q.id[..])[..], "\">✕</button></td></tr>")[..])
-	page::fill(page::el("music-queue-body"), o[..])
-open_music_modal(s core::Srv&):
-	if !core::in_call(s): panels::toast(page::tr("toasts.join_voice_first")[..], "error"); return
-	hin::setvalue(page::el("music-link-input"), "")
-	page::fill(page::el("music-link-preview"), "")
-	show("share-music-playlist-btn", false)
-	modal::open("music-modal")
-	hin::focus(page::el("music-link-input"), false)
-render_online(s core::Srv&):
-	o byte[>..] ~= []
-	for i s.users.len:
-		if !s.users[i].on: continue
-		o.append(str("<div class=\"online-overlay-item\" data-user-id=\"", s.users[i].id, "\"><span class=\"user-status-dot\"></span><span>", vfmt::e(s.users[i].name[..])[..], "</span></div>")[..])
-	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("users.no_one_here")[..])[..], "</p>")[..])
-	page::fill(page::el("online-overlay-list"), o[..])
+	for side 2:
+		b byte[>..] ~= []; n ~= 0
+		for i s.users.len:
+			let u .= s.users[i]
+			if u.on != (side == 0): continue
+			d ~= json::Doc{}; r, e := json::parse(u.js[..], d); n += 1; rl := if r >= 0 { json::member(d, r, "role") } else { -1 }; rc := if core::obj(d, rl) { vmsg::safecolor(core::gs(d, rl, "color")[..], "") } else { str("") }
+			ac := if r >= 0 { core::gs(d, r, "avatarColor") } else { str("") }; tone := if rc.len > 0 { str(rc) } else { str(vmsg::safecolor(ac[..], "#7c5cfc")) }; cls := if u.on { "online" } else { "offline" }
+			b.append(str("<div class=\"online-overlay-user ", cls, "\">", if u.avatar.len > 0 { str("<img src=\"", vfmt::e(u.avatar[..]), "\" class=\"online-overlay-avatar-img\" alt=\"\">") } else { str("<div class=\"online-overlay-avatar\" style=\"background:", tone, "\">", vmsg::initial(u.name[..]), "</div>") }, "<span class=\"online-overlay-username\"", if rc.len > 0 { str(" style=\"color:", rc, "\"") } else { str("") }, ">", vfmt::e(usr::nick(s, u.id, u.name[..])[..]), "</span><span class=\"online-overlay-status-dot ", cls, "\"></span></div>")[..])
+		if n > 0: o.append(str("<div class=\"online-overlay-group", if side == 0 { "" } else { " offline" }, "\">", vfmt::e(page::t1(if side == 0 { "users.online_count" } else { "users.offline_count" }, "count", str(n)[..])[..]), "</div>", b)[..])
+	if o.len == 0: o = str("<p class=\"muted-text\" style=\"padding:8px\">", tip("context.no_users"), "</p>")
+	if OHTML[..] != o[..]: OHTML = copy(o); page::fill(page::el("online-overlay-list"), o[..]); dom::DIRTY = 1
+OHTML byte[>..] ~= []
+address(s core::Srv&):
+	t := page::el("status-url-text"); b := page::el("status-url-toggle"); flash := clock() < COPIED
+	shown := if flash { page::tr("common.copied") } else if URLSHOW { copy(s.base) } else { str("••••••••") }
+	page::text(t, shown[..]); page::cls(t, "url-hidden", !URLSHOW)
+	page::text(b, if URLSHOW { "👁" } else { "👁‍🗨" }); page::attr(b, "title", page::tr(if URLSHOW { "context.hide_server_address" } else { "context.show_server_address" })[..])
+	tiles::show("status-url-item", find(s.base[..], "://localhost") < 0 && find(s.base[..], "://127.0.0.1") < 0 && find(s.base[..], "://[::1]") < 0)
+toasted(a app::App&, n int) bool:
+	b := modal::owner(n, "data-toast-act"); ring := dom::up_cls(n, "call-ring")
+	if ring != 0:
+		code := str(dom::attrv(ring, "data-ring"))
+		if dom::up_cls(n, "call-ring-accept") != 0: accept(a, code[..], true)
+		if dom::up_cls(n, "call-ring-decline") != 0: a.srv[a.at].rcode = copy(code); a.ring = 5
+		return true
+	if b == 0: return false
+	act := str(dom::attrv(b, "data-toast-act")); data := str(dom::attrv(b, "data-toast-data")); uid, ok := parse_int(data[..]); card := dom::up_cls(b, "toast")
+	if card != 0: dom::detach(card); dom::DIRTY = 1
+	if act[..] == "voice.link_details" && ok: details(a.srv[a.at], uid)
+	if act[..] == "voice_runtime.join" && ok: tiles::watch(a.srv[a.at], uid)
+	if act[..] == "calls.call_back": accept(a, data[..], false)
+	true
+accept(a app::App&, code const byte[:], ringing bool):
+	dmpip::close(a.srv[a.at])
+	if ringing: a.srv[a.at].rcode = str(code); a.ring = 4; return
+	ctl::enter(a, code)
+	if a.srv[a.at].cur[..] == code && !core::in_call(a.srv[a.at]): a.ring = 1
+user_at(n int) int:
+	for c ["voice-user-item", "channel-voice-user"]:
+		r := dom::up_cls(n, c)
+		if r != 0: uid, ok := parse_int(dom::attrv(r, "data-user-id")); return if ok { uid } else { 0 }
+	0
+context(s core::Srv&, n int) bool:
+	uid := user_at(n)
+	if uid == 0: return false
+	r := if dom::up_cls(n, "voice-user-item") != 0 { dom::up_cls(n, "voice-user-item") } else { dom::up_cls(n, "channel-voice-user") }
+	if uid != s.uid && dom::attrv(r, "data-is-bot") != "true": menu(s, uid, r)
+	true
 click(a app::App&, n int) bool:
-	let s .= a.srv[a.at]
-	if modal::named(n,"hv-answer") || modal::named(n,"hv-decline"):
-		if s.rcode.len > 0:
-			a.ring = if modal::named(n,"hv-answer") { 4 } else { 5 }
-			if a.ring == 4: dmpip::close(s); WMIN = false; SMIN = false
-		return true
-	if modal::named(n,"hv-restore"):
-		for i s.vst.len:
-			if s.vst[i].camon && s.vst[i].hidec: core::tile_set(s,s.vst[i].id,1,false)
-			if s.vst[i].scron && s.vst[i].hide: core::tile_set(s,s.vst[i].id,2,false)
-		WMIN = false; SMIN = false; LASTREV = -1; return true
-	if modal::named(n,"hv-video") || modal::named(n,"hv-voice") || modal::named(n, "voice-join-btn") || modal::named(n, "voice-join-mobile"):
-		if !core::in_call(s) && voice_allowed(s,s.cur[..]): a.ring = if modal::named(n,"hv-video") { 10 } else { 1 }; WMIN = false; SMIN = false
-		return true
-	if modal::named(n,"hv-end") || modal::named(n, "voice-leave-sidebar-btn"): a.ring = 2; return true
+	if toasted(a, n): return true
+	if OLOPEN && !modal::named(n, "online-overlay") && !modal::named(n, "status-online-trigger"): OLOPEN = false; tiles::show("online-overlay", false); dom::DIRTY = 1
+	if menu_click(a.srv[a.at], n): return true
+	mb := dom::up_cls(n, "voice-user-menu-btn"); uid := user_at(n)
+	if mb != 0: menu(a.srv[a.at], uid, mb); return true
+	if uid != 0 && (dom::up_cls(n, "voice-link-badge") != 0 || dom::up_cls(n, "cvu-link") != 0): details(a.srv[a.at], uid); return true
+	if uid != 0 && uid != a.srv[a.at].uid && (dom::up_cls(n, "cvu-live") != 0 || (dom::up_cls(n, "voice-stream-badge") != 0 && dom::iscls(dom::up_cls(n, "voice-stream-badge"), "live"))): tiles::watch(a.srv[a.at], uid); return true
+	down := dom::up_cls(n, "stream-link-down")
+	if down != 0:
+		for i tiles::TILES.len: if modal::inside(tiles::TILES[i].node, down): details(a.srv[a.at], tiles::TILES[i].uid); return true
+	tiles::RING = 0; got := tiles::click(a.srv[a.at], n) || musui::click(a.srv[a.at], n)
+	if got: a.ring = if tiles::RING > 0 { tiles::RING } else { a.ring }; return true
+	if modal::named(n, "voice-join-btn") || modal::named(n, "voice-join-mobile"): a.ring = if !core::in_call(a.srv[a.at]) && voice_allowed(a.srv[a.at], a.srv[a.at].cur[..]) { 1 } else { a.ring }; return true
+	if modal::named(n, "voice-active-indicator"): return true
+	if modal::named(n, "voice-leave-sidebar-btn") || modal::named(n, "voice-bar-leave-btn"): a.ring = 2; return true
 	if modal::named(n, "voice-mute-btn") || modal::named(n, "voice-mute-btn-header"): a.ring = 3; return true
 	if modal::named(n, "voice-deafen-btn") || modal::named(n, "voice-deafen-btn-header"): a.ring = 7; return true
-	if modal::named(n,"hv-camera") || modal::named(n, "voice-cam-btn"):
-		if core::in_call(s) && s.call[0].video_due == 0.0: a.ring = 8; WMIN = false
-		return true
-	if modal::named(n, "screen-share-btn"):
-		if core::in_call(s) && s.call[0].video_due == 0.0: a.ring = 9; SMIN = false
-		return true
-	if modal::named(n, "voice-soundboard-btn"): mgr::opensounds(s, "soundboard"); return true
-	if modal::named(n, "voice-listen-together-btn") || modal::named(n, "music-share-btn"): open_music_modal(s); return true
-	if modal::named(n, "voice-settings-toggle"):
-		VSOPEN = !VSOPEN
-		show("voice-settings-panel", VSOPEN, "")
-		page::cls(page::el("voice-settings-toggle"), "active", VSOPEN)
-		dom::DIRTY = 1
-		return true
-	if modal::named(n, "webcam-collapse-btn"): WMIN = true; LASTREV = -1; show("webcam-container", false); return true
-	if modal::named(n, "webcam-close-btn"): WMIN = true; LASTREV = -1; if core::in_call(s) && s.call[0].vid == 1 { a.ring = 8 }; show("webcam-container", false); return true
-	if modal::named(n, "screen-share-minimize"): SMIN = true; LASTREV = -1; show("screen-share-container", false); return true
-	if modal::named(n, "screen-share-close"): SMIN = true; LASTREV = -1; if core::in_call(s) && s.call[0].vid == 2 { a.ring = 9 }; show("screen-share-container", false); return true
-	if modal::named(n, "webcam-layout-btn"):
-		m := page::el("webcam-layout-menu")
-		if m != 0: page::cls(m, "open", !dom::iscls(m, "open")); dom::DIRTY = 1
-		return true
-	if modal::named(n, "stream-layout-btn"):
-		m := page::el("stream-layout-menu")
-		if m != 0: page::cls(m, "open", !dom::iscls(m, "open")); dom::DIRTY = 1
-		return true
-	lo := dom::up_cls(n, "stream-layout-opt")
-	if lo != 0:
-		lay := dom::attrv(lo, "data-layout")
-		inw := modal::inside(page::el("webcam-container"), lo)
-		grid := page::el(if inw { "webcam-grid" } else { "screen-share-grid" })
-		if grid != 0: page::attr(grid, "data-layout", lay)
-		menu := dom::up_cls(lo, "stream-layout-menu")
-		if menu != 0: page::cls(menu, "open", false)
-		dom::DIRTY = 1
-		return true
-	hc := modal::owner(n, "data-thide-cam")
-	if hc != 0:
-		uid, ok := parse_int(dom::attrv(hc, "data-thide-cam"))
-		if ok: core::tile_set(s, uid, 1, true)
-		return true
-	hs := modal::owner(n, "data-thide-scr")
-	if hs != 0:
-		uid, ok := parse_int(dom::attrv(hs, "data-thide-scr"))
-		if ok: core::tile_set(s, uid, 2, true)
-		return true
-	vk := modal::owner(n, "data-vkick")
-	if vk != 0:
-		uid, ok := parse_int(dom::attrv(vk, "data-vkick"))
-		if ok: core::call_kick(s, uid)
-		return true
-	if modal::named(n, "music-play-pause-btn"): core::mus_ctl(s, !s.mus.play); return true
-	if modal::named(n, "music-next-btn"): core::mus_done(s, true, s.mus.dur); return true
-	if modal::named(n, "music-stop-btn"): core::mus_stop(s); return true
-	if modal::named(n, "music-close-btn"): MMIN = true; show("music-panel", false); return true
-	if modal::named(n, "music-popout-btn"):
-		p := page::el("music-panel")
-		if p != 0: page::cls(p, "popout", !dom::iscls(p, "popout")); dom::DIRTY = 1
-		return true
-	if modal::named(n, "music-mute-btn"):
-		MMUTE = !MMUTE
-		if MMUTE: MVOL0 = a.mvol; a.mvol = 0
-		else: a.mvol = if MVOL0 > 0 { MVOL0 } else { 80 }
-		hin::setvalue(page::el("music-volume-slider"), str(a.mvol)[..])
-		s.rev += 1
-		return true
-	if modal::named(n, "music-queue-btn"): render_queue(s); modal::open("music-queue-modal"); return true
-	if modal::named(n, "close-music-queue-btn"): modal::close("music-queue-modal"); return true
-	if modal::named(n, "shuffle-music-queue-btn"): core::mus_shuffle(s); return true
-	qu := dom::up_cls(n, "mq-up")
-	if qu != 0:
-		qi, ok := parse_int(dom::attrv(qu, "data-mq-i"))
-		if ok: core::mus_up(s, qi)
-		return true
-	qr := dom::up_cls(n, "mq-rm")
-	if qr != 0: core::mus_rm(s, dom::attrv(qr, "data-mq-id")); return true
-	if modal::named(n, "cancel-music-btn"): modal::close("music-modal"); return true
-	if modal::named(n, "share-music-btn") || modal::named(n, "share-music-playlist-btn"):
-		uraw := hin::value(page::el("music-link-input"))
-		u := vfmt::trim(uraw[..])
-		if u.len == 0: panels::toast(page::tr("toasts.paste_music_link")[..], "error"); return true
-		core::mus_share(s, u, "")
-		modal::close("music-modal")
-		return true
+	for x ["voice-cam-btn", "screen-share-btn"]: if modal::named(n, x): a.ring = if core::in_call(a.srv[a.at]) && a.srv[a.at].call[0].video_due == 0.0 && !dom::hasattr(page::el(x), "disabled") { if x == "voice-cam-btn" { 8 } else { 9 } } else { a.ring }; return true
+	if modal::named(n, "voice-soundboard-btn"): mgr::opensounds(a.srv[a.at], "soundboard"); return true
+	if modal::named(n, "voice-settings-toggle"): VSOPEN = !VSOPEN; tiles::show("voice-settings-panel", VSOPEN); page::cls(page::el("voice-settings-toggle"), "active", VSOPEN); dom::DIRTY = 1; return true
 	if modal::named(n, "status-online-trigger"):
-		OLOPEN = !OLOPEN
-		if OLOPEN: render_online(s)
-		show("online-overlay", OLOPEN, "block")
-		dom::DIRTY = 1
-		return true
-	if modal::named(n, "online-overlay-close"): OLOPEN = false; show("online-overlay", false); return true
-	if modal::named(n, "status-url-toggle"):
-		URLSHOW = !URLSHOW
-		page::text(page::el("status-url-text"), if URLSHOW { s.base[..] } else { "••••••••" })
-		dom::DIRTY = 1
-		return true
+		OLOPEN = !OLOPEN; r := modal::rectof(page::el("status-online-trigger")); box := page::el("online-overlay")
+		if OLOPEN: online(a.srv[a.at]); page::setstyle(box, "left", str(r[0] as int, "px")[..]); page::setstyle(box, "bottom", str((layout::VH - r[1]) as int + 7, "px")[..])
+		tiles::show("online-overlay", OLOPEN); dom::DIRTY = 1; return true
+	if modal::named(n, "online-overlay-close"): OLOPEN = false; tiles::show("online-overlay", false); dom::DIRTY = 1; return true
+	if modal::named(n, "status-url-toggle"): URLSHOW = !URLSHOW; address(a.srv[a.at]); dom::DIRTY = 1; return true
+	if modal::named(n, "status-url-text"): COPIED = clock() + 1.5; keep := gfx::set_clipboard(a.srv[a.at].base[..]); address(a.srv[a.at]); dom::DIRTY = 1; return true
 	false
+double(a app::App&, n int) bool: tiles::double(a.srv[a.at], n) || musui::double(n)
 changed(a app::App&, n int) bool:
 	if n == 0: return false
-	let s .= a.srv[a.at]
+	if tiles::changed(a.srv[a.at], n) || musui::changed(a.srv[a.at], n): return true
 	id := dom::attrv(n, "id")
-	if id == "music-volume-slider":
-		vraw := hin::value(n)
-		v, ok := parse_int(vraw[..])
-		if ok: a.mvol = clamp(v, 0, 100); MMUTE = a.mvol == 0; s.rev += 1
-		return true
-	if id == "music-seek-slider" && s.mus.dur > 0.0:
-		vraw := hin::value(n)
-		v, ok := parse_int(vraw[..])
-		if ok: core::mus_seek(s, s.mus.dur * (clamp(v, 0, 100) as real) / 100.0)
-		return true
-	if id == "music-link-input":
-		vraw := hin::value(n)
-		show("share-music-playlist-btn", find(vraw[..], "list=") >= 0, "")
-		return true
-	if id == "webcam-size-slider":
-		vraw := hin::value(n)
-		page::setstyle(page::el("webcam-container"), "max-height", str(vraw[..], "vh")[..])
-		return true
-	if id == "stream-size-slider":
-		vraw := hin::value(n)
-		page::setstyle(page::el("screen-share-container"), "max-height", str(vraw[..], "vh")[..])
-		return true
-	if id == "sidebar-voice-controls":
-		on := dom::hasattr(n, "checked")
-		prefs::set(s, "ctl.sidebar-voice-controls", if on { "1" } else { "0" })
-		return true
+	if id == "sidebar-voice-controls" || id == "hide-voice-panel": prefs::set(a.srv[a.at], str("ctl.", id)[..], if dom::hasattr(n, "checked") { "1" } else { "0" }); a.srv[a.at].rev += 1; return true
 	if dom::hasattr(n, "data-vvol"):
-		uid, ok1 := parse_int(dom::attrv(n, "data-vvol"))
-		vraw := hin::value(n)
-		pct, ok2 := parse_int(vraw[..])
-		if ok1 && ok2: core::call_vol(s, uid, clamp(pct, 0, 200))
+		uid, ok := parse_int(dom::attrv(n, "data-vvol")); raw := hin::value(n); pct, fine := parse_int(raw[..])
+		if ok && fine: core::call_vol(a.srv[a.at], uid, clamp(pct, 0, 200)); page::text(tiles::kid(MENU, "voice-user-vol-value"), str(pct, "%")[..]); page::attr(n, "title", page::t1("users.voice_menu.volume_title", "vol", str(pct)[..])[..])
 		return true
 	false
+escape(a app::App&) bool:
+	if MENU != 0: menu_close(); return true
+	if OLOPEN: OLOPEN = false; tiles::show("online-overlay", false); dom::DIRTY = 1; return true
+	musui::escape(a.srv[a.at]) || tiles::escape(a.srv[a.at])
 step(a app::App&):
-	let s .= a.srv[a.at]
 	if VPAGE != page::PAGES:
-		ROSTER.clear(); CAMHTML.clear(); SCRHTML.clear()
-		VPAGE = page::PAGES; LASTREV = -1; VSOPEN = false; VSMOUNTED = false; MMIN = false; WMIN = false; SMIN = false; OLOPEN = false; URLSHOW = false; FRAMES.clear()
-	frames(s)
-	sec := clock() as int
-	if s.rev != LASTREV || (core::in_call(s) && s.mus.on && s.mus.play && sec != LASTSEC):
-		LASTREV = s.rev
-		LASTSEC = sec
-		sync_voice(a, s)
-		sync_music(a, s)
-		if OLOPEN: render_online(s)
+		ROSTER.clear(); RINGS.clear(); BAR.clear(); OHTML.clear(); TALK.clear(); MENU = 0; MUID = 0; COPIED = 0.0
+		VPAGE = page::PAGES; LASTREV = -1; VSOPEN = false; VSMOUNTED = false; OLOPEN = false; URLSHOW = false; tiles::mounted(a.srv[a.at]); musui::mounted(a.srv[a.at])
+	tiles::step(a.srv[a.at]); musui::drag(a.srv[a.at]); rings(a.srv[a.at]); menu_fit(); sec := clock() as int; fresh := a.srv[a.at].rev != LASTREV
+	if a.srv[a.at].rev != LASTREV || (sec != LASTSEC && (COPIED > 0.0 || (core::in_call(a.srv[a.at]) && a.srv[a.at].mus.on && a.srv[a.at].mus.play))):
+		LASTREV = a.srv[a.at].rev; LASTSEC = sec; live := core::in_call(a.srv[a.at]); COPIED = if clock() > COPIED { 0.0 } else { COPIED }
+		tiles::sync(a.srv[a.at]); buttons(a.srv[a.at], live); bar(a.srv[a.at], live); roster(a.srv[a.at]); musui::sync(a.srv[a.at]); address(a.srv[a.at])
+		if OLOPEN: online(a.srv[a.at])
+		lost(a.srv[a.at])
+	talk(a.srv[a.at], fresh)
