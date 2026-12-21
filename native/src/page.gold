@@ -458,7 +458,12 @@ drop(g int):
 	dom::DIRTY = 1
 sheets():
 	css::sheet(ALLCSS[..]); css::sheet(dom::STYLES[..])
+	if PAGE[..] == "/index.html" && local(): css::sheet(":root{--bg:#0d0f12;--on-accent:#120c03;--surface:#161a20;--surface2:#20262e;--text:#edeff2;--text-dim:#b0b8c4;--text-muted:#909aa8;--titlebar:#08090b}#page-choose .tagline{max-width:31rem}#page-choose .card{border:1px solid #39414d;border-radius:15px;background:linear-gradient(145deg,#1c2128,#111418)}#page-choose .card:hover,#page-choose .card:focus-visible{border-color:var(--accent);background:linear-gradient(145deg,#30271b,#161a20)}#page-choose .card-icon{color:var(--accent)}#page-choose .card-desc{font-size:13px}")
+	css::sheet(":root:not([data-theme]),:root[data-theme=haven]{--bg-primary:#0d0f12;--bg-secondary:#111418;--bg-tertiary:#1b2027;--bg-hover:#20262e;--bg-active:#342b1d;--bg-input:#08090b;--bg-card:#161a20;--border:#252b33;--border-light:#39414d;--accent:#dfb36e;--accent-hover:#f0cc8e;--accent-dim:#987139;--accent-glow:rgba(200,155,78,.17);--accent-text:#120c03;--text-primary:#edeff2;--text-secondary:#b0b8c4;--text-muted:#909aa8;--text-link:#92cafa;--radius:9px;--radius-sm:5px;--font-main:Archivo,system-ui,sans-serif;--font-heading:Archivo,system-ui,sans-serif}")
+	css::sheet(":root:not([data-theme]) .server-bar,:root[data-theme=haven] .server-bar{background:#08090b}:root:not([data-theme]) .channel-header,:root[data-theme=haven] .channel-header{background:linear-gradient(110deg,#191d23,#101318);border-bottom:1px solid var(--border-light)}:root:not([data-theme]) .channel-item.active,:root[data-theme=haven] .channel-item.active{color:var(--accent);background:var(--bg-active);box-shadow:inset 3px 0 var(--accent)}")
+	css::sheet(":root:not([data-theme]) .message-input-area,:root[data-theme=haven] .message-input-area{background:var(--bg-secondary);border-top:1px solid var(--border)}:root:not([data-theme]) #message-input,:root[data-theme=haven] #message-input{border-radius:11px;border-color:var(--border-light)}:root:not([data-theme]) #message-input:focus,:root[data-theme=haven] #message-input:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-glow)}:root:not([data-theme]) .modal,:root[data-theme=haven] .modal{border:1px solid var(--border-light);border-radius:13px}")
 	if EXTRA.len > 0: css::sheet(EXTRA[..])
+	css::sheet("html[data-compact-layout] .sidebar>#server-bar{flex-direction:row;width:100%;height:3.75rem;min-height:3.75rem;flex-shrink:0;overflow-x:auto;overflow-y:hidden;gap:.375rem;padding:.5rem .75rem;border-right:none;border-bottom:1px solid var(--border)}html[data-compact-layout] #server-list{display:flex;flex-direction:row;gap:.375rem}html[data-compact-layout] #server-bar>.server-separator{width:1px;height:1.75rem}html[data-compact-layout] #server-bar .server-icon{flex-shrink:0}html[data-compact-layout] #server-bar .server-icon.home.active{color:var(--accent-text)}")
 	src := if LAYOUT.len > 0 { body(LAYOUT[..]) } else { "" }
 	ps int[>..] ~= []; zs int[>..] ~= []; ks int[>..] ~= []
 	for mark ["CSS = `", "textContent = `"]:
@@ -628,9 +633,7 @@ render() bool:
 	if dom::DIRTY != 0 || style::bloated():
 		style::restyle(ROOT); dom::DIRTY = 0; hin::STYLES.clear(); hin::HOVER_STYLES.clear(); style::OOF_UP.clear(); style::OOF_DOWN.clear(); hin::RELAYOUT = true
 	else:
-		if hin::STYLES.len > 0:
-			for i hin::STYLES.len: style::sub(hin::STYLES[i] as int)
-			hin::STYLES.clear(); hin::RELAYOUT = true
+		if hin::STYLES.len > 0: hin::restyle()
 		if hin::HOVER_STYLES.len > 0:
 			oldl := style::LAYERS.len
 			style::OOF_UP.clear(); style::OOF_DOWN.clear()
@@ -665,7 +668,7 @@ render() bool:
 		GEOMETRY += 1
 		hin::RELAYOUT = false; hin::REPAINT = true
 	if BOTTOM != 0: hin::scrollend(BOTTOM, 0.0); BOTTOM = 0
-	if KEEP >= 0.0 && STICK != 0: hin::scrollend(STICK, KEEP); KEEP = -1.0
+	if KEEP >= 0.0 && STICK != 0: hin::scrollend(STICK, KEEP,true); KEEP = -1.0
 	if STICK != 0 && STUCK && hin::fromend(STICK) > 0.5: hin::scrollend(STICK, 0.0)
 	if anim::RUNNING && (gfx::focused() || anim::FINITE) && clock() - LASTDRAW >= (if anim::FINITE { 0.016 } else { 0.033 }): hin::REPAINT = true
 	if gfx::focused() && img::play(clock()): hin::REPAINT = true
@@ -708,6 +711,7 @@ text(n int, s const byte[:]):
 	hin::dirty(n)
 fill(n int, html const byte[:]):
 	if !dom::valid(n): return
+	if hin::MOVING != 0 && n != hin::MOVING && dom::inside(hin::MOVING,n): hin::brake()
 	v := copyof(html)
 	keep := dom::DIRTY
 	dom::inner(n, v[..])
@@ -775,7 +779,8 @@ setstyle(n int, prop const byte[:], val const byte[:]):
 	if o.len > 0: dom::setattr(n, "style", o[..])
 	else: dom::unset(n, "style")
 	dom::DIRTY = keep
-	hin::dirty(n)
+	if prop == "color" || prop == "background" || prop == "background-color" || prop == "border-color" || prop == "opacity" || prop == "pointer-events" || prop == "visibility" || prop == "box-shadow": hin::dirty_hover(n)
+	else: hin::dirty(n)
 show(n int, display const byte[:]): setstyle(n, "display", display)
 hide(n int): setstyle(n, "display", "none")
 visible(n int) bool: n != 0 && n < style::STY.len && layout::boxof(n) != 0

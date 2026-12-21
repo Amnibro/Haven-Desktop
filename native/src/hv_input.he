@@ -10,6 +10,7 @@ use os
 use gfx
 use ffi
 use text.utf
+use math
 extern "libSDL3.so.0" {
 	s_syscur(id i32) uint = "SDL_CreateSystemCursor";
 	s_setcur(c uint) bool = "SDL_SetCursor";
@@ -54,6 +55,9 @@ PAN ~= 0
 PANX ~= 0.0
 PANY ~= 0.0
 PANMOVED ~= false
+PAN_AT ~= 0.0
+PAN_V ~= 0.0
+PAN_SIDE ~= false
 PANON ~= -1
 panon() bool:
 	if PANON < 0: v byte[>..] ~= []; env("HN_MOBILE", v); PANON = if v.len > 0 { 1 } else { 0 }
@@ -69,6 +73,18 @@ UNDOV byte[>..][>..] ~= []
 UNDOC int[>..] ~= []
 emit(kind int, n int): OUT.push(Ev{kind: kind, node: n, x: (MX / SC) as f32, y: (MY / SC) as f32})
 dirty(n int): STYLES.push(n as i32); RELAYOUT = true
+PENDING_STYLE byte[>..] ~= []
+restyle():
+	if PENDING_STYLE.len < dom::NODES.len: PENDING_STYLE.resize(dom::NODES.len,0 as byte)
+	for n STYLES: if dom::valid(n): PENDING_STYLE[n] = 1
+	for n STYLES:
+		if !dom::valid(n) || PENDING_STYLE[n] != 1: continue
+		PENDING_STYLE[n] = 2
+		p ~= up(n)
+		while p != 0 && PENDING_STYLE[p] == 0: p = up(p)
+		if p == 0 && dom::NODES[n].tag != 0: style::sub(n)
+	for n STYLES: if dom::valid(n): PENDING_STYLE[n] = 0
+	STYLES.clear(); RELAYOUT = true
 dirty_hover(n int):
 	if n <= 0: return
 	for i HOVER_STYLES.len: if HOVER_STYLES[i] == n: return
@@ -103,20 +119,19 @@ restate(n int):
 	dirty_hover(if (s & 2) != 0 { up(n) } else { n })
 states(old int, new int, f int):
 	if old == new: return
+	shared := common(old,new)
 	m ~= old
 	top ~= 0
-	while m != 0:
-		if new == 0 || !dom::inside(new, m):
-			mark(m, f, false)
-			if css::stateful(m) != 0: top = m
+	while m != shared:
+		mark(m, f, false)
+		if css::stateful(m) != 0: top = m
 		m = up(m)
 	if top != 0: restate(top)
 	top = 0
 	m = new
-	while m != 0:
-		if old == 0 || !dom::inside(old, m):
-			mark(m, f, true)
-			if css::stateful(m) != 0: top = m
+	while m != shared:
+		mark(m, f, true)
+		if css::stateful(m) != 0: top = m
 		m = up(m)
 	if top != 0: restate(top)
 common(a int, b int) int:
@@ -148,7 +163,8 @@ scrollby(n int, b int, dy real, dx real = 0.0):
 	ny := min(max(y + dy, 0.0), my)
 	nx := min(max(x + dx, 0.0), mx)
 	if ny != y || nx != x: layout::scroll(n, nx, ny); REPAINT = true
-scrollend(n int, back real):
+scrollend(n int, back real, preserve bool = false):
+	if n == MOVING && !preserve: brake()
 	b := layout::boxof(n)
 	if b == 0: return
 	x, y := layout::scrolled(b)
@@ -160,14 +176,44 @@ fromend(n int) real:
 	x, y := layout::scrolled(b)
 	mx, my := layout::reach(b)
 	my - y
+MOVING ~= 0
+SIDE ~= false
+REST ~= 0.0
+STAMP ~= 0.0
+FRACTION ~= 0.0
+brake():
+	MOVING = 0; REST = 0.0; FRACTION = 0.0
+advance(now real, instant real = 0.0) bool:
+	n := MOVING
+	if n == 0: return false
+	b := layout::boxof(n)
+	if b == 0 || !dom::valid(n) || dom::NODES[n].up == 0 || now - STAMP > 0.35: brake(); return false
+	if instant == 0.0 && now - STAMP < 0.007: return false
+	portion := if instant > 0.0 { instant } else { 1.0 - pow(0.5,(now - STAMP) / 0.052) }
+	STAMP = now
+	part := if abs(REST) < 1.0 { REST } else { REST * portion }
+	REST -= part
+	d := round(part + FRACTION); FRACTION += part - d
+	x,y := layout::scrolled(b); mx,my := layout::reach(b)
+	pos := if SIDE { x } else { y }; limit := if SIDE { mx } else { my }
+	next := clamp(pos + d,0.0,limit)
+	if next != pos: scrollby(n,b,if SIDE { 0.0 } else { d },if SIDE { d } else { 0.0 })
+	if abs(REST) < 0.01 || (next == 0.0 && REST < 0.0) || (next == limit && REST > 0.0): brake()
+	next != pos
+impulse(n int, side bool, delta real):
+	if n == 0 || delta == 0.0: brake(); return
+	if n != MOVING || side != SIDE || delta * REST < 0.0: brake()
+	MOVING = n; SIDE = side; STAMP = clock()
+	REST = clamp(REST + delta,-1400.0,1400.0)
+	advance(STAMP,if dom::up_cls(n,"reduce-motion") != 0 { 1.0 } else if abs(delta) < 77.0 { 0.5 } else { 0.24 })
 wheel(dy real, dx real = 0.0):
-	side := if dx != 0.0 { dx } else if gfx::mods() & 1 != 0 { -dy } else { 0.0 }
-	if side != 0.0:
-		wn, wb := scroller(HOT, true)
-		if wn != 0: scrollby(wn, wb, 0.0, side * 100.0)
-		return
-	n, b := scroller(HOT)
-	if n != 0: scrollby(n, b, -dy * 100.0)
+	shift := (gfx::mods() & 1) != 0
+	side := shift || abs(dx) > abs(dy)
+	n,b := scroller(HOT,side)
+	if n == 0 && !shift && side && dy != 0.0:
+		v,vb := scroller(HOT)
+		impulse(v,false,-dy * 100.0)
+	else: impulse(n,side,if side && dx != 0.0 { dx * 100.0 } else { -dy * 100.0 })
 grab(n int, kind int):
 	b := layout::boxof(n)
 	if b == 0: return
@@ -554,6 +600,7 @@ start_ime(n int):
 		s_tarea(gfx::WIN, ffi::ptr(rb[..]), 0 as i32)
 	af_emit(n, k)
 reset():
+	brake()
 	EDITED = 0
 	LASTAREA = 0
 	unmark(); paint::READABLE.clear()
@@ -785,6 +832,10 @@ point(x real, y real):
 		if PANMOVED || abs(dy) > 8.0 * SC || abs(dx) > 8.0 * SC:
 			if !PANMOVED && DOWN != 0: states(DOWN, 0, dom::ACTIVE); DOWN = 0
 			PANMOVED = true; sn, sb := scroller(PAN)
+			now := clock(); side := abs(dx) > abs(dy)
+			rate := clamp((if side { -dx } else { -dy }) / SC / clamp(now-PAN_AT,0.007,0.1),-5200.0,5200.0)
+			PAN_V = if side != PAN_SIDE || PAN_V * rate < 0.0 { rate } else { PAN_V * 0.43 + rate * 0.57 }
+			PAN_SIDE = side; PAN_AT = now
 			if sn != 0: scrollby(sn, sb, -dy / SC)
 			if abs(dx) > 0.0:
 				hn, hb := scroller(PAN, true)
@@ -801,6 +852,7 @@ point(x real, y real):
 leave():
 	if HOT != 0: states(HOT, 0, dom::HOVER); HOT = 0
 press(button int, clicks int, shift bool):
+	brake()
 	n, k := under(MX, MY)
 	if button == 3: emit(CONTEXT, n); return
 	if button != 1: return
@@ -822,7 +874,7 @@ press(button int, clicks int, shift bool):
 		if clicks >= 3: ANCHOR = 0; CARET = v.len
 		SELECTING = clicks < 2; BLINK = clock(); REPAINT = true
 	if f != 0 && dom::tagname(f) == "input" && dom::attrv(f, "type") == "range": SLIDE = f; slide()
-	if panon() && !field(f) && SLIDE == 0: PAN = n; PANX = MX; PANY = MY; PANMOVED = false
+	if panon() && !field(f) && SLIDE == 0: PAN = n; PANX = MX; PANY = MY; PANMOVED = false; PAN_V = 0.0; PAN_AT = clock()
 	if !panon() && !field(f) && (f == 0 || dom::tagname(f) == "a" || dom::tagname(f) == "div"):
 		RSCOPE = readscope(n)
 		j, off := readat(MX, MY, true)
@@ -838,6 +890,9 @@ release(button int):
 	if button != 1: return
 	RSTART = -1
 	SELECTING = false
+	if PAN != 0 && PANMOVED && clock() - PAN_AT < 0.08 && abs(PAN_V) > 55.0:
+		target,b := scroller(PAN,PAN_SIDE)
+		if target != 0 && dom::up_cls(target,"reduce-motion") == 0: impulse(target,PAN_SIDE,PAN_V * 0.12)
 	PAN = 0; PANMOVED = false
 	if DRAGNODE != 0: DRAGNODE = 0; return
 	if SLIDE != 0: emit(SUBMIT, SLIDE); SLIDE = 0
@@ -862,6 +917,7 @@ feed(e gfx::Event, root int):
 	else if e.kind == gfx::EVENT_TEXT:
 		typed(e.codepoint as int)
 	else if e.kind == gfx::EVENT_KEY && e.down:
+		brake()
 		kn := gfx::key_name(e.scancode as int)
 		keyed(kn[..], ctrl, shift, root)
 blink():

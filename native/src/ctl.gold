@@ -1000,7 +1000,7 @@ tobottom(s core::Srv&):
 scrolling(s core::Srv&):
 	msgs := page::el("messages")
 	if msgs == 0: return
-	page::STUCK = hin::fromend(msgs) < 40.0
+	page::STUCK = hin::fromend(msgs) < (if hin::MOVING == msgs { 0.5 } else { 40.0 })
 	b := layout::boxof(msgs)
 	if b == 0: return
 	x, y := layout::scrolled(b)
@@ -1062,6 +1062,7 @@ sync(a app::App&):
 			if page::el(id) != 0: page::attr(page::el(id), "data-submit", "1")
 front(a app::App&, g app::Art&) bool:
 	SERVER = -1
+	hin::advance(clock())
 	ev := gfx::events()
 	if page::STAGE == 3 { for i ev.len { if !gate::key(ev[i]) { hin::feed(ev[i], page::ROOT) } } }
 	gate::tick(a)
@@ -1086,6 +1087,7 @@ fit():
 	top := if page::WIDE as real / page::SCALE <= 480.0 { 90.0 } else { 120.0 }
 	page::setstyle(box, "height", str(min(floor(max(B.sh as real, room) + 0.5), top) as int, "px")[..])
 idle(calling bool):
+	if hin::MOVING != 0 && !calling && clips::VIDEO < 0: wait_event(0 as uint,clamp(7 - ((clock()-hin::STAMP)*1000.0) as int,1,7) as i32); return
 	if clips::VIDEO >= 0 && clips::HALT == 0.0: wait_event(0 as uint, 2); return
 	if calling: sleep_ms(4); return
 	wait_event(0 as uint, if page::STAGE != 3 || page::PENDING > 0 { 7 } else if !gfx::focused() { 70 } else { 16 })
@@ -1105,10 +1107,12 @@ tick(a app::App&, g app::Art&, n int) bool:
 	if switched(a) || (page::STAGE < 0 && clock() >= RETRY_PAGE): open_page(a); RETRY_PAGE = clock() + 3.0
 	ev := gfx::events()
 	ready := page::STAGE == 3
-	wheeled ~= false
+	gliding := hin::advance(clock())
+	wheeled ~= gliding
 	next_text ~= 0
 	for i ev.len:
 		if i < next_text: continue
+		if ev[i].down && (ev[i].kind == gfx::EVENT_MOUSE_BUTTON || ev[i].kind == gfx::EVENT_KEY): hin::brake()
 		if ready && ev[i].kind == gfx::EVENT_KEY && hin::field(hin::FOCUSED) && (gfx::IME_TEXT.len > 0 || (ev[i].mods & (gfx::MOD_CTRL | gfx::MOD_ALT)) == (gfx::MOD_CTRL | gfx::MOD_ALT)): continue
 		if ev[i].kind == gfx::EVENT_MOUSE_WHEEL: wheeled = true
 		if ready && dtop::capture(a, ev[i]): continue
@@ -1169,7 +1173,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		page::decrypt_images(a.srv[a.at])
 		if view::PROBE == 0: view::scheme()
 	painted := page::render()
-	if page::STAGE == 3 && (painted || moved || ev.len > 0 || core::in_call(a.srv[a.at]) || clock() - LASTPOST >= 0.033):
+	if page::STAGE == 3 && ((painted && !gliding) || moved || ev.len > 0 || core::in_call(a.srv[a.at]) || clock() - LASTPOST >= 0.033):
 		LASTPOST = clock()
 		land(a)
 		fit()

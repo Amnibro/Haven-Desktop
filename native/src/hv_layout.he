@@ -283,7 +283,7 @@ recursive build(n int, parent int):
 	if s.display == style::D_INLINE || s.display == style::D_IBLOCK || s.display == style::D_IFLEX || s.display == style::D_IGRID: flags |= INLINELEVEL
 	if s.position == style::P_ABS || s.position == style::P_FIXED: flags = OOF
 	if s.ovy >= style::OV_AUTO || s.ovx >= style::OV_AUTO: flags |= SCROLLS
-	if flags == 0 && (BOXES[parent].flags & SCROLLS) != 0 && dom::NODES[BOXES[parent].node].id == dom::known("messages") && dom::iscls(n,"message"): flags |= CULL
+	if flags == 0 && (BOXES[parent].flags & SCROLLS) != 0 && (kind == BLOCK || kind == FLEX || kind == GRID): flags |= CULL
 	b := newbox(n, s, kind, flags)
 	adopt(parent, b)
 	if rep:
@@ -1700,7 +1700,7 @@ staticshift(b int, horizontal bool) real:
 uncull(b int):
 	p ~= b
 	while p != 0:
-		if (BOXES[p].flags & CULL) != 0: BOXES[p].flags &= 127; return
+		BOXES[p].flags &= 127
 		p = BOXES[p].up as int
 recursive place(b int, ox real, oy real, cx real, cy real, cw real, ch real):
 	let B .= BOXES[b]

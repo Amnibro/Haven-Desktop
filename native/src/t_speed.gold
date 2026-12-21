@@ -6,6 +6,7 @@ use page
 use hv_input
 use hv_layout
 use hv_paint
+use hv_value
 use hv_dom
 use view
 use core
@@ -136,5 +137,42 @@ main():
 			page::render(); ctl::fit()
 			if j == 0 && !shown(if mode == 0 { 755 } else { 1 }): exit(1)
 		report(if mode == 0 { "long chat type" } else { "long chat scroll" },t,35,before)
+	hin::focus(0,false)
+	rows byte[>..] ~= []
+	rows.append("<div id=\"bench-list\" style=\"position:fixed;top:80px;left:300px;width:400px;height:500px;overflow:auto;background:var(--bg-secondary)\">")
+	for i 777: rows.append(str("<div style=\"display:flex;height:47px;padding:7px\"><span>Member ",i,"</span><button>Profile</button></div>")[..])
+	rows.append("</div>")
+	page::more(view::body(),rows[..])
+	if !gfx::frame(): exit(2)
+	page::render()
+	panel := page::el("bench-list"); pb := layout::boxof(panel)
+	if pb == 0: exit(1)
+	mx,my := layout::reach(pb)
+	if my < 30000.0: exit(1)
+	begin := clock(); geometry ~= page::GEOMETRY
+	for j 77:
+		if !gfx::frame(): exit(2)
+		layout::scroll(panel,0.0,j*137.0); hin::REPAINT = true; page::render()
+	report("member panel scroll",begin,77,geometry)
+	if page::GEOMETRY != geometry: exit(1)
+	first := dom::NODES[panel].first as int
+	update := clock(); geometry = page::GEOMETRY
+	for j 7:
+		if !gfx::frame(): exit(2)
+		for k 27: hin::dirty(first); hin::dirty(panel)
+		page::render()
+	report("panel style batch",update,7,geometry)
+	start := clock(); geometry = page::GEOMETRY
+	for j 17:
+		if !gfx::frame(): exit(2)
+		row ~= first
+		for k 27:
+			page::setstyle(row,"color",if j%2 == 0 { "#dfb36e" } else { "#edeff2" })
+			row = dom::NODES[row].next as int
+		page::render()
+	report("panel color changes",start,17,geometry)
+	gold,ok := value::hexcolor("dfb36e")
+	if !ok || layout::st(layout::boxof(first)).color != gold: print("FAIL panel color"); exit(1)
+	print("PASS panel color")
 	gfx::close()
 ```
