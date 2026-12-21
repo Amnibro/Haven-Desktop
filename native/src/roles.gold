@@ -251,7 +251,7 @@ save(s core::Srv&, small bool):
 	if !small:
 		cap := ctl::num(val("role-edit-upload-mb")[..])
 		par := ctl::num(val("role-edit-parent")[..])
-		icon := if ICSET == 1 { ICON[..] } else if ICSET == 2 { "" } else { core::gs(d, c, "icon") }
+		icon := if ICSET == 1 { copy(ICON) } else if ICSET == 2 { str("") } else { core::gs(d, c, "icon") }
 		o.append(str(",\"parentRoleId\":", if par > 0 { str(par) } else { str("null") }, ",\"transparent\":", if ticked("role-edit-transparent") { "true" } else { "false" }, ",\"mentionable\":", if ticked("role-edit-mentionable") { "true" } else { "false" }, ",\"showOnProfile\":", if ticked("role-edit-show-on-profile") { "true" } else { "false" }, ",\"icon\":", if icon.len > 0 { core::jq(icon[..]) } else { str("null") }, ",\"linkChannelAccess\":false,\"maxUploadMb\":", if cap > 0 { str(cap) } else { str("null") })[..])
 	o.push('}')
 	DONE = str(if small { "roles_updated" } else { "roles_saved" })
@@ -530,7 +530,7 @@ step(s core::Srv&):
 	if IRQ.len > 0 && net::http_pump(IRQ[0]) != net::HTTP_PENDING:
 		d json::Doc ~= json::Doc{}; r := cty::parse(IRQ[0].body, d); pt := core::gs(d, r, "path"); er := core::gs(d, r, "error"); IRQ.clear()
 		if pt.len > 0 && er.len == 0: ICON = pt; ICSET = 1; toast(page::tr("settings.admin.role_form.icon_uploaded_role")[..], "success")
-		else: toast(if er.len > 0 { er[..] } else { page::tr("settings.admin.upload_failed")[..] }, "error")
+		else: fallback := page::tr("settings.admin.upload_failed"); toast(if er.len > 0 { er[..] } else { fallback[..] }, "error")
 	if s.roles[..] != SEEN[..]:
 		SEEN = vfmt::cp(s.roles[..])
 		if LIST.len > 0: load(s)

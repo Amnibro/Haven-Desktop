@@ -1,0 +1,54 @@
+into t_parity.he
+lang he
+use std, net.sio
+
+```he
+use core
+use app
+use ctl
+use gate
+use dmm
+use page
+use modals
+use hv_dom
+use hv_input
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ", name); exit(1)
+	print("PASS ", name)
+main():
+	a core::Srv ~= core::Srv{base: str("https://alpha.invalid"), uid: 7, cur: str("general")}
+	b core::Srv ~= core::Srv{base: str("https://beta.invalid"), uid: 7, cur: str("general")}
+	core::readfriends(a, "[11,11,7,-1,0,9,\"2\",null]")
+	check(a.friends.len == 2 && core::friendindex(a, 9) == 1, "friend validation")
+	check(core::friendindex(b, 11) < 0 && core::destination(a)[..] != core::destination(b)[..], "server isolation")
+	core::readfriends(a, "bad")
+	check(!a.friendready && a.friends.len == 0, "malformed preferences")
+	core::readfriends(a, "")
+	check(a.friendready && core::togglefriend(a, 11) < 0, "offline changes blocked")
+	a.ss.push(net::Sio{st: 3, poll: true}); a.st = core::S_LIVE
+	check(core::togglefriend(a, 11) == 1 && find(a.ss[0].outq[..], "\"value\":\"[11]\"") >= 0, "friend preference packet")
+	page::ROOT = dom::document("<html><body><button id=\"dm-friends-btn\"><span id=\"icon\">+</span></button><div id=\"settings-modal\"></div></body></html>")
+	check(dmm::friendclick(a, page::el("icon")) && modal::isopen("friends-modal"), "friends opens from nested icon")
+	check(hin::FOCUSED == page::el("friends-find-input") && find(dmm::FROWS[..], "#11") >= 0, "offline member and focused lookup")
+	a.users.push(core::User{id: 11, name: str("<person>"), on: true}); a.rev += 1; dmm::friends(a)
+	check(find(dmm::FROWS[..], "&lt;person&gt;") >= 0 && find(dmm::FROWS[..], "friends-dot on") >= 0, "escaped name and online state")
+	rm := dom::firstcls(page::el("friends-modal"), "friends-remove")
+	check(rm != 0 && dmm::friendclick(a, rm) && a.friends.len == 0 && find(a.ss[0].outq[..], "delete-preference") >= 0, "remove last friend")
+	modal::close("friends-modal"); dmm::reset()
+	core::dm(a, a.uid)
+	check(find(a.ss[0].outq[..], "\"targetUserId\":7") >= 0, "notes to self")
+	fixture app::App ~= app::App{}
+	fixture.srv.push(core::Srv{base: str("https://one.invalid")}); fixture.srv.push(core::Srv{base: str("https://two.invalid")})
+	ctl::SERVER = 0; ctl::BASE = copy(fixture.srv[0].base)
+	check(!ctl::switched(fixture), "active page")
+	fixture.at = 1
+	check(ctl::switched(fixture), "discard events after server change")
+	gate::SAT = 0; gate::merge(fixture, "{}")
+	check(gate::SSTEP == 0 && gate::SYNC.len == 0, "malformed sync response cannot write")
+	check(gate::mine("") && gate::mine("http://127.0.0.1:3978"), "empty and local addresses stay private")
+	key := core::destination(a); a.attchan = copy(a.cur); a.att.push(str("note.png"))
+	a.cur = str("other"); core::flush_att(a)
+	check(a.upq.len == 0 && a.att.len == 1 && key[..] != core::destination(a)[..], "no cross-channel attachment")
+	a.cur = str("general"); core::flush_att(a)
+	check(a.upq.len == 1 && a.upq[0][..] == "#general\nnote.png" && a.att.len == 0, "queued destination")
+```

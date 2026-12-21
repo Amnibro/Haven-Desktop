@@ -104,9 +104,10 @@ upto(n int, class const byte[:]) int:
 ATH byte[>..] ~= []
 ATR ~= -1
 attbar(s core::Srv&):
-	if s.att.len == 0 && ATH.len == 0 && ATR == page::ROOT: return
+	count := if s.attchan[..] == s.cur[..] { s.att.len } else { 0 }
+	if count == 0 && ATH.len == 0 && ATR == page::ROOT: return
 	h byte[>..] ~= []
-	for i s.att.len:
+	for i count:
 		p := s.att[i][..]
 		j ~= p.len
 		while j > 0 && p[j - 1] != '/' && p[j - 1] != '\\': j -= 1
@@ -117,7 +118,7 @@ attbar(s core::Srv&):
 		h.append(rmb[..])
 	if h[..] == ATH[..] && ATR == page::ROOT: return
 	ATH.clear(); ATH.append(h[..]); ATR = page::ROOT; page::LOCALS.clear()
-	for i s.att.len: q byte[>..] ~= []; q.append(s.att[i][..]); page::LOCALS.push(q)
+	for i count: q byte[>..] ~= []; q.append(s.att[i][..]); page::LOCALS.push(q)
 	bar := page::el("image-queue-bar")
 	if bar != 0: page::fill(bar, h[..]); page::show(bar, if h.len > 0 { "flex" } else { "none" })
 holding(n int, key const byte[:]) int:
@@ -375,7 +376,7 @@ send(a app::App&):
 	box := composer()
 	if box == 0: return
 	v := hin::value(box)
-	if v.len == 0 && a.srv[a.at].att.len == 0: return
+	if v.len == 0 && (a.srv[a.at].att.len == 0 || a.srv[a.at].attchan[..] != a.srv[a.at].cur[..]): return
 	if vfmt::trim(v[..]) == "/rules": hin::setvalue(box, ""); rpts::open_policy(a.srv[a.at]); return
 	tv := vfmt::trim(v[..])
 	if tv == "/timezone" || starts_with(tv, "/timezone "):
@@ -584,6 +585,7 @@ pend():
 		ask(40, 0, mem::AT[..], mem::AX[..], mem::AO[..], mem::AD, mem::AE, mem::AF[..], mem::AP); mem::AP = false
 submit(a app::App&, n int):
 	if dom::attrv(n, "type") == "range" || dom::iscls(n, "custom-sound-name-input"): adc::instant(a.srv[a.at], n); return
+	if named(n, "friends-find-input"): dmm::findfriend(a.srv[a.at]); return
 	if e2ui::submit(a.srv[a.at], n): return
 	if n == composer(): send(a)
 	else if dom::attrv(n, "id") == "prompt-modal-input": answer(a.srv[a.at])
@@ -661,6 +663,7 @@ recursive click(a app::App&, n int):
 	lr := view::layclick(a.srv[a.at], n)
 	if lr < 0: return
 	if lr > 0: click(a, lr); return
+	if dmm::friendclick(a.srv[a.at], n): return
 	if usr::click(a.srv[a.at], n): return
 	if dock(a, n): return
 	for which ["join", "create"]:
@@ -795,9 +798,10 @@ recursive click(a app::App&, n int):
 	if rq != 0:
 		v, vok := parse_int(dom::attrv(rq, "data-att"))
 		if vok && v >= 0 && v < a.srv[a.at].att.len:
-			if find(a.srv[a.at].att[v][..], "/att/paste-") >= 0: delete_file(a.srv[a.at].att[v][..])
+			path := copy(a.srv[a.at].att[v]); core::discardpaste(a.srv[a.at], path[..])
 			remove_at(a.srv[a.at].att, v)
 		return
+	if a.pick && (named(n, "upload-btn") || named(n, "thread-upload-btn")): return
 	if named(n, "upload-btn"): a.pickfor = 0; app::pick_file(a); return
 	if named(n, "thread-upload-btn"): a.pickfor = -1; app::pick_file(a); return
 	if emojis(a, n): return
@@ -868,9 +872,11 @@ keys(a app::App&, e gfx::Event) bool:
 	if ctrl && kn[..] == "V" && !a.pick && (focused == 0 || focused == composer()): app::paste(a)
 	if (ctrl && kn[..] == "R") || kn[..] == "F5": reload(a); return true
 	false
+switched(a app::App&) bool: a.at < 0 || a.at >= a.srv.len || a.at != SERVER || a.srv[a.at].base[..] != BASE[..]
 events(a app::App&):
 	i ~= 0
 	while i < hin::OUT.len:
+		if switched(a): break
 		o := hin::OUT[i]
 		i += 1
 		n := o.node
@@ -940,6 +946,8 @@ open_page(a app::App&):
 	page::LAYOUT = view::layfile(a.srv[a.at])
 	page::open(a.srv[a.at].base[..], a.srv[a.at].token[..], "/app.html", "/css/style.css", "en", str(app::dir(), "/web-cache")[..])
 	STAGED = false; REV = -1; OVER = 0; PICKER = 0; EDITID = 0; FIRSTID = 0; CURRENT.clear(); FLASH = 0; RESTORED = false
+	a.reply = 0; a.edit = 0; a.send = false; a.bl = 0; suggest::SEND = false
+	modal::OPEN.clear(); modal::MENU = 0; modal::MNODE = 0; dmm::reset()
 	panels::reset()
 	pick::reset()
 	suggest::reset()
@@ -1000,7 +1008,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 	view::layframe(a.srv[a.at])
 	if gate::MODE != 0: gate::MODE = 0; SERVER = -1
 	dtop::step(a)
-	if a.at != SERVER || a.srv[a.at].base[..] != BASE[..]: open_page(a)
+	if switched(a): open_page(a)
 	ev := gfx::events()
 	ready := page::STAGE == 3
 	wheeled ~= false
@@ -1016,6 +1024,9 @@ tick(a app::App&, g app::Art&, n int) bool:
 		else if ready && !keys(a, ev[i]): hin::feed(ev[i], page::ROOT)
 	if ready:
 		events(a)
+		if switched(a):
+			a.send = false; a.bl = 0; a.reply = 0; a.edit = 0; suggest::SEND = false; hin::OUT.clear()
+			return false
 		if suggest::SEND: suggest::SEND = false; send(a)
 		st := pick::take()
 		if st.len > 0: hin::setvalue(composer(), st[..]); send(a)

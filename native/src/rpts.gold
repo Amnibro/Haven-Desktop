@@ -52,7 +52,7 @@ badge():
 	n := page::el("reports-btn-count")
 	if btn != 0: page::setstyle(btn, "display", if STAFF { "" } else { "none" })
 	if n != 0:
-		page::text(n, if OPEN_COUNT > 99 { "99+" } else { str(OPEN_COUNT)[..] })
+		count := str(OPEN_COUNT); page::text(n, if OPEN_COUNT > 99 { "99+" } else { count[..] })
 		page::setstyle(n, "display", if OPEN_COUNT > 0 { "" } else { "none" })
 	dom::DIRTY = 1
 event(s core::Srv&, nm const byte[:], d json::Doc&, r int):
@@ -120,7 +120,7 @@ render_list(s core::Srv&, b const byte[:]):
 		exists := core::gi(d, c, "message_exists") != 0 || core::gb(d, c, "message_exists")
 		o.append(str("<div class=\"report-row\" data-rid=\"", id, "\"><div class=\"report-meta\"><span class=\"report-cat\">", vfmt::e(cat_label(cat[..])[..])[..], "</span> · #", vfmt::e(ch[..])[..], " · ", vfmt::e(if rep.len > 0 { rep[..] } else { "?" })[..], " → ", vfmt::e(if aut.len > 0 { aut[..] } else { "?" })[..], "</div>")[..])
 		if rsn.len > 0: o.append(str("<div class=\"report-reason\">", vfmt::e(rsn[..])[..], "</div>")[..])
-		o.append(str("<blockquote class=\"report-snapshot\">", if snp.len > 0 { vfmt::e(snp[0..min(snp.len, 700)])[..] } else { "—" }, "</blockquote><div class=\"report-actions\">")[..])
+		o.append(str("<blockquote class=\"report-snapshot\">", vfmt::e(if snp.len > 0 { snp[0..min(snp.len, 700)] } else { "—" })[..], "</blockquote><div class=\"report-actions\">")[..])
 		if exists: o.append(str("<button type=\"button\" class=\"btn-sm report-act\" data-ract=\"jump\" data-rcode=\"", vfmt::e(cc[..])[..], "\" data-rmsg=\"", mid, "\">", vfmt::e(page::tr("reports.jump")[..])[..], "</button>")[..])
 		else: o.append(str("<span class=\"muted-text\">", vfmt::e(page::tr("reports.message_gone")[..])[..], "</span>")[..])
 		if st[..] == "open": o.append(str("<button type=\"button\" class=\"btn-sm btn-accent report-act\" data-ract=\"resolved\" data-rid=\"", id, "\">", vfmt::e(page::tr("reports.resolve")[..])[..], "</button><button type=\"button\" class=\"btn-sm report-act\" data-ract=\"dismissed\" data-rid=\"", id, "\">", vfmt::e(page::tr("reports.dismiss")[..])[..], "</button>")[..])
@@ -128,7 +128,8 @@ render_list(s core::Srv&, b const byte[:]):
 		o.append("</div></div>")
 		cnt += 1
 		c = d.nodes[c].next
-	page::fill(list, if cnt > 0 { o[..] } else { str("<p class=\"muted-text\">", vfmt::e(page::tr("reports.empty")[..])[..], "</p>")[..] })
+	if cnt == 0: o = str("<p class=\"muted-text\">", vfmt::e(page::tr("reports.empty")[..])[..], "</p>")
+	page::fill(list, o[..])
 	if core::gb(d, root, "canEditPolicy") || core::gi(d, root, "canEditPolicy") != 0:
 		WMODE = 3
 		PQ = net::sio_call(s.ss[0], "get-community-policy", "{}")

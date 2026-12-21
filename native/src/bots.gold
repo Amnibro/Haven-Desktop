@@ -50,7 +50,8 @@ render_cmds(b const byte[:]):
 		o.append(str("</div><div class=\"botdir-cmds\"><code>", if conv { "" } else { "/" }, vfmt::e(cmd[..])[..], "</code> ", vfmt::e(dsc[..])[..], if conv { str(" <span class=\"muted-text\">", vfmt::e(page::tr("bots.conversational")[..])[..], "</span>") } else { str("") }, "</div></div>")[..])
 		cnt += 1
 		c = d.nodes[c].next
-	page::fill(box, if cnt > 0 { o[..] } else { str("<p class=\"muted-text\">", vfmt::e(page::tr("bots.empty")[..])[..], "</p>")[..] })
+	if cnt == 0: o = str("<p class=\"muted-text\">", vfmt::e(page::tr("bots.empty")[..])[..], "</p>")
+	page::fill(box, o[..])
 	dom::DIRTY = 1
 render_catalog(s core::Srv&, b const byte[:]):
 	box := page::el("botdir-catalog")
@@ -132,5 +133,5 @@ step(s core::Srv&):
 		if er.len > 0: panels::toast(er[..], "error")
 		else:
 			tok := core::gs(d, r, "token")
-			panels::toast(if tok.len > 0 { str(page::tr("bots.added")[..], " · ", tok[..])[..] } else { page::tr("bots.added")[..] }, "success")
+			msg := str(page::tr("bots.added"), if tok.len > 0 { " · " } else { "" }, tok); panels::toast(msg[..], "success")
 ```

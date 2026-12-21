@@ -133,6 +133,8 @@ SYNC net::Http[>..] ~= []
 SSTEP ~= 0
 SLOUD ~= false
 SAT ~= -1
+SBASE byte[>..] ~= []
+SUSER ~= 0
 SDONE byte[>..][>..] ~= []
 unhex(h const byte[:]) byte[>..]:
 	o byte[>..] ~= []
@@ -162,6 +164,7 @@ neat(raw const byte[:]) byte[>..]:
 	u
 mine(url const byte[:]) bool:
 	u := neat(url)
+	if u.len == 0: return true
 	p := find(u[..], "://") + 3
 	e ~= p
 	while e < u.len && u[e] != '/' && (u[e] != ':' || u[p] == '['): e += 1
@@ -178,11 +181,15 @@ sync(a app::App&, loud bool):
 		if loud: panels::toast("Sign in with your password once to sync your server list.", "info")
 		return
 	SYNC.clear(); SYNC.push(net::http_start("GET", str(s.base, "/api/auth/user-servers")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
-	SSTEP = 1; SLOUD = loud; SAT = a.at; SADD = 0
+	SSTEP = 1; SLOUD = loud; SAT = a.at; SADD = 0; SBASE = copy(s.base); SUSER = s.uid
 merge(a app::App&, body const byte[:]):
 	wrap := copy(a.srv[SAT].wrap); base := copy(a.srv[SAT].base); token := copy(a.srv[SAT].token)
 	d json::Doc ~= json::Doc{}
 	r, e := json::parse(body, d)
+	bk := if r >= 0 && core::obj(d, r) { json::member(d, r, "blob") } else { -1 }
+	if bk < 0 || (json::kind(d, bk) != json::K_NULL && json::kind(d, bk) != json::K_STR):
+		if SLOUD: panels::toast(page::tr("servers.sync_failed")[..], "error")
+		return
 	blob := core::gs(d, r, "blob")
 	pt byte[>..] ~= []
 	if blob.len > 0:
@@ -193,11 +200,14 @@ merge(a app::App&, body const byte[:]):
 			key, ok := crypto::pbkdf2(crypto::SHA256, wk[..], raw[0..16], 100000, 32)
 			p, ok2 := crypto::aead_open(crypto::AES_GCM, key[..], raw[16..28], "", raw[28..raw.len])
 			if ok && ok2: pt.append(p[..]); good = true
-		if !good:
+		if !good || pt.len == 0:
 			if SLOUD: panels::toast("This account's synced server list could not be read with this password.", "error")
 			return
 	rd json::Doc ~= json::Doc{}
 	rr, re := json::parse(if pt.len > 0 { pt[..] } else { "[]" }, rd)
+	if rr < 0 || json::kind(rd, rr) != json::K_ARR:
+		if SLOUD: panels::toast(page::tr("servers.sync_failed")[..], "error")
+		return
 	ru byte[>..][>..] ~= []; rn int[>..] ~= []; rk int[>..] ~= []; gu byte[>..][>..] ~= []; ga int[>..] ~= []
 	k ~= if rr >= 0 { core::kids(rd, rr) } else { -1 }
 	while k >= 0:
@@ -283,12 +293,17 @@ sumsg() byte[>..]:
 	x := page::sub(t[..], "added", n[..]); y := page::sub(x[..], "removed", "0")
 	page::sub(y[..], "renamed", "0")
 synced(a app::App&):
-	if a.srv.len > 0 && SSTEP == 0 && a.srv[a.at].token.len > 0 && a.srv[a.at].wrap.len > 0 && among(SDONE, a.srv[a.at].base[..]) < 0: SDONE.push(copy(a.srv[a.at].base)); sync(a, false)
+	if a.srv.len > 0 && SSTEP == 0 && a.srv[a.at].uid > 0 && a.srv[a.at].token.len > 0 && a.srv[a.at].wrap.len > 0:
+		key := str(a.srv[a.at].base, "\n", a.srv[a.at].uid)
+		if among(SDONE, key[..]) < 0: SDONE.push(key); sync(a, false)
 	if SSTEP == 0 || net::http_pump(SYNC[0]) == net::HTTP_PENDING: return
 	st := SYNC[0].status; step := SSTEP
 	body := copy(SYNC[0].body)
 	SSTEP = 0
-	if step == 1 && st == 200 && SAT < a.srv.len: merge(a, body[..]); return
+	if SAT < 0 || SAT >= a.srv.len || a.srv[SAT].base[..] != SBASE[..] || a.srv[SAT].uid != SUSER || a.srv[SAT].token.len == 0 || a.srv[SAT].wrap.len == 0:
+		if SLOUD: panels::toast(page::tr("servers.sync_failed")[..], "error")
+		return
+	if step == 1 && st == 200: merge(a, body[..]); return
 	msg := if st == 200 { sumsg() } else { page::tr("servers.sync_failed") }
 	if SLOUD: panels::toast(msg[..], if st == 200 { "success" } else { "error" })
 seed(a app::App&):
@@ -775,13 +790,13 @@ fetched(a app::App&):
 					if tok.len > 0:
 						a.srv.push(core::Srv{base: copy(URL), token: tok, st: core::S_OFF, retry: 0.0, kdir: app::dir()}); a.at = a.srv.len - 1; app::save(a)
 				else:
-					em := core::gs(d, r, "error"); error(if em.len > 0 { em[..] } else { page::tr("auth.errors.recovery_failed")[..] })
+					em := core::gs(d, r, "error"); fallback := page::tr("auth.errors.recovery_failed"); error(if em.len > 0 { em[..] } else { fallback[..] })
 			else if w == 5:
 				d json::Doc ~= json::Doc{}; r, e := json::parse(b[..], d)
 				if st == 200:
 					BUSER.clear(); BPASS.clear(); hin::setvalue(page::el("ban-appeal-text"), ""); error(page::tr("auth.ban_appeal.submitted")[..], true)
 				else:
-					em := core::gs(d, r, "error"); error(if em.len > 0 { em[..] } else { page::tr("auth.ban_appeal.errors.failed")[..] })
+					em := core::gs(d, r, "error"); fallback := page::tr("auth.ban_appeal.errors.failed"); error(if em.len > 0 { em[..] } else { fallback[..] })
 			else if st == 200: apply(w, b[..])
 watch(a app::App&):
 	if MODE != 2 || a.srv.len == 0: return

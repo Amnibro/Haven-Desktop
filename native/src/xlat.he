@@ -133,12 +133,8 @@ parse_batch(s core::Srv&):
 	tr := json::member(d, root, "translations")
 	c ~= core::kids(d, tr)
 	while c >= 0:
-		id := 0
-		ks := json::key_of(d, c)
-		v ~= 0
-		for i ks.len: if ks[i] >= '0' && ks[i] <= '9': v = v * 10 + (ks[i] - '0') as int
-		id = v
-		if id > 0:
+		id, valid := parse_int(json::key_of(d, c))
+		if valid && id > 0:
 			drop_i(PEND, id)
 			put(id, core::gs(d, c, "sourceLang")[..], core::gs(d, c, "translated")[..], core::gb(d, c, "same"), raw_of(s, id)[..])
 			changed = true
@@ -182,7 +178,7 @@ step(s core::Srv&, app_lang const byte[:]):
 		if !eligible_msg(m): continue
 		tk := find_i(TID, m.id)
 		if tk >= 0 && TRAW[tk][..] != m.text[..]: drop_msg(m.id)
-		qk := find_i(QID, m.id)
+		qk ~= find_i(QID, m.id)
 		if qk >= 0 && QRAW[qk][..] != m.text[..]: drop_msg(m.id); qk = -1
 		if qk >= 0 || find_i(TID, m.id) >= 0: continue
 		QID.push(m.id); QRAW.push(str(m.text[..]))

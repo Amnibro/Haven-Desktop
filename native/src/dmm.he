@@ -212,6 +212,48 @@ changed(s core::Srv&, n int) bool:
 	else: tally()
 	dom::DIRTY = 1
 	true
+FQ ~= -1
+FNAME byte[>..] ~= []
+FROWS byte[>..] ~= []
+FREV ~= -1
+reset():
+	PQ = -1; DQ = -1; FQ = -1; FREV = -1; FROWS.clear(); FNAME.clear(); ADDTO.clear(); CODE.clear(); WHO.clear()
+friends(s core::Srv&):
+	if !modal::isopen("friends-modal") || FREV == s.rev: return
+	FREV = s.rev
+	o byte[>..] ~= []
+	if s.friends.len == 0: o.append(str("<p class=\"muted-text friends-empty\">", vfmt::e(page::tr("friends.empty")[..]), "</p>")[..])
+	for pass 2:
+		for i s.friends.len:
+			id := s.friends[i]; k := core::find_user(s, id); on := k >= 0 && s.users[k].on
+			if on != (pass == 0): continue
+			name := if k >= 0 { copy(s.users[k].name) } else { str("#", id) }
+			o.append(str("<div class=\"friends-row\" role=\"listitem\" data-friend-uid=\"", id, "\"><span class=\"friends-dot ", if on { "on" } else { "off" }, "\"></span><span class=\"friends-name\">", vfmt::e(usr::nick(s, id, name[..])[..]), "</span><span class=\"friends-state\">", vfmt::e(page::tr(if on { "friends.online" } else { "friends.offline" })[..]), "</span><button class=\"btn-sm friends-dm\" title=\"", vfmt::e(page::tr("friends.message")[..]), "\">💬</button><button class=\"btn-sm friends-remove\" aria-label=\"", vfmt::e(page::tr("friends.remove")[..]), "\">✕</button></div>")[..])
+	if FROWS[..] != o[..]: FROWS = o; page::fill(page::el("friends-list"), FROWS[..]); dom::DIRTY = 1
+openfriends(s core::Srv&):
+	FQ = -1; FREV = -1; FROWS.clear()
+	ph := vfmt::e(page::tr("friends.find_placeholder")[..])
+	o := str("<div class=\"modal friends-modal-box\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"friends-title\"><div class=\"friends-head\"><h3 id=\"friends-title\">👥 ", vfmt::e(page::tr("friends.title")[..]), "</h3><button class=\"btn-icon friends-close\" aria-label=\"", vfmt::e(page::tr("friends.close")[..]), "\">✕</button></div><form class=\"friends-find\"><input id=\"friends-find-input\" class=\"settings-text-input friends-find-input\" maxlength=\"64\" placeholder=\"", ph, "\" aria-label=\"", ph, "\"><button id=\"friends-find-go\" class=\"btn-sm btn-accent\">", vfmt::e(page::tr("friends.message")[..]), "</button></form><small class=\"settings-hint friends-find-hint\">", vfmt::e(page::tr("friends.find_hint")[..]), "</small><div id=\"friends-list\" class=\"friends-list\" role=\"list\"></div></div>")
+	cty::pop("friends-modal", o[..]); page::cls(page::el("friends-modal"), "friends-modal", true); friends(s); hin::focus(page::el("friends-find-input"), false)
+findfriend(s core::Srv&):
+	if FQ >= 0 || s.ss.len == 0 || !modal::isopen("friends-modal"): return
+	v := modal::val("friends-find-input"); FNAME = str(vfmt::trim(v[..]))
+	if FNAME.len > 0: FQ = net::sio_call(s.ss[0], "find-user", str("{\"name\":", core::jq(FNAME[..]), "}")[..])
+friendclick(s core::Srv&, n int) bool:
+	if modal::named(n, "dm-friends-btn"): openfriends(s); return true
+	if dom::up_cls(n, "friends-close") != 0: FQ = -1; modal::close("friends-modal"); return true
+	if modal::named(n, "friends-find-go"): findfriend(s); return true
+	row := modal::owner(n, "data-friend-uid")
+	if row == 0: return false
+	id := ctl::num(dom::attrv(row, "data-friend-uid"))
+	if dom::up_cls(n, "friends-dm") != 0: modal::close("friends-modal"); core::dm(s, id)
+	else if dom::up_cls(n, "friends-name") != 0: modal::close("friends-modal"); panels::open_profile(s, id, page::el("dm-friends-btn"))
+	else if dom::iscls(row, "profile-friend-btn") || dom::up_cls(n, "friends-remove") != 0:
+		state := core::togglefriend(s, id)
+		if state < 0: panels::toast("Friends unavailable or list full", "error"); return true
+		if dom::iscls(row, "profile-friend-btn"): page::text(row, panels::friendlabel(s, id)[..])
+		panels::toast(page::tr(if state > 0 { "friends.added" } else { "friends.removed" })[..], "success"); friends(s)
+	true
 click(s core::Srv&, n int) bool:
 	if modal::named(n, "new-group-dm-btn"): picker(s, ""); return true
 	ov := page::el("group-picker-modal")
@@ -230,6 +272,17 @@ click(s core::Srv&, n int) bool:
 		return true
 	false
 step(s core::Srv&):
+	if s.ss.len == 0: return
+	friends(s)
+	fb byte[>..] ~= []
+	if !modal::isopen("friends-modal"): FQ = -1
+	if FQ >= 0 && net::sio_ack(s.ss[0], FQ, fb):
+		FQ = -1
+		d json::Doc ~= json::Doc{}
+		r := cty::parse(fb, d); id := core::gi(d, r, "id")
+		if core::gs(d, r, "error")[..] == "rate": panels::toast(page::tr("friends.slow_down")[..], "error")
+		else if id <= 0: panels::toast(page::t1("friends.not_found", "name", FNAME[..])[..], "error")
+		else: modal::close("friends-modal"); core::dm(s, id)
 	pb byte[>..] ~= []
 	if PQ >= 0 && net::sio_ack(s.ss[0], PQ, pb):
 		PQ = -1

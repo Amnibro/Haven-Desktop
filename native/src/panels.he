@@ -264,6 +264,9 @@ close_profile() bool:
 	c := CARD; CARD = 0
 	drop_card(c)
 	true
+friendlabel(s core::Srv&, id int) byte[>..]:
+	on := core::friendindex(s, id) >= 0
+	str(if on { "★ " } else { "☆ " }, page::tr(if on { "friends.remove" } else { "friends.add" }))
 profile(s core::Srv&):
 	if PROFILE == 0 || CARD != 0 || s.pr.len == 0: return
 	d json::Doc ~= json::Doc{}
@@ -311,6 +314,7 @@ profile(s core::Srv&):
 		actions = str("<button class=\"profile-popup-action-btn profile-edit-btn\" id=\"profile-popup-edit-btn\">✏️ ", vfmt::e(page::tr("users.edit_profile")[..])[..], "</button><button class=\"profile-popup-action-btn profile-dm-btn\" data-dm-uid=\"", PROFILE, "\" title=\"", notes[..], "\">📝 ", notes[..], "</button>")
 	else:
 		actions = str("<button class=\"profile-popup-action-btn profile-dm-btn\" data-dm-uid=\"", PROFILE, "\">💬 ", vfmt::e(page::tr("users.message_btn")[..])[..], "</button>")
+		actions.append(str("<button class=\"profile-popup-action-btn profile-friend-btn\" data-friend-uid=\"", PROFILE, "\">", vfmt::e(friendlabel(s, PROFILE)[..]), "</button>")[..])
 		if vmsg::has(w, "kick_user") || vmsg::has(w, "ban_user") || vmsg::has(w, "promote_user"): actions.append(str("<button class=\"profile-popup-action-btn profile-gear-btn\" title=\"", vfmt::e(page::tr("users.more_actions")[..])[..], "\">⚙️ ", vfmt::e(page::tr("users.more_actions")[..])[..], "</button>")[..])
 		actions.append(str("<button class=\"profile-popup-action-btn profile-block-btn\" data-block-uid=\"", PROFILE, "\">", if usr::blocked(s, PROFILE) { "✅ " } else { "🚫 " }, vfmt::e(page::tr(if usr::blocked(s, PROFILE) { "blocks.unblock" } else { "blocks.block" })[..])[..], "</button>")[..])
 	banner := core::gs(d, root, "bannerColor")

@@ -1,13 +1,13 @@
 namespace packs
 use core
 use e2e
-use json
-use net.http
-use os
 use panels
 use page
 use tstamp
 use vfmt
+use json
+use os
+use net.http
 struct Item { name byte[>..] = [], url byte[>..] = [], mime byte[>..] = [], data byte[>..] = [], snd bool = false }
 ST ~= 0
 Q net::Http[>..] ~= []
@@ -66,7 +66,7 @@ load_import(path const byte[:]):
 	if r < 0 || core::gi(d, r, "havenPack") != 1: panels::toast(page::tr("packs.bad_file")[..], "error"); return
 	FROM = core::gs(d, r, "from"); em ~= 0; sn ~= 0
 	for snd [false, true]:
-		k := core::kids(d, json::member(d, r, if snd { "sounds" } else { "emojis" }))
+		k ~= core::kids(d, json::member(d, r, if snd { "sounds" } else { "emojis" }))
 		while k >= 0:
 			nm := core::gs(d, k, "name"); dt := core::gs(d, k, "data"); tp := core::gs(d, k, "type")
 			if nm.len > 0 && dt.len > 0:
@@ -102,7 +102,7 @@ step(s core::Srv&, dir const byte[:]):
 	body := copy(Q[0].body); ok := Q[0].status >= 200 && Q[0].status < 300; Q.clear()
 	if ST == 1:
 		if ok:
-			d json::Doc ~= json::Doc{}; r, e := json::parse(body[..], d); k := core::kids(d, json::member(d, r, "emojis"))
+			d json::Doc ~= json::Doc{}; r, e := json::parse(body[..], d); k ~= core::kids(d, json::member(d, r, "emojis"))
 			while k >= 0:
 				nm := core::gs(d, k, "name"); u := core::gs(d, k, "url")
 				if nm.len > 0 && u.len > 0: ITEMS.push(Item{name: nm, url: u, snd: false})
@@ -110,7 +110,7 @@ step(s core::Srv&, dir const byte[:]):
 		ST = 2; Q.push(net::http_start("GET", str(s.base[..], "/api/sounds")[..], hd(s)[..], "")); return
 	if ST == 2:
 		if ok:
-			d json::Doc ~= json::Doc{}; r, e := json::parse(body[..], d); k := core::kids(d, json::member(d, r, "sounds"))
+			d json::Doc ~= json::Doc{}; r, e := json::parse(body[..], d); k ~= core::kids(d, json::member(d, r, "sounds"))
 			while k >= 0:
 				nm := core::gs(d, k, "name"); u := core::gs(d, k, "url")
 				if nm.len > 0 && starts_with(u[..], "/uploads/"): ITEMS.push(Item{name: nm, url: u, snd: true})
