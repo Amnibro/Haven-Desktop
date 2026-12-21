@@ -42,6 +42,7 @@ use lbox
 use lprev
 use mtools
 use picfile
+use e2e
 check(ok bool, name const byte[:]):
 	if !ok: print("FAIL ", name); exit(1)
 	print("PASS ", name)
@@ -192,7 +193,44 @@ test_motion():
 	paint::CHAT = 2
 	check(paint::motion(1,photo) == paint::POSTER + 1,"never stays frozen while hovered")
 	paint::CHAT = 0; paint::REDUCED = false; paint::GATES.clear(); paint::IMGS.clear(); dom::reset()
+test_bundles():
+	s ~= core::Srv{base:str("http://127.0.0.1:1"),uid:7,st:core::S_LIVE,cur:str("lobby"),pip:str("pip7")}
+	s.ss.push(net::Sio{st:3,poll:true}); s.chans.push(core::Chan{code:str("lobby")}); s.chans.push(core::Chan{code:str("pip7"),dm:true,peer:17})
+	s.settings = str("{\"max_attachments\":\"2\"}")
+	check(core::stage_att(s,"notes.pdf",2) && core::stage_att(s,"picture.png",2) && !core::stage_att(s,"overflow.png",2),"server file count caps the pop-out queue")
+	check(!core::queue_post(s,"caption",33,false,true) && s.upq.len == 0 && s.att.len == 2,"pending encryption approval preserves DM drafts")
+	allow := core::permit_key(s,1); s.plain.push(allow)
+	check(core::queue_post(s,"caption",33,false,true) && s.posts.len == 1 && s.upq[0][..] == "+#pip7\npicture.png","PiP groups pictures before files for the selected DM")
+	s.cur = str("pip7"); s.pip = str("other")
+	for i 2:
+		remove_at(s.upq,0); s.grouped = true
+		s.up.push(net::Http{status:200,body:str(if i == 0 { "{\"url\":\"/uploads/0.png\"}" } else { "{\"url\":\"/uploads/1.pdf\",\"originalName\":\"notes.pdf\"}" })})
+		core::up_done(s)
+		if i == 0: check(s.ss[0].outq.len == 0,"PiP sends no early caption")
+	packet := copy(s.ss[0].outq)
+	check(find(packet[..],"caption\\n/uploads/0.png\\n[file:notes.pdf]") >= 0 && find(packet[..],"\"replyTo\":33") >= 0 && find(packet[..],"pip7") >= 0 && s.posts.len == 0,"one captioned DM preserves the reply after switching the pop-out")
+	s.ss[0].outq.clear(); s.plain.clear()
+	receiver ~= e2e::Keys{}
+	check(e2e::fresh(s.keys) && e2e::fresh(receiver),"local test accounts")
+	s.peers.push(e2e::Peer{id:17,pub:copy(receiver.pub)})
+	core::stage_att(s,"secret.png")
+	check(core::queue_post(s,"sealed caption",0) && core::post_valid(s,true) && !core::post_valid(s,false),"DM requires the same encrypted recipient for every file")
+	s.peers[0].pub = copy(s.keys.pub)
+	check(!core::post_valid(s,true),"key changes invalidate queued uploads")
+	s.peers[0].pub = copy(receiver.pub); s.upe = str("image/png\n7\n"); s.upn = str("secret.png"); remove_at(s.upq,0); s.grouped = true
+	s.up.push(net::Http{status:200,body:str("{\"url\":\"/uploads/sealed.enc\"}")}); core::up_done(s)
+	check(s.posts.len == 0 && s.ss[0].outq.len > 0 && find(s.ss[0].outq[..],"sealed caption") < 0 && find(s.ss[0].outq[..],"sealed.enc") < 0,"encrypted attachment reveals neither message nor upload reference on the socket")
+	s.ss[0].outq.clear()
+	core::stage_att(s,"a.jpg"); core::stage_att(s,"b.jpg"); core::queue_post(s,"retain",0)
+	s.peers.clear(); remove_at(s.upq,0); s.grouped = true
+	s.up.push(net::Http{status:200,body:str("{\"url\":\"/uploads/a.enc\"}")}); core::up_done(s)
+	check(s.unsent.len == 1 && s.unsent[0].files.len == 2 && s.upq.len == 0 && s.ss[0].outq.len == 0,"lost peer cannot downgrade a pending batch")
+	s.cur = str("lobby"); s.settings = str("{\"max_attachments\":21}")
+	for i 21: core::stage_att(s,str("image",i,".png")[..])
+	check(core::queue_post(s,"album",77) && s.posts.len == 3 && s.posts[0].files.len == 10 && s.posts[1].files.len == 10 && s.posts[2].files.len == 1 && s.posts[1].text.len == 0 && s.posts[2].reply == 0,"large selections split at ten with caption and reply once")
+	e2e::drop(receiver); core::clear_account(s)
 main():
+	test_bundles()
 	test_motion()
 	test_groups()
 	test_images()

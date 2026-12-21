@@ -157,8 +157,9 @@ send(s core::Srv&):
 	v := hin::value(input())
 	count, last := core::staged(s, 2)
 	if s.pip.len == 0 || s.st != core::S_LIVE || s.ss.len == 0 || (blank(v[..]) && count == 0): return
-	if !blank(v[..]) && !quick(s, v[..]): return
-	if count > 0: core::flush_att(s, 2)
+	if count > 0:
+		if !core::queue_post(s,v[..],REPLY,false,true): return
+	else if !quick(s, v[..]): return
 	hin::setvalue(input(), ""); unreply()
 quick(s core::Srv&, t const byte[:]) bool:
 	if s.pip.len == 0: return false
@@ -187,7 +188,6 @@ escape(s core::Srv&) bool:
 click(s core::Srv&, n int) bool:
 	if !inside(n): return false
 	if dom::upid(n, "dm-pip-close") != 0: close(s)
-	else if dom::upid(n, "dm-pip-send") != 0: send(s)
 	else if dom::upid(n, "dm-pip-reply-close-btn") != 0: unreply()
 	else: return false
 	true
