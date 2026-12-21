@@ -121,34 +121,44 @@ voicedur(name const byte[:]) byte[>..]:
 		m, mok := parse_int(name[i..j]); sc, sok := parse_int(name[j + 1..k])
 		return str(m, ":", if sc < 10 { "0" } else { "" }, sc)
 	str("")
+uploadpath(u const byte[:]) bool:
+	if !starts_with(u, "/uploads/") || u.len <= 9 || find(u, "..") >= 0: return false
+	for i 9..u.len:
+		c := u[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '.' && c != '-' && c != '_': return false
+	true
+fileinfo(size const byte[:]) byte[>..]:
+	if size.len == 0 { str("") } else { str(" <span class=\"file-size\">(", e(size)[..], ")</span>") }
 filetag(name const byte[:], url const byte[:], size const byte[:], out byte[>..]&):
 	d ~= name.len
 	while d > 0 && name[d - 1] != '.': d -= 1
 	ext := lower(name[d..name.len])
 	icon := fileicon(ext[..])
-	n := e(name); u := e(url); z := e(size)
-	head := str("<div class=\"file-info\"><span class=\"file-type-icon\" aria-hidden=\"true\">", icon, "</span> <span class=\"file-name\">", n[..], "</span> <span class=\"file-size\">(", z[..], ")</span></div>")
+	n := e(name); u := e(url); detail := fileinfo(size)
+	head := str("<div class=\"file-info\"><span class=\"file-type-icon\" aria-hidden=\"true\">", icon, "</span> <span class=\"file-name\">", n[..], "</span>", detail[..], "</div>")
 	x := ext[..]
 	low := lower(name)
 	if starts_with(low[..], "voice-message"):
 		dur := voicedur(name)
-		out.append(str("<div class=\"file-attachment voice-message\"><div class=\"file-info\"><span class=\"file-type-icon\" aria-hidden=\"true\">🎤</span> <span class=\"file-name\">", lang::t("Voice message"), "</span> <span class=\"file-size\">(", dur[..], ")</span></div>", pill(u[..], dur[..])[..], "</div>")[..])
+		out.append(str("<div class=\"file-attachment voice-message\"><div class=\"file-info\"><span class=\"file-type-icon\" aria-hidden=\"true\">🎤</span> <span class=\"file-name\">", lang::t("Voice message"), "</span>", fileinfo(dur[..])[..], "</div>", pill(u[..], dur[..])[..], "</div>")[..])
 		return
 	if x == "mp3" || x == "ogg" || x == "oga" || x == "wav" || x == "m4a" || x == "aac" || x == "flac" || x == "opus" || x == "weba":
 		out.append(str("<div class=\"file-attachment\">", head[..], pill(u[..], "")[..], "</div>")[..])
 	else if x == "mp4" || x == "webm" || x == "mov" || x == "m4v" || x == "ogv":
 		out.append(str("<div class=\"file-attachment\">", head[..], "<div class=\"file-video-wrap\"><video controls preload=\"none\" src=\"", u[..], "\" class=\"file-video\"></video></div></div>")[..])
 	else:
-		out.append(str("<div class=\"file-attachment\"><a href=\"", u[..], "\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"file-download-link", if risky(x) { " risky-file" } else { "" }, "\" download=\"", n[..], "\"><span class=\"file-icon\">", icon, "</span> <span class=\"file-name\">", n[..], "</span> <span class=\"file-size\">(", z[..], ")</span> <span class=\"file-download-arrow\">⬇</span></a></div>")[..])
+		out.append(str("<div class=\"file-attachment\"><a href=\"", u[..], "\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"file-download-link", if risky(x) { " risky-file" } else { "" }, "\" download=\"", n[..], "\"><span class=\"file-icon\">", icon, "</span> <span class=\"file-name\">", n[..], "</span>", detail[..], " <span class=\"file-download-arrow\">⬇</span></a></div>")[..])
 filematch(s const byte[:], name byte[>..]&, url byte[>..]&, size byte[>..]&) bool:
 	if !starts_with(s, "[file:") || s.len < 12 || s[s.len - 1] != ')': return false
 	m := find(s, "](")
 	if m < 0: return false
 	rest := s[m + 2..s.len - 1]
 	bar := find(rest, "|")
-	if bar < 0: return false
-	name.append(s[6..m]); url.append(rest[0..bar]); size.append(rest[bar + 1..rest.len])
-	starts_with(url[..], "/uploads/") && find(url[..], " ") < 0
+	path := if bar < 0 { rest } else { rest[0..bar] }
+	if m <= 6 || !uploadpath(path): return false
+	name.append(s[6..m]); url.append(path)
+	if bar >= 0: size.append(rest[bar + 1..rest.len])
+	true
 codepoint(s const byte[:], i int&) int:
 	c := s[i] as int
 	if c < 0x80: i += 1; return c

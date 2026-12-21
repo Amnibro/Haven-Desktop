@@ -4,6 +4,7 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 
 ## Local review build
 
+- Show download links and audio players for older attachments that omit the file size. Keep the same upload path checks for encrypted and ordinary attachments.
 - Skip a full stylesheet rebuild when the window reports unchanged safe area rules. Releasing a stale editor now checks that the window is still open.
 - Restore the last signed-in server on launch. Ignore late thread lists for other channels and open older topics from the Threads list.
 - Keep thread and direct message drafts separate. Send stickers and GIFs to the conversation that opened the picker.

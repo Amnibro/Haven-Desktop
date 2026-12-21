@@ -343,16 +343,10 @@ trim(s const byte[:]) const byte[:]:
 	while b > a && (s[b - 1] == ' ' || s[b - 1] == '\n' || s[b - 1] == '\t' || s[b - 1] == '\r'): b -= 1
 	s[a..b]
 SEALED int[>..] ~= []
-uploadpath(u const byte[:]) bool:
-	if !starts_with(u, "/uploads/") || u.len <= 9 || find(u, "..") >= 0: return false
-	for i 9..u.len:
-		c := u[i]
-		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '.' && c != '-' && c != '_': return false
-	true
 unseal(s core::Srv&, n int) bool:
 	if !dom::valid(n) || dom::tagname(n) != "img" || !dom::iscls(n, "e2e-img-pending"): return true
 	u := copyof(dom::attrv(n, "data-e2e-src"))
-	if !uploadpath(u[..]): return true
+	if !vfmt::uploadpath(u[..]): return true
 	row ~= n
 	while row != 0 && !dom::hasattr(row, "data-msg-id"): row = dom::NODES[row].up as int
 	if row == 0: return true
