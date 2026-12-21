@@ -61,6 +61,7 @@ panon() bool:
 STYLES i32[>..] ~= []
 HOVER_STYLES i32[>..] ~= []
 RELAYOUT ~= true
+EDITED ~= 0
 REPAINT ~= true
 SHAPE ~= -1
 CURSORS uint[16] ~= []
@@ -275,9 +276,10 @@ setvalue(n int, v const byte[:]):
 	c byte[>..] ~= []
 	c.append(v)
 	keep := dom::DIRTY
-	dom::setattr(n, "value", c[..])
+	dom::put(n, dom::atom("value"), c[..], n == FOCUSED)
 	dom::DIRTY = keep
-	RELAYOUT = true
+	if n == FOCUSED && (EDITED == 0 || EDITED == n) && !RELAYOUT: EDITED = n
+	else: RELAYOUT = true
 	if n == FOCUSED: CARET = boundary(c[..],CARET); ANCHOR = boundary(c[..],ANCHOR)
 boundary(v const byte[:], at int) int:
 	i := clamp(at,0,v.len)
@@ -552,6 +554,7 @@ start_ime(n int):
 		s_tarea(gfx::WIN, ffi::ptr(rb[..]), 0 as i32)
 	af_emit(n, k)
 reset():
+	EDITED = 0
 	LASTAREA = 0
 	unmark(); paint::READABLE.clear()
 	if FOCUSED != 0: start_ime(0)

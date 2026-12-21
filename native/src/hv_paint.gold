@@ -812,6 +812,7 @@ recursive collect(b int, x real, y real, ctx int, pctx int):
 		let C .= layout::BOXES[c]
 		if C.kind != layout::TEXT:
 			cx ~= x - sx + C.x; cy ~= y - sy + C.y
+			if (C.flags & layout::CULL) != 0 && unseen(cx,cy,C.w,C.h,177.0,inner): c = C.next; continue
 			if C.kind == layout::INLINE: collect(c, cx, cy, inner, apctx)
 			else if deferred(c):
 				let s .= layout::st(c)
@@ -858,6 +859,7 @@ recursive flow(b int, x real, y real, ctx int):
 	while c != 0:
 		let C .= layout::BOXES[c]
 		if C.kind != layout::TEXT && !deferred(c):
+			if (C.flags & layout::CULL) != 0 && unseen(ox+C.x,oy+C.y,C.w,C.h,177.0,inner): c = C.next; continue
 			if C.kind == layout::INLINE: flow(c, ox + C.x, oy + C.y, inner)
 			else:
 				decorate(c, ox + C.x, oy + C.y, inner)
@@ -1240,6 +1242,7 @@ draw(target gfx::Texture, clear u32):
 	if cut > 0 && STILL.id == 0: STILL = rendertex(LW, LH)
 	if STILL.id == 0: cut = 0
 	reuse := cut > 0 && cut == SAVED
+	start := if !reuse { 0 } else if cut == BATCHES.len { INSTS.len } else { BATCHES[cut].first as int }
 	SAVED = 0
 	pack_layers(cut)
 	n := INSTS.len
@@ -1249,7 +1252,7 @@ draw(target gfx::Texture, clear u32):
 		while CAP < need: CAP *= 2
 		z := bytes(CAP * 192)
 		BUF = gfx::buffer(gfx::BUFFER_STORAGE, CAP * 192, z[..])
-	if n > 0: gfx::update_buffer(BUF, 0, bytes_of(INSTS[..])[..n * 192])
+	if n > start: gfx::update_buffer(BUF, start * 192, bytes_of(INSTS[..])[start * 192..n * 192])
 	if POLYS.len > 0: gfx::update_buffer(BUF, n * 192, bytes_of(POLYS[..])[..POLYS.len * 16])
 	c := color4(clear)
 	main := if BLURRED { SCENE } else { target }

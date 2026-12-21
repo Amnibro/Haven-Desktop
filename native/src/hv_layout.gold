@@ -27,6 +27,7 @@ ANON := 8
 BEFORE := 16
 AFTER := 32
 MARKER := 64
+CULL := 128
 BULLETS ~= dom::Sp{0, 0}
 BOXES Box[>..<] ~= []
 BS style::Style[>..<] ~= []
@@ -38,6 +39,8 @@ ORDER i32[>..<] ~= []
 SIZES f32[>..<] ~= []
 NODE_BOX i32[>..<] ~= []
 BASE_BOXES ~= 0
+struct Measure { valid bool = false, w real = 0.0, h real = 0.0, left f32 = 0.0, top f32 = 0.0, used real = 0.0, base f32 = 0.0, first f32 = 0.0 }
+MEASURES Measure[>..<] ~= []
 bloated() bool: BOXES.len > BASE_BOXES * 3 + 4000
 IMAGES ~= dictionary<i32, int>{}
 SCROLL ~= dictionary<i32, int>{}
@@ -86,6 +89,7 @@ recursive sync_node(n int):
 	if b != 0:
 		s := style::STY[n]
 		BS[BOXES[b].st] = s
+		if s.xform > 0 || s.anim > 0: uncull(b)
 		t := dom::tagname(n)
 		sync_own(b, n, s, BOXES[b].kind == REPLACED && (t == "input" || t == "textarea"))
 	c ~= dom::NODES[n].first as int
@@ -121,6 +125,7 @@ newbox(node int, s style::Style, kind int, flags int) int:
 	B ~= Box{..}
 	B.node = node; B.st = BS.len - 1; B.kind = kind; B.flags = flags; B.minc = -1.0; B.maxc = -1.0; B.base = -1.0; B.fbase = -1.0
 	BOXES.push(B)
+	MEASURES.push(Measure{})
 	id := BOXES.len - 1
 	if node > 0 && node < NODE_BOX.len && kind != TEXT && (flags & (ANON | BEFORE | AFTER)) == 0 && NODE_BOX[node] == 0: NODE_BOX[node] = id as i32
 	id
@@ -135,12 +140,14 @@ anon(parent int, display int) int:
 	s.ws = st(parent).ws
 	s.tover = st(parent).tover
 	newbox(BOXES[parent].node, s, if display == style::D_BLOCK { BLOCK } else { INLINE }, ANON)
-textbox(parent int, node int, text dom::Sp):
+textstyle(parent int) style::Style:
 	s ~= style::inherit(st(parent))
 	s.display = style::D_INLINE
 	s.deco = st(parent).deco
 	s.valign = if BOXES[parent].kind == INLINE { st(parent).valign } else { 0 }
-	b := newbox(node, s, TEXT, INLINELEVEL)
+	s
+textbox(parent int, node int, text dom::Sp):
+	b := newbox(node, textstyle(parent), TEXT, INLINELEVEL)
 	BOXES[b].text = text
 	adopt(parent, b)
 replacedtag(n int) bool:
@@ -236,13 +243,15 @@ innards(b int, n int, s style::Style, tag const byte[:]):
 	hint ~= false
 	text := shown(n, tag, hint)
 	if text.n <= 0: return
+	vb := newbox(n,fieldstyle(n,s,tag,hint),BLOCK,ANON)
+	adopt(b,vb)
+	textbox(vb,n,text)
+fieldstyle(n int, s style::Style, tag const byte[:], hint bool) style::Style:
 	vs ~= if hint && s.ph > 0 { style::PST[s.ph - 1] } else { style::inherit(s) }
 	if hint && s.ph == 0: vs.color = 0xff757575
 	vs.display = style::D_BLOCK
 	vs.ws = if tag == "textarea" && !(hint && (dom::attrv(n, "id") == "message-input" || dom::attrv(n, "id") == "thread-input" || dom::attrv(n, "id") == "dm-pip-input")) { 3 } else { 2 }
-	vb := newbox(n, vs, BLOCK, ANON)
-	adopt(b, vb)
-	textbox(vb, n, text)
+	vs
 spacer(b int, n int, s style::Style):
 	ms ~= style::inherit(s)
 	ms.display = style::D_IBLOCK
@@ -277,6 +286,7 @@ recursive build(n int, parent int):
 	if s.display == style::D_INLINE || s.display == style::D_IBLOCK || s.display == style::D_IFLEX || s.display == style::D_IGRID: flags |= INLINELEVEL
 	if s.position == style::P_ABS || s.position == style::P_FIXED: flags = OOF
 	if s.ovy >= style::OV_AUTO || s.ovx >= style::OV_AUTO: flags |= SCROLLS
+	if flags == 0 && (BOXES[parent].flags & SCROLLS) != 0 && dom::NODES[BOXES[parent].node].id == dom::known("messages") && dom::iscls(n,"message"): flags |= CULL
 	b := newbox(n, s, kind, flags)
 	adopt(parent, b)
 	if rep:
@@ -1203,6 +1213,16 @@ recursive layout(b int, cbw real, cbh real, fw real, fh real, shrink bool):
 			c = C.next
 		B.sw = right as f32
 contentlayout(b int, cw real, ch real) real:
+	let m .= MEASURES[b]
+	let box .= BOXES[b]
+	left := box.pl + box.bl; top := box.pt + box.bt
+	if m.valid && m.w == cw && m.h == ch && m.left == left && m.top == top:
+		box.base = m.base; box.fbase = m.first
+		return m.used
+	used := arrange(b,cw,ch)
+	MEASURES[b] = Measure{true,cw,ch,left,top,used,BOXES[b].base,BOXES[b].fbase}
+	used
+arrange(b int, cw real, ch real) real:
 	let B .= BOXES[b]
 	B.base = -1.0
 	B.fbase = -1.0
@@ -1680,6 +1700,11 @@ staticshift(b int, horizontal bool) real:
 	if mode == 1 || (horizontal == row && (mode == 7 || mode == 8)): return room / 2.0
 	if mode == 2: return room
 	0.0
+uncull(b int):
+	p ~= b
+	while p != 0:
+		if (BOXES[p].flags & CULL) != 0: BOXES[p].flags &= 127; return
+		p = BOXES[p].up as int
 recursive place(b int, ox real, oy real, cx real, cy real, cw real, ch real):
 	let B .= BOXES[b]
 	let s .= st(b)
@@ -1720,6 +1745,7 @@ recursive place(b int, ox real, oy real, cx real, cy real, cw real, ch real):
 		dy := if s.top.k != value::AUTO { value::solve(s.top, ch) } else if s.bottom.k != value::AUTO { -value::solve(s.bottom, ch) } else { 0.0 }
 		B.x += dx as f32; B.y += dy as f32
 		ax += dx; ay += dy
+	if s.position == style::P_FIXED || s.position == style::P_STICKY || s.xform > 0 || s.anim > 0 || ((B.flags & CULL) == 0 && B.up != 0 && (B.y < -77.0 || B.y + B.h > BOXES[B.up].h + 77.0)): uncull(b)
 	sx, sy := scrolled(b)
 	nx ~= cx; ny ~= cy; nw ~= cw; nh ~= ch
 	if s.position != style::P_STATIC || s.xform > 0:
@@ -1784,8 +1810,38 @@ attach_oof(n int) bool:
 			ch = (BOXES[cb].h - BOXES[cb].bt - BOXES[cb].bb) as real
 	place(b, ox, oy, cx, cy, cw, ch)
 	true
+EDIT_NODE ~= 0
+EDIT_FA ~= 0
+EDIT_TA ~= 0
+EDIT_FE ~= 0
+EDIT_TE ~= 0
+retext(n int) bool:
+	b := boxof(n)
+	if !dom::valid(n) || b == 0 || BOXES[b].kind != REPLACED || BOXES[b].node != n: return false
+	vb := BOXES[b].first as int
+	if vb == 0 || BOXES[vb].next != 0 || BOXES[vb].flags & ANON == 0 || BOXES[vb].kind != BLOCK: return false
+	t := BOXES[vb].first as int
+	if t == 0 || BOXES[t].kind != TEXT || BOXES[t].next != 0 || BOXES[t].node != n: return false
+	tag := dom::tagname(n)
+	if tag != "textarea" && tag != "input": return false
+	if tag == "input":
+		ty := dom::attrv(n,"type")
+		if ty != "" && ty != "text" && ty != "email" && ty != "search" && ty != "url" && ty != "tel": return false
+	hint ~= false; text := shown(n,tag,hint)
+	if text.n <= 0: return false
+	if EDIT_NODE == n && FR.len == EDIT_FE && TXT.len == EDIT_TE:
+		FR.resize(EDIT_FA,Frag{..}); TXT.resize(EDIT_TA,0)
+	EDIT_NODE = n; EDIT_FA = FR.len; EDIT_TA = TXT.len
+	BS[BOXES[vb].st] = fieldstyle(n,st(b),tag,hint)
+	BS[BOXES[t].st] = textstyle(vb)
+	BOXES[t].text = text; MEASURES[vb].valid = false
+	contents(b)
+	EDIT_FE = FR.len; EDIT_TE = TXT.len
+	true
 run(root int, w real, h real):
+	EDIT_NODE = 0
 	forget(); VW = w; VH = h
+	MEASURES.clear()
 	value::VW = w; value::VH = h
 	BOXES.clear(); BS.clear(); FR.clear(); IT.clear(); TXT.clear(); STACK.clear(); ORDER.clear(); SIZES.clear()
 	NODE_BOX.clear(); NODE_BOX.resize(dom::NODES.len, 0 as i32)

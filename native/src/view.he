@@ -35,11 +35,14 @@ fold(key const byte[:]):
 			remove_at(FOLD, i)
 			return
 	FOLD.push(vfmt::cp(key))
-put(slot int, id const byte[:], html const byte[:]) bool:
+put(slot int, id const byte[:], html const byte[:], extend bool = false) bool:
 	while LAST.len <= slot: LAST.push(vfmt::cp(""))
 	if LAST[slot][..] == html: return false
+	n := page::el(id); size := LAST[slot].len
+	if extend && size > 0 && html.len > size && html[..size] == LAST[slot][..] && dom::valid(n) && dom::NODES[n].last != 0:
+		page::more(n,html[size..],true)
+	else: page::fill(n, html)
 	LAST[slot] = vfmt::cp(html)
-	page::fill(page::el(id), html)
 	true
 forget():
 	LAST.clear()
@@ -1799,7 +1802,8 @@ chat(s core::Srv&):
 	box := page::el("messages")
 	own := m >= 1 && m <= 5
 	page::STICK = if own { 0 } else { box }
-	if CAT[..] != s.cur[..]:
+	same := CAT[..] == s.cur[..]
+	if !same:
 		CAT = vfmt::cp(s.cur[..])
 		page::STUCK = true
 		if own: layout::scroll(box, 0.0, 0.0)
@@ -1807,7 +1811,7 @@ chat(s core::Srv&):
 	page::cls(box, "forum-view", m == 1)
 	if m == 1: put(3, "messages", frm::html(s)[..])
 	else if own: put(3, "messages", cview::html(s)[..])
-	else: put(3, "messages", vmsg::list(s)[..])
+	else: put(3, "messages", vmsg::list(s)[..],same)
 sync(s core::Srv&):
 	w ~= vmsg::me(s)
 	names(s)

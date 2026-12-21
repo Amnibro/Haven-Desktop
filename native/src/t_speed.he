@@ -1,0 +1,138 @@
+use page
+use hv_input
+use hv_layout
+use hv_paint
+use hv_dom
+use view
+use core
+use app
+use ctl
+use os
+use gfx
+use net.sio
+report(label const byte[:], start real, count int, geometry int):
+	print(label," us/op ",((clock() - start) * 1000000.0 / count) as int," layouts ",page::GEOMETRY - geometry," fragments ",layout::FR.len," text ",layout::TXT.len)
+	flush_stdout()
+shown(id int) bool:
+	n := view::message(id)
+	for h paint::HITS: if h.node == n: return true
+	false
+shape(n int) byte[>..]:
+	let b .= layout::BOXES[layout::boxof(n)]
+	let v .= layout::BOXES[hin::valuebox(n)]
+	o ~= str(b.sh,"/",b.bar,"/",v.fc,"/",paint::CARETR.x,"/",paint::CARETR.y)
+	for i v.fa..v.fa+v.fc:
+		f := layout::FR[i]
+		o.append(str("/",f.x,"/",f.y,"/",f.w,"/",f.h,"/",f.b-f.a)[..])
+	o
+main():
+	argsv := args()
+	if argsv.len != 3 || !gfx::open("Haven benchmark",1280,800,gfx::PRESENT_ON_WORK as int): exit(2)
+	a ~= app::App{}
+	a.srv.push(core::Srv{me:str("demo"),uid:1,st:core::S_LIVE,cur:str("test")})
+	a.srv[0].ss.push(net::Sio{st:3,poll:true})
+	a.srv[0].chans.push(core::Chan{id:1,name:str("general"),code:str("test")})
+	for i 150:
+		a.srv[0].msgs.push(core::Msg{id:i + 1,uid:i % 17 + 1,user:str("User ",i % 17),text:str("Message ",i," with some text, **bold**, and an emoji 😀."),at:1710000000 + i * 71})
+	page::begin(1.0)
+	page::open(argsv[1][..],"","/app.html","/css/style.css","en",argsv[2][..])
+	t0 := clock(); ready ~= false
+	for i 777:
+		if !gfx::frame(): exit(2)
+		page::loadstep()
+		if page::STAGE == 3 && !ready: ctl::sync(a); ready = true
+		page::render()
+		if ready && page::PENDING == 0 && i > 17: break
+	if !ready: exit(2)
+	box := ctl::composer()
+	hin::focus(box,false); page::render()
+	print("nodes ",dom::NODES.len," boxes ",layout::BOXES.len," composer ",box," layout ",layout::boxof(box))
+	if box == 0 || layout::boxof(box) == 0: exit(2)
+	report("load",t0,1,0)
+	for mode 1..4:
+		count := 35
+		t := clock(); before := page::GEOMETRY
+		for j count:
+			if !gfx::frame(): exit(2)
+			if mode == 1: hin::REPAINT = true
+			if mode == 2: hin::typed('x'); ctl::events(a)
+			if mode == 3: hin::keyed("Backspace",false,false,page::ROOT); ctl::events(a)
+			page::loadstep(); page::render(); ctl::fit()
+		report(if mode == 1 { "repaint" } else if mode == 2 { "type" } else { "erase" },t,count,before)
+		if mode >= 2 && page::GEOMETRY - before > 2: exit(1)
+		if mode == 2: gfx::save_png(gfx::screen(),str(argsv[2],"/typed.png")[..])
+		if (mode == 2 && hin::value(box).len != count) || (mode == 3 && hin::value(box).len != 0): exit(1)
+	if !shown(150) || shown(1): exit(1)
+	page::STUCK = false
+	for mode 3:
+		start := clock(); before := page::GEOMETRY; pool := dom::POOL.len
+		count := if mode == 0 { 77 } else { 7 }
+		for j count:
+			if !gfx::frame(): exit(2)
+			if mode == 0: layout::scroll(page::el("messages"),0.0,j * 71.0); hin::REPAINT = true
+			if mode == 1: core::on_event(a.srv[0],"user-typing","[{\"username\":\"Moon\",\"channelCode\":\"test\",\"userId\":7}]")
+			if mode == 2:
+				a.srv[0].msgs.push(core::Msg{id:j + 151,uid:7,user:str("Moon"),text:str("Next ",j),at:1710011000 + j * 71})
+				a.srv[0].rev += 1
+			ctl::sync(a); page::loadstep(); page::render(); ctl::fit()
+		report(if mode == 0 { "scroll" } else if mode == 1 { "typing notification" } else { "receive" },start,count,before)
+		print("DOM bytes added ",dom::POOL.len - pool)
+		if mode == 0:
+			if shown(150) || shown(1): exit(1)
+			gfx::save_png(gfx::screen(),str(argsv[2],"/scrolled.png")[..])
+		if mode == 1 && a.srv[0].typers.len != 1: exit(1)
+		if mode == 2 && dom::POOL.len - pool > 70000: exit(1)
+	if view::message(157) == 0: exit(1)
+	page::STUCK = true
+	if !gfx::frame(): exit(2)
+	hin::REPAINT = true; page::render()
+	if !shown(157): exit(1)
+	gfx::save_png(gfx::screen(),str(argsv[2],"/append.png")[..])
+	if !gfx::frame(): exit(2)
+	view::redo(3); view::chat(a.srv[0]); page::render()
+	gfx::save_png(gfx::screen(),str(argsv[2],"/refill.png")[..])
+	if !gfx::frame(): exit(2)
+	a.srv[0].msgs[0].text = str("edited")
+	remove_at(a.srv[0].msgs,155)
+	view::chat(a.srv[0]); page::render()
+	if view::message(156) != 0 || view::message(157) == 0 || dom::attrv(view::message(1),"data-raw-content") != "edited": exit(1)
+	pool := dom::POOL.len
+	for j 777: hin::typed('x')
+	print("draft bytes added ",dom::POOL.len - pool)
+	if dom::POOL.len - pool > 4095 || hin::value(box).len != 777: exit(1)
+	hin::OUT.clear()
+	for s ["one 👩🏽‍💻 two\nthree","word wrap with emoji ❤️ and some extra words to span many lines. 🇺🇸 ",""]:
+		draft byte[>..] ~= []
+		for i 17: draft.append(s)
+		hin::setvalue(box,draft[..])
+		hin::CARET = draft.len; hin::ANCHOR = draft.len
+		ctl::FIX = 3
+		for j 4:
+			if !gfx::frame(): exit(2)
+			page::render(); ctl::fit()
+		for j 2:
+			if !gfx::frame(): exit(2)
+			if j == 0: hin::typed('x')
+			else: hin::keyed("Backspace",false,false,page::ROOT)
+			page::render()
+			fast := shape(box)
+			if !gfx::frame(): exit(2)
+			hin::RELAYOUT = true; page::render()
+			if fast[..] != shape(box)[..]: print("FAIL field geometry ",draft.len," ",j); exit(1)
+		if hin::value(box)[..] != draft[..]: exit(1)
+	print("PASS field geometry")
+	app::rss("sample")
+	for i 555: a.srv[0].msgs.push(core::Msg{id:i+201,uid:7,user:str("Moon"),text:str("Long chat ",i," 👩🏽‍💻 with bold and **styled words**"),at:1710012000 + i * 71})
+	view::chat(a.srv[0])
+	if !gfx::frame(): exit(2)
+	page::render()
+	for mode 2:
+		t := clock(); before := page::GEOMETRY
+		for j 35:
+			if !gfx::frame(): exit(2)
+			if mode == 0: hin::typed('x'); ctl::events(a)
+			else: page::STUCK = false; layout::scroll(page::el("messages"),0.0,j * 127.0); hin::REPAINT = true
+			page::render(); ctl::fit()
+			if j == 0 && !shown(if mode == 0 { 755 } else { 1 }): exit(1)
+		report(if mode == 0 { "long chat type" } else { "long chat scroll" },t,35,before)
+	gfx::close()

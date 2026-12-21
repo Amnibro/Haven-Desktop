@@ -419,10 +419,10 @@ decrypt_images(s core::Srv&):
 	while i >= 0:
 		if unseal(s, SEALED[i]): remove_at(SEALED, i)
 		i -= 1
-glyphs(root int):
+glyphs(root int, after int = 0):
 	if !dom::valid(root): return
-	if dom::NODES[root].tag != 0 && dom::tagname(root) == "button": glyph(root)
-	m ~= dom::step(root, root)
+	if after == 0 && dom::NODES[root].tag != 0 && dom::tagname(root) == "button": glyph(root)
+	m ~= if after == 0 { dom::step(root, root) } else { dom::NODES[after].next as int }
 	while m != 0:
 		if dom::NODES[m].tag != 0 && dom::tagname(m) == "button": glyph(m)
 		if dom::NODES[m].tag != 0 && dom::tagname(m) == "img" && dom::iscls(m, "e2e-img-pending"): SEALED.push(m)
@@ -653,6 +653,11 @@ render() bool:
 					if img::WANT.len > 0: images()
 					hin::REPAINT = true
 			style::OOF_UP.clear(); style::OOF_DOWN.clear(); hin::HOVER_STYLES.clear()
+	if hin::EDITED != 0:
+		if !hin::RELAYOUT:
+			if layout::retext(hin::EDITED): hin::REPAINT = true
+			else: hin::RELAYOUT = true
+		hin::EDITED = 0
 	if hin::RELAYOUT:
 		img::scan(ROOT); images()
 		hin::forget()
@@ -709,14 +714,19 @@ fill(n int, html const byte[:]):
 	glyphs(n)
 	dom::DIRTY = keep
 	hin::dirty(n)
-more(n int, html const byte[:]):
+more(n int, html const byte[:], tail bool = false):
 	if !dom::valid(n): return
 	v := copyof(html)
 	keep := dom::DIRTY
+	last := dom::NODES[n].last as int
 	dom::append_html(n, v[..])
-	glyphs(n)
+	glyphs(n,last)
 	dom::DIRTY = keep
-	hin::dirty(n)
+	if !tail || last == 0: hin::dirty(n); return
+	m ~= last
+	while m != 0:
+		hin::dirty(m)
+		m = dom::NODES[m].next as int
 cls(n int, c const byte[:], on bool):
 	if !dom::valid(n) || dom::iscls(n, c) == on: return
 	keep := dom::DIRTY

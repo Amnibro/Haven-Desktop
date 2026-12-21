@@ -2,7 +2,7 @@ namespace dom
 use dictionary
 struct Sp { a i32, n i32 }
 struct Node { tag i32, up i32, first i32, last i32, next i32, prev i32, text Sp, at i32, an i32, id i32, ca i32, cn i32, flags i32, val i32 }
-struct Attr { name i32, val Sp }
+struct Attr { name i32, val Sp, room i32 }
 HOVER := 1
 ACTIVE := 2
 FOCUS := 4
@@ -121,16 +121,27 @@ note(n int, k int, val const byte[:]):
 	if k == atom("checked"): d.flags |= CHECKED
 	if k == atom("disabled"): d.flags |= DISABLED
 	DIRTY = 1
-put(n int, k int, val const byte[:]):
+put(n int, k int, val const byte[:], editable bool = false):
 	if !valid(n): return
 	let d .= NODES[n]
 	for i d.at..d.at + d.an:
 		if ATTRS[i].name == k:
-			if view(ATTRS[i].val) != val: ATTRS[i].val = pool(val); note(n, k, val)
+			if view(ATTRS[i].val) == val: return
+			if editable:
+				if ATTRS[i].room < val.len:
+					room ~= 128
+					while room < val.len: room *= 2
+					ATTRS[i].val.a = POOL.len as i32; ATTRS[i].room = room as i32
+					for j room: POOL.push(0 as byte)
+				at := ATTRS[i].val.a as int
+				for j val.len: POOL[at+j] = val[j]
+				ATTRS[i].val.n = val.len as i32
+			else: ATTRS[i].val = pool(val); ATTRS[i].room = 0
+			note(n, k, val)
 			return
 	a := ATTRS.len
 	for i d.at..d.at + d.an: ATTRS.push(ATTRS[i])
-	ATTRS.push(Attr{k, pool(val)}); d.at = a; d.an += 1; note(n, k, val)
+	ATTRS.push(Attr{k, pool(val),0}); d.at = a; d.an += 1; note(n, k, val)
 setattr(n int, s const byte[:], val const byte[:]): put(n, atom(s), val)
 unset(n int, s const byte[:]):
 	if !valid(n): return
