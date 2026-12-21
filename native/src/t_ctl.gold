@@ -3,6 +3,7 @@ lang he
 use std, gfx, os
 
 ```he
+use dsk
 use testguard
 use app
 use look
@@ -108,7 +109,7 @@ aim(sel const byte[:]) bool:
 		print("MISS ", sel)
 		return false
 	PX = (at[0] + at[2]) / 2.0
-	PY = (at[1] + at[3]) / 2.0
+	PY = (at[1] + at[3]) / 2.0 + page::INSET
 	true
 pull(arg const byte[:]):
 	t := find(arg, ">")
@@ -133,10 +134,10 @@ click(button int):
 	gfx::inject_mouse(PX as f32, PY as f32, button, true); run(2)
 	gfx::inject_mouse(PX as f32, PY as f32, button, false); settle()
 key(name const byte[:]):
-	ctrl := starts_with(name, "ctrl+")
-	shift := starts_with(name, "shift+")
-	alt := starts_with(name, "alt+")
-	k := if ctrl { name[5..name.len] } else if shift { name[6..name.len] } else if alt { name[4..name.len] } else { name }
+	ctrl := find(name, "ctrl+") >= 0
+	shift := find(name, "shift+") >= 0
+	alt := find(name, "alt+") >= 0
+	k := name[rfind(name, "+") + 1..name.len]
 	if ctrl: gfx::inject_key("Left Ctrl", true)
 	if shift: gfx::inject_key("Left Shift", true)
 	if alt: gfx::inject_key("Left Alt", true)
@@ -240,6 +241,11 @@ step(s const byte[:]):
 		PX = x as real
 		PY = y as real
 		click(1)
+	else if verb == "stage": app::stage(A.srv[A.at], arg, 0); settle()
+	else if verb == "side1": app::stage(A.srv[A.at], arg, 1); settle()
+	else if verb == "foc": print("FOC ", gfx::focused(), " ", hin::FOCUSED, " box ", ctl::composer(), " caret ", hin::CARET, " anchor ", hin::ANCHOR, " val ", hin::value(ctl::composer())[..], " pop ", dsk::POP, " ime ", gfx::IME_TEXT[..])
+	else if verb == "mid":
+		if aim(arg): click(2)
 	else if verb == "menu":
 		if aim(arg): click(3)
 	else if verb == "side":
@@ -248,7 +254,12 @@ step(s const byte[:]):
 	else if verb == "hover":
 		if aim(arg):
 			gfx::inject_mouse(PX as f32, PY as f32, 0, false); settle()
-	else if verb == "type": gfx::inject_text(arg); settle()
+	else if verb == "type":
+		list gfx::Event[>..] ~= []; at ~= 0
+		while at < arg.len:
+			cp := arg[at]; at += 1; one ~= gfx::Event{..}; one.kind = gfx::EVENT_TEXT; one.codepoint = cp as u32; list.push(one)
+		if hin::field(hin::FOCUSED): hin::commit_run(list[..], 0)
+		settle()
 	else if verb == "drag": pull(arg)
 	else if verb == "ih":
 		p := split(arg, ',')

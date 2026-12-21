@@ -236,7 +236,7 @@ main():
 	threaded.srv[0].st = core::S_LIVE; threaded.srv[0].ss.push(net::Sio{st:3,poll:true}); threaded.srv[0].chans.push(core::Chan{code:str("lobby")})
 	threaded.srv[0].sparent = 37; threaded.srv[0].smode = 3; threaded.srv[0].hush = true
 	for path ["one.png","two.png"]: core::stage_att(threaded.srv[0],path,1)
-	check(core::queue_post(threaded.srv[0],"@silent caption",71,true) && threaded.srv[0].upq[0][..] == "+@37#lobby\none.png" && threaded.srv[0].hush,"group the thread without taking main composer flags")
+	check(core::queue_post(threaded.srv[0],"@silent caption",71,1) && threaded.srv[0].upq[0][..] == "+@37#lobby\none.png" && threaded.srv[0].hush,"group the thread without taking main composer flags")
 	threaded.srv[0].sparent = 71
 	for i 2:
 		remove_at(threaded.srv[0].upq,0); threaded.srv[0].grouped = true
@@ -245,7 +245,7 @@ main():
 	wire := copy(threaded.srv[0].ss[0].outq)
 	check(find(wire[..],"send-thread-message") >= 0 && find(wire[..],"@silent caption\\n/uploads/0.png\\n/uploads/1.png") >= 0 && find(wire[..],"\"replyTo\":71") >= 0 && find(wire[..],"\"parentId\":37") >= 0,"thread media keeps parent and reply across navigation")
 	core::stage_att(threaded.srv[0],"/missing/fixture.png",1)
-	core::queue_post(threaded.srv[0],"return caption",0,true); core::up_step(threaded.srv[0])
+	core::queue_post(threaded.srv[0],"return caption",0,1); core::up_step(threaded.srv[0])
 	check(threaded.srv[0].unsent.len == 1 && threaded.srv[0].unsent[0].parent == 71 && threaded.srv[0].ss[0].outq[..] == wire[..],"failed attachment holds caption for its own thread")
 	key := core::destination(a); check(core::stage_att(a, "note.png") && a.upq.len == 0, "attachment waits for Send")
 	a.cur = str("other"); core::flush_att(a)

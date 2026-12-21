@@ -22,8 +22,6 @@ PIPFULL ~= false
 SEENQ ~= -1
 SEENID ~= 0
 SFP_MODE byte[>..] ~= []
-IMGURL byte[>..] ~= []
-TAGMID ~= 0
 LAST_BURNDM ~= -1
 PIPCNT ~= -1
 show(id const byte[:], on bool, d const byte[:] = ""):
@@ -200,49 +198,6 @@ show_seen_pop(b const byte[:]):
 	dom::before(page::ROOT, ov, 0)
 	page::fill(ov, o[..])
 	dom::DIRTY = 1
-img_menu(url const byte[:], x int, y int):
-	close_pop("img-ctx-menu")
-	if url.len == 0: return
-	IMGURL = vfmt::cp(url)
-	ov := dom::element("div")
-	page::attr(ov, "id", "img-ctx-menu")
-	page::attr(ov, "class", "context-menu")
-	page::attr(ov, "style", str("position:fixed;left:", max(4, x), "px;top:", max(4, y), "px;z-index:100025;display:flex;flex-direction:column")[..])
-	h := str("<button type=\"button\" class=\"ctx-item\" data-img-act=\"copy\">📋 ", vfmt::e(page::tr("common.copy_link")[..])[..], "</button><button type=\"button\" class=\"ctx-item\" data-img-act=\"open\">↗ ", vfmt::e(page::tr("common.open_browser")[..])[..], "</button><button type=\"button\" class=\"ctx-item\" data-img-act=\"save\">⬇ ", vfmt::e(page::tr("common.download")[..])[..], "</button>")
-	dom::before(page::ROOT, ov, 0)
-	page::fill(ov, h[..])
-	dom::DIRTY = 1
-open_tag_modal(s core::Srv&, mid int):
-	close_pop("tag-edit-modal")
-	TAGMID = mid
-	ov := dom::element("div")
-	page::attr(ov, "id", "tag-edit-modal")
-	page::attr(ov, "class", "modal-overlay")
-	page::attr(ov, "style", "display:flex;z-index:100020")
-	h := str("<div class=\"modal\" style=\"max-width:360px\"><h3 style=\"margin-top:0\">🏷 ", vfmt::e(page::tr("tags.manage")[..])[..], "</h3><input type=\"text\" id=\"tag-edit-input\" class=\"modal-input\" placeholder=\"tag1, tag2\" style=\"width:100%;box-sizing:border-box\"><div class=\"modal-actions\" style=\"margin-top:10px\"><button type=\"button\" class=\"btn-sm\" data-pop-close=\"tag-edit-modal\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button type=\"button\" class=\"btn-sm btn-accent\" id=\"tag-edit-save\">", vfmt::e(page::tr("modals.common.save")[..])[..], "</button></div></div>")
-	dom::before(page::ROOT, ov, 0)
-	page::fill(ov, h[..])
-	dom::DIRTY = 1
-save_tags(s core::Srv&):
-	raw := hin::value(page::el("tag-edit-input"))
-	t := vfmt::trim(raw[..])
-	if t.len == 0: close_pop("tag-edit-modal"); return
-	tags byte[>..] ~= []
-	for part split(t, ','):
-		p := vfmt::trim(part)
-		if p.len == 0: continue
-		if tags.len > 0: tags.push(',')
-		tags.append(core::jq(p)[..])
-	if TAGMID > 0: net::sio_emit(s.ss[0], "bulk-tag-messages", str("{\"messageIds\":[", TAGMID, "],\"tags\":[", tags[..], "],\"channelCode\":", core::jq(s.cur[..])[..], "}")[..])
-	else if SEL.len > 0:
-		ids byte[>..] ~= []
-		for i SEL.len:
-			if i > 0: ids.push(',')
-			ids.append(str(SEL[i])[..])
-		net::sio_emit(s.ss[0], "bulk-tag-messages", str("{\"messageIds\":[", ids[..], "],\"tags\":[", tags[..], "],\"channelCode\":", core::jq(s.cur[..])[..], "}")[..])
-	else: net::sio_emit(s.ss[0], "search-upload-tags", str("{\"code\":", core::jq(s.cur[..])[..], ",\"query\":", core::jq(t)[..], "}")[..])
-	close_pop("tag-edit-modal")
-	panels::toast(page::tr("tags.saved")[..], "success")
 sync_sch_date():
 	raw := hin::value(page::el("sch-cal-input"))
 	if raw.len >= 10 && raw[4] == '-' && raw[7] == '-':
@@ -279,17 +234,6 @@ click(a app::App&, n int) bool:
 click_s(s core::Srv&, n int) bool:
 	pc := modal::owner(n, "data-pop-close")
 	if pc != 0: close_pop(dom::attrv(pc, "data-pop-close")); return true
-	ia := modal::owner(n, "data-img-act")
-	if ia != 0:
-		act := vfmt::cp(dom::attrv(ia, "data-img-act"))
-		u := vfmt::cp(IMGURL[..])
-		close_pop("img-ctx-menu")
-		if act[..] == "copy": gfx::set_clipboard(u[..])
-		else if act[..] == "open": app::open_url(s, u[..])
-		else if act[..] == "save": app::open_url(s, u[..])
-		return true
-	if page::el("img-ctx-menu") != 0 && !modal::inside(page::el("img-ctx-menu"), n): close_pop("img-ctx-menu")
-	if modal::named(n, "tag-edit-save"): save_tags(s); return true
 	if modal::named(n, "move-select-btn"):
 		if SELON: stop_select(s)
 		else: start_select(s, 0)
@@ -323,7 +267,7 @@ click_s(s core::Srv&, n int) bool:
 	if modal::named(n, "sd-confirm") || modal::named(n, "sd-apply"): burn_apply(s); return true
 	if modal::named(n, "upload-cancel-btn"):
 		core::cancel_uploads(s)
-		show("upload-progress", false)
+		page::show(page::el("upload-progress-bar"), "none")
 		panels::toast(page::tr("common.upload_cancelled")[..], "info")
 		return true
 	if modal::named(n, "search-filter-btn"): sfp_toggle(s); return true
@@ -354,8 +298,6 @@ click_s(s core::Srv&, n int) bool:
 		PIPPIN = false; PIPFULL = false; sync_pins_pip(s); panels::toggle_pins(s); return true
 	if modal::named(n, "pins-pip-close"):
 		PIPPIN = false; PIPFULL = false; sync_pins_pip(s); return true
-	if modal::named(n, "tag-add-btn") || modal::named(n, "media-gallery-tagmanage-btn"):
-		open_tag_modal(s, 0); return true
 	if modal::named(n, "poll-cancel-btn"): modal::close("poll-modal"); return true
 	if modal::named(n, "schedule-cancel"): modal::close("schedule-modal"); return true
 	if modal::named(n, "sch-cal-btn"):
@@ -388,12 +330,6 @@ changed(s core::Srv&, n int) bool:
 	if modal::named(n, "sch-cal-input"): sync_sch_date(); return true
 	if modal::named(n, "tsm-cal-input"): sync_tsm_date(); return true
 	if modal::named(n, "poll-columns") || modal::named(n, "sch-year") || modal::named(n, "sch-month") || modal::named(n, "sch-day") || modal::named(n, "sch-hour") || modal::named(n, "sch-minute") || modal::named(n, "sch-second") || modal::named(n, "android-beta-dismiss-check") || modal::named(n, "desktop-promo-dismiss-check"): return true
-	false
-context(n int, x int, y int) bool:
-	im := dom::up_cls(n, "chat-image")
-	if im != 0:
-		u := dom::attrv(im, "src")
-		if u.len > 0: img_menu(u, x, y); return true
 	false
 step(s core::Srv&):
 	k := core::find_chan(s, s.cur[..])

@@ -1,0 +1,364 @@
+namespace dsk
+use app
+use core
+use ctl
+use clips
+use dstr
+use dtop
+use gate
+use hv_dom
+use hv_input
+use hv_layout
+use hv_paint
+use modals
+use ntf
+use page
+use panels
+use pics
+use proc
+use shell
+use vfmt
+use view
+use os
+use gfx
+use json
+BAR ~= 0
+POP ~= 0
+BOX ~= 0
+INSP ~= 0
+OPENED ~= -1
+AT ~= -1
+FIT ~= false
+HELD ~= false
+SWALLOW ~= false
+PEEK ~= false
+ALONE ~= false
+NOBAR ~= -1
+SLOW ~= 0.0
+AGAIN ~= 0
+ROWS shell::Row[>..] ~= []
+LINK byte[>..] ~= []
+PIC byte[>..] ~= []
+CLIP ~= 0
+SPOT float2 ~= float2{0.0, 0.0}
+WNAME byte[>..] ~= []
+WSIG byte[>..] ~= []
+TITLE byte[>..] ~= []
+DOT ~= -1
+names(i int) const byte[:]:
+	if i == 0: return "menu.edit"
+	if i == 1: return "menu.view"
+	if i == 2: return "menu.window"
+	if i == 3: return "menu.language"
+	"menu.help"
+row(act const byte[:], label const byte[:], keys const byte[:] = "", mark int = 0, on bool = false, off bool = false): ROWS.push(shell::Row{act: str(act), label: str(label), keys: str(keys), mark: mark, on: on, off: off})
+gap():
+	if ROWS.len > 0 && ROWS[ROWS.len - 1].act[..] != "-": row("-", "")
+tongues():
+	now := dtop::tongue()
+	row("lang:auto", dstr::t("language.automatic")[..], "", 2, now[..] == "auto")
+	row("-", "")
+	row("lang:en", "English", "", 2, now[..] == "en")
+	row("lang:pt-BR", "Português (Brasil)", "", 2, now[..] == "pt-BR")
+menu(i int):
+	ROWS.clear()
+	if i == 0:
+		row("undo", dstr::t("menu.undo")[..], "Ctrl+Z"); row("redo", dstr::t("menu.redo")[..], "Ctrl+Shift+Z"); row("-", "")
+		row("cut", dstr::t("menu.cut")[..], "Ctrl+X"); row("copy", dstr::t("menu.copy")[..], "Ctrl+C"); row("paste", dstr::t("menu.paste")[..], "Ctrl+V"); row("all", dstr::t("menu.selectAll")[..], "Ctrl+A")
+	else if i == 1:
+		row("reload", dstr::t("menu.reload")[..], "Ctrl+R"); row("force", dstr::t("menu.forceReload")[..], "Ctrl+Shift+R"); row("inspect", dstr::t("menu.toggleDeveloperTools")[..], "Ctrl+Shift+I"); row("-", "")
+		row("full", dstr::t("menu.toggleFullScreen")[..], "F11"); row("-", "")
+		row("welcome", dstr::t("menu.resetWelcome")[..], "Ctrl+Shift+Home")
+	else if i == 2:
+		row("min", dstr::t("menu.minimize")[..], "Ctrl+M"); row("close", dstr::t("menu.close")[..], "Ctrl+W")
+	else if i == 3: tongues()
+	else:
+		row("update", dstr::t("menu.checkForUpdates")[..]); row("-", "")
+		row("", dstr::t1("menu.version", "version", dtop::VERSION)[..], "", 0, false, true)
+gone(n int): if n != 0 && dom::valid(n) { dom::detach(n); dom::DIRTY = 1 }
+shut():
+	gone(POP); POP = 0; AT = -1
+	if OPENED >= 0: OPENED = -1; lit()
+lit():
+	if BAR == 0 || !dom::valid(BAR): return
+	n ~= dom::NODES[BAR].first as int
+	for i 5:
+		if n == 0: return
+		page::cls(n, "on", i == OPENED); n = dom::NODES[n].next as int
+pop(x real, y real):
+	gone(POP); POP = 0; AT = -1
+	if ROWS.len > 0 && ROWS[ROWS.len - 1].act[..] == "-": ROWS.pop()
+	if ROWS.len == 0 || view::body() == 0: return
+	POP = dom::element("div"); FIT = true
+	page::attr(POP, "class", "hd-menu")
+	page::attr(POP, "style", str("left:", x as int, "px;top:", y as int, "px")[..])
+	dom::before(view::body(), POP, 0)
+	o byte[>..] ~= []
+	for i ROWS.len:
+		let r .= ROWS[i]
+		if r.act[..] == "-": o.append("<div class=\"hd-sep\"></div>"); continue
+		o.append(str("<div class=\"hd-row", if r.off { " off" } else { "" }, "\" data-i=\"", i, "\"><i>", if !r.on { "" } else if r.mark == 2 { "●" } else { "✓" }, "</i><b>", vfmt::e(r.label[..])[..], "</b><u>", r.keys[..], "</u></div>")[..])
+	page::fill(POP, o[..]); dom::DIRTY = 1
+drop_menu(i int):
+	n ~= dom::NODES[BAR].first as int
+	for _ i: if n != 0: n = dom::NODES[n].next as int
+	r := modal::rectof(n)
+	menu(i); OPENED = i; pop(r[0], 0.0); lit()
+title(n int) int:
+	k ~= n
+	while k != 0 && dom::NODES[k].up as int != BAR: k = dom::NODES[k].up as int
+	c ~= dom::NODES[BAR].first as int
+	for i 5:
+		if c == k && k != 0: return i
+		if c != 0: c = dom::NODES[c].next as int
+	-1
+picked(n int) int:
+	r := dom::up_cls(n, "hd-row")
+	if r == 0: return -1
+	i, ok := parse_int(dom::attrv(r, "data-i"))
+	if ok && i >= 0 && i < ROWS.len && !ROWS[i].off { i as int } else { -1 }
+aim(by int):
+	if ROWS.len == 0 || POP == 0: return
+	i ~= AT
+	for _ ROWS.len:
+		i = if i < 0 && by < 0 { ROWS.len - 1 } else { (i + by + ROWS.len) % ROWS.len }
+		if ROWS[i].act[..] != "-" && !ROWS[i].off: break
+	AT = i
+	n ~= dom::NODES[POP].first as int
+	for j ROWS.len:
+		if n == 0: break
+		page::cls(n, "on", j == AT && dom::iscls(n, "hd-row")); n = dom::NODES[n].next as int
+press(a app::App&, code int, shift bool):
+	e := gfx::Event{kind: gfx::EVENT_KEY, scancode: code as i32, keycode: 0 as i32, mods: (gfx::MOD_CTRL as int | (if shift { gfx::MOD_SHIFT as int } else { 0 })) as i32, down: true, repeat: false, button: 0 as i32, clicks: 0 as i32, codepoint: 0 as! u32, x: 0.0, y: 0.0}
+	if !gate::showing() && ctl::keys(a, e): return
+	hin::feed(e, page::ROOT)
+tell(act const byte[:], what const byte[:]):
+	i := find(what, "\n")
+	gone(BOX); BOX = 0
+	if view::body() == 0: return
+	BOX = dom::element("div")
+	page::attr(BOX, "class", "hd-back")
+	dom::before(view::body(), BOX, 0)
+	head := if i < 0 { dstr::t("menu.checkForUpdates") } else { str(what[0..i]) }
+	page::fill(BOX, str("<div class=\"hd-box\"><h4>", vfmt::e(head[..])[..], "</h4><p>", vfmt::e(what[i + 1..what.len])[..], "</p><div><button class=\"main\" data-act=\"", act, "\">", vfmt::e(dstr::t("update.ok")[..])[..], "</button></div></div>")[..])
+	dom::DIRTY = 1
+run(a app::App&, act const byte[:]):
+	if act == "undo": press(a, 29, false)
+	else if act == "redo": press(a, 29, true)
+	else if act == "cut": press(a, 27, false)
+	else if act == "copy": press(a, 6, false)
+	else if act == "paste": press(a, 25, false)
+	else if act == "all": press(a, 4, false)
+	else if act == "reload": AGAIN = 1
+	else if act == "force": AGAIN = 2
+	else if act == "inspect": inspect()
+	else if act == "full": gfx::set_fullscreen(!gfx::is_fullscreen())
+	else if act == "welcome": gate::restart(a)
+	else if act == "min": shell::minimize()
+	else if act == "close": gfx::QUIT = true
+	else if act == "update": dtop::ask()
+	else if starts_with(act, "lang:"): speak(act[5..act.len])
+	else if act == "show": shell::show(); a.hid = false; a.idle = 3
+	else if act == "home": shell::home(); a.hid = false; a.idle = 3
+	else if act == "keep": a.tray = !a.tray; a.vdirty = true
+	else if act == "back": a.at = 0
+	else if act == "quit": app::LEAVE = true
+	else if act == "link": gfx::set_clipboard(LINK[..])
+	else if act == "pic-save": pics::save(a, PIC[..])
+	else if act == "pic-copy": pics::snap(a, PIC[..])
+	else if act == "pic-open": pics::web(a, PIC[..])
+	else if act == "clip-play": page::playclip(dom::attrv(CLIP, "src"))
+	else if act == "clip-mute": clips::MUTED = !clips::MUTED
+	else if act == "clip-loop": clips::LOOP = !clips::LOOP
+	else if act == "clip-copy": gfx::set_clipboard(PIC[..])
+	hin::REPAINT = true
+speak(v const byte[:]):
+	dtop::speak(v)
+	page::prefer(if v == "pt-BR" { "pt" } else { v })
+	shut(); gone(BAR); BAR = 0
+	AGAIN = 1
+inspect():
+	if INSP != 0 && dom::valid(INSP): gone(INSP); INSP = 0; return
+	if view::body() == 0: return
+	INSP = dom::element("div")
+	page::attr(INSP, "id", "hd-insp"); dom::before(view::body(), INSP, 0); SLOW = 0.0; dom::DIRTY = 1
+rss() int:
+	b byte[>..] ~= []
+	if !read_file("/proc/self/statm", b): return 0
+	w := split(b[..], ' ' as byte)
+	v ~= 0
+	if w.len > 1: n, ok := parse_int(w[1]); v = n as int
+	v * 4 / 1024
+probe():
+	if INSP == 0 || !dom::valid(INSP) || page::el("hd-insp") == 0: INSP = 0; return
+	n := hin::HOT
+	r := if n != 0 { modal::rectof(n) } else { [0.0, 0.0, 0.0, 0.0] }
+	path byte[>..] ~= []
+	k ~= n
+	for _ 4:
+		if k == 0 || dom::tagname(k).len == 0: break
+		id := dom::attrv(k, "id"); c := dom::attrv(k, "class")
+		path.append(str("<", dom::tagname(k), if id.len > 0 { str(" #", id) } else { str("") }, if c.len > 0 { str(" .", replace(c, " ", ".")) } else { str("") }, ">\n")[..])
+		k = dom::NODES[k].up as int
+	page::text(INSP, str(path[..], "x ", r[0] as int, "  y ", r[1] as int, "  w ", (r[2] - r[0]) as int, "  h ", (r[3] - r[1]) as int, "\nnodes ", dom::NODES.len, "  draws ", paint::HITS.len, "\nview ", (page::WIDE as real / page::SCALE) as int, " x ", page::high() as int, "  memory ", rss(), " MB")[..])
+	dom::DIRTY = 1
+wants() bool:
+	if NOBAR < 0: NOBAR = if os_kind() == 1 || app::envs("HN_MOBILE").len > 0 || app::envs("HN_NOBAR").len > 0 { 1 } else { 0 }
+	NOBAR == 0 && page::STAGE == 3 && gate::MODE != 1 && !gfx::is_fullscreen() && (!dtop::flag(7) || PEEK || OPENED >= 0)
+mount():
+	if BAR != 0 && page::el("hd-menubar") != BAR: BAR = 0; POP = 0; OPENED = -1; BOX = 0; INSP = 0
+	if !wants():
+		if page::STAGE == 3 || gate::MODE == 1: gone(BAR); BAR = 0; page::inset(0.0)
+		return
+	page::inset(25.0)
+	if BAR != 0 || view::body() == 0: return
+	BAR = dom::element("div")
+	page::attr(BAR, "id", "hd-menubar")
+	dom::before(view::body(), BAR, 0)
+	o byte[>..] ~= []
+	for i 5: o.append(str("<span>", vfmt::e(dstr::t(names(i))[..])[..], "</span>")[..])
+	page::fill(BAR, o[..]); dom::DIRTY = 1
+key(a app::App&, e gfx::Event) bool:
+	kn := gfx::key_name(e.scancode as int)
+	m := e.mods as int
+	ctrl := (m & (gfx::MOD_CTRL | gfx::MOD_GUI) as int) != 0
+	shift := (m & gfx::MOD_SHIFT as int) != 0
+	alt := (m & gfx::MOD_ALT as int) != 0
+	if kn[..] == "Left Alt" || kn[..] == "Right Alt":
+		if e.down: ALONE = true
+		else if ALONE && dtop::flag(7): ALONE = false; PEEK = !PEEK
+		return false
+	ALONE = false
+	if !e.down: return false
+	if BOX != 0:
+		if kn[..] == "Escape" || kn[..] == "Return" || kn[..] == "Keypad Enter": gone(BOX); BOX = 0
+		return true
+	if POP != 0:
+		if kn[..] == "Escape": shut()
+		else if kn[..] == "Down": aim(1)
+		else if kn[..] == "Up": aim(-1)
+		else if (kn[..] == "Left" || kn[..] == "Right") && OPENED >= 0: drop_menu((OPENED + (if kn[..] == "Left" { 4 } else { 1 })) % 5)
+		else if (kn[..] == "Return" || kn[..] == "Keypad Enter" || kn[..] == "Space") && AT >= 0: act := copy(ROWS[AT].act); shut(); run(a, act[..])
+		return true
+	act := if kn[..] == "F11" { "full" } else if !ctrl || alt { "" } else if shift && kn[..] == "Home" { "welcome" } else if shift && kn[..] == "I" { "inspect" } else if shift && kn[..] == "R" { "force" } else if shift { "" } else if kn[..] == "R" { "reload" } else if kn[..] == "M" { "min" } else if kn[..] == "W" { "close" } else { "" }
+	if act.len == 0 || NOBAR == 1 && app::envs("HN_MOBILE").len > 0: return false
+	if gate::MODE == 1 && act != "close" && act != "min": return false
+	run(a, act); true
+event(a app::App&, e gfx::Event) bool:
+	if e.kind == gfx::EVENT_KEY: return key(a, e)
+	if e.kind == gfx::EVENT_TEXT: return POP != 0 || BOX != 0
+	if e.kind == gfx::EVENT_MOUSE_WHEEL: return POP != 0 || BOX != 0
+	if e.kind != gfx::EVENT_MOUSE_BUTTON && e.kind != gfx::EVENT_MOUSE_MOTION: return false
+	if BAR == 0 && POP == 0 && BOX == 0: return false
+	n, k := hin::under(e.x as real, e.y as real)
+	inbar := BAR != 0 && n != 0 && dom::inside(n, BAR)
+	inpop := POP != 0 && n != 0 && dom::inside(n, POP)
+	if e.kind == gfx::EVENT_MOUSE_MOTION:
+		if inbar && OPENED >= 0:
+			t := title(n)
+			if t >= 0 && t != OPENED: drop_menu(t)
+		if inpop && AT >= 0: aim(0); AT = -1
+		return false
+	ALONE = false
+	if BOX != 0:
+		b := if n != 0 { dom::up_cls(n, "main") } else { 0 }
+		if !e.down && b != 0 && dom::inside(b, BOX): gone(BOX); BOX = 0
+		return true
+	if inbar:
+		if !e.down || e.button as int != 1: return true
+		t := title(n)
+		if t >= 0 && t != OPENED: drop_menu(t)
+		else: shut()
+		return true
+	if inpop:
+		if e.down: HELD = true; return true
+		if !HELD: return true
+		HELD = false; i := picked(n)
+		if i >= 0: act := copy(ROWS[i].act); shut(); run(a, act[..])
+		return true
+	if SWALLOW && !e.down: SWALLOW = false; return true
+	if POP != 0 && e.down: shut(); PEEK = false; SWALLOW = true; return true
+	false
+context(a app::App&, n int, x real, y real):
+	ROWS.clear(); LINK.clear(); PIC.clear(); CLIP = 0
+	f := if n != 0 && hin::field(n) { n } else { 0 }
+	k ~= n
+	while k != 0 && LINK.len == 0:
+		if dom::tagname(k) == "a" && dom::attrv(k, "href").len > 0 && dom::attrv(k, "href")[0] != '#': LINK = absolute(dom::attrv(k, "href"))
+		k = dom::NODES[k].up as int
+	if LINK.len > 0: row("link", dstr::t("context.copyLink")[..]); gap()
+	if n != 0 && dom::tagname(n) == "img" && dom::attrv(n, "src").len > 0:
+		PIC = absolute(dom::attrv(n, "src"))
+		row("pic-save", dstr::t("context.saveImage")[..]); row("pic-copy", dstr::t("context.copyImage")[..])
+		if starts_with(PIC[..], "http"): row("pic-open", dstr::t("context.openImageExternal")[..])
+		gap()
+	if n != 0 && dom::tagname(n) == "video":
+		CLIP = n; PIC = absolute(dom::attrv(n, "src")); on := clips::playing(n)
+		row("clip-play", dstr::t(if on { "context.pause" } else { "context.play" })[..]); row("clip-mute", dstr::t("context.mute")[..], "", 1, clips::MUTED); row("clip-loop", dstr::t("context.loop")[..], "", 1, clips::LOOP)
+		if PIC.len > 0: row("pic-save", dstr::t("context.saveVideo")[..]); row("clip-copy", dstr::t("context.copyVideoAddress")[..])
+		gap()
+	picked_text := f != 0 && hin::CARET != hin::ANCHOR && f == hin::FOCUSED && !hin::secret(f) || f == 0 && trim(hin::COPIED[..]).len > 0
+	if f != 0 && f != hin::FOCUSED: hin::focus(f, false)
+	if f != 0 || picked_text:
+		if f != 0: row("cut", dstr::t("menu.cut")[..], "", 0, false, !picked_text)
+		row("copy", dstr::t("menu.copy")[..], "", 0, false, !picked_text)
+		if f != 0: row("paste", dstr::t("menu.paste")[..], "", 0, false, gfx::clipboard().len == 0 && f != page::el("message-input"))
+		row("-", ""); row("all", dstr::t("menu.selectAll")[..])
+	if ROWS.len > 0: OPENED = -1; HELD = false; pop(x, y)
+absolute(u const byte[:]) byte[>..]: if starts_with(u, "/") { str(page::BASE[..], u) } else { str(u) }
+heard(s core::Srv&, all bool) int:
+	n ~= 0
+	hush := ntf::smode(s)[..] != "off"
+	for i s.chans.len:
+		if s.chans[i].unread <= 0 || core::coded(s, 0, s.chans[i].code[..]) || !all && hush && !s.chans[i].dm: continue
+		n += s.chans[i].unread
+	n
+marks(a app::App&):
+	if a.at < 0 || a.at >= a.srv.len: return
+	sig := str(a.at, ":", a.srv[a.at].settings.len, ":", a.srv[a.at].setgen, ":", a.srv[a.at].base[..])
+	if sig[..] != WSIG[..]:
+		WSIG = sig; d json::Doc ~= json::Doc{}
+		r, e := json::parse(a.srv[a.at].settings[..], d)
+		WNAME = if r >= 0 { core::gs(d, r, "server_name") } else { str("") }
+	n := if app::signed(a) && !gate::showing() { heard(a.srv[a.at], true) } else { 0 }
+	named := WNAME.len > 0 && vfmt::lower(WNAME[..])[..] != "haven"
+	tt := str(if n > 0 { str("(", n, ") ") } else { str("") }, if named { str("Haven: ", WNAME[..]) } else { str("Haven") })
+	if tt[..] != TITLE[..]: gfx::set_title(tt[..]); TITLE = tt
+	dot ~= 0
+	for i a.srv.len: if heard(a.srv[i], false) > 0: dot = 1
+	if dot != DOT: DOT = dot; shell::badge(dot, (if dot > 0 { str("Haven Desktop: ", dstr::t("badge.newMessages")) } else { str("Haven Desktop") })[..])
+tray(a app::App&):
+	if shell::TR == 0: return
+	ROWS2 := copy(ROWS); ROWS.clear()
+	row("", str("Haven Desktop v", dtop::VERSION)[..], "", 0, false, true); row("update", dstr::t("menu.checkForUpdates")[..]); row("-", "")
+	row("home", dstr::t("tray.moveToMainScreen")[..]); row("show", dstr::t("tray.show")[..]); row("keep", dstr::t("tray.keepInTray")[..], "", 1, a.tray)
+	if gate::MODE != 1: row(if a.at > 0 { "back" } else { "welcome" }, dstr::t(if a.at > 0 { "tray.backToServer" } else { "tray.changeServer" })[..])
+	row("-", ""); row("sub", dstr::t("menu.language")[..]); tongues(); row("end", ""); row("-", "")
+	row("", str(if gate::HPID > 0 { "● " } else { "○ " }, dstr::t(if gate::HPID > 0 { "tray.serverRunning" } else { "tray.serverStopped" }))[..], "", 0, false, true); row("-", "")
+	row("quit", dstr::t("tray.quit")[..])
+	shell::arm(ROWS); ROWS = ROWS2
+again(a app::App&):
+	how := AGAIN; AGAIN = 0
+	if how == 0: return
+	if how == 2:
+		for i page::JOBS.len: delete_file(page::cachefile(page::JOBS[i].url[..])[..])
+	if gate::showing(): gate::again()
+	else: ctl::reload(a)
+step(a app::App&):
+	mount()
+	hit := shell::poll()
+	if hit.len > 0: run(a, hit[..])
+	again(a)
+	if clock() - SLOW < 0.25: return
+	SLOW = clock()
+	marks(a); tray(a)
+	if page::LOC.len > 0 && a.lang[..] != page::LOC[..]: a.lang = copy(page::LOC); a.vdirty = true
+	if INSP != 0: probe()
+settle():
+	if !FIT || POP == 0: return
+	r := modal::rectof(POP)
+	if r[2] <= 0.0: return
+	FIT = false
+	if r[2] > layout::VW: page::setstyle(POP, "left", str(max(0, (layout::VW - (r[2] - r[0]) - 7.0) as int), "px")[..])
+	if r[3] > layout::VH: page::setstyle(POP, "top", str(max(0, (layout::VH - (r[3] - r[1]) - 7.0) as int), "px")[..])
+	dom::DIRTY = 1

@@ -1111,13 +1111,19 @@ paste(a App&, panel int = 0):
 		run_command(str("powershell -WindowStyle Hidden -NoProfile -STA -Command \"", ps[..], "\"")[..]); return
 	proc::spawn(["sh", "-c", "if wl-paste -l 2>/dev/null | grep -qx image/png; then wl-paste -t image/png > \"$1.png\" && printf '%s.png\n' \"$1\" > \"$1\"; elif xclip -selection clipboard -t TARGETS -o 2>/dev/null | grep -qx image/png; then xclip -selection clipboard -t TARGETS -o >/dev/null && xclip -selection clipboard -t image/png -o > \"$1.png\" && printf '%s.png\n' \"$1\" > \"$1\"; fi; touch \"$1.ok\"", "_", p[..]], "")
 ATK ~= 0
+shut_media(js const byte[:]) bool: d json::Doc ~= json::Doc{}; r, e := json::parse(js, d); r >= 0 && json::member(d, r, "media_enabled") >= 0 && core::gi(d, r, "media_enabled") == 0
 stage(s core::Srv&, p const byte[:], panel int = 0, clip bool = false):
 	d := str(dir(), "/att"); make_dir(d[..]); ATK += 1
 	q := if clip { str(d, "/paste-", ATK, ".png") } else { str(p) }
 	if q[..] != p:
 		if !rename_file(p,q[..]): PASTEGEN += 1; core::note(s,"Could not attach the clipboard image"); return
 		s.pastefiles.push(copy(q))
-	if !core::stage_att(s, q[..], panel): core::discardpaste(s, q[..])
+	n, last := core::staged(s, panel); k := core::find_chan(s, if panel == 2 { s.pip[..] } else { s.cur[..] }); pic := core::is_pic(q[..]); mb := core::capmb(s); off := panel == 0 && k >= 0 && shut_media(s.chans[k].js[..])
+	if off: core::tell(s, "media.uploads_disabled", "error", "Uploads are off in this channel")
+	else if shell::filesize(q[..]) > mb * 1048576: core::tell(s, if pic { "media.image_too_large" } else { "media.file_too_large" }, "error", "File too large", "maxMb", str(mb)[..])
+	else if n >= core::maxatt(s): core::tell(s, "media.max_attachments_n", "error", "Too many attachments", "n", str(core::maxatt(s))[..])
+	else if core::stage_att(s, q[..], panel): return
+	core::discardpaste(s, q[..])
 picked(a App&):
 	b byte[>..] ~= []; p := pickpath(); n ~= 0; clip := PASTING
 	if !read_file(str(p, ".ok")[..], b):
@@ -1319,16 +1325,14 @@ line(b const byte[:], k const byte[:]) const byte[:]: i := find(b, k); e ~= i; w
 rss(tag const byte[:]):
 	b byte[>..] ~= []; r byte[>..] ~= []; read_file("/proc/self/status", b); read_file("/proc/self/smaps_rollup", r)
 	print(tag, " ", line(b[..], "VmRSS:"), " ", line(r[..], "Pss:"), " ", line(r[..], "Pss_Anon:")); flush_stdout()
+LEAVE ~= false
 alive(a App&) bool:
-	ok := gfx::frame(); un ~= 0; off := envs("SDL_VIDEO_DRIVER")[..] == "offscreen" || envs("HN_SHOT").len > 0; w byte[>..] ~= []
-	if a.tray && !a.notray && !off && shell::TR == 0: a.notray = !shell::tray("Haven")
-	if !a.tray && shell::TR != 0: shell::drop()
-	act := shell::poll()
-	for i a.srv.len { un += core::unread(a.srv[i]) }
-	if un != a.badge: a.badge = un; tt := if un > 0 { str("(", un, ") Haven") } else { str("Haven") }; gfx::set_title(tt[..]); shell::badge(un, tt[..])
+	ok := gfx::frame(); w byte[>..] ~= []
+	if LEAVE: return false
+	if shell::TR == 0 && !a.notray: a.notray = envs("SDL_VIDEO_DRIVER")[..] == "offscreen" || envs("HN_SHOT").len > 0 || envs("HN_MOBILE").len > 0 || !shell::tray("Haven Desktop")
 	if a.hstart && shell::TR != 0: a.hstart = false; shell::hide(); a.hid = true
 	if clock() - a.wake > 1.0: a.wake = clock(); w = shell::woke(dir()[..])
-	if act == 1 || w.len > 0: shell::show(); a.hid = false; a.idle = 3
+	if w.len > 0: shell::show(); a.hid = false; a.idle = 3
 	wn := norm_url(w[..])
 	if wn.len > 0: w = copy(wn)
 	wk ~= -1
@@ -1337,10 +1341,6 @@ alive(a App&) bool:
 	if starts_with(w[..], "http") && wk < 0:
 		a.srv.push(core::Srv{}); a.at = a.srv.len - 1; a.srv[a.at].kdir = dir(); a.form = true; a.conf = false; a.ul = min(w.len, 255)
 		for i a.ul { a.url[i] = w[i] }
-	if act == 2 && a.srv.len > 0 && core::in_call(a.srv[a.at]): a.ring = 3
-	if act == 4 && a.srv.len > 0 && core::in_call(a.srv[a.at]): core::call_deafen(a.srv[a.at])
-	if act == 5 && a.srv.len > 0 && core::in_call(a.srv[a.at]): core::call_leave(a.srv[a.at])
-	if act == 3: return false
 	if !ok && a.tray && shell::TR != 0: gfx::QUIT = false; shell::hide(); a.hid = true; return true
 	ok
 signed(a App&) bool: a.at >= 0 && a.at < a.srv.len && a.srv[a.at].token.len > 0

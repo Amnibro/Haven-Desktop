@@ -1,0 +1,218 @@
+into pics.he
+lang he
+namespace pics
+use std, os, ffi, gfx, net.http, net.tls, gfx.codec_png
+
+```he
+use app
+use core
+use e2e
+use page
+use tagp
+use panels
+use proc
+use hv_dom
+use hv_input
+use hv_layout
+use modals
+use lbox
+use lprev
+use mtools
+use vfmt
+use vmsg
+use view
+extern "libSDL3.so.0" {
+	sdl_clip(give uint, clean uint, user uint, mimes uint, n uint) bool = "SDL_SetClipboardData";
+}
+struct Task { act int = 0, quiet bool = false, url byte[>..] = [], room byte[>..] = [], line byte[>..] = [], h net::Http[>..] = [], due real = 0.0 }
+TASKS Task[>..] ~= []
+DLG byte[>..] ~= []
+BYTES byte[>..] ~= []
+KIND byte[>..] ~= []
+PNG byte[>..] ~= []
+MIME byte[>..] ~= []
+SIZE byte[>..] ~= []
+MIMES byte[>..] ~= []
+MENU ~= 0
+FROM ~= 0
+SRC byte[>..] ~= []
+FIT ~= false
+le(v uint) byte[>..]:
+	o byte[>..] ~= []
+	for i 8: o.push(((v >> (i * 8) as uint) & 255 as uint) as! byte)
+	o
+give(user uint, mime uint, size uint) uint:
+	ffi::write(size, SIZE[..])
+	ffi::ptr(PNG[..])
+absolute(u const byte[:]) byte[>..]: if starts_with(u, "/") { str(page::BASE[..], u) } else { str(u) }
+say(key const byte[:], kind const byte[:], name const byte[:] = "", val const byte[:] = ""):
+	t := if name.len > 0 { page::t1(str("media_runtime.image.", key)[..], name, val) } else { page::tr(str("media_runtime.image.", key)[..]) }
+	panels::toast(t[..], kind)
+kindof(b const byte[:]) byte[>..]:
+	if b.len < 12: return str("")
+	c := b[0] as int
+	if c == 137 && b[1..4] == "PNG": return str("png")
+	if c == 255 && b[1] as int == 216: return str("jpg")
+	if b[0..3] == "GIF": return str("gif")
+	if b[0..4] == "RIFF" && b[8..12] == "WEBP": return str("webp")
+	if b[4..8] == "ftyp" && (b[8..12] == "avif" || b[8..12] == "avis"): return str("avif")
+	if b[0..2] == "BM": return str("bmp")
+	str("")
+extof(u const byte[:]) byte[>..]:
+	q := find(u, "?"); cut := u[0..if q < 0 { u.len } else { q }]
+	s := rfind(cut, "/"); d := rfind(cut, ".")
+	if d <= s || cut.len - d > 7 || d + 1 >= cut.len: return str("")
+	vfmt::lower(cut[d + 1..cut.len])
+clip(e const byte[:]) bool:
+	for k split("mp4,webm,mov,mkv,ogg,ogv,m4v,mp3,wav,m4a,aac,flac,opus", ','): if k == e: return true
+	false
+fname(u const byte[:], ext const byte[:]) byte[>..]:
+	q := find(u, "?"); cut := u[0..if q < 0 { u.len } else { q }]; base := cut[rfind(cut, "/") + 1..cut.len]
+	o byte[>..] ~= []
+	for i base.len: if base[i] == '.' || base[i] == '_' || base[i] == '-' || base[i] >= '0' && base[i] <= '9' || base[i] >= 'a' && base[i] <= 'z' || base[i] >= 'A' && base[i] <= 'Z': o.push(base[i])
+	d := rfind(o[..], ".")
+	if o.len == 0 || o.len > 80 || d <= 0 || o[..] == "media-proxy" || o[..] == "proxy": return str("haven-image.", ext)
+	str(o[0..d], ".", ext)
+fetch(a app::App&, act int, u const byte[:], quiet bool = false):
+	if u.len == 0 || a.at < 0 || a.at >= a.srv.len: return
+	t Task ~= Task{act: act, quiet: quiet, url: str(u), due: clock() + 30.0}
+	rel ~= str(u); b byte[>..] ~= []; base := str(page::BASE[..], "/")
+	if starts_with(u, base[..]): rel = str(u[page::BASE.len..u.len])
+	if starts_with(u, "sealed:"):
+		k := find(u, "/uploads/"); head := u[7..max(7, k)]; j := rfind(head, "/")
+		if k < 0 || j < 0: failed(t, "missing"); return
+		id, ok := parse_int(head[j + 1..head.len])
+		t.room = str(head[0..j]); rel = str(u[k..u.len])
+		for i a.srv[a.at].msgs.len: if a.srv[a.at].msgs[i].id == id: t.line = str(a.srv[a.at].msgs[i].text[..])
+		for i a.srv[a.at].side.len: if t.line.len == 0 && a.srv[a.at].side[i].id == id: t.line = str(a.srv[a.at].side[i].text[..])
+		for i a.srv[a.at].pipm.len: if t.line.len == 0 && a.srv[a.at].pipm[i].id == id: t.line = str(a.srv[a.at].pipm[i].text[..])
+		if t.line.len == 0: failed(t, "missing"); return
+	if starts_with(rel[..], "data:"):
+		c := find(rel[..], ",")
+		b = if c > 0 { e2e::unb(rel[c + 1..rel.len]) } else { str("") }
+		got(a, t, b[..]); return
+	own := rel.len > 0 && rel[0] == '/'
+	if own && page::local() && read_file(str(page::BASE[..], rel)[..], b) || own && read_file(page::cachefile(rel[..])[..], b) && b.len > 0: got(a, t, b[..]); return
+	addr := if own { str(page::BASE[..], rel) } else { copy(rel) }; auth := if own { str("Authorization: Bearer ", page::TOKEN[..], "\r\n") } else { str("") }
+	t.h.push(net::http_start("GET", addr[..], auth[..], ""))
+	TASKS.push(t)
+failed(t Task&, why const byte[:]):
+	if t.quiet: return
+	if t.act == 2: gfx::set_clipboard(absolute(t.url[..])[..]); say("url_copied_bytes_unavailable", "warning"); return
+	say("save_failed", "error", "error", why)
+got(a app::App&, t Task&, data const byte[:]):
+	raw byte[>..] ~= []
+	if t.line.len > 0:
+		fk := core::up_fk(t.line[..]); p, ok := core::blob_open(a.srv[a.at], fk[..], data, t.room[..])
+		if !ok: failed(t, "decrypt"); return
+		raw = copy(p)
+	else: raw.append(data)
+	k ~= kindof(raw[..]); x := extof(t.url[..])
+	if k.len == 0 && t.act == 1 && clip(x[..]): k = copy(x)
+	if k.len == 0: failed(t, "not-an-image"); return
+	if t.act == 1: ask(raw[..], fname(t.url[..], k[..])[..], k[..]); return
+	PNG.clear()
+	if k[..] == "png": PNG.append(raw[..])
+	else:
+		px byte[>..] ~= []; sz int[>..] ~= []
+		if !app::decode(raw[..], px, sz) || sz.len < 2 || sz[0] < 1 || sz[1] < 1: failed(t, "decode"); return
+		codec_png::encode(sz[0], sz[1], 4, px[..], PNG)
+	MIME = str("image/png"); MIME.push(0); SIZE = le(PNG.len as uint); MIMES = le(ffi::ptr(MIME[..]))
+	if !sdl_clip(c_callback(give), 0 as uint, 0 as uint, ffi::ptr(MIMES[..]), 1 as uint): failed(t, "clipboard"); return
+	if !t.quiet: say("copied", "success")
+ask(b const byte[:], name const byte[:], kind const byte[:]):
+	BYTES = str(b); KIND = str(kind); h byte[>..] ~= []; env(if os_kind() == 2 { "USERPROFILE" } else { "HOME" }, h)
+	down := str(h, if os_kind() == 2 { "\\Downloads\\" } else { "/Downloads/" }, name)
+	DLG = str(app::dir(), "/save-", proc::pid()); delete_file(DLG[..]); delete_file(str(DLG, ".ok")[..])
+	auto := app::envs("HN_SAVE")
+	if auto.len > 0: dest := if auto[..] == "cancel" { str("") } else { str(auto, "/", name) }; write_file(DLG[..], dest[..]); write_file(str(DLG, ".ok")[..], "1"); return
+	if os_kind() == 2:
+		ps := str("Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.SaveFileDialog;$d.Title='Save image';$d.FileName='", name, "';$d.Filter='Image|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.avif;*.bmp|All files|*.*';if($d.ShowDialog()-eq'OK'){$d.FileName|Set-Content -NoNewline -Encoding UTF8 '", DLG[..], "'};Set-Content '", DLG[..], ".ok' '1'")
+		proc::spawn(["powershell", "-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", ps[..]], ""); return
+	if os_kind() == 1: proc::spawn(["sh", "-c", "HV_N=\"$2\" osascript -e 'POSIX path of (choose file name with prompt \"Save image\" default name (system attribute \"HV_N\"))' > \"$1\" 2>/dev/null; touch \"$1.ok\"", "_", DLG[..], name], ""); return
+	proc::spawn(["sh", "-c", "(kdialog --title 'Save image' --getsavefilename \"$2\" 'Image (*.png *.jpg *.jpeg *.gif *.webp *.avif *.bmp)' 2>/dev/null || zenity --file-selection --save --confirm-overwrite --title='Save image' --filename=\"$2\" 2>/dev/null) > \"$1\"; touch \"$1.ok\"", "_", DLG[..], down[..]], "")
+chosen():
+	p byte[>..] ~= []; read_file(DLG[..], p); delete_file(DLG[..]); delete_file(str(DLG, ".ok")[..]); DLG.clear()
+	while p.len > 0 && (p[p.len - 1] == '\n' || p[p.len - 1] == '\r'): p.pop()
+	if starts_with(p[..], "\xef\xbb\xbf"): p = str(p[3..p.len])
+	if p.len == 0: BYTES.clear(); say("save_cancelled", "info"); return
+	x := extof(p[..])
+	if x.len == 0: p.append(str(".", KIND[..])[..])
+	else if !clip(KIND[..]) && find(",png,jpg,jpeg,gif,webp,avif,bmp,", str(",", x, ",")[..]) < 0: BYTES.clear(); say("save_failed", "error", "error", "not-an-image-name"); return
+	ok := write_file_atomic(p[..], BYTES[..]); BYTES.clear()
+	if ok: say("saved_to", "success", "path", p[..])
+	else: say("save_failed", "error", "error", "write")
+save(a app::App&, u const byte[:]): fetch(a, 1, u)
+snap(a app::App&, u const byte[:], quiet bool = true): fetch(a, 2, u, quiet)
+web(a app::App&, u const byte[:]):
+	if starts_with(u, "sealed:"): lbox::open(u, false)
+	else: app::open_url(a.srv[a.at], absolute(u)[..])
+step(a app::App&):
+	if DLG.len > 0 && file_exists(str(DLG, ".ok")[..]): chosen()
+	k ~= 0
+	while k < TASKS.len:
+		r := net::http_pump(TASKS[k].h[0])
+		if r == net::HTTP_PENDING && clock() < TASKS[k].due: k += 1; continue
+		t := copy(TASKS[k].url); act := TASKS[k].act; quiet := TASKS[k].quiet; room := copy(TASKS[k].room); line := copy(TASKS[k].line); good := r != net::HTTP_PENDING && TASKS[k].h[0].status == 200; b := copy(TASKS[k].h[0].body); st := TASKS[k].h[0].status
+		if TASKS[k].h[0].c.fd >= 0: net::tls_close(TASKS[k].h[0].c)
+		remove_at(TASKS, k)
+		w Task ~= Task{act: act, quiet: quiet, url: t, room: room, line: line}
+		if good: got(a, w, b[..])
+		else: failed(w, str("fetch ", st)[..])
+	if FIT && MENU != 0 && dom::valid(MENU):
+		q := modal::rectof(MENU)
+		if q[2] <= 0.0: return
+		FIT = false
+		if q[2] > layout::VW: page::setstyle(MENU, "left", str((layout::VW - (q[2] - q[0]) - 8.0) as int, "px")[..])
+		if q[3] > layout::VH: page::setstyle(MENU, "top", str((layout::VH - (q[3] - q[1]) - 8.0) as int, "px")[..])
+shut() bool:
+	was := MENU != 0 && page::el("image-context-menu") == MENU
+	if was: dom::drop(MENU); dom::DIRTY = 1
+	MENU = 0; was
+target(n int) int:
+	if n == 0 || dom::upid(n, "messages") == 0 && dom::upid(n, "thread-messages") == 0: return 0
+	modal::owner(n, "data-msg-id")
+tags(s core::Srv&, row int) bool:
+	k := core::find_chan(s, s.cur[..])
+	if row == 0 || k < 0 || s.chans[k].dm: return false
+	who, ok := parse_int(dom::attrv(row, "data-user-id")); w := vmsg::me(s)
+	ok && who == s.uid || w.admin || vmsg::has(w, "manage_tags")
+line(act const byte[:], icon const byte[:], key const byte[:]) byte[>..]: str("<button data-action=\"", act, "\">", icon, " ", vfmt::e(page::tr(key)[..])[..], "</button>")
+menu(s core::Srv&, n int, x int, y int, view bool = false):
+	shut(); FROM = n; SRC = str(dom::attrv(n, "src")); FIT = true
+	MENU = dom::element("div")
+	page::attr(MENU, "id", "image-context-menu"); page::attr(MENU, "class", "image-context-menu")
+	page::attr(MENU, "style", str("left:", x, "px;top:", y, "px")[..])
+	dom::before(view::body(), MENU, 0)
+	page::fill(MENU, str(if view { line("view", "🔍", "media_runtime.image.view") } else { str("") }, line("save", "💾", "media_runtime.image.save"), line("copy", "📋", "media_runtime.image.copy"), line("open", "🔗", "media_runtime.image.open_new_tab"), if tags(s, target(n)) { line("edit-tags", "🏷️", "tags.edit") } else { str("") }, line("hide", "🙈", "app.messages.hide_image"))[..])
+	dom::DIRTY = 1
+context(s core::Srv&, n int, x int, y int) bool:
+	shut()
+	if n == 0 || dom::tagname(n) != "img": return false
+	card := dom::up_cls(n, "forum-topic") != 0
+	if !dom::iscls(n, "chat-image") && !modal::named(n, "lightbox-img"): return false
+	menu(s, n, x, y, card); true
+click(a app::App&, n int) bool:
+	if MENU == 0: return false
+	b := if n != 0 && dom::inside(n, MENU) { dom::up_attr(n, "data-action") } else { 0 }
+	act := if b != 0 { str(dom::attrv(b, "data-action")) } else { str("") }
+	inn := n != 0 && dom::inside(n, MENU); u := copy(SRC); row := if dom::valid(FROM) { target(FROM) } else { 0 }
+	if !shut() || !inn: return false
+	if act[..] == "save": fetch(a, 1, u[..])
+	else if act[..] == "copy": fetch(a, 2, u[..])
+	else if act[..] == "view": lbox::open(u[..], false)
+	else if act[..] == "open": web(a, u[..])
+	else if act[..] == "edit-tags" && row != 0: id, ok := parse_int(dom::attrv(row, "data-msg-id")); tagp::edit(a.srv[a.at], id as int, row)
+	else if act[..] == "hide": lprev::hide(a.srv[a.at], absolute(u[..])[..]); lbox::close()
+	true
+middle(a app::App&, e gfx::Event) bool:
+	if e.kind != gfx::EVENT_MOUSE_BUTTON || e.button as int != 2: return false
+	n, k := hin::under(e.x as real, e.y as real)
+	if n == 0: return false
+	im := dom::iscls(n, "chat-image") && (dom::upid(n, "messages") != 0 || dom::upid(n, "thread-messages") != 0 || dom::upid(n, "dm-pip-messages") != 0 || dom::upid(n, "search-panel-list") != 0)
+	l ~= n
+	while l != 0 && dom::tagname(l) != "a": l = dom::NODES[l].up as int
+	if !im && (l == 0 || dom::attrv(l, "href").len == 0 || dom::attrv(l, "href")[0] == '#'): return false
+	if !e.down: web(a, dom::attrv(if im { n } else { l }, if im { "src" } else { "href" }))
+	true
+```

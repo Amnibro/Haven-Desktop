@@ -20,6 +20,8 @@ HI int[>..] ~= []
 CL byte[>..][>..] ~= []
 OP byte[>..][>..] ~= []
 RV byte[>..][>..] ~= []
+HIDE byte[>..][>..] ~= []
+HRAW byte[>..] ~= []
 MT byte[>..] ~= []
 PX int ~= 0
 MTT real ~= 0.0
@@ -214,7 +216,41 @@ card(s core::Srv&, u const byte[:], slot int) byte[>..]:
 		ST.push(0)
 	else if ST[k] == 2: o = rich(s, u, DA[k][..], slot)
 	o
-held(s core::Srv&, html const byte[:]) byte[>..]:
+full(s core::Srv&, u const byte[:]) byte[>..]: if starts_with(u, "/") { str(s.base, u) } else { str(u) }
+hidden(s core::Srv&):
+	raw := prefs::get(s, "haven_hidden_images", "[]")
+	if raw[..] == HRAW[..]: return
+	HIDE.clear(); d json::Doc ~= json::Doc{}; r, e := json::parse(raw[..], d); c ~= if r >= 0 { core::kids(d, r) } else { -1 }
+	while c >= 0: u, ok := json::as_string(d, c); HIDE.push(str(u)); c = d.nodes[c].next
+	HRAW = raw
+keep_hidden(s core::Srv&):
+	o ~= str("[")
+	for i HIDE.len: o.append(str(if i > 0 { "," } else { "" }, core::jq(HIDE[i][..])[..])[..])
+	o.push(']'); prefs::set(s, "haven_hidden_images", o[..]); HRAW = o; s.rev += 1; s.pipgen += 1
+hide(s core::Srv&, u const byte[:]):
+	f := full(s, u); hidden(s); drop(RV, f[..])
+	if idx(HIDE, f[..]) < 0: HIDE.push(f)
+	keep_hidden(s)
+reveal(s core::Srv&, u const byte[:]):
+	f := full(s, u); hidden(s); drop(HIDE, f[..])
+	if idx(RV, f[..]) < 0: RV.push(f)
+	keep_hidden(s)
+veil(u const byte[:], kind const byte[:]) byte[>..]:
+	hint := vfmt::e(page::tr("app.messages.click_to_show")[..])
+	str("<span class=\"hidden-image\" role=\"button\" tabindex=\"0\" data-hidden-src=\"", vfmt::e(u)[..], "\"", if kind.len > 0 { str(" data-hidden-kind=\"", vfmt::e(kind)[..], "\"") } else { str("") }, " title=\"", hint[..], "\">", vfmt::eye(true, 14)[..], " ", vfmt::e(page::tr(if kind == "video" { "app.messages.video_hidden" } else { "app.messages.image_hidden" })[..])[..], ": ", hint[..], "</span>")
+films(s core::Srv&, html const byte[:]) byte[>..]:
+	o byte[>..] ~= []; p ~= 0; tail := "</video></div>"
+	while p < html.len:
+		i := find(html[p..html.len], "<div class=\"file-video-wrap\">")
+		if i < 0: break
+		a := p + i; q := find(html[a..html.len], " src=\""); z := find(html[a..html.len], tail)
+		if q < 0 || z < q: break
+		b := a + q + 6; url := unamp(html[b..b + max(find(html[b..html.len], "\""), 0)]); o.append(html[p..a])
+		if idx(RV, full(s, url[..])[..]) < 0: o.append(veil(url[..], "video")[..])
+		else: o.append(html[a..a + z + tail.len])
+		p = a + z + tail.len as int
+	o.append(html[p..html.len]); o
+held(s core::Srv&, html const byte[:], every bool) byte[>..]:
 	o byte[>..] ~= []
 	p ~= 0
 	while p < html.len:
@@ -227,16 +263,15 @@ held(s core::Srv&, html const byte[:]) byte[>..]:
 		q := find(tag[10..tag.len], "\"")
 		url := unamp(tag[10..10 + q])
 		o.append(html[p..a])
-		if find(tag, "class=\"chat-image\"") >= 0 && idx(RV, url[..]) < 0:
-			eu := vfmt::e(url[..])
-			hint := vfmt::e(page::tr("app.messages.click_to_show")[..])
-			o.append(str("<span class=\"hidden-image\" role=\"button\" tabindex=\"0\" data-hidden-src=\"", eu[..], "\" title=\"", hint[..], "\"><svg class=\"eye-icon\" viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\"></path><line x1=\"1\" y1=\"1\" x2=\"23\" y2=\"23\"></line></svg> ", vfmt::e(page::tr("app.messages.image_hidden")[..])[..], ": ", hint[..], "</span>")[..])
+		whole := full(s, url[..])
+		if find(tag, "class=\"chat-image") >= 0 && (every && idx(RV, whole[..]) < 0 || idx(HIDE, whole[..]) >= 0): o.append(veil(whole[..], "")[..])
 		else: o.append(tag)
 		p = a + g + 1
 	o.append(html[p..html.len])
 	o
 dress(s core::Srv&, html const byte[:]) byte[>..]:
-	o := if opt(s, "hide-media-toggle") { held(s, html) } else { str(html) }
+	hidden(s); every := opt(s, "hide-media-toggle"); o ~= if every || HIDE.len > 0 { held(s, html, every) } else { str(html) }
+	if every: v := films(s, o[..]); o = v
 	if opt(s, "hide-embeds-toggle"): return o
 	seen byte[>..][>..] ~= []
 	p ~= 0
@@ -359,8 +394,7 @@ click(s core::Srv&, n int) bool:
 			return true
 	im := dom::up_cls(n, "hidden-image")
 	if im != 0:
-		RV.push(str(dom::attrv(im, "data-hidden-src")))
-		s.rev += 1
+		reveal(s, str(dom::attrv(im, "data-hidden-src"))[..])
 		return true
 	cd := dom::up_cls(n, "link-preview")
 	if cd == 0: return false

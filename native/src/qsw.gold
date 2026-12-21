@@ -1,0 +1,205 @@
+into qsw.he
+lang he
+namespace qsw
+use std, json, gfx, net.sio
+
+```he
+use app
+use core
+use ctl
+use modals
+use hv_dom
+use hv_input
+use hv_layout
+use page
+use panels
+use ntf
+use pickers
+use prefs
+use rail
+use look
+use thr
+use usr
+use vfmt
+use view
+BOX ~= 0
+AT ~= 0
+MENU ~= 0
+MAT ~= -1
+MX ~= 0
+MY ~= 0
+FIT ~= false
+MARK byte[>..] ~= []
+shown(id const byte[:]) bool:
+	n := page::el(id)
+	n != 0 && find(dom::attrv(n, "style"), "display:none") < 0 && find(dom::attrv(n, "style"), "display: none") < 0 && dom::attrv(n, "style").len > 0
+title(s core::Srv&, i int) byte[>..]: if s.chans[i].dm && s.chans[i].group { str("👥 ", s.chans[i].name[..]) } else if s.chans[i].dm { str("@ ", usr::nick(s, s.chans[i].peer, s.chans[i].name[..])[..]) } else { str("# ", s.chans[i].name[..]) }
+listed(s core::Srv&, q const byte[:]) int[>..]:
+	o int[>..] ~= []
+	low := vfmt::lower(q)
+	for i s.chans.len:
+		nm := vfmt::lower(title(s, i)[..])
+		if q.len > 0 && find(nm[..], low[..]) >= 0 || q.len == 0 && s.chans[i].unread > 0: o.push(i)
+	if q.len == 0:
+		for i s.chans.len: if s.chans[i].unread <= 0: o.push(i)
+	while o.len > 12: o.pop()
+	o
+render(s core::Srv&):
+	list := page::el("quick-switcher-results")
+	if list == 0: return
+	q := hin::value(page::el("quick-switcher-input"))
+	hits := listed(s, q[..])
+	AT = min(AT, max(0, hits.len - 1))
+	o byte[>..] ~= []
+	for i hits.len:
+		k := hits[i]
+		nm := title(s, k)
+		badge := if s.chans[k].unread > 0 { str("<span class=\"qs-badge\">", if s.chans[k].unread > 99 { str("99+") } else { str(s.chans[k].unread) }, "</span>") } else { str("") }
+		o.append(str("<div class=\"quick-switcher-item", if i == AT { " selected" } else { "" }, "\" data-code=\"", vfmt::e(s.chans[k].code[..])[..], "\"><span class=\"qs-name\">", vfmt::e(nm[..])[..], "</span>", badge[..], "</div>")[..])
+	page::fill(list, o[..])
+	dom::DIRTY = 1
+close() bool:
+	if BOX == 0: return false
+	if dom::valid(BOX): dom::detach(BOX)
+	BOX = 0; hin::focus(0, false)
+	dom::DIRTY = 1
+	true
+open(s core::Srv&):
+	close()
+	BOX = dom::element("div"); AT = 0
+	page::attr(BOX, "id", "quick-switcher-overlay")
+	dom::before(view::body(), BOX, 0)
+	page::fill(BOX, str("<div class=\"quick-switcher-box\"><input type=\"text\" id=\"quick-switcher-input\" placeholder=\"", vfmt::e(page::tr("channels.quick_switcher_placeholder")[..])[..], "\" autocomplete=\"off\" spellcheck=\"false\"><div id=\"quick-switcher-results\"></div></div>")[..])
+	render(s)
+	hin::focus(page::el("quick-switcher-input"), false)
+changed(s core::Srv&, n int) bool:
+	if BOX == 0 || n != page::el("quick-switcher-input"): return false
+	AT = 0
+	render(s)
+	true
+go(a app::App&, code const byte[:]):
+	c := vfmt::cp(code)
+	close()
+	ctl::enter(a, c[..])
+order(s core::Srv&) byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	for id ["channel-list", "dm-list"]:
+		rows int[>..] ~= []
+		if page::el(id) != 0: modal::all(page::el(id), "channel-item", rows)
+		for i rows.len:
+			code := dom::attrv(rows[i], "data-code")
+			if code.len > 0 && find(dom::attrv(rows[i], "style"), "display: none") < 0: o.push(str(code))
+	o
+step(a app::App&, by int, unread bool):
+	codes := order(a.srv[a.at])
+	if codes.len == 0: return
+	at ~= -1
+	for i codes.len: if codes[i][..] == a.srv[a.at].cur[..]: at = i
+	if !unread: go(a, codes[if at < 0 { 0 } else { (at + by + codes.len) % codes.len }][..]); return
+	for i codes.len:
+		j := (max(at, 0) + (i + 1) * by + codes.len * 2) % codes.len
+		k := core::find_chan(a.srv[a.at], codes[j][..])
+		if k >= 0 && a.srv[a.at].chans[k].unread > 0: go(a, codes[j][..]); return
+popup() bool: BOX != 0 || modal::top() != 0 || shown("theme-popup") || shown("search-container")
+front() bool: popup() || shown("search-panel") || page::el("image-lightbox") != 0 || shown("emoji-picker") || shown("gif-picker") || MENU != 0 || modal::MENU != 0
+key(a app::App&, name const byte[:], ctrl bool, alt bool, shift bool) bool:
+	if BOX != 0:
+		if name == "Escape": close(); return true
+		if name == "Up" || name == "Down":
+			AT = if name == "Down" { AT + 1 } else { max(AT - 1, 0) }
+			render(a.srv[a.at])
+			return true
+		if name == "Return" || name == "Keypad Enter":
+			hits := listed(a.srv[a.at], hin::value(page::el("quick-switcher-input"))[..])
+			if AT < hits.len: go(a, a.srv[a.at].chans[hits[AT]].code[..])
+			return true
+	if MENU != 0 && name == "Escape": shut(); return true
+	if ctrl && !alt && !shift && name == "K": open(a.srv[a.at]); return true
+	if ctrl && !alt && !shift && name == "F" && a.srv[a.at].cur.len > 0:
+		if panels::SEARCH: hin::focus(page::el("search-input"), false)
+		else: panels::toggle_search()
+		return true
+	if ctrl && !alt && !shift && name == "E" && a.srv[a.at].cur.len > 0 && page::el("emoji-btn") != 0: ctl::ETARGET = 0; pick::toggle(a.srv[a.at], page::el("emoji-btn")); return true
+	if alt && !ctrl && (name == "Up" || name == "Down"): step(a, if name == "Up" { -1 } else { 1 }, shift); return true
+	box := page::el("message-input")
+	plain := !ctrl && !alt && hin::FOCUSED == 0 && (name.len == 1 || name == "Space")
+	if plain && box != 0 && a.srv[a.at].cur.len > 0 && !popup() && shown_area(): hin::focus(box, false)
+	false
+shown_area() bool:
+	n := page::el("message-area")
+	n != 0 && find(dom::attrv(n, "style"), "display:none") < 0 && find(dom::attrv(n, "style"), "display: none") < 0
+shut():
+	if MENU != 0 && dom::valid(MENU): dom::detach(MENU)
+	MENU = 0; dom::DIRTY = 1
+item(act const byte[:], label const byte[:], on bool = false) byte[>..]: str("<button class=\"channel-ctx-item\" data-act=\"", act, "\">", if on { "✓ " } else { "" }, vfmt::e(label)[..], "</button>")
+menu(a app::App&, i int, x int, y int):
+	shut()
+	now := ntf::smode(a.srv[i])
+	o byte[>..] ~= []
+	if i != a.at: o.append(str(item("edit", str("✏️ ", page::tr("mute.edit_server")[..])[..])[..], "<hr class=\"channel-ctx-sep\">")[..])
+	o.append(item("all", str("🔕 ", page::tr("mute.mute_server")[..])[..], now[..] == "all")[..])
+	o.append(item("mentions", str("@ ", page::tr("mute.mute_except_mentions")[..])[..], now[..] == "mentions")[..])
+	if now[..] != "off": o.append(item("off", str("🔔 ", page::tr("mute.unmute_server")[..])[..])[..])
+	if i != a.at: o.append(str("<hr class=\"channel-ctx-sep\"><button class=\"channel-ctx-item danger\" data-act=\"remove\">🗑️ ", vfmt::e(page::tr("mute.remove_server")[..])[..], "</button>")[..])
+	MENU = dom::element("div"); MAT = i; FIT = true
+	page::attr(MENU, "id", "server-mute-menu")
+	page::attr(MENU, "class", "channel-ctx-menu")
+	page::attr(MENU, "style", str("left:", x, "px;top:", y, "px")[..])
+	dom::before(view::body(), MENU, 0)
+	page::fill(MENU, o[..])
+	dom::DIRTY = 1
+context(a app::App&, n int, x int, y int) bool:
+	if dom::upid(n, "home-server") != 0: menu(a, a.at, x, y); return true
+	row := dom::up_cls(n, "remote")
+	if row == 0 || dom::up_cls(n, "server-icon") == 0: return false
+	k, ok := parse_int(dom::attrv(row, "data-idx"))
+	if !ok || !rail::current_row(a, row, k as int): return false
+	menu(a, k as int, x, y)
+	true
+mute(s core::Srv&, mode const byte[:]):
+	if s.ss.len == 0: return
+	if mode == "off": net::sio_emit(s.ss[0], "delete-preference", "{\"key\":\"server_mute\"}")
+	else: net::sio_emit(s.ss[0], "set-preference", str("{\"key\":\"server_mute\",\"value\":", core::jq(mode)[..], "}")[..])
+	look::prefpatch(s, "server_mute", mode)
+click(a app::App&, n int) bool:
+	if BOX != 0:
+		row := dom::up_cls(n, "quick-switcher-item")
+		if row != 0: go(a, dom::attrv(row, "data-code"))
+		else if n == BOX: close()
+		return true
+	if MENU == 0: return false
+	b := if view::within(n, MENU) { dom::up_cls(n, "channel-ctx-item") } else { 0 }
+	act := vfmt::cp(dom::attrv(b, "data-act"))
+	i := MAT
+	if b == 0 && view::within(n, MENU): return true
+	shut()
+	if b == 0 || i < 0 || i >= a.srv.len: return b != 0
+	if act[..] == "edit": rail::edit(a, i)
+	else if act[..] == "remove": rail::REMOVE = i
+	else: mute(a.srv[i], act[..])
+	true
+marks(a app::App&):
+	if a.at < 0 || a.at >= a.srv.len: return
+	sig byte[>..] ~= []
+	for i a.srv.len: sig.append(ntf::smode(a.srv[i])[..])
+	sig.append(str(":", a.at, ":", page::PAGES, ":", rail::LAST_K)[..])
+	if sig[..] == MARK[..]: return
+	MARK = sig
+	home := page::el("home-server")
+	if home != 0: page::cls(home, "server-muted", ntf::smode(a.srv[a.at])[..] != "off")
+	rows int[>..] ~= []
+	if page::el("native-remote-servers") != 0: modal::all(page::el("native-remote-servers"), "remote", rows)
+	for i rows.len:
+		k, ok := parse_int(dom::attrv(rows[i], "data-idx"))
+		if ok && k >= 0 && k < a.srv.len: page::cls(rows[i], "server-muted", ntf::smode(a.srv[k])[..] != "off")
+settle():
+	if !FIT || MENU == 0: return
+	r := modal::rectof(MENU)
+	if r[2] <= 0.0: return
+	FIT = false
+	if r[2] > layout::VW: page::setstyle(MENU, "left", str((layout::VW - (r[2] - r[0]) - 8.0) as int, "px")[..])
+	if r[3] > layout::VH: page::setstyle(MENU, "top", str((layout::VH - (r[3] - r[1]) - 8.0) as int, "px")[..])
+	dom::DIRTY = 1
+reset():
+	BOX = 0; MENU = 0; AT = 0; MAT = -1; MARK.clear()
+```

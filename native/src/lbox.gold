@@ -12,10 +12,15 @@ use vfmt
 use modals
 OPEN ~= false
 IDX ~= -1
+HOME ~= 0
 ZOOM ~= 1.0
 list(out int[>..]&):
-	m := page::el("messages")
-	if m != 0: modal::all(m, "chat-image", out)
+	if HOME != 0 && dom::valid(HOME): modal::all(HOME, "chat-image", out)
+scope(n int) int:
+	for id ["messages", "thread-messages", "dm-pip-messages", "search-panel-list"]:
+		m := page::el(id)
+		if m != 0 && modal::inside(m, n): return m
+	0
 shown() const byte[:]: dom::attrv(page::el("lightbox-img"), "src")
 sync():
 	imgs int[>..] ~= []
@@ -69,7 +74,8 @@ step(dir int):
 click(n int) bool:
 	if n == 0: return false
 	if !OPEN:
-		if dom::tagname(n) == "img" && dom::iscls(n, "chat-image") && page::el("messages") != 0 && modal::inside(page::el("messages"), n):
+		if dom::tagname(n) == "img" && dom::iscls(n, "chat-image") && scope(n) != 0:
+			g := dom::up_cls(n, "media-grid"); HOME = if g != 0 { g } else { scope(n) }
 			open(str(dom::attrv(n, "src"))[..], true)
 			return true
 		return false

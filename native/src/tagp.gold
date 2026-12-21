@@ -1,0 +1,303 @@
+into tagp.he
+lang he
+namespace tagp
+use std, json, net.sio
+
+```he
+use core
+use gal
+use hv_dom
+use hv_input
+use hv_layout
+use modals
+use page
+use panels
+use prefs
+use vfmt
+use view
+use vmsg
+KIND ~= 0
+POP ~= 0
+MID ~= 0
+ANCH ~= 0
+BOX real[>..] ~= [0.0, 0.0, 0.0, 0.0]
+FIT ~= false
+TAGS byte[>..][>..] ~= []
+Q byte[>..] ~= []
+QT ~= 0.0
+SENT ~= true
+PA ~= -1
+PAQ byte[>..] ~= []
+RES byte[>..] ~= []
+BA ~= -1
+WIPE ~= false
+ACTIVE byte[>..] ~= []
+EXIST ~= false
+PROBE ~= -1
+PROBED ~= -100.0
+FA ~= -1
+FNAME byte[>..] ~= []
+SIG byte[>..] ~= []
+cfg(s core::Srv&, key const byte[:], def int, top int) int:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.settings[..], d)
+	raw := if r >= 0 { core::gs(d, r, key) } else { str("") }; v, ok := parse_int(raw[..])
+	if ok { max(1, min(top, v)) } else { def }
+maxlen(s core::Srv&) int: cfg(s, "max_tag_len", 20, 50)
+maxn(s core::Srv&) int: cfg(s, "max_tags_per_attachment", 3, 20)
+may(s core::Srv&) bool: w := vmsg::me(s); w.admin || vmsg::has(w, "manage_tags")
+norm(s core::Srv&, raw const byte[:]) byte[>..]:
+	o byte[>..] ~= []; n ~= 0; t := vfmt::trim(raw)
+	for i t.len:
+		c := t[i] as int
+		if c <= 32:
+			if o.len > 0 && o[o.len - 1] != ' ': o.push(' '); n += 1
+			continue
+		if c < 128 && !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122) && find("_+.&'!?-", t[i..i + 1]) < 0: return str("")
+		if c >= 240 || c == 226 && i + 1 < t.len && (t[i + 1] as int) < 184: return str("")
+		if c < 128 || c >= 192: n += 1
+		o.push(t[i])
+	if n == 0 || n > maxlen(s) { str("") } else { o }
+same(a const byte[:], b const byte[:]) bool: vfmt::lower(a)[..] == vfmt::lower(b)[..]
+holds(l byte[>..][>..]&, name const byte[:]) bool:
+	for i l.len: if same(l[i][..], name): return true
+	false
+quoted(l byte[>..][>..]&) byte[>..]:
+	o byte[>..] ~= str("[")
+	for i l.len: o.append(str(if i > 0 { "," } else { "" }, core::jq(l[i][..])[..])[..])
+	o.push(']'); o
+pre() const byte[:]: if KIND == 1 { "mte" } else if KIND == 4 { "tag-popup" } else { "mtm" }
+part(tail const byte[:]) int: page::el(str(pre(), "-", tail)[..])
+chips(host int):
+	if host == 0: return
+	o byte[>..] ~= []
+	for i TAGS.len: o.append(str("<span class=\"tag-chip\"><span class=\"tag-chip-label\">", vfmt::e(TAGS[i][..])[..], "</span><button type=\"button\" class=\"tag-chip-remove\" data-tag=\"", vfmt::e(TAGS[i][..])[..], "\"", if KIND == 4 || KIND == 0 { str(" title=\"", vfmt::e(page::tr("media.remove")[..])[..], "\"") } else { str("") }, ">×</button></span>")[..])
+	page::fill(host, o[..]); dom::DIRTY = 1
+list(s core::Srv&):
+	l := part("list")
+	if l == 0: return
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(RES[..], d)
+	o byte[>..] ~= []; n := norm(s, PAQ[..]); exact ~= n.len > 0 && holds(TAGS, n[..])
+	c ~= if root >= 0 { core::kids(d, root) } else { -1 }
+	while c >= 0:
+		nm := core::gs(d, c, "name")
+		if same(nm[..], n[..]): exact = true
+		if !holds(TAGS, nm[..]): o.append(str("<button type=\"button\" class=\"tag-popup-item\" data-tag=\"", vfmt::e(nm[..])[..], "\">", vfmt::e(nm[..])[..], "</button>")[..])
+		c = d.nodes[c].next
+	if n.len > 0 && !exact && may(s): o.append(str("<button type=\"button\" class=\"tag-popup-item tag-popup-create\" data-tag=\"", vfmt::e(n[..])[..], "\">", vfmt::e(page::t1("tags.add_new", "name", n[..])[..])[..], "</button>")[..])
+	if o.len == 0: o.append(str("<div class=\"tag-popup-empty\">", vfmt::e(page::tr(if n.len > 0 { "tags.none_found" } else { "tags.none_yet" })[..])[..], "</div>")[..])
+	page::fill(l, o[..]); dom::DIRTY = 1; FIT = KIND == 1
+ask(s core::Srv&, q const byte[:]) int: net::sio_call(s.ss[0], "search-upload-tags", str("{\"query\":", core::jq(q)[..], ",\"code\":", core::jq(s.cur[..])[..], "}")[..])
+search(s core::Srv&, q const byte[:]): PAQ = str(q); PA = ask(s, q); SENT = true
+shut():
+	if KIND == 0: return
+	if KIND == 4: page::show(page::el("tag-popup"), "none")
+	else if POP != 0 && dom::valid(POP) && page::el(if KIND == 1 { "message-tag-editor" } else { "media-tag-manage-popup" }) == POP: dom::drop(POP)
+	KIND = 0; POP = 0; PA = -1; SENT = true; TAGS.clear(); RES.clear(); dom::DIRTY = 1
+raise(s core::Srv&, kind int, title const byte[:]):
+	shut(); KIND = kind; POP = dom::element("div")
+	page::attr(POP, "id", if kind == 1 { "message-tag-editor" } else { "media-tag-manage-popup" }); page::attr(POP, "class", "tag-editor-popup")
+	dom::before(view::body(), POP, 0)
+	page::fill(POP, str("<div class=\"tag-editor-head\"><span class=\"tag-editor-title\">", vfmt::e(title)[..], "</span><button type=\"button\" class=\"tag-editor-close\" aria-label=\"", vfmt::e(page::tr(if kind == 1 { "media.remove" } else { "modals.common.close" })[..])[..], "\">×</button></div><div class=\"tag-editor-chips\" id=\"", pre(), "-chips\"></div><input id=\"", pre(), "-input\" class=\"tag-popup-input\" type=\"text\" autocomplete=\"off\" spellcheck=\"false\" maxlength=\"", maxlen(s), "\" placeholder=\"", vfmt::e(page::tr("tags.search_placeholder")[..])[..], "\"><div id=\"", pre(), "-list\" class=\"tag-popup-list\"></div>", if kind > 1 { str("<div class=\"tag-manage-actions\"><button type=\"button\" class=\"btn-sm btn-accent\" id=\"mtm-confirm\">", vfmt::e(page::tr("media_gallery.tag_apply_confirm")[..])[..], "</button></div>") } else { str("") })[..])
+	chips(part("chips")); Q.clear(); search(s, ""); FIT = true; dom::DIRTY = 1
+	hin::focus(part("input"), false)
+edit(s core::Srv&, mid int, at int):
+	if mid <= 0: return
+	host ~= if at != 0 { modal::owner(at, "data-msg-id") } else { 0 }
+	if host == 0: host = view::seek(page::ROOT, "data-msg-id", str(mid)[..])
+	raise(s, 1, page::tr("tags.edit")[..])
+	MID = mid; ANCH = host
+	if host != 0:
+		got int[>..] ~= []; modal::all(host, "message-tag", got)
+		for i got.len: if modal::owner(got[i], "data-msg-id") == host: TAGS.push(str(dom::attrv(got[i], "data-tag")))
+	chips(part("chips"))
+manage(s core::Srv&, mode const byte[:]):
+	if gal::nsel() == 0: return
+	raise(s, if mode == "replace" { 3 } else { 2 }, page::t1(if mode == "replace" { "media_gallery.tag_apply_replace" } else { "media_gallery.tag_apply_append" }, "count", str(gal::nmsg())[..])[..])
+	ANCH = page::el("media-gallery-tagmanage-btn")
+slot(s core::Srv&) int:
+	first ~= -1
+	for i s.att.len:
+		if !core::attachment_here(s, i, 0): continue
+		if s.att[i].path[..] == ACTIVE[..]: return i
+		if first < 0: first = i
+	if first >= 0: ACTIVE = copy(s.att[first].path)
+	first
+gather(s core::Srv&):
+	k := slot(s); TAGS.clear()
+	if k >= 0: for t split(s.att[k].tags[..], '\n'): if t.len > 0: TAGS.push(str(t))
+keep(s core::Srv&):
+	k := slot(s); o byte[>..] ~= []
+	for i TAGS.len: o.append(str(if i > 0 { "\n" } else { "" }, TAGS[i][..])[..])
+	if k >= 0: s.att[k].tags = o; s.rev += 1
+	SIG.clear()
+open_popup(s core::Srv&):
+	gather(s)
+	if TAGS.len >= maxn(s): panels::toast(page::t1("tags.limit_reached", "n", str(maxn(s))[..])[..], "error"); return
+	KIND = 4; page::show(page::el("tag-popup"), "block"); hin::setvalue(page::el("tag-popup-input"), ""); page::attr(page::el("tag-popup-input"), "maxlength", str(maxlen(s))[..])
+	Q.clear(); search(s, ""); hin::focus(page::el("tag-popup-input"), false); dom::DIRTY = 1
+add(s core::Srv&, raw const byte[:]):
+	n := norm(s, raw)
+	if n.len == 0: panels::toast(page::tr("tags.invalid")[..], "error"); return
+	if holds(TAGS, n[..]):
+		if KIND == 4: shut()
+		return
+	if TAGS.len >= maxn(s): panels::toast(page::t1("tags.limit_reached", "n", str(maxn(s))[..])[..], "error"); return
+	TAGS.push(copy(n))
+	if KIND == 4 || KIND == 0: keep(s); shut(); return
+	hin::setvalue(part("input"), ""); Q.clear(); chips(part("chips")); search(s, "")
+	if KIND == 1: save(s)
+remove(s core::Srv&, name const byte[:]):
+	for i TAGS.len: if TAGS[i][..] == name: remove_at(TAGS, i); break
+	if KIND == 4 || KIND == 0: keep(s); return
+	chips(part("chips")); search(s, hin::value(part("input"))[..])
+	if KIND == 1: save(s)
+save(s core::Srv&): net::sio_emit(s.ss[0], "set-message-tags", str("{\"messageId\":", MID, ",\"tags\":", quoted(TAGS)[..], "}")[..])
+apply(s core::Srv&, sure bool):
+	if gal::nsel() == 0: shut(); return
+	if KIND == 3 && TAGS.len == 0 && !sure: WIPE = true; return
+	BA = net::sio_call(s.ss[0], "bulk-tag-messages", str("{\"code\":", core::jq(s.cur[..])[..], ",\"items\":", gal::items()[..], ",\"mode\":\"", if KIND == 3 { "replace" } else { "append" }, "\",\"tags\":", quoted(TAGS)[..], "}")[..])
+wipe() bool: w := WIPE; WIPE = false; w
+often(s core::Srv&, out byte[>..][>..]&, cnt int[>..]&):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(prefs::get(s, "havenFrequentTags", "[]")[..], d)
+	c ~= if r >= 0 { core::kids(d, r) } else { -1 }
+	while c >= 0:
+		out.push(core::gs(d, c, "name")); cnt.push(core::gi(d, c, "count")); c = d.nodes[c].next
+store(s core::Srv&, l byte[>..][>..]&, cnt int[>..]&):
+	o byte[>..] ~= str("["); done bool[>..] ~= []; n ~= 0
+	for i l.len: done.push(false)
+	while n < min(50, l.len):
+		b ~= -1
+		for i l.len: if !done[i] && (b < 0 || cnt[i] > cnt[b]): b = i
+		done[b] = true; o.append(str(if n > 0 { "," } else { "" }, "{\"name\":", core::jq(l[b][..])[..], ",\"count\":", cnt[b], "}")[..]); n += 1
+	o.push(']'); prefs::set(s, "havenFrequentTags", o[..])
+logged(s core::Srv&, names const byte[:]):
+	l byte[>..][>..] ~= []; cnt int[>..] ~= []; often(s, l, cnt)
+	for t split(names, '\n'):
+		n := norm(s, t)
+		if n.len == 0: continue
+		k ~= -1
+		for i l.len: if same(l[i][..], n[..]): k = i
+		if k >= 0: cnt[k] += 1; l[k] = copy(n)
+		else:
+			l2 byte[>..][>..] ~= []; c2 int[>..] ~= []; l2.push(copy(n)); c2.push(1)
+			for i l.len: l2.push(copy(l[i])); c2.push(cnt[i])
+			l = l2; cnt = c2
+	store(s, l, cnt)
+forget(s core::Srv&, name const byte[:]):
+	l byte[>..][>..] ~= []; cnt int[>..] ~= []; often(s, l, cnt)
+	for i l.len: if same(l[i][..], name): remove_at(l, i); remove_at(cnt, i); break
+	store(s, l, cnt); SIG.clear()
+LASTN ~= 0
+bar(s core::Srv&):
+	cnt0, top := core::staged(s)
+	if cnt0 > LASTN && top >= 0: ACTIVE = copy(s.att[top].path)
+	LASTN = cnt0
+	b := page::el("tag-queue-bar"); f := page::el("tag-frequent-bar")
+	if b == 0: return
+	k := slot(s); ch := core::find_chan(s, s.cur[..]); on := k >= 0 && ch >= 0 && !s.chans[ch].dm; able := on && (EXIST || may(s))
+	if on && !able && clock() - PROBED > 15.0: PROBED = clock(); PROBE = ask(s, "")
+	sig := str(able, "|", k, "|", if k >= 0 { s.att[k].path[..] } else { "" }, "|", if k >= 0 { s.att[k].tags[..] } else { "" }, "|", page::PAGES)
+	if sig[..] == SIG[..]: return
+	SIG = sig
+	page::show(b, if able { "flex" } else { "none" })
+	if !able:
+		if KIND == 4: shut()
+		if f != 0: page::fill(f, ""); page::show(f, "none")
+		return
+	was := KIND; hold := copy(TAGS); KIND = 0; gather(s); chips(page::el("tag-queue-chips"))
+	full := TAGS.len >= maxn(s); btn := page::el("tag-add-btn")
+	page::flag(btn, "disabled", full); hint := if full { page::t1("tags.limit_reached", "n", str(maxn(s))[..]) } else { page::tr("tags.add_tag") }; page::attr(btn, "title", hint[..])
+	l byte[>..][>..] ~= []; cnt int[>..] ~= []; o byte[>..] ~= []; n ~= 0
+	if !full: often(s, l, cnt)
+	for i l.len: if n < 10 && !holds(TAGS, l[i][..]): o.append(str("<button type=\"button\" class=\"tag-frequent-chip\" data-tag=\"", vfmt::e(l[i][..])[..], "\">", vfmt::e(l[i][..])[..], "</button>")[..]); n += 1
+	row := if n > 0 { str("<span class=\"tag-frequent-label\">", vfmt::e(page::tr("tags.frequent")[..])[..], "</span>", o[..]) } else { str("") }
+	if f != 0: page::fill(f, row[..]); page::show(f, if n > 0 { "flex" } else { "none" })
+	KIND = was; dom::DIRTY = 1
+	if was > 0 && was < 4: TAGS = hold
+patched(js const byte[:], raw const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}; r, e := json::parse(js, d)
+	if r < 0: return str(js)
+	o ~= str("{\"attachmentTags\":", if raw.len > 0 { raw } else { "[]" }); c ~= core::kids(d, r)
+	while c >= 0:
+		if json::name_of(d, c) != "attachmentTags": o.append(str(",", core::jq(json::name_of(d, c))[..], ":", core::node(d, c)[..])[..])
+		c = d.nodes[c].next
+	o.push('}'); o
+event(s core::Srv&, raw const byte[:]):
+	d json::Doc ~= json::Doc{}; r0, e := json::parse(raw, d)
+	if r0 < 0: return
+	r := if json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }; id := core::gi(d, r, "messageId"); t := core::node(d, json::member(d, r, "tags"))
+	for i s.msgs.len: if s.msgs[i].id == id: s.msgs[i].js = patched(s.msgs[i].js[..], t[..]); s.msgs[i].hw = 0.0
+	for i s.side.len: if s.side[i].id == id: s.side[i].js = patched(s.side[i].js[..], t[..])
+	for i s.pipm.len: if s.pipm[i].id == id: s.pipm[i].js = patched(s.pipm[i].js[..], t[..]); s.pipgen += 1
+	s.rev += 1; dom::DIRTY = 1
+fresh(d json::Doc&, r int) byte[>..]: core::node(d, json::member(d, json::element(d, r, 0), "tags"))
+step(s core::Srv&):
+	if s.ss.len == 0: return
+	if s.taguse.len > 0: used := copy(s.taguse); s.taguse.clear(); logged(s, used[..])
+	bar(s); b byte[>..] ~= []
+	if PA >= 0 && net::sio_ack(s.ss[0], PA, b):
+		PA = -1; d json::Doc ~= json::Doc{}; r, e := json::parse(b[..], d); r0 := json::element(d, r, 0)
+		if KIND != 0 && core::gs(d, r0, "error")[..] != "rate_limited" && hin::value(part("input"))[..] == PAQ[..]: RES = fresh(d, r); list(s)
+	if PROBE >= 0 && net::sio_ack(s.ss[0], PROBE, b):
+		PROBE = -1; d json::Doc ~= json::Doc{}; r, e := json::parse(b[..], d)
+		EXIST = core::kids(d, json::member(d, json::element(d, r, 0), "tags")) >= 0
+	if FA >= 0 && net::sio_ack(s.ss[0], FA, b):
+		FA = -1; d json::Doc ~= json::Doc{}; r, e := json::parse(b[..], d); c ~= core::kids(d, json::member(d, json::element(d, r, 0), "tags")); hit ~= false
+		while c >= 0: hit = hit || same(core::gs(d, c, "name")[..], FNAME[..]); c = d.nodes[c].next
+		if hit: gather(s); add(s, FNAME[..])
+		else: panels::toast(page::t1("tags.deleted_removed", "name", FNAME[..])[..], "error"); forget(s, FNAME[..])
+	if BA >= 0 && net::sio_ack(s.ss[0], BA, b):
+		BA = -1; d json::Doc ~= json::Doc{}; r, e := json::parse(b[..], d); r0 := json::element(d, r, 0); bad := core::gs(d, r0, "error")
+		if r0 < 0 || bad.len > 0: why := if bad.len > 0 { copy(bad) } else { page::tr("media_gallery.tags_update_failed") }; panels::toast(why[..], "error")
+		else: panels::toast(page::t1("media_gallery.tags_updated", "count", str(core::gi(d, r0, "updated"))[..])[..], "info"); shut(); net::sio_emit(s.ss[0], "get-channel-media", str("{\"code\":", core::jq(s.cur[..])[..], "}")[..])
+	if KIND == 0: return
+	if KIND < 4 && (!dom::valid(POP) || page::el(if KIND == 1 { "message-tag-editor" } else { "media-tag-manage-popup" }) != POP): KIND = 0; POP = 0; return
+	q := hin::value(part("input"))
+	if q[..] != Q[..]: Q = q; QT = clock(); SENT = false
+	if !SENT && clock() - QT > 0.25: search(s, Q[..])
+	if !FIT || KIND == 4: return
+	p := modal::rectof(POP)
+	if p[3] <= 0.0: return
+	if ANCH != 0 && dom::valid(ANCH): a := modal::rectof(ANCH); if a[2] > a[0]: BOX = a
+	w := p[2] - p[0]; h := p[3] - p[1]; vw := layout::VW as real; vh := layout::VH as real
+	below := BOX[3] as real + 4.0; above := BOX[1] as real - h as real - 4.0
+	top := if KIND > 1 { min(below, vh - h as real - 12.0) } else if below + h as real <= vh - 8.0 { below } else if above >= 8.0 { above } else { max(8.0, vh - h as real - 8.0) }
+	left := if KIND > 1 { min(BOX[0] as real, vw - w as real - 12.0) } else { max(8.0, min(BOX[0] as real + 8.0, vw - w as real - 12.0)) }
+	FIT = false; page::setstyle(POP, "left", str(left as int, "px")[..]); page::setstyle(POP, "top", str(top as int, "px")[..])
+click(s core::Srv&, n int) bool:
+	menu := page::el("media-tagmanage-menu"); opt := dom::up_cls(n, "media-tagmanage-opt")
+	if modal::named(n, "media-gallery-tagmanage-btn"): page::show(menu, if page::visible(menu) { "none" } else { "block" }); return true
+	if menu != 0 && dom::upid(n, "media-gallery-tagmanage") == 0 && page::visible(menu): page::show(menu, "none")
+	if opt != 0: page::show(menu, "none"); manage(s, dom::attrv(opt, "data-mode")); return true
+	if modal::named(n, "tag-add-btn"):
+		if KIND == 4: shut()
+		else: open_popup(s)
+		return true
+	fr := dom::up_cls(n, "tag-frequent-chip"); rm := dom::up_cls(n, "tag-chip-remove")
+	if (fr != 0 || rm != 0 && dom::upid(rm, "tag-queue-bar") != 0) && KIND > 0 && KIND < 4: shut()
+	if fr != 0: FNAME = str(dom::attrv(fr, "data-tag")); FA = ask(s, FNAME[..]); return true
+	if rm != 0:
+		nm := str(dom::attrv(rm, "data-tag"))
+		if dom::upid(n, "tag-queue-bar") != 0: gather(s)
+		remove(s, nm[..]); return true
+	if KIND == 0: return false
+	inn := if KIND == 4 { dom::upid(n, "tag-queue-bar") != 0 } else { modal::inside(POP, n) }
+	if !inn:
+		if KIND == 1 || KIND == 4 || dom::up_cls(n, "modal-overlay") == 0 && dom::upid(n, "media-gallery-tagmanage") == 0: shut()
+		return false
+	it := dom::up_cls(n, "tag-popup-item")
+	if it != 0: add(s, str(dom::attrv(it, "data-tag"))[..])
+	else if dom::up_cls(n, "tag-editor-close") != 0: shut()
+	else if modal::named(n, "mtm-confirm"): apply(s, false)
+	true
+key(s core::Srv&, name const byte[:]) bool:
+	if KIND == 0 || name != "Escape" && name != "Return": return false
+	if name == "Escape": shut(); return true
+	if hin::FOCUSED != part("input"): return false
+	it := dom::firstcls(part("list"), "tag-popup-item")
+	if it != 0: add(s, str(dom::attrv(it, "data-tag"))[..])
+	true
+```

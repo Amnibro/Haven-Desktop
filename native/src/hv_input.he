@@ -71,6 +71,7 @@ SHAPE ~= -1
 CURSORS uint[16] ~= []
 UNDOV byte[>..][>..] ~= []
 UNDOC int[>..] ~= []
+REDOV byte[>..][>..] ~= []
 emit(kind int, n int): OUT.push(Ev{kind: kind, node: n, x: (MX / SC) as f32, y: (MY / SC) as f32})
 dirty(n int): STYLES.push(n as i32); RELAYOUT = true
 PENDING_STYLE byte[>..] ~= []
@@ -373,6 +374,7 @@ snapshot(v const byte[:]):
 	c byte[>..] ~= []
 	c.append(v)
 	if UNDOV.len > 100: UNDOV.clear(); UNDOC.clear()
+	REDOV.clear()
 	UNDOV.push(c); UNDOC.push(CARET)
 splice(s const byte[:]):
 	n := FOCUSED
@@ -594,7 +596,7 @@ start_ime(n int):
 	b := layout::boxof(n)
 	if b != 0:
 		ox, oy := layout::origin(b); let B .= layout::BOXES[b]; rb byte[16] ~= [0; 16]
-		vals := [((ox * SC + 0.5) as int), ((oy * SC + 0.5) as int), (max(1.0, B.w as real * SC) as int), (max(1.0, B.h as real * SC) as int)]
+		vals := [((ox * SC + 0.5) as int), ((oy * SC + 0.5) as int + paint::LIFT as int), (max(1.0, B.w as real * SC) as int), (max(1.0, B.h as real * SC) as int)]
 		for j 4:
 			for c 4: rb[j * 4 + c] = ((vals[j] >> (8 * c)) & 255) as! byte
 		s_tarea(gfx::WIN, ffi::ptr(rb[..]), 0 as i32)
@@ -605,10 +607,10 @@ reset():
 	LASTAREA = 0
 	unmark(); paint::READABLE.clear()
 	if FOCUSED != 0: start_ime(0)
-	paint::HITS.clear(); HOT = 0; HKIND = 0; DOWN = 0; FOCUSED = 0; CARET = 0; ANCHOR = 0; SELALL = false; SELECTING = false; HSCROLL = 0.0; DRAGNODE = 0; DRAGSIDE = false; SLIDE = 0; PAN = 0; PANMOVED = false; OUT.clear(); STYLES.clear(); HOVER_STYLES.clear(); UNDOV.clear(); UNDOC.clear()
+	paint::HITS.clear(); HOT = 0; HKIND = 0; DOWN = 0; FOCUSED = 0; CARET = 0; ANCHOR = 0; SELALL = false; SELECTING = false; HSCROLL = 0.0; DRAGNODE = 0; DRAGSIDE = false; SLIDE = 0; PAN = 0; PANMOVED = false; OUT.clear(); STYLES.clear(); HOVER_STYLES.clear(); UNDOV.clear(); UNDOC.clear(); REDOV.clear()
 focus(n int, ring bool):
 	if n != 0 && !dom::valid(n): return
-	if FOCUSED != 0 && !dom::valid(FOCUSED): FOCUSED = 0; UNDOV.clear(); UNDOC.clear(); start_ime(0)
+	if FOCUSED != 0 && !dom::valid(FOCUSED): FOCUSED = 0; UNDOV.clear(); UNDOC.clear(); REDOV.clear(); start_ime(0)
 	if n == FOCUSED: return
 	old := FOCUSED
 	if old != 0:
@@ -620,7 +622,7 @@ focus(n int, ring bool):
 		if ring || field(n): mark(n, dom::RING, true)
 		within(n, true); restate(n)
 		if field(n): CARET = value(n).len; ANCHOR = if SELALL { 0 } else { CARET }
-	HSCROLL = 0.0; BLINK = clock(); REPAINT = true; UNDOV.clear(); UNDOC.clear(); start_ime(n)
+	HSCROLL = 0.0; BLINK = clock(); REPAINT = true; UNDOV.clear(); UNDOC.clear(); REDOV.clear(); start_ime(n)
 forget():
 	for k dom::RELEASED.len:
 		g := dom::RELEASED[k] as int
@@ -698,8 +700,14 @@ keyed(name const byte[:], ctrl bool, shift bool, root int):
 		area := dom::tagname(n) == "textarea"
 		for i t.len: if t[i] != '\r': c.push(if t[i] == '\n' && !area { ' ' } else { t[i] })
 		if c.len > 0: splice(c[..])
+	else if ctrl && (name == "Y" || name == "Z" && shift):
+		if REDOV.len > 0:
+			next := REDOV.pop()
+			UNDOV.push(v); UNDOC.push(CARET)
+			setvalue(n, next[..]); CARET = next.len; ANCHOR = CARET; emit(CHANGE, n)
 	else if ctrl && name == "Z" && UNDOV.len > 0:
 		last := UNDOV.pop()
+		REDOV.push(v)
 		setvalue(n, last[..]); CARET = min(UNDOC.pop(), last.len); ANCHOR = CARET; emit(CHANGE, n)
 	if to >= 0:
 		CARET = to

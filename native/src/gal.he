@@ -84,6 +84,23 @@ nsel() int:
 	n ~= 0
 	for i KEYS.len: if KEYS[i] == 10: n += 1
 	if n > 0 { n - 1 } else { 0 }
+picked() byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	for k split(KEYS[..], '\n'): if k.len > 0: o.push(str(k))
+	o
+nmsg() int:
+	seen byte[>..][>..] ~= []
+	for k picked():
+		id := k[0..max(find(k[..], "|"), 0)]; dup ~= false
+		for i seen.len: dup = dup || seen[i][..] == id
+		if !dup: seen.push(str(id))
+	seen.len as int
+items() byte[>..]:
+	o ~= str("[")
+	for k picked():
+		c := find(k[..], "|")
+		if c > 0: o.append(str(if o.len > 1 { "," } else { "" }, "{\"messageId\":", k[0..c], ",\"url\":", core::jq(k[c + 1..k.len])[..], "}")[..])
+	o.push(']'); o
 less(d json::Doc&, a int, b int) bool:
 	t := SORT[..]
 	if t == "date-asc" || t == "date-desc":

@@ -63,7 +63,15 @@ stop():
 	ACTIVE = -1; CHILD = 0; TOTAL = 0; paint::PLAYING = -1
 reset():
 	stop(); TRIED = dictionary<i32, i32>{}; paint::MOVIES.clear(); FAILED = false
+MUTED ~= false
+LOOP ~= false
+playing(n int) bool: ACTIVE >= 0 && paint::PLAYING == ACTIVE && !paint::PAUSED && dom::name(ACTIVE) == dom::attrv(n, "src")
+repeat():
+	id := ACTIVE; p := copy(PATH); t := copy(TEMP); shot := copy(POSTER)
+	TEMP.clear(); POSTER.clear(); stop()
+	ACTIVE = id; PATH = p; TEMP = t; POSTER = shot; paint::PLAYING = id; launch()
 finish(ok bool):
+	if ok && LOOP && paint::PLAYING >= 0: repeat(); return
 	if paint::PLAYING >= 0 && !ok: FAILED = true
 	stop(); hin::REPAINT = true
 toggle():
@@ -86,6 +94,7 @@ sound():
 		if n == -1: break
 		if n <= 0:
 			proc::close_fd(AUDIO); AUDIO = -1; reap(SOUND); SOUND = 0; break
+		if MUTED: for i PCM.len: PCM[i] = 0 as! byte
 		if STREAM == 0: rtc::a_init(0x10 as! u32); STREAM = rtc::speaker()
 		if STREAM != 0 && rtc::a_put(STREAM, PCM[..]): PLAYED += n
 playback():
@@ -129,7 +138,7 @@ start(id int, play bool, base const byte[:], token const byte[:], cache const by
 		return
 	stop()
 	ACTIVE = id
-	if play: paint::PLAYING = id; hin::REPAINT = true
+	if play: paint::PLAYING = id; hin::REPAINT = true; MUTED = false; LOOP = false
 	name := str(cache, "/clip-", proc::pid())
 	POSTER = str(name, ".png")
 	if local:

@@ -13,7 +13,10 @@ use modals
 use panels
 use input_hook
 use vfmt
-VERSION := "3.1.5"
+use dstr
+use dsk
+use proc
+VERSION := "3.2.0"
 extern "libSDL3.so.0" {
 	w_flash(w uint, op i32) bool = "SDL_FlashWindow";
 }
@@ -43,7 +46,7 @@ name(i int) const byte[:]:
 file() byte[>..]: str(app::dir()[..], "/desktop")
 load():
 	if CFG.len > 0: return
-	for v ["CommandOrControl+Shift+M", "CommandOrControl+Shift+D", "", "", "hold", "1", "0"]: CFG.push(str(v))
+	for v ["CommandOrControl+Shift+M", "CommandOrControl+Shift+D", "", "", "hold", "1", "0", "0", "auto", "0", "0", "0", "0", "0", "0", ""]: CFG.push(str(v))
 	b byte[>..] ~= []
 	if !read_file(file()[..], b): return
 	i ~= 0
@@ -55,6 +58,19 @@ save():
 	for i CFG.len: o.append(str(CFG[i][..], "\n")[..])
 	make_dir(app::dir()[..])
 	write_file_atomic(file()[..], o[..])
+flag(i int) bool: load(); CFG[i][..] == "1"
+tongue() byte[>..]: load(); copy(CFG[8])
+tune(): dstr::PTBR = tongue()[..] == "pt-BR" || tongue()[..] == "auto" && starts_with(page::system()[..], "pt")
+speak(v const byte[:]): load(); CFG[8] = str(v); save(); tune()
+boot() int:
+	tune()
+	if os_kind() == 0 && flag(12): proc::set_env("LIBVA_DRIVER_NAME", "none", true)
+	if os_kind() == 0 && flag(13): proc::set_env("SDL_VIDEO_DRIVER", "x11", false)
+	if os_kind() == 0 && flag(14): proc::set_env("VK_LOADER_DRIVERS_SELECT", "*lvp*", true)
+	if flag(10) || flag(11) { gfx::NO_VSYNC as int } else { 0 }
+knob(id const byte[:]) int:
+	for k, i in ["pref-hide-menu-bar", "", "pref-force-sdr", "pref-disable-gpu-vsync", "pref-unlimit-frame-rate", "pref-linux-vaapi", "pref-linux-x11", "pref-linux-software-draw"]: if k.len > 0 && k == id: return i + 7
+	-1
 ptthold() bool: CFG[4][..] != "toggle"
 wire():
 	STALE = false
@@ -203,7 +219,8 @@ sync(a app::App&):
 	if row != 0: page::setstyle(row, "display", if shell::auto_on() { "" } else { "none" })
 	for id ["pref-hide-menu-bar", "pref-force-sdr", "pref-disable-gpu-vsync", "pref-unlimit-frame-rate", "pref-linux-vaapi", "pref-linux-x11", "pref-linux-software-draw"]:
 		box := page::el(id)
-		if box != 0: page::setstyle(dom::up_cls(box, "toggle-row"), "display", "none")
+		check(id, flag(knob(id)))
+		if box != 0: page::setstyle(dom::up_cls(box, "toggle-row"), "display", if knob(id) >= 12 && os_kind() != 0 || knob(id) == 7 && os_kind() == 1 { "none" } else { "" })
 	sel := page::el("ptt-mode-select")
 	if sel != 0: hin::setvalue(sel, CFG[4][..])
 	ver := page::el("desktop-version-info")
@@ -218,6 +235,10 @@ up_newer(a const byte[:], b const byte[:]) bool:
 		if i < pb.len: v, ok := parse_int(pb[i]); vb = v
 		if va != vb: return va > vb
 	false
+ASKED ~= false
+ask():
+	if app::envs("HN_SHOT").len > 0 || app::envs("HN_NO_UPDATE").len > 0: dsk::tell("", dstr::t("update.notPackaged")[..]); return
+	ASKED = true; UPST = 0; UPH.clear()
 up_step():
 	if UPST == 0 && app::envs("HN_SHOT").len == 0 && app::envs("HN_NO_UPDATE").len == 0:
 		UPST = 1
@@ -232,7 +253,10 @@ up_step():
 		v := if r >= 0 { core::gs(d, r, "version") } else { str("") }
 		if v.len > 0 && up_newer(v[..], VERSION):
 			UPVER = copy(v)
-			panels::toast(str("Haven Desktop v", UPVER[..], " is available")[..], "info")
+			panels::toast(dstr::t1("update.available", "version", UPVER[..])[..], "info")
+		else if ASKED: dsk::tell("", dstr::t1("update.upToDate", "version", VERSION)[..])
+	else if ASKED: dsk::tell("", dstr::t1("update.error", "error", str("HTTP ", UPH[0].status)[..])[..])
+	ASKED = false
 	UPH.clear()
 click(a app::App&, n int) bool:
 	load()
@@ -266,6 +290,11 @@ click(a app::App&, n int) bool:
 	else if id[..] == "pref-flash-taskbar":
 		CFG[5] = str(if on { "1" } else { "0" })
 		save()
+	else if knob(id[..]) >= 0:
+		k := knob(id[..])
+		CFG[k] = str(if on { "1" } else { "0" })
+		save()
+		if k > 7: panels::toast(page::tr(str("platform.desktop.", ["color", "vsync", "frame_cap", "vaapi", "x11", "software_draw"][k - 9], "_updated")[..])[..], "info")
 	else if id[..] == "pref-voice-mute-on-join":
 		a.vmj = on
 		a.vdirty = true

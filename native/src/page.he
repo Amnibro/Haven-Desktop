@@ -12,6 +12,8 @@ use hv_img
 use clips
 use hv_input
 use core
+use lang
+use langs
 use os
 use gfx
 use json
@@ -21,6 +23,8 @@ use ffi
 extern "libSDL3.so.0" {
 	sdl_safe(w uint, r uint) bool = "SDL_GetWindowSafeArea";
 	sdl_wsize(w uint, pw uint, ph uint) bool = "SDL_GetWindowSize";
+	sdl_locales(n uint) uint = "SDL_GetPreferredLocales";
+	sdl_free(p uint) = "SDL_free";
 }
 struct Job { cached bool = false, url byte[>..] = [], img byte[>..] = [], h net::Http[>..] = [], body byte[>..] = [], st int = 0 }
 BASE byte[>..] ~= []
@@ -32,12 +36,66 @@ JOBS Job[>..] ~= []
 PENDING ~= 0
 DICT json::Doc ~= json::Doc{}
 DROOT ~= -1
+EDICT json::Doc ~= json::Doc{}
+EROOT ~= -1
+PREF byte[>..] ~= []
+LOC byte[>..] ~= []
+SEEKLOC ~= false
+known(code const byte[:]) bool:
+	for k split("en,fr,de,es,pl,ru,uk,zh,pt,fa,ja,ko", ','): if k == code: return true
+	false
+word(p uint) uint:
+	b := ffi::bytes(p, 8); v ~= 0
+	for i 8: v |= (b[i] as int) << (i * 8)
+	v as! uint
+system() byte[>..]:
+	o byte[>..] ~= []; p := sdl_locales(0 as uint)
+	if p == 0: return o
+	for k 7:
+		q := word(p + (k * 8) as uint)
+		if q == 0: break
+		if o.len > 0: o.push(',')
+		o.append(ffi::cstr(word(q))[..])
+	sdl_free(p); o
+stored() byte[>..]:
+	if PREF.len == 0 && (!read_file(str(CACHE, "/../locale")[..], PREF) || !known(PREF[..])): PREF = str("auto")
+	copy(PREF)
+resolve(def const byte[:]) byte[>..]:
+	p := stored(); all := system()
+	if known(p[..]): return p
+	if known(def): return str(def)
+	for w split(all[..], ','): if w.len >= 2 && known(w[0..2]): return str(w[0..2])
+	str("en")
+prefer(code const byte[:]):
+	PREF = str(code); write_file_atomic(str(CACHE, "/../locale")[..], code)
+seekloc() bool:
+	if !SEEKLOC: return false
+	SEEKLOC = false; d json::Doc ~= json::Doc{}
+	r, e := json::parse(body("/api/public-config"), d)
+	def := if r >= 0 { core::gs(d, r, "default_locale") } else { str("") }
+	LOC = resolve(def[..]); f := str("/locales/", LOC[..], ".json")
+	if job(f[..]) >= 0: return false
+	want(f[..]); true
 ROOT ~= 0
 TOP ~= 0
 STAGE ~= 0
 WIDE ~= 0
 TALL ~= 0
 SCALE ~= 1.0
+INSET ~= 0.0
+high() real: TALL as real / SCALE - INSET
+mouse() float2:
+	p := gfx::mouse_pos()
+	float2{p.x, p.y - (INSET * SCALE) as f32}
+events() gfx::Event[>..]:
+	o gfx::Event[>..] ~= []; o.append(gfx::events())
+	if INSET > 0.0: for i o.len: if o[i].kind == gfx::EVENT_MOUSE_BUTTON || o[i].kind == gfx::EVENT_MOUSE_MOTION: o[i].y -= (INSET * SCALE) as f32
+	o
+inset(v real):
+	if v == INSET: return
+	INSET = v
+	paint::LIFT = (v * SCALE) as f32
+	css::viewport(WIDE as real / SCALE, high()); dom::DIRTY = 1
 BOTTOM ~= 0
 AGAIN ~= false
 KEEP ~= -1.0
@@ -248,22 +306,31 @@ open(base const byte[:], token const byte[:], page const byte[:], sheet const by
 	if page == "/app.html": want("/js/icon-packs-data.js")
 	want(page); want(sheet)
 	for p PLUGINS: want(p[..])
-	if lang.len > 0: want((if lang[0] == '/' { copyof(lang) } else { str("/locales/", lang, ".json") })[..])
-member(key const byte[:]) int:
-	n ~= DROOT
+	LOC = if lang.len == 0 || lang[0] == '/' { str("") } else if lang == "auto" { resolve("") } else { str(lang) }; EROOT = -1
+	SEEKLOC = lang == "auto" && stored()[..] == "auto"
+	if SEEKLOC: want("/api/public-config")
+	if lang.len > 0: want((if lang[0] == '/' { copyof(lang) } else { str("/locales/", LOC[..], ".json") })[..])
+	if LOC.len > 0: want("/locales/en.json")
+member(d json::Doc&, root int, key const byte[:]) int:
+	flat := if root >= 0 { json::member(d, root, key) } else { -1 }
+	if flat >= 0: return flat
+	n ~= root
 	i ~= 0
 	while i <= key.len && n >= 0:
 		j ~= i
 		while j < key.len && key[j] != '.': j += 1
-		n = if json::kind(DICT, n) == json::K_OBJ { json::member(DICT, n, key[i..j]) } else { -1 }
+		n = if json::kind(d, n) == json::K_OBJ { json::member(d, n, key[i..j]) } else { -1 }
 		i = j + 1
 	n
+sought(key const byte[:], out byte[>..]&) bool:
+	n := member(DICT, DROOT, key); m := if n < 0 { member(EDICT, EROOT, key) } else { -1 }
+	if n < 0 && m < 0: return false
+	s, ok := if n >= 0 { json::as_string(DICT, n) } else { json::as_string(EDICT, m) }
+	if ok: out.clear(); out.append(s)
+	ok
 tr(key const byte[:]) byte[>..]:
-	flat := if DROOT >= 0 { json::member(DICT, DROOT, key) } else { -1 }
-	n := if flat >= 0 { flat } else { member(key) }
-	if n >= 0:
-		s, ok := json::as_string(DICT, n)
-		if ok: return copyof(s)
+	o byte[>..] ~= []
+	if sought(key, o): return o
 	copyof(key)
 sub(s const byte[:], name const byte[:], val const byte[:]) byte[>..]:
 	tag := str("{{", name, "}}")
@@ -276,12 +343,8 @@ sub(s const byte[:], name const byte[:], val const byte[:]) byte[>..]:
 	o
 t1(key const byte[:], name const byte[:], val const byte[:]) byte[>..]: sub(tr(key)[..], name, val)
 translated(m int, key const byte[:], out byte[>..]&) bool:
-	if !dom::hasattr(m, key): return false
-	n := member(dom::attrv(m, key))
-	if n < 0: return false
-	s, ok := json::as_string(DICT, n)
-	if ok: out.clear(); out.append(s)
-	ok
+	k := copyof(dom::attrv(m, key))
+	k.len > 0 && sought(k[..], out)
 translate(root int):
 	if DROOT < 0: return
 	m ~= root
@@ -488,13 +551,15 @@ sheets():
 	for i ps.len: css::sheet(src[ps[i]..zs[i]])
 	if OWN.len > 0: css::sheet(OWN[..])
 	if LAYCSS.len > 0: css::sheet(LAYCSS[..])
+	css::sheet(SHELLCSS)
 	if SAFECSS.len > 0: css::sheet(SAFECSS[..])
+SHELLCSS := "#hd-menubar{position:fixed;top:-25px;left:0;right:0;height:25px;display:flex;align-items:stretch;background:#151718;color:#fff;font:13px/25px system-ui,sans-serif;z-index:2147483000;user-select:none;letter-spacing:0;text-transform:none}#hd-menubar span{padding:0 7px;cursor:default;white-space:nowrap}#hd-menubar span:hover,#hd-menubar span.on{background:#2f3336}.hd-menu{position:fixed;z-index:2147483100;min-width:170px;padding:5px 0;background:#1f2224;color:#fff;border:1px solid #3a3e42;border-radius:4px;box-shadow:0 4px 14px rgba(0,0,0,.5);font:13px/24px system-ui,sans-serif;user-select:none;letter-spacing:0;text-transform:none}.hd-row{display:flex;align-items:center;padding:0 14px 0 0;cursor:default;white-space:nowrap}.hd-row:hover,.hd-row.on{background:#3b4a5e}.hd-row.off,.hd-row.off:hover{color:#7d8287;background:none}.hd-row i{flex:0 0 26px;text-align:center;font-style:normal}.hd-row b{flex:1;font-weight:400;padding-right:28px}.hd-row u{text-decoration:none;color:#a9afb5}.hd-sep{height:1px;margin:5px 0;background:#3a3e42}.hd-back{position:fixed;inset:0;z-index:2147483050;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center}.hd-box{max-width:470px;min-width:300px;background:#1f2224;color:#fff;border:1px solid #3a3e42;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.5);font:14px/20px system-ui,sans-serif;padding:18px}.hd-box h4{margin:0 0 10px;font-size:15px}.hd-box p{margin:0 0 16px;white-space:pre-line}.hd-box div{display:flex;justify-content:flex-end;gap:8px}.hd-box button{background:#2f3336;color:#fff;border:1px solid #4a4f54;border-radius:5px;padding:5px 18px;font:13px system-ui,sans-serif;cursor:pointer}.hd-box button.main{background:#2f6db5;border-color:#2f6db5}#hd-insp{position:fixed;right:0;bottom:0;width:340px;max-height:45%;overflow:auto;z-index:2147482000;background:#101214;color:#d8dde2;border:1px solid #3a3e42;font:12px/17px monospace;padding:8px;white-space:pre-wrap}"
 RESHEETS ~= 0
 LATEFONT ~= 0
 resheet():
 	RESHEETS += 1
 	css::reset(); style::flush(); ua::load(); sheets()
-	css::viewport(WIDE as real / SCALE, TALL as real / SCALE)
+	css::viewport(WIDE as real / SCALE, high())
 	if STAGE >= 3:
 		for f css::FACES:
 			u := copyof(dom::view(f.url))
@@ -551,12 +616,22 @@ build():
 	expand(SHEET[..], seen, all)
 	ALLCSS = vfmt::cp(all[..])
 	sheets()
-	css::viewport(WIDE as real / SCALE, TALL as real / SCALE)
+	css::viewport(WIDE as real / SCALE, high())
 	for i JOBS.len:
 		if (find(JOBS[i].url[..], "/locales/") >= 0 || find(JOBS[i].url[..], "/i18n/") >= 0) && JOBS[i].st == 2:
+			if LOC.len > 0 && !ends_with(JOBS[i].url[..], str("/locales/", LOC[..], ".json")[..]):
+				EDICT = json::Doc{}
+				r, e := json::parse(JOBS[i].body[..], EDICT)
+				EROOT = r
+				continue
 			DICT = json::Doc{}
 			r, e := json::parse(JOBS[i].body[..], DICT)
 			DROOT = r
+	if LOC.len > 0:
+		lang::load(langs::table(LOC[..]))
+		h ~= dom::NODES[ROOT].first as int
+		while h != 0 && dom::tagname(h) != "html": h = dom::NODES[h].next as int
+		if h != 0: dom::setattr(h, "lang", LOC[..])
 	translate(ROOT)
 	for f css::FACES:
 		u := copyof(dom::view(f.url))
@@ -585,6 +660,7 @@ loadstep() bool:
 	if STAGE == 1:
 		for i JOBS.len: if JOBS[i].st < 2: return got
 		if !done(PAGE[..]) || body(PAGE[..]).len == 0: STAGE = -1; return true
+		if seekloc(): return true
 		build(); STAGE = 2; return true
 	if STAGE == 2 && fontsready():
 		ICONMODE.clear(); icondata(body("/js/icon-packs-data.js")); register(); glyphs(ROOT); STAGE = 3; dom::DIRTY = 1
@@ -620,7 +696,7 @@ render() bool:
 	sz := gfx::screen_size()
 	if sz.x as int != WIDE || sz.y as int != TALL:
 		WIDE = sz.x as int; TALL = sz.y as int
-		css::viewport(WIDE as real / SCALE, TALL as real / SCALE); dom::DIRTY = 1
+		css::viewport(WIDE as real / SCALE, high()); dom::DIRTY = 1
 	safe_update()
 	hin::SC = SCALE
 	if dom::DIRTY != 0 || style::bloated():
@@ -657,7 +733,7 @@ render() bool:
 	if hin::RELAYOUT:
 		img::scan(ROOT); images()
 		hin::forget()
-		TOP = layout::run(ROOT, WIDE as real / SCALE, TALL as real / SCALE)
+		TOP = layout::run(ROOT, WIDE as real / SCALE, high())
 		GEOMETRY += 1
 		hin::RELAYOUT = false; hin::REPAINT = true
 	if BOTTOM != 0: hin::scrollend(BOTTOM, 0.0); BOTTOM = 0

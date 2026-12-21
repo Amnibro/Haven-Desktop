@@ -60,6 +60,7 @@ HEIGHT ~= 0
 STAMP ~= 0
 FULL ~= false
 HITS Hit[>..] ~= []
+LIFT f32 ~= 0.0
 NEAR i32[>..<] ~= []
 MOVIES i32[>..<] ~= []
 PLAYING ~= -1
@@ -214,7 +215,7 @@ grow(rect float4, c Ctx):
 	r = float4{min(r.x, rect.x + c.ox - 2.0), min(r.y, rect.y + c.oy - 2.0), max(r.z, rect.x + rect.z + c.ox + 2.0), max(r.w, rect.y + rect.w + c.oy + 2.0)}
 composite(src int, alpha real, area float4, ctx int):
 	sz := float4{area.x / WIDTH, area.y / HEIGHT, (area.x + area.z) / WIDTH, (area.y + area.w) / HEIGHT}
-	push(8, 0, area, zero(), float4{1.0, 1.0, 1.0, alpha as f32}, zero(), float4{0.0, 0.0, area.z, area.w}, sz, ctx, -(src + 1))
+	push(8, 0, float4{area.x, area.y - LIFT, area.z, area.w}, zero(), float4{1.0, 1.0, 1.0, alpha as f32}, zero(), float4{0.0, 0.0, area.z, area.w}, sz, ctx, -(src + 1))
 groupbegin() int:
 	prev := CUR
 	DEPTH += 1
@@ -246,7 +247,7 @@ blurpass(target int, src int, kind int, area float4, dx real, dy real, sigma rea
 	CUR = target; DEPTH = 0
 	FRESH = true
 	sz := float4{area.x / WIDTH, area.y / HEIGHT, (area.x + area.z) / WIDTH, (area.y + area.w) / HEIGHT}
-	push(10, kind, area, zero(), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{(dx / WIDTH) as f32, (dy / HEIGHT) as f32, sigma as f32, 0.0}, sz, 0, -(src + 1))
+	push(10, kind, float4{area.x, area.y - LIFT, area.z, area.w}, zero(), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{(dx / WIDTH) as f32, (dy / HEIGHT) as f32, sigma as f32, 0.0}, sz, 0, -(src + 1))
 	CUR = keep; DEPTH = deep
 	FRESH = false
 backdrop(b int, x real, y real, alpha real, ctx int):
@@ -569,7 +570,7 @@ box(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, b
 hit(node int, kind int, x real, y real, w real, h real, ctx int):
 	c := CTXS[ctx]; r := bounds(device(x, y, w, h), c)
 	k := float4{max(r.x, c.clip.x), max(r.y, c.clip.y), min(r.z, c.clip.z), min(r.w, c.clip.w)}
-	if node != 0 && k.z > k.x && k.w > k.y: HITS.push(Hit{node as i32, kind as i32, k})
+	if node != 0 && k.z > k.x && k.w > k.y: HITS.push(Hit{node as i32, kind as i32, float4{k.x, k.y - LIFT, k.z, k.w - LIFT}})
 decorate(b int, x real, y real, ctx int):
 	let B .= layout::BOXES[b]
 	if B.kind == layout::TEXT || B.kind == layout::INLINE || B.kind == layout::BR: return
@@ -686,7 +687,7 @@ readable(i int, x real, y real, ctx int):
 	v := float4{max(r.x, c.clip.x), max(r.y, c.clip.y), min(r.z, c.clip.z), min(r.w, c.clip.w)}
 	if v.z <= v.x || v.w <= v.y: return
 	j := READABLE.len
-	READABLE.push(Readable{n, i, v, r.x, (r.z - r.x) / f.w})
+	READABLE.push(Readable{n, i, float4{v.x, v.y - LIFT, v.z, v.w - LIFT}, r.x, (r.z - r.x) / f.w})
 	if j < MARKS.len && MARKS[j].node == n && MARKS[j].frag == i && MARKS[j].wide > 0.0:
 		fill(x + MARKS[j].left, y, MARKS[j].wide, f.h, zero(), 0x997e602d as u32, ctx)
 textfrag(i int, ox real, oy real, ctx int):
@@ -1221,7 +1222,7 @@ begin(w int, h int):
 		FULL = false
 		resetatlas()
 	full := float4{0.0, 0.0, w as f32, h as f32}
-	CTXS.push(Ctx{full, full, zero(), float4{1.0, 0.0, 0.0, 1.0}, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0})
+	CTXS.push(Ctx{full, full, zero(), float4{1.0, 0.0, 0.0, 1.0}, 0.0, LIFT, 1.0, 1.0, 0.0, 0.0})
 tree(root int):
 	stacking(root, 0.0, 0.0, 0)
 	if BLURRED:

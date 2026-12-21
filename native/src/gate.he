@@ -12,6 +12,9 @@ use lang
 use e2e
 use eyes
 use panels
+use dsk
+use dstr
+use dtop
 use net.http
 use json
 use os
@@ -20,6 +23,12 @@ use crypto.hash
 use crypto.aead
 use crypto.rand
 MODE ~= 0
+HOLD ~= false
+showing() bool: MODE != 0
+restart(a app::App&): bye(); HOLD = true; flush("", ""); welcome()
+again():
+	u := copy(URL)
+	if MODE == 1: welcome() else if MODE == 2: login(u[..])
 URL byte[>..] ~= []
 BOUND ~= false
 REQ net::Http[>..] ~= []
@@ -372,7 +381,7 @@ welcome():
 	reset()
 	page::PLUGINS.clear()
 	r := root()
-	page::open(r[..], "", "/index.html", sheet(r[..])[..], "/../i18n/own-EN.json", str(app::dir(), "/web-cache")[..])
+	page::open(r[..], "", "/index.html", sheet(r[..])[..], if dstr::PTBR { "/../i18n/own-PT_BR.json" } else { "/../i18n/own-EN.json" }, str(app::dir(), "/web-cache")[..])
 	view::reset()
 login(raw const byte[:]):
 	MODE = 2
@@ -381,7 +390,7 @@ login(raw const byte[:]):
 	URL = copy(url)
 	page::OWN = str(pickcss())
 	page::PLUGINS.clear()
-	page::open(url[..], "", "/index.html", "/css/style.css", "en", str(app::dir(), "/web-cache")[..])
+	page::open(url[..], "", "/index.html", "/css/style.css", "auto", str(app::dir(), "/web-cache")[..])
 	view::reset()
 	k ~= 0
 	for p ["/api/public-config", "/api/version", "/api/auth/registration-info", "/api/auth/guest-info"]:
@@ -435,7 +444,7 @@ agreed() bool:
 	if !ticked("eula-checkbox"): say("auth.errors.must_accept_tos"); return false
 	true
 auth(a app::App&, mode int, user const byte[:], pass const byte[:], extra const byte[:]):
-	at ~= -1
+	at ~= -1; HOLD = false
 	for i a.srv.len:
 		if mode < 4 && a.srv[i].token.len == 0 && same(a.srv[i].base[..], URL[..]): at = i
 	if at >= 0: a.at = at
@@ -514,6 +523,8 @@ address(a app::App&):
 		if trim(t[..]).len > 0: say("welcome.error.invalidUrl")
 		return
 	keep(o[..], ticked("chk-remember"))
+	j := listed(a, o[..])
+	if j >= 0 && a.srv[j].token.len > 0: a.at = j; HOLD = false; return
 	JOINING = true
 	login(o[..])
 pickcss() const byte[:]: "#haven-switch-server-btn{position:fixed;bottom:32px;left:50%;transform:translateX(-50%);z-index:9998;padding:8px 24px;background:var(--bg-card,#1a1a2e);border:1px solid var(--border,#444);border-radius:8px;color:var(--text-secondary,#aaa);font-size:13px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3)}#haven-switch-server-btn:hover{background:var(--bg-hover,rgba(255,255,255,.08));color:var(--text-primary,#fff);border-color:var(--accent,#6b4fdb)}#haven-server-picker-overlay{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:99999;display:flex;align-items:center;justify-content:center}#haven-server-picker{background:var(--bg-card,#1a1a2e);border:1px solid var(--border,#444);border-radius:12px;padding:24px;width:400px;max-width:90vw;max-height:80vh;overflow-y:auto;box-shadow:0 8px 32px rgba(0,0,0,.5)}#haven-server-picker h3{margin:0 0 16px;color:var(--text-primary,#fff);font-size:18px;text-align:center}.hsp-form{display:flex;gap:8px}.hsp-form input{flex:1;padding:8px 12px;border-radius:6px;border:1px solid var(--border,#444);background:var(--bg-primary,#0d0d1a);color:var(--text-primary,#fff);font-size:13px}.hsp-form button{padding:8px 16px;border-radius:6px;border:none;background:var(--accent,#6b4fdb);color:#fff;font-size:13px;cursor:pointer}.hsp-error{color:#ef4444;font-size:12px;margin-top:8px;text-align:center}.hsp-divider-label{color:var(--text-muted,#666);font-size:11px;text-transform:uppercase;margin:16px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--border,#333)}.hsp-server-item{display:flex;align-items:center;padding:8px 10px;border-radius:6px;cursor:pointer}.hsp-server-item:hover{background:var(--bg-hover,rgba(255,255,255,.05))}.hsp-server-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.hsp-server-name{color:var(--text-primary,#fff);font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hsp-server-url-label{color:var(--text-muted,#666);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hsp-remove-btn{background:transparent;border:none;color:var(--text-muted,#666);font-size:18px;cursor:pointer;padding:4px 8px}.hsp-cancel{display:block;width:100%;margin-top:16px;padding:8px;background:transparent;border:1px solid var(--border,#444);border-radius:6px;color:var(--text-secondary,#aaa);font-size:13px;cursor:pointer}"
@@ -572,7 +583,7 @@ hop(a app::App&, raw const byte[:]):
 	flush(o[..], sk[..])
 	j := listed(a, o[..])
 	if j >= 0: a.at = j
-	if j >= 0 && a.srv[j].token.len > 0: return
+	if j >= 0 && a.srv[j].token.len > 0: HOLD = false; return
 	login(o[..])
 key(e gfx::Event) bool:
 	if MODE != 2 || e.kind != gfx::EVENT_KEY || !e.down: return false
@@ -760,7 +771,7 @@ bind():
 		box := page::el("server-url")
 		if box != 0: page::attr(box, "data-submit", "1")
 		sel := page::el("language-select")
-		if sel != 0: la := page::tr("language.automatic"); page::fill(sel, str("<option value=\"auto\">", if la[..] == "language.automatic" { "Automatic" } else { la[..] }, "</option>")[..])
+		if sel != 0: page::fill(sel, str("<option value=\"auto\">", dstr::t("language.automatic"), "</option><option value=\"en\">English</option><option value=\"pt-BR\">Português (Brasil)</option>")[..]); hin::setvalue(sel, dtop::tongue()[..])
 		if app::envs("HN_MOBILE").len > 0:
 			show("card-host", false)
 			tg := view::classed(page::el("page-choose"), "tagline")
@@ -800,7 +811,7 @@ fetched(a app::App&):
 				if st == 200:
 					tok := core::gs(d, r, "token")
 					if tok.len > 0:
-						a.srv.push(core::Srv{base: copy(URL), token: tok, st: core::S_OFF, retry: 0.0, kdir: app::dir()}); a.at = a.srv.len - 1; app::save(a)
+						a.srv.push(core::Srv{base: copy(URL), token: tok, st: core::S_OFF, retry: 0.0, kdir: app::dir()}); a.at = a.srv.len - 1; HOLD = false; app::save(a)
 				else:
 					em := core::gs(d, r, "error"); fallback := page::tr("auth.errors.recovery_failed"); error(if em.len > 0 { em[..] } else { fallback[..] })
 			else if w == 5:
@@ -830,7 +841,9 @@ events(a app::App&):
 				v := hin::value(page::el("hsp-url-input"))
 				hop(a, v[..])
 			else: submit(a, formof(n)[..])
+		else if o.kind == hin::CHANGE && MODE == 1 && n == page::el("language-select"): v := hin::value(n); dsk::speak(v[..])
 		else if o.kind == hin::CHANGE && MODE == 1: connectable()
+		else if o.kind == hin::CONTEXT: dsk::context(a, n, o.x as real, o.y as real)
 	hin::OUT.clear()
 failed(a app::App&):
 	if MODE != 2 || page::STAGE != -1: return

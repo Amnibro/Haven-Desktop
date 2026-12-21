@@ -1,3 +1,4 @@
+use proc
 use core
 use app
 use ctl
@@ -5,6 +6,7 @@ use gate
 use page
 use clips
 use shell
+use dtop
 use os
 use gfx
 use ui
@@ -12,7 +14,7 @@ main():
 	av := args(); word byte[>..] ~= []; hid ~= false; i ~= 1
 	while i < av.len:
 		cur := av[i]
-		if cur == "--version" || cur == "-V": write_stdout("haven-desktop 3.1.9\n"); exit(0)
+		if cur == "--version" || cur == "-V": write_stdout(str("haven-desktop ", dtop::VERSION, "\n")[..]); exit(0)
 		else if cur == "--hidden": hid = true
 		else if starts_with(cur, "--user-data-dir="): app::DIR_OV = str(cur[16..cur.len])
 		else if cur == "--user-data-dir" && i + 1 < av.len: i += 1; app::DIR_OV = str(av[i])
@@ -25,7 +27,10 @@ main():
 	if word.len > 0: write_file_atomic(str(app::dir(), "/wake")[..], word[..])
 	if tu.len == 0: app::load(a); gate::seed(a)
 	if tu.len > 0: a.keep = false; a.srv.push(core::Srv{}); a.srv[0].kdir = app::dir(); core::sign_in(a.srv[0], tu[..], app::envs("HN_USER")[..], app::envs("HN_PASS")[..])
-	if !gfx::open("Haven", app::WINW, app::WINH, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int): print("no window: ", gfx::error()[..]); exit(1)
+	how := (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int | dtop::boot()
+	if !gfx::open("Haven", app::WINW, app::WINH, how):
+		proc::set_env("VK_LOADER_DRIVERS_SELECT", "", true); proc::set_env("SDL_VIDEO_DRIVER", "", true)
+		if !gfx::open("Haven", app::WINW, app::WINH, how): print("no window: ", gfx::error()[..]); exit(1)
 	g app::Art ~= app::Art{}; old := app::envs("HN_OLD").len > 0; c := app::start(a, g, old)
 	sc := app::envs("HN_SCALE"); sv, sok := parse_flt(sc[..]); ps := if sok && sv >= 1.0 && sv <= 4.0 { sv } else { 1.0 }
 	if !old: page::begin(ps)
