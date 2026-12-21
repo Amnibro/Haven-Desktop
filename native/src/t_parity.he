@@ -240,3 +240,15 @@ main():
 	before := vmsg::me(a); again := vmsg::me(a)
 	a.info = str("{}"); a.settings = str("{}"); changed := vmsg::me(a)
 	check(before.admin && again.nogif && !changed.admin && !changed.nogif, "permissions and GIF availability follow changed server data")
+	check(gfx::misuse_count() == 0, "expired focus handles a missing window safely")
+	if app::envs("HN_TEST_WINDOW").len > 0:
+		check(gfx::open("Window bounds", 1280, 800, gfx::PRESENT_ON_WORK as int), "open the test window")
+		page::WIDE = 1280; page::TALL = 800
+		count := page::RESHEETS
+		page::safe_update()
+		check(page::SAFET == 0 && page::SAFEL == 0 && page::SAFEB == 0 && page::SAFER == 0, "window has no safe area insets")
+		check(page::RESHEETS == count, "skip the redundant first stylesheet rebuild")
+		page::SAFET = 7; page::SAFECSS = str("body{padding-top:7px}")
+		page::safe_update(); page::safe_update()
+		check(page::RESHEETS == count + 1 && page::SAFECSS.len == 0, "clear old safe area rules once")
+		gfx::close()
