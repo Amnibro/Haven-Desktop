@@ -1,5 +1,6 @@
 namespace paint
 use hv_dom
+use hv_anim
 use hv_style
 use hv_value
 use hv_font
@@ -15,6 +16,49 @@ struct Batch { first i32, count i32, tex i32, target i32, fresh bool }
 struct Ctx { clip float4, rclip float4, cradii float4, m float4, ox f32, oy f32, alpha f32, bright f32, gray f32, poly f32 }
 struct Slot { x i32, y i32, w i32, h i32, left i32, top i32, color bool }
 struct Img { tex gfx::Texture, w i32, h i32, at int, changing bool, frame gfx::Texture, animated bool }
+struct Decoration { box int = 0, base int = 0, x real = 0.0, y real = 0.0, offset int = -1, from int = 0, count int = 0 }
+MOTION Decoration[>..] ~= []
+SAMPLERS int[>..] ~= []
+RECORD ~= false
+REWRITE ~= -1
+START_AT ~= 0
+END_AT ~= 0
+SAMPLE_AT ~= 0
+MATCH ~= false
+PATCHED ~= 0
+capture(b int, x real, y real, base int):
+	let B .= layout::BOXES[b]
+	if (B.flags & (layout::BEFORE | layout::AFTER)) == 0 || B.first != 0 || B.fc != 0: return
+	let s .= layout::st(b)
+	if s.anim <= 0 || s.pe == 0 || s.position != style::P_ABS || s.poly != 0 || s.mask != 0 || s.fblur > 0.0 || s.bblur > 0.0 || s.nlayers == 0: return
+	for i s.nlayers:
+		u := style::LAYERS[s.layers+i].url
+		if u > 0 && hasimage(u): return
+	MOTION.push(Decoration{box:b,base:base,x:x,y:y})
+redraw(upload bool = true) bool:
+	if FULL || BLURRED || POLYS.len != 0 || MOTION.len == 0 || MOTION.len != anim::HELD.len: return false
+	for h anim::HELD:
+		got ~= false
+		for m MOTION:
+			if m.offset < 0 || m.box >= layout::BOXES.len || m.base >= CTXS.len: return false
+			if layout::BOXES[m.box].st == h.st: got = true
+		if !got: return false
+	ctxs := CTXS.len
+	MATCH = true
+	for m MOTION:
+		START_AT = m.offset; END_AT = m.offset+m.count; SAMPLE_AT = m.from; REWRITE = START_AT
+		ctx := effects(m.box,m.x,m.y,m.base)
+		decorate(m.box,m.x,m.y,ctx)
+		if REWRITE != END_AT: MATCH = false
+		REWRITE = -1
+		if !MATCH: break
+	CTXS.resize(ctxs,CTXS[0])
+	if !MATCH || FULL: return false
+	if upload:
+		for m MOTION:
+			if m.count > 0 && !gfx::update_buffer(BUF,m.offset*192,bytes_of(INSTS[m.offset..m.offset+m.count])): return false
+		PATCHED += 1
+	true
 struct Hit { node i32, kind i32, r float4 }
 struct Later { box i32, x f32, y f32, ctx i32, z i32, ctxroot bool }
 INSTS Inst[>..<] ~= []
@@ -306,7 +350,13 @@ push(kind int, flags int, rect float4, radii float4, c0 float4, c1 float4, param
 	if c.m.x == 1.0 && c.m.y == 0.0 && c.m.z == 0.0 && c.m.w == 1.0:
 		if rect.x + c.ox > c.clip.z + 2.0 || rect.y + c.oy > c.clip.w + 2.0 || rect.x + rect.z + c.ox < c.clip.x - 2.0 || rect.y + rect.w + c.oy < c.clip.y - 2.0: return
 	if tex > 0 && tex < POSTER: IMGS[tex - 1].at = STAMP
-	INSTS.push(Inst{rect, c.clip, c.rclip, radii, c.cradii, c0, c1, param, uv, c.m, float4{c.ox, c.oy, kind as f32, flags as f32}, float4{c.bright, c.gray, c.alpha, c.poly}})
+	item := Inst{rect, c.clip, c.rclip, radii, c.cradii, c0, c1, param, uv, c.m, float4{c.ox, c.oy, kind as f32, flags as f32}, float4{c.bright, c.gray, c.alpha, c.poly}}
+	if REWRITE >= 0:
+		if REWRITE >= END_AT || SAMPLERS[SAMPLE_AT + REWRITE - START_AT] != tex: MATCH = false; return
+		INSTS[REWRITE] = item
+		REWRITE += 1; return
+	if RECORD: SAMPLERS.push(tex)
+	INSTS.push(item)
 	i := INSTS.len - 1
 	if DEPTH > 0: grow(rect, c)
 	if BATCHES.len == 0 || FRESH || BATCHES[BATCHES.len - 1].target != CUR:
@@ -579,7 +629,13 @@ decorate(b int, x real, y real, ctx int):
 	if B.kind == layout::TEXT || B.kind == layout::INLINE || B.kind == layout::BR: return
 	let s .= layout::st(b)
 	if s.pe == 0 && s.vis != 1: hit(B.node, 0, x, y, B.w, B.h, ctx)
+	mark ~= -1
+	if s.anim > 0 && REWRITE < 0:
+		for i MOTION.len:
+			if MOTION[i].box == b:
+				mark = i; MOTION[i].offset = INSTS.len; MOTION[i].from = SAMPLERS.len; RECORD = true; break
 	if B.node != BACK || s.nlayers > 0: box(s, x, y, B.w, B.h, B.bt, B.br, B.bb, B.bl, ctx, B.node as int)
+	if mark >= 0: RECORD = false; MOTION[mark].count = INSTS.len - MOTION[mark].offset
 atlasput(w int, h int) int, int:
 	if AX + w + 1 > ASIZE:
 		AY += ASH + 1; AX = 1; ASH = 0
@@ -852,6 +908,7 @@ recursive collect(b int, x real, y real, ctx int, pctx int):
 					cx = nx; cy = ny
 				if s.display != style::D_NONE:
 					base := if s.position == style::P_FIXED { 0 } else if s.position == style::P_ABS { apctx } else { inner }
+					if s.anim > 0: capture(c,cx,cy,base)
 					cc := effects(c, cx, cy, base)
 					root := stackroot(c)
 					LATER.push(Later{c as i32, cx as f32, cy as f32, cc as i32, if s.zauto != 0 { 0 } else { s.z }, root})
@@ -1181,7 +1238,7 @@ canvas(root int) u32:
 begin(w int, h int):
 	NEAR.clear(); MOVIES.clear(); MOVIE_SEEN = false
 	READABLE.clear()
-	WIDTH = w; HEIGHT = h; STAMP += 1; GATES.clear()
+	WIDTH = w; HEIGHT = h; STAMP += 1; GATES.clear(); MOTION.clear(); SAMPLERS.clear()
 	INSTS.clear(); POLYS.clear(); BATCHES.clear(); CTXS.clear(); LATER.clear(); HITS.clear()
 	CUR = 0; DEPTH = 0; FRESH = false; BLURRED = false
 	if w != LW || h != LH: surfaces(w, h)
@@ -1223,9 +1280,11 @@ stable(clear u32) int:
 		forget_scene(); return 0
 	raw := bytes_of(INSTS[..])
 	same := BASECOLOR == clear
-	cut ~= 0; limit ~= 0
+	cut ~= 0; limit ~= 0; moving ~= INSTS.len
+	for m MOTION: moving = min(moving,m.offset)
 	for i BATCHES.len:
 		b := BATCHES[i]
+		if b.first + b.count > moving: break
 		if b.tex > 0 && b.tex < POSTER && IMGS[b.tex - 1].changing: break
 		limit = i + 1
 		if !same || i >= HISTORY.len: continue

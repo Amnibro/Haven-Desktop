@@ -288,6 +288,7 @@ step(s const byte[:]):
 			if n >= style::STY.len: continue
 			v := style::STY[n]
 			print("STYLE ",n," ",dom::attrv(n,"class")," bg ",v.bg," corner ",v.rtl.px," position ",v.position," filter ",v.fblur," box ",layout::boxof(n))
+	else if verb == "benchmark": benchmark()
 	else if verb == "loops":
 		for i layout::BOXES.len:
 			b := layout::BOXES[i]; n := b.node as int
@@ -298,7 +299,7 @@ step(s const byte[:]):
 		shown ~= 0
 		for a img::ANIMS:
 			if paint::shown(a.url): shown += 1
-		print("MOTION chat ",paint::CHAT," avatar ",paint::AVATAR," reduced ",paint::REDUCED," visible ",shown," total ",img::ANIMS.len," watched ",paint::GATES.len," loops ",img::CELLS," stamps ",paint::STAMP," replays ",paint::REPLAYS," focus ",gfx::focused()," animation ",anim::RUNNING)
+		print("MOTION chat ",paint::CHAT," avatar ",paint::AVATAR," reduced ",paint::REDUCED," visible ",shown," total ",img::ANIMS.len," watched ",paint::GATES.len," loops ",img::CELLS," stamps ",paint::STAMP," patched ",paint::PATCHED," replays ",paint::REPLAYS," focus ",gfx::focused()," animation ",anim::RUNNING)
 	else if verb == "photo":
 		print("PHOTO open ",lbox::OPEN," item ",lbox::IDX," count ",lbox::IMAGES.len," scale ",lbox::ZOOM," pan ",lbox::TX," ",lbox::TY," geometry ",page::GEOMETRY," menu ",mtools::IMGGEN," copied ",picfile::CLIP.len," save ",picfile::PENDING.len)
 	else if verb == "zoom":
@@ -312,6 +313,31 @@ step(s const byte[:]):
 	else if verb == "shot": gfx::save_png(gfx::screen(), arg); print("SHOT ", arg)
 	else: print("UNKNOWN ", s)
 	flush_stdout()
+benchmark():
+	pass ~= 0; quick ~= 0.0; slow ~= 0.0; anchor := clock()
+	for f 21:
+		now := anchor + (f+1) as real * 0.173
+		start := clock()
+		anim::apply(now,paint::REDUCED)
+		ok := paint::redraw(false)
+		fast := clock() - start
+		snapshot byte[>..] ~= []
+		if ok: snapshot.append(bytes_of(paint::INSTS[..]))
+		then := clock()
+		paint::begin(page::WIDE,page::TALL)
+		paint::tree(page::TOP)
+		elapsed := clock() - then
+		if ok:
+			if snapshot[..] != bytes_of(paint::INSTS[..]): print("FAIL motion mismatch ",f," bytes ",snapshot.len," expected ",paint::INSTS.len * 192); exit(1)
+			pass += 1; quick += fast; slow += elapsed
+		else if f == 0:
+			print("DECOR prepared ",paint::MOTION.len," held ", anim::HELD.len)
+			for h anim::HELD:
+				for b layout::BOXES:
+					if b.st == h.st: print("DECOR ",dom::name(style::ANIMS[h.s.anim-1].name)," children ",b.first," fc ",b.fc," pointer ",h.s.pe," pos ",h.s.position," layers ",h.s.nlayers," flags ",b.flags); break
+		anim::restore()
+	print("BENCH matched ",pass," frames, update us ",(quick*1000000.0/max(pass,1) as real) as int," full paint us ",(slow*1000000.0/max(pass,1) as real) as int," patches ",paint::PATCHED)
+	paint::forget_scene(); hin::REPAINT = true; tick()
 main():
 	testguard::check()
 	app::prepare()

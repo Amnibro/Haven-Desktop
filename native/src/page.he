@@ -679,18 +679,21 @@ render() bool:
 	if BOTTOM != 0: hin::scrollend(BOTTOM, 0.0); BOTTOM = 0
 	if KEEP >= 0.0 && STICK != 0: hin::scrollend(STICK, KEEP,true); KEEP = -1.0
 	if STICK != 0 && STUCK && hin::fromend(STICK) > 0.5: hin::scrollend(STICK, 0.0)
-	if anim::RUNNING && (gfx::focused() || anim::FINITE) && clock() - LASTDRAW >= (if anim::FINITE { 0.016 } else { 0.033 }): hin::REPAINT = true
-	if gfx::focused() && img::play(clock()):
+	now := clock()
+	motion := anim::RUNNING && (gfx::focused() || anim::FINITE) && now - LASTDRAW >= (if anim::FINITE { 0.016 } else { 0.033 })
+	if gfx::focused() && img::play(now):
 		if !hin::REPAINT && !anim::RUNNING && paint::INSTS.len > 0 && !paint::FULL:
 			paint::draw(gfx::screen(),paint::canvas(ROOT),true)
 			LASTDRAW = clock(); faces(); return true
-		hin::REPAINT = true
-	if !hin::REPAINT: faces(); return false
-	hin::caret()
-	anim::apply(clock(),paint::REDUCED)
-	paint::begin(WIDE, TALL)
-	paint::tree(TOP)
-	paint::draw(gfx::screen(), paint::canvas(ROOT))
+		if !motion: hin::REPAINT = true
+	if !hin::REPAINT && !motion: faces(); return false
+	if hin::REPAINT: hin::caret()
+	anim::apply(now,paint::REDUCED)
+	replay := !hin::REPAINT && motion && !anim::FINITE && paint::redraw()
+	if !replay:
+		paint::begin(WIDE, TALL)
+		paint::tree(TOP)
+	paint::draw(gfx::screen(),paint::canvas(ROOT),replay)
 	anim::restore()
 	LASTDRAW = clock()
 	AGAIN = paint::FULL && !AGAIN
