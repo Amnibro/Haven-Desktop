@@ -43,7 +43,7 @@ extern "libc.so.6?" {
 }
 struct Vs { ssrc int = 0, ts int = -1, buf byte[>..] = [], good bool = false, seq int = 0, d vpx::Dec[>..] = [], key bool = false, rgba byte[>..] = [], w int = 0, h int = 0, n int = 0, at real = 0.0, seen real = 0.0 }
 struct Peer { heard real = 0.0, ldn bool = false, tip int = 0, tpt int = 0, tu byte[>..] = [], tw byte[>..] = [], trl byte[>..] = [], tnc byte[>..] = [], tk byte[>..] = [], tst int = 0, trip int = 0, trpt int = 0, ttx real = 0.0, tn int = 0, trn int = 0, tref real = 0.0, tpm int[>..] = [], tpa real = 0.0, via bool = false, ro bool = false, tlc byte[>..] = [], ekk int[>..] = [], ekd byte[>..][>..] = [], ekn int = 0, sen bool = false, rxq int[>..] = [], rk byte[>..] = [], rs byte[>..] = [], txv net::SrtpCtx[>..] = [], vsq int = 0, vok bool = false, vpo int = 96, mp int[>..] = [], md int[>..] = [], sv real = 0.0, vfk bool = false, id int = 0, fd int = -1, lu byte[>..] = [], lp byte[>..] = [], ru byte[>..] = [], rp byte[>..] = [], rfp byte[>..] = [], rip int[>..] = [], rport int[>..] = [], sip int = 0, sport int = 0, d dtls::Dtls[>..] = [], tx net::SrtpCtx[>..] = [], rx net::SrtpCtx[>..] = [], rxv net::SrtpCtx[>..] = [], dec codec::OpusDec[>..] = [], seq int = 0, ts int = 0, ssrc int = 0, pt int = 111, ctl bool = false, tie byte[>..] = [], chk real = 0.0, play uint = 0, rxn int = 0, rxz int = 0, rxs int = 0, rxe real = 0.0, neg bool = false, mls byte[>..][>..] = [], mids byte[>..][>..] = [], bad bool = false, why byte[>..] = [], mv int[>..] = [], vpt int = 0, vs Vs[>..] = [], vss int[>..] = [], vsn byte[>..][>..] = [], pli real = 0.0, vn int = 0, vpk int = 0, vmk int = 0, vbad int = 0, vlost int = 0, vat real = 0.0, vol f32 = 1.0, lvl f32 = 0.0, spk real = 0.0, deaf bool = false, out f32 = 1.0, far f32[>..] = [], farn int = 0, now real = 0.0, stip int = 0, stpt int = 0, stx real = 0.0, stn int = 0, sgot bool = false, lc byte[>..] = [], face gnm::Head = gnm::Head{} }
-struct Call { tuh byte[>..] = [], tup int = 3478, tuu byte[>..] = [], tuw byte[>..] = [], tip int = 0, ro bool = false, sb f32[>..] = [], sbp int = 0, sk byte[>..] = [], skid int = 0, sctr int = 1, sen bool = false, uid int = 0, eku int[>..] = [], ekk int[>..] = [], ekd byte[>..][>..] = [], e2 bool = false, vid int = 0, vsid byte[>..] = [], src cam::Src[>..] = [], venc vpx::Enc[>..] = [], vkey bool = false, vkt real = 0.0, vfn int = 0, vdir byte[>..] = [], code byte[>..] = [], on bool = false, peers Peer[>..] = [], mic uint = 0, enc codec::OpusEnc[>..] = [], sig byte[>..][>..] = [], tone real = 0.0, ph real = 0.0, next real = 0.0, lip int = 0, mute bool = false, txn int = 0, quiet bool = false, deaf bool = false, dm bool = false, ptt bool = false, hold bool = false, mode int = 1, sens int = 10, lvl f32 = 0.0, spk real = 0.0, talk bool = false, out int = 100, ec bool = false, listen bool = false, din byte[>..] = [], dout byte[>..] = [], pp uint = 0, es uint = 0, at real = 0.0, sth byte[>..] = [], stp int = 3478, stip int = 0, face gnm::Head = gnm::Head{} }
+struct Call { video_due real = 0.0, frame_due real = 0.0, tuh byte[>..] = [], tup int = 3478, tuu byte[>..] = [], tuw byte[>..] = [], tip int = 0, ro bool = false, sb f32[>..] = [], sbp int = 0, sk byte[>..] = [], skid int = 0, sctr int = 1, sen bool = false, uid int = 0, eku int[>..] = [], ekk int[>..] = [], ekd byte[>..][>..] = [], e2 bool = false, vid int = 0, vsid byte[>..] = [], src cam::Src[>..] = [], venc vpx::Enc[>..] = [], vkey bool = false, vkt real = 0.0, vfn int = 0, vdir byte[>..] = [], code byte[>..] = [], on bool = false, peers Peer[>..] = [], mic uint = 0, enc codec::OpusEnc[>..] = [], sig byte[>..][>..] = [], tone real = 0.0, ph real = 0.0, next real = 0.0, lip int = 0, mute bool = false, txn int = 0, quiet bool = false, deaf bool = false, dm bool = false, ptt bool = false, hold bool = false, mode int = 1, sens int = 10, lvl f32 = 0.0, spk real = 0.0, talk bool = false, out int = 100, ec bool = false, listen bool = false, din byte[>..] = [], dout byte[>..] = [], pp uint = 0, es uint = 0, at real = 0.0, sth byte[>..] = [], stp int = 3478, stip int = 0, face gnm::Head = gnm::Head{} }
 OUT ~= 4294967295
 rnd(n int) byte[>..]:
 	b := crypto::random_bytes(n); x := "0123456789abcdef"; o byte[>..] ~= []
@@ -509,7 +509,7 @@ join(c Call&, code const byte[:], now real):
 	reopen(c); c.talk = false; c.spk = 0.0
 	say(c, "voice-join", str("{\"code\":\"", c.code, "\"", if c.e2 { ",\"voiceE2ee\":true" } else { "" }, "}")[..])
 video_off(c Call&):
-	was := c.vid; c.vid = 0; gnm::reset(c.face)
+	was := c.vid; c.vid = 0; c.video_due = 0.0; c.frame_due = 0.0; gnm::reset(c.face)
 	if c.src.len > 0: cam::close(c.src[0])
 	if c.venc.len > 0: vpx::eclose(c.venc[0])
 	c.src.clear(); c.venc.clear()
@@ -518,7 +518,7 @@ video_off(c Call&):
 video_on(c Call&, kind int, dir const byte[:]) bool:
 	video_off(c); c.src.push(cam::Src{}); id := rnd(4)
 	if !cam::open(c.src[0], kind, dir): c.src.clear(); return false
-	c.vid = kind; c.vsid = str("haven-", if kind == 2 { "screen" } else { "cam" }, "-", id[0] as int, id[1] as int, id[2] as int, id[3] as int); c.vkey = true; c.vfn = 0; if kind == 1: gnm::bind(c.face)
+	c.frame_due = clock() + 7.0; c.vid = kind; c.vsid = str("haven-", if kind == 2 { "screen" } else { "cam" }, "-", id[0] as int, id[1] as int, id[2] as int, id[3] as int); c.vkey = true; c.vfn = 0; if kind == 1: gnm::bind(c.face)
 	for i c.peers.len { c.peers[i].sv = 0.0 }
 	true
 vstep(c Call&, now real):
@@ -534,13 +534,13 @@ vstep(c Call&, now real):
 	key := c.vkey || now - c.vkt > 2.0
 	if !vpx::encode(c.venc[0], c.src[0].px[..], (now * 1000.0) as int, key, buf): return
 	if key: c.vkt = now; c.vkey = false
-	c.vfn += 1
+	c.vfn += 1; c.frame_due = now + 7.0
 	vf := if c.sen && c.sk.len == 44 && buf.len > 0 { eseal(c, buf[..], true) } else { copy(buf) }
 	if vf.len > 0 { for i c.peers.len { vsend(c.peers[i], vf[..], ((now * 90000.0) as int) & 0xffffffff) } }
 leave(c Call&):
 	if c.src.len > 0: cam::close(c.src[0])
 	if c.venc.len > 0: vpx::eclose(c.venc[0])
-	c.src.clear(); c.venc.clear(); c.vid = 0; gnm::reset(c.face)
+	c.src.clear(); c.venc.clear(); c.vid = 0; c.video_due = 0.0; c.frame_due = 0.0; gnm::reset(c.face)
 	for i c.peers.len { drop(c.peers[i]) }
 	c.peers.clear()
 	c.sk.clear(); c.sen = false; c.sctr = 1; c.eku.clear(); c.ekk.clear(); c.ekd.clear()

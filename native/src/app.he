@@ -12,6 +12,7 @@ use gif
 use proc
 use input_hook
 use gnm
+use cam
 use codec.wav
 use os
 use gfx
@@ -1404,11 +1405,26 @@ submit_chat(a App&):
 	ok := if group { core::queue_post(a.srv[a.at],tx[..],a.reply) } else if a.bl == 0 { a.edit == 0 } else if command { true } else if a.edit > 0 { core::edit(a.srv[a.at], a.edit, tx[..]) } else { core::say(a.srv[a.at], tx[..], a.reply) }
 	if ok && !group && !command && a.edit == 0 && a.srv[a.at].att.len > 0: core::flush_att(a.srv[a.at])
 	if ok: a.bl = 0; a.reply = 0; a.edit = 0; a.srv[a.at].bottom = true
+camera_step(s core::Srv&, now real):
+	if !core::in_call(s): return
+	if s.call[0].video_due > 0.0:
+		if now >= s.call[0].video_due || s.st != core::S_LIVE: core::call_leave(s); core::note(s,"Video call could not connect. Check your voice access and try again.",true); return
+		if core::vu_at(s,s.uid) < 0: return
+		s.call[0].video_due = 0.0; core::call_video(s,1)
+		if s.call[0].vid != 1: core::call_leave(s); core::note(s,"Camera unavailable. Check permissions or start a voice call.",true)
+		return
+	if s.call[0].vid != 1 || s.call[0].src.len == 0: return
+	handle := s.call[0].src[0].cam
+	denied := handle != 0 && cam::c_perm(handle) < 0
+	if denied || (s.call[0].frame_due > 0.0 && now >= s.call[0].frame_due):
+		core::call_video(s,0); core::note(s,if denied { "Camera permission denied. Voice is still on." } else { "No camera frames. Check your camera and retry. Voice is still on." },true)
 step(a App&, g Art&, n int, panel int = 0) int:
 	sig ~= 0; rv ~= a.srv.len; drops := gfx::dropped_files()
 	for i a.srv.len:
 		if i != a.at && core::in_call(a.srv[i]): core::call_leave(a.srv[i])
-		core::pump(a.srv[i]); sig += a.srv[i].token.len * (i + 1) + a.srv[i].tv * 31; rv += a.srv[i].rev * 7 + a.srv[i].st
+		core::pump(a.srv[i])
+		if core::in_call(a.srv[i]): camera_step(a.srv[i],clock())
+		sig += a.srv[i].token.len * (i + 1) + a.srv[i].tv * 31; rv += a.srv[i].rev * 7 + a.srv[i].st
 	if sig != a.sig && a.keep: save(a)
 	a.sig = sig; a.at = if a.at < 0 || a.at >= a.srv.len { 0 } else { a.at }; g.fno = n
 	live := signed(a)
@@ -1448,14 +1464,15 @@ tail(a App&, g Art&):
 	a.pfq = 0
 	if live && a.send: submit_chat(a)
 	a.send = false
-	rc byte[>..] ~= []; jn := a.ring == 1 || a.ring == 4
+	rc byte[>..] ~= []; video := live && a.ring == 10 && !core::in_call(a.srv[a.at]); answer := live && a.ring == 4 && a.srv[a.at].rcode.len > 0; jn := a.ring == 1 || answer || video
 	if live && jn: vapply(a)
 	if live && a.ring == 7: core::call_deafen(a.srv[a.at])
 	if live && a.ring == 8: core::call_video(a.srv[a.at], 1)
 	if live && a.ring == 9: core::call_video(a.srv[a.at], 2)
-	if live && a.ring == 4: rc.append(a.srv[a.at].rcode[..]); a.srv[a.at].rcode.clear(); core::enter(a.srv[a.at], rc[..]); core::call_join(a.srv[a.at], 0.0, false)
+	if answer: rc.append(a.srv[a.at].rcode[..]); a.srv[a.at].rcode.clear(); core::enter(a.srv[a.at], rc[..])
 	if live && a.ring == 5: core::decline(a.srv[a.at])
-	if live && a.ring == 1: core::call_join(a.srv[a.at], 0.0, false)
+	if live && jn: core::call_join(a.srv[a.at], 0.0, false)
+	if video && core::in_call(a.srv[a.at]): a.srv[a.at].call[0].video_due = clock() + 12.0
 	if live && jn && a.vmj && core::in_call(a.srv[a.at]) && !a.srv[a.at].call[0].mute: core::call_mute(a.srv[a.at])
 	if a.vdirty && !gfx::mouse_down(1): a.vdirty = false; prefs(a, true); save(a)
 	if live && a.ring == 2: core::call_leave(a.srv[a.at])

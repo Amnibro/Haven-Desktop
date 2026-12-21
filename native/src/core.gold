@@ -1103,10 +1103,27 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 			if ok && k >= 0: remove_at(s.users, k)
 			r = d.nodes[r].next
 		s.rev += 1; return
-	if nm == "dm-call-ring": s.rcode = gs(d, n, "code"); s.rwho = first(gs(d, n, "callerName"), gs(d, n, "username"), str("Someone")); s.alerts.push(str(s.rwho, " is calling")); s.alerts.push(str("Open Haven to answer")); s.alerts.push(str("0")); s.rev += 1; return
-	if nm == "dm-call-ring-stop" || nm == "dm-call-ended": s.rcode.clear(); s.rev += 1; return
-	if nm == "dm-call-declined": note(s, str(gs(d, n, lang::t("username")), lang::t(" declined the call"))[..]); return
-	if nm == "dm-call-unanswered": note(s, lang::t("Nobody answered the call")); return
+	if nm == "dm-call-ring" || nm == "dm-call-state":
+		item ~= if nm == "dm-call-ring" { n } else { kids(d,json::member(d,n,"calls")) }
+		if nm == "dm-call-state" && s.rcode.len > 0: s.rcode.clear(); s.rev += 1
+		while item >= 0:
+			cc := gs(d,item,"code"); expiry := gi(d,item,"expiresAt")
+			if cc.len > 0 && cc[..] != s.rcode[..] && (!in_call(s) || s.call[0].code[..] != cc[..]) && (nm == "dm-call-ring" || gb(d,item,"ringing")) && (expiry == 0 || expiry > time() as int * 1000):
+				s.rcode = copy(cc); s.rwho = first(gs(d,item,"groupName"),gs(d,item,"callerName"),first(gs(d,item,"username"),str("Someone"),str("")))
+				s.alerts.push(str(s.rwho," is calling")); s.alerts.push(str("Open Haven to answer")); s.alerts.push(str("0")); s.rev += 1; return
+			if nm == "dm-call-ring": break
+			item = d.nodes[item].next
+		return
+	if nm == "dm-call-ring-stop" || nm == "dm-call-ended":
+		if s.rcode.len > 0 && gs(d,n,"code")[..] == s.rcode[..]: s.rcode.clear(); s.rev += 1
+		return
+	if nm == "dm-call-declined" || nm == "dm-call-unanswered":
+		if !in_call(s) || gs(d,n,"code")[..] != s.call[0].code[..]: return
+		if nm == "dm-call-declined":
+			if gi(d,n,"userId") != s.uid: note(s,str(gs(d,n,"username"),lang::t(" declined the call"))[..])
+			return
+		if s.vu.len < 2: call_leave(s); note(s,lang::t(if gs(d,n,"reason")[..] == "declined" { "Call declined" } else { "Nobody answered the call" }))
+		return
 	if nm == "group-roster" || nm == "group-keys":
 		g := gfind(s, gs(d, n, "code")[..])
 		if g >= 0 && nm == "group-roster": s.gr[g].roster = node(d, n)
@@ -1209,6 +1226,9 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		w ~= kids(d, json::member(d, n, "users")); was := s.vu.len; now := json::count(d, json::member(d, n, "users")); s.vu.clear()
 		if was > 0 && now != was: s.cues.push(str(if now > was { "join" } else { "leave" }))
 		while w >= 0: s.vu.push(Voice{id: gi(d, w, "id"), name: gs(d, w, "username"), mute: gb(d, w, "isMuted"), deaf: gb(d, w, "isDeafened"), listen: gb(d, w, "isListening")}); w = d.nodes[w].next
+		if was == 2 && now == 1 && vu_at(s,s.uid) >= 0:
+			room := find_chan(s,s.call[0].code[..])
+			if room >= 0 && s.chans[room].dm && !s.chans[room].group: call_leave(s); note(s,lang::t("Call ended"))
 		z5 ~= 0
 		for i s.vst.len { if vu_at(s, s.vst[i].id) < 0 { s.vst[i].camon = false; s.vst[i].scron = false; s.vst[i].hide = false; s.vst[i].hidec = false; s.vst[i].watch = false; s.vst[i].sentk = 0; s.vst[i].got = false } }
 		for i s.vu.len { z5 = vst_at(s, s.vu[i].id) }

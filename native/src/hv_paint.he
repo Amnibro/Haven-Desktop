@@ -100,8 +100,11 @@ resetatlas():
 	AX = 1; AY = 1; ASH = 0
 	a := bytes(ASIZE * ASIZE * 4)
 	gfx::update_texture(ATLAS, a[..])
-image(url int, rgba byte[:], w int, h int):
+image(url int, rgba byte[:], w int, h int, opaque bool = false):
 	if w <= 0 || h <= 0 || rgba.len < w * h * 4: return
+	k := IKEYS.get(url as i32, 0 as i32)
+	if opaque && k > 0 && IMGS[k-1].w == w && IMGS[k-1].h == h:
+		gfx::update_texture(IMGS[k-1].tex,rgba[..w*h*4]); IMGS[k-1].changing = true; return
 	px byte[>..] ~= []
 	px.append(rgba[..w * h * 4])
 	for i w * h:
@@ -110,7 +113,6 @@ image(url int, rgba byte[:], w int, h int):
 		px[i * 4] = (px[i * 4] as int * a / 255) as byte
 		px[i * 4 + 1] = (px[i * 4 + 1] as int * a / 255) as byte
 		px[i * 4 + 2] = (px[i * 4 + 2] as int * a / 255) as byte
-	k := IKEYS.get(url as i32, 0 as i32)
 	if k > 0:
 		let m .= IMGS[k - 1]
 		if m.w != w || m.h != h:

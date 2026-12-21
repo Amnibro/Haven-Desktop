@@ -700,6 +700,12 @@ dock(a app::App&, n int) bool:
 	if avt::click(a.srv[a.at], n): return true
 	if named(n, "save-rename-btn") && !avt::commit(a.srv[a.at]): return true
 	if !dmpip::inside(n): return false
+	if named(n,"hv-pip-video") || named(n,"hv-pip-voice"):
+		if core::in_call(a.srv[a.at]) || !vcui::voice_allowed(a.srv[a.at],a.srv[a.at].pip[..]): return true
+		video := named(n,"hv-pip-video"); code := str(a.srv[a.at].pip[..])
+		dmpip::close(a.srv[a.at]); enter(a,code[..])
+		if a.srv[a.at].cur[..] == code[..]: a.ring = if video { 10 } else { 1 }
+		return true
 	if dom::upid(n, "dm-pip-fullscreen") != 0:
 		code byte[>..] ~= []; code.append(a.srv[a.at].pip[..]); dmpip::close(a.srv[a.at]); enter(a, code[..]); return true
 	dmpip::click(a.srv[a.at], n)
@@ -886,7 +892,10 @@ recursive click(a app::App&, n int):
 	if link != 0 && dom::tagname(link) == "a":
 		app::open_url(a.srv[a.at], dom::attrv(link, "href")); return
 	voice := holding(n, "data-join-voice")
-	if voice != 0: enter(a, dom::attrv(voice, "data-join-voice")); a.ring = 1; return
+	if voice != 0:
+		cc := dom::attrv(voice,"data-join-voice")
+		if core::in_call(a.srv[a.at]) && a.srv[a.at].call[0].code[..] == cc: a.ring = 2; return
+		enter(a,cc); a.ring = 1; return
 	cat := upto(n, "category-label")
 	if cat != 0: fold(str("cat:", vfmt::lower(dom::attrv(cat, "data-category")))[..]); return
 	tag := upto(n, "sub-tag-label")
