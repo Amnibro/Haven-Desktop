@@ -4,6 +4,10 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 
 ## Local review build
 
+- Translucent elements share a render pass when their bounds are disjoint. Single draws apply opacity directly.
+- Reuse an unchanged background beneath animated content. Short GIFs replay from GPU memory after their first loop. Extra frames share a 32 MiB pixel budget and a 177-texture limit. Larger animations continue streaming.
+- Startup loads the chosen layout and skips the legacy UI setup. Public immutable uploads can reuse the local copy until the server's freshness limit or seven days.
+- Voice shortcuts use window events while focused. Background shortcuts start during calls. A quick press and release between frames now toggles mute.
 - Server switches clear the old page's text, close pending downloads and release cached image and font bytes. The Linux x86_64 review build returns unused pages of large buffers to the OS.
 - Unfocused windows pause animated GIFs. Idle windows wait for input between network checks. Calls keep their existing polling interval.
 - Hidden panels defer image requests until opened. Downloaded images with fixed dimensions repaint without resizing the whole page.

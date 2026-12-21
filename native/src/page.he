@@ -89,6 +89,29 @@ resolve(u const byte[:], dir const byte[:]) byte[>..]:
 	o byte[>..] ~= []
 	for k parts.len: o.push('/'); o.append(parts[k][..])
 	o
+public_age(head const byte[:]) int:
+	cc := lower(net::http_header(head, "cache-control")[..])
+	pub ~= false; fixed ~= false; ttl ~= 0
+	for raw split(cc[..], ','):
+		k := trim(raw)
+		if k == "public": pub = true
+		if k == "immutable": fixed = true
+		if starts_with(k, "private") || starts_with(k, "no-store") || starts_with(k, "no-cache"): return 0
+		if starts_with(k, "max-age="):
+			n, ok := parse_int(k[8..k.len])
+			if !ok || n <= 0 || ttl != 0: return 0
+			ttl = min(n, 604800)
+	if !pub || !fixed || net::http_header(head, "vary")[..] == "*": return 0
+	old := net::http_header(head, "age")
+	if old.len == 0: return ttl
+	age, ok := parse_int(old[..])
+	if ok && age >= 0 && age < ttl { ttl - age } else { 0 }
+fresh_image(u const byte[:]) bool:
+	if !starts_with(u, "/uploads/"): return false
+	exp byte[>..] ~= []
+	if !read_file(str(cachefile(u), ".until")[..], exp): return false
+	at, ok := parse_int(exp[..])
+	ok && at > time() as int
 start(i int):
 	let j .= JOBS[i]
 	u := j.url[..]
@@ -97,7 +120,7 @@ start(i int):
 		q := find(path[..], "?")
 		j.st = if read_file(path[0..if q < 0 { path.len } else { q }], j.body) { 2 } else { 3 }
 		return
-	if (find(u, "?v=") >= 0 || find(u, "/fonts/") >= 0) && read_file(cachefile(u)[..], j.body) && j.body.len > 0: j.cached = true; j.st = 2; return
+	if (find(u, "?v=") >= 0 || find(u, "/fonts/") >= 0 || (j.img.len > 0 && fresh_image(u))) && read_file(cachefile(u)[..], j.body) && j.body.len > 0: j.cached = true; j.st = 2; return
 	own := u.len > 0 && u[0] == '/'
 	if !own && !starts_with(u, "https://") && !starts_with(u, "http://"): j.st = 3; return
 	full := if own { str(BASE, u) } else { str(u) }
@@ -109,6 +132,9 @@ finish(i int, ok bool):
 	if ok:
 		JOBS[i].body = copy(JOBS[i].h[0].body)
 		if !local(): JOBS[i].cached = write_file_atomic(path[..], JOBS[i].body[..])
+		if JOBS[i].cached && JOBS[i].img.len > 0 && starts_with(JOBS[i].url[..], "/uploads/"):
+			ttl := public_age(JOBS[i].h[0].head[..])
+			if ttl > 0: write_file_atomic(str(path, ".until")[..], str((time() as int) + ttl)[..])
 	else: JOBS[i].cached = read_file(path[..], JOBS[i].body)
 	JOBS[i].st = if ok || JOBS[i].body.len > 0 { 2 } else { 3 }
 	if JOBS[i].h[0].c.fd >= 0: net::tls_close(JOBS[i].h[0].c)
@@ -139,6 +165,7 @@ arrived(i int):
 			hin::REPAINT = true
 			if !hin::RELAYOUT && img::needs_size(JOBS[i].img[..]): hin::RELAYOUT = true
 	if JOBS[i].cached && (JOBS[i].img.len > 0 || starts_with(u[..], "/fonts/")): JOBS[i].body = []
+	if STAGE == 3 && u[..] == LAYOUT[..] && JOBS[i].st == 2: resheet()
 parent(u const byte[:]) byte[>..]:
 	i ~= u.len
 	while i > 0 && u[i - 1] != '/': i -= 1
@@ -425,6 +452,7 @@ extra(text const byte[:]):
 layout(p const byte[:]):
 	if LAYOUT[..] == p: return
 	LAYOUT = vfmt::cp(p)
+	if p.len > 0 && !done(p): want(p)
 	resheet()
 PAGES ~= 0
 build():

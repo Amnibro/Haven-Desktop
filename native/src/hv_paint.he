@@ -14,7 +14,7 @@ struct View { vp float4 }
 struct Batch { first i32, count i32, tex i32, target i32, fresh bool }
 struct Ctx { clip float4, rclip float4, cradii float4, m float4, ox f32, oy f32, alpha f32, bright f32, gray f32, poly f32 }
 struct Slot { x i32, y i32, w i32, h i32, left i32, top i32, color bool }
-struct Img { tex gfx::Texture, w i32, h i32, at int }
+struct Img { tex gfx::Texture, w i32, h i32, at int, changing bool, frame gfx::Texture }
 struct Hit { node i32, kind i32, r float4 }
 struct Later { box i32, x f32, y f32, ctx i32, z i32, ctxroot bool }
 INSTS Inst[>..<] ~= []
@@ -83,9 +83,11 @@ init(scale real):
 	gfx::update_texture(BLANK, b[..])
 	SMP = gfx::sampler(gfx::LINEAR, gfx::CLAMP)
 clear_images():
+	forget_scene()
 	for m IMGS: gfx::release(m.tex)
 	IMGS.clear(); IKEYS = dictionary<i32, i32>{}; VKEYS = dictionary<int, i32>{}
 resetatlas():
+	forget_scene()
 	GKEYS = dictionary<int, i32>{}
 	VKEYS = dictionary<int, i32>{}
 	SLOTS.clear()
@@ -110,10 +112,11 @@ image(url int, rgba byte[:], w int, h int):
 			m.tex = gfx::texture(gfx::TextureDesc{width: w as i32, height: h as i32})
 			m.w = w as i32; m.h = h as i32
 		gfx::update_texture(m.tex, px[..])
+		m.changing = true
 		return
 	t := gfx::texture(gfx::TextureDesc{width: w as i32, height: h as i32})
 	gfx::update_texture(t, px[..])
-	IMGS.push(Img{t, w as i32, h as i32, 0})
+	IMGS.push(Img{t, w as i32, h as i32, 0, false, gfx::Texture{0}})
 	IKEYS.insert(url as i32, IMGS.len as i32);
 hasimage(url int) bool: IKEYS.get(url as i32, 0 as i32) > 0
 shown(url int) bool:
@@ -130,7 +133,7 @@ stash(key int, out byte[>..]&, dw int, dh int) int:
 	else:
 		t := gfx::texture(gfx::TextureDesc{width: dw as i32, height: dh as i32})
 		gfx::update_texture(t, out[..])
-		IMGS.push(Img{t, dw as i32, dh as i32, 0})
+		IMGS.push(Img{t, dw as i32, dh as i32, 0, false, gfx::Texture{0}})
 		k = -IMGS.len
 	VKEYS.insert(key, k as i32)
 	k
@@ -165,6 +168,8 @@ vector(node int, src int, x real, y real, w real, h real, color u32, ctx int):
 color4(c u32) float4: float4{value::chan(c, 0) as f32 / 255.0, value::chan(c, 1) as f32 / 255.0, value::chan(c, 2) as f32 / 255.0, value::chan(c, 3) as f32 / 255.0}
 alpha(c u32) int: value::chan(c, 3) as int
 surfaces(w int, h int):
+	forget_scene()
+	if STILL.id != 0: gfx::release(STILL); STILL = gfx::Texture{0}
 	for t LAYERTEX: gfx::release(t)
 	LAYERTEX.clear()
 	for k 6:
@@ -198,6 +203,11 @@ groupend(prev int, alpha real, ctx int):
 	DEPTH -= 1
 	FRESH = false
 	if empty: return
+	if prev == 0 && BATCHES.len > 0:
+		let one .= BATCHES[BATCHES.len - 1]
+		if one.target == layer && one.fresh && one.count == 1 && one.tex >= 0:
+			INSTS[one.first].fx.z *= (alpha * CTXS[ctx].alpha) as f32
+			one.target = 0; one.fresh = false; return
 	x := floor(max(r.x, 0.0)); y := floor(max(r.y, 0.0))
 	w := ceil(min(r.z, WIDTH as f32)) - x; h := ceil(min(r.w, HEIGHT as f32)) - y
 	if w <= 0.0 || h <= 0.0: return
@@ -384,6 +394,7 @@ lutrow(at int, n int, len real, repeating bool, period f32&) real:
 	row := LKEYS.get(h, -1 as i32)
 	if row >= 0: return (row as real + 0.5) / 128.0
 	if LROW >= 128:
+		forget_scene()
 		LROW = 0
 		LKEYS = dictionary<int, i32>{}
 	r := LROW
@@ -1108,7 +1119,77 @@ surface(id int, main gfx::Texture, target gfx::Texture) gfx::Texture:
 	if id == 300: return target
 	if id >= 200: return BLURTEX[id - 200]
 	LAYERTEX[id - 1]
+PACKED Batch[>..<] ~= []
+AREAS float4[>..] ~= []
+pack_range(a int, z int):
+	first ~= true
+	for i a..z:
+		if BATCHES[i].target == 1:
+			b ~= BATCHES[i]; b.fresh = first; PACKED.push(b); first = false
+	for i a..z: if BATCHES[i].target == 0: PACKED.push(BATCHES[i])
+STILL ~= gfx::Texture{0}
+HISTORY Batch[>..<] ~= []
+PAST byte[>..] ~= []
+BASECOLOR ~= 0 as u32
+SAVED ~= 0
+forget_scene():
+	HISTORY.clear(); PAST.clear(); SAVED = 0
+stable(clear u32) int:
+	if BLURRED || POLYS.len > 0 || INSTS.len < 77 || INSTS.len > 32768 || WIDTH * HEIGHT > 9437184:
+		forget_scene(); return 0
+	raw := bytes_of(INSTS[..])
+	same := BASECOLOR == clear
+	cut ~= 0; limit ~= 0
+	for i BATCHES.len:
+		b := BATCHES[i]
+		if b.tex > 0 && IMGS[b.tex - 1].changing: break
+		limit = i + 1
+		if !same || i >= HISTORY.len: continue
+		h := HISTORY[i]
+		if h.first != b.first || h.count != b.count || h.tex != b.tex || h.target != b.target || h.fresh != b.fresh: break
+		a := b.first as int * 192; z := a + b.count as int * 192
+		if PAST[a..z] != raw[a..z]: break
+		if b.target == 0 && z >= 77 * 192:
+			cut = i + 1
+			if cut == SAVED: return cut
+	if cut == 0:
+		forget_scene(); BASECOLOR = clear
+		if limit > 0:
+			last := BATCHES[limit - 1]
+			HISTORY.append(BATCHES[..limit]); PAST.append(raw[..(last.first as int + last.count as int) * 192])
+	cut
+transfer(src gfx::Texture, dest gfx::Texture):
+	w := WIDTH as u32; h := HEIGHT as u32
+	q ~= gfx::CBlit{gfx::TEXS[gfx::ix(src.id)].tex, 0, 0, 0, 0, w, h, gfx::TEXS[gfx::ix(dest.id)].tex, 0, 0, 0, 0, w, h, 2, 0.0, 0.0, 0.0, 0.0, 0, 0, false}
+	gfx::s_blit(gfx::cmd(), gfx::pp(q))
+pack_layers(cut int = 0):
+	if BLURRED || LAYERTEX.len != 1 || BATCHES.len < 4: return
+	base ~= 0
+	PACKED.clear(); AREAS.clear()
+	for i BATCHES.len:
+		if cut > 0 && i == cut: pack_range(base, i); base = i; AREAS.clear()
+		b := BATCHES[i]
+		if b.target != 1: continue
+		if b.tex < 0: return
+		if !b.fresh: continue
+		e ~= i + 1
+		while e < BATCHES.len && BATCHES[e].target == 1 && !BATCHES[e].fresh: e += 1
+		if e >= BATCHES.len || BATCHES[e].target != 0 || BATCHES[e].tex != -2: return
+		r := INSTS[BATCHES[e].first].rect
+		hit ~= false
+		for q AREAS:
+			if r.x < q.x + q.z && q.x < r.x + r.z && r.y < q.y + q.w && q.y < r.y + r.w: hit = true; break
+		if hit: pack_range(base, i); base = i; AREAS.clear()
+		AREAS.push(r)
+	pack_range(base, BATCHES.len)
+	BATCHES.clear(); BATCHES.append(PACKED[..])
 draw(target gfx::Texture, clear u32):
+	cut ~= stable(clear)
+	if cut > 0 && STILL.id == 0: STILL = rendertex(LW, LH)
+	if STILL.id == 0: cut = 0
+	reuse := cut > 0 && cut == SAVED
+	SAVED = 0
+	pack_layers(cut)
 	n := INSTS.len
 	need := n + (POLYS.len + 11) / 12
 	if need > CAP:
@@ -1122,7 +1203,12 @@ draw(target gfx::Texture, clear u32):
 	main := if BLURRED { SCENE } else { target }
 	open ~= -1
 	cleared ~= false
+	if reuse: transfer(STILL, main); cleared = true; SAVED = cut
 	for k BATCHES.len:
+		if reuse && k < cut: continue
+		if !reuse && cut > 0 && k == cut:
+			if open >= 0: gfx::end_pass(); open = -1
+			transfer(main, STILL); SAVED = cut
 		B := BATCHES[k]
 		to := B.target as int
 		if to != open || B.fresh:
@@ -1138,7 +1224,8 @@ draw(target gfx::Texture, clear u32):
 			gfx::uniforms(gfx::VERTEX, 0, View{float4{(n * 12) as f32, HEIGHT as f32, 2.0 / WIDTH as f32, 2.0 / HEIGHT as f32}})
 		gfx::bind_texture(gfx::FRAGMENT, 0, ATLAS, SMP)
 		gfx::bind_texture(gfx::FRAGMENT, 1, LUT, SMP)
-		gfx::bind_texture(gfx::FRAGMENT, 2, if B.tex > 0 { IMGS[B.tex - 1].tex } else if B.tex < 0 { surface(-B.tex - 1, main, target) } else { BLANK }, SMP)
+		gfx::bind_texture(gfx::FRAGMENT, 2, if B.tex > 0 { if IMGS[B.tex - 1].frame.id != 0 { IMGS[B.tex - 1].frame } else { IMGS[B.tex - 1].tex } } else if B.tex < 0 { surface(-B.tex - 1, main, target) } else { BLANK }, SMP)
 		gfx::draw(4, B.count, 0, B.first)
 	if open >= 0: gfx::end_pass()
-	else if gfx::begin_pass(target, gfx::Texture{0}, float4{c.x, c.y, c.z, 1.0}): gfx::end_pass()
+	else if !cleared && gfx::begin_pass(target, gfx::Texture{0}, float4{c.x, c.y, c.z, 1.0}): gfx::end_pass()
+	if !reuse && cut > 0 && cut == BATCHES.len: transfer(main, STILL); SAVED = cut

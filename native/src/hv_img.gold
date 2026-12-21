@@ -1,7 +1,7 @@
 into hv_img.he
 lang he
 namespace img
-use std, base64, gfx.codec_png, gfx.codec_jpeg, gfx.codec_webp
+use std, base64, gfx, gfx.codec_png, gfx.codec_jpeg, gfx.codec_webp
 
 ```he
 use gif
@@ -17,6 +17,18 @@ ANIMS Anim[>..] ~= []
 DATA byte[>..][>..] ~= []
 CV byte[>..][>..] ~= []
 KEEP byte[>..][>..] ~= []
+struct Cel { tex gfx::Texture, ms int }
+LOOPS Cel[>..][>..] ~= []
+INDEX int[>..] ~= []
+RESIDENT ~= 0
+CELLS ~= 0
+discard(i int):
+	k := paint::IKEYS.get(ANIMS[i].url as i32, 0 as i32)
+	if k > 0: paint::IMGS[k - 1].frame = gfx::Texture{0}
+	for c LOOPS[i]:
+		if c.tex.id == 0: continue
+		gfx::release(c.tex); RESIDENT -= ANIMS[i].w * ANIMS[i].h * 4; CELLS -= 1
+	LOOPS[i].clear(); INDEX[i] = -1
 decode(b const byte[:], px byte[>..]&) int, int, bool:
 	if b.len < 16: return 0, 0, false
 	if (b[0] as int) == 137: w, h, ok := codec_png::decode(b, px); return w, h, ok
@@ -48,6 +60,8 @@ datauri(u const byte[:], out byte[>..]&) bool:
 			i += 1
 	true
 reset():
+	for i ANIMS.len: discard(i)
+	LOOPS.clear(); INDEX.clear()
 	paint::clear_images(); WANT.clear(); ANIMS.clear(); DATA.clear(); CV.clear(); KEEP.clear()
 known(url int) bool: paint::hasimage(url) || svg::docof(url) > 0
 admit(url const byte[:], data const byte[:]) bool:
@@ -77,7 +91,12 @@ animate(a int, data const byte[:], px const byte[:], w int, h int):
 	if at < 0 && ANIMS.len >= 77:
 		for i ANIMS.len:
 			if at < 0 && !paint::shown(ANIMS[i].url): at = i
-	if at < 0: ANIMS.push(Anim{}); DATA.push(str("")); CV.push(str("")); KEEP.push(str("")); at = ANIMS.len - 1
+	if at < 0:
+		if ANIMS.len >= 77: return
+		cels Cel[>..] ~= []
+		ANIMS.push(Anim{}); DATA.push(str("")); CV.push(str("")); KEEP.push(str("")); LOOPS.push(cels); INDEX.push(-1); at = ANIMS.len - 1
+	else: discard(at)
+	LOOPS[at].push(Cel{gfx::Texture{0}, f.ms})
 	ANIMS[at] = Anim{a, w, h, gn, f.p, f.disp, f.x, f.y, f.w, f.h, clock() + f.ms as real / 1000.0}
 	DATA[at].clear(); DATA[at].append(data); CV[at].clear(); CV[at].append(px); KEEP[at].clear()
 play(now real) bool:
@@ -85,18 +104,37 @@ play(now real) bool:
 	for i ANIMS.len:
 		m := ANIMS[i]
 		if now < m.due || !paint::shown(m.url): continue
+		k := paint::IKEYS.get(m.url as i32, 0 as i32)
+		if k <= 0: continue
+		base := if now - m.due > 0.5 { now } else { m.due }
+		if INDEX[i] >= 0:
+			INDEX[i] = (INDEX[i] + 1) % LOOPS[i].len
+			c := LOOPS[i][INDEX[i]]
+			paint::IMGS[k - 1].frame = c.tex; ANIMS[i].due = base + c.ms as real / 1000.0; hit = true; continue
 		if m.disp == 2:
 			for y m.y..m.y + m.fh:
 				o := (y * m.w + m.x) * 4
 				for k m.fw * 4: CV[i][o + k] = 0
 		else if m.disp == 3 && KEEP[i].len == CV[i].len: CV[i].clear(); CV[i].append(KEEP[i][..])
 		f ~= gif::next(DATA[i][..], m.p, m.w, m.h, m.gn, CV[i], KEEP[i])
+		if !f.ok && LOOPS[i].len > 1:
+			INDEX[i] = 0; paint::IMGS[k - 1].frame = gfx::Texture{0}
+			ANIMS[i].due = base + LOOPS[i][0].ms as real / 1000.0
+			DATA[i] = []; CV[i] = []; KEEP[i] = []; hit = true; continue
 		if !f.ok:
 			for k CV[i].len: CV[i][k] = 0
 			f = gif::next(DATA[i][..], 13 + m.gn * 3, m.w, m.h, m.gn, CV[i], KEEP[i])
 		if !f.ok: ANIMS[i].due = now + 3600.0; continue
-		base := if now - m.due > 0.5 { now } else { m.due }
 		ANIMS[i] = Anim{m.url, m.w, m.h, m.gn, f.p, f.disp, f.x, f.y, f.w, f.h, base + f.ms as real / 1000.0}
+		size := m.w * m.h * 4
+		if LOOPS[i].len > 0:
+			if RESIDENT + size <= 33554432 && CELLS < 177:
+				t := gfx::texture(gfx::TextureDesc{width: m.w as i32, height: m.h as i32})
+				if t.id != 0:
+					gfx::update_texture(t, CV[i][..]); RESIDENT += size; CELLS += 1
+					LOOPS[i].push(Cel{t, f.ms}); paint::IMGS[k - 1].changing = true
+					paint::IMGS[k - 1].frame = t; hit = true; continue
+			discard(i)
 		paint::image(m.url, CV[i][..], m.w, m.h)
 		hit = true
 	hit

@@ -29,6 +29,7 @@ var B_CODE int[>..] = []
 var B_MODS int[>..] = []
 var B_HOLD int[>..] = []
 var B_DOWN int[>..] = []
+var PRESSES int[>..] = []
 var ON_EV uint = 0
 var EV_ID byte[>..] = []
 var EV_DOWN bool = false
@@ -98,6 +99,7 @@ ev_mouse_btn(code int) int: if code >= 272 && code <= 287 { code - 271 } else { 
 x11_mouse_btn(btn int) int:
 	if btn == 1 { 1 } else if btn == 2 { 3 } else if btn == 3 { 2 } else if btn == 8 { 4 } else if btn == 9 { 5 } else if btn >= 10 && btn <= 20 { btn - 4 } else { 0 }
 fire(idx int, down bool):
+	if down && B_HOLD[idx] == 0: PRESSES[idx] += 1
 	EV_ID.clear()
 	EV_ID.append(B_ID[idx][..])
 	EV_DOWN = down
@@ -198,13 +200,14 @@ stop():
 	XI_OP = -1
 	MOD_BITS = 0
 	for i KEY_DOWN.len { KEY_DOWN[i] = 0 }
-	for i B_DOWN.len { B_DOWN[i] = 0 };
+	for i B_DOWN.len { B_DOWN[i] = 0; PRESSES[i] = 0 };
 clear():
 	B_ID.clear()
 	B_KIND.clear()
 	B_CODE.clear()
 	B_MODS.clear()
 	B_HOLD.clear()
+	PRESSES.clear()
 	B_DOWN.clear();
 bind(id const byte[:], accel const byte[:], hold bool) bool:
 	k, c, m := parse_accel(accel)
@@ -215,6 +218,7 @@ bind(id const byte[:], accel const byte[:], hold bool) bool:
 	B_MODS.push(m)
 	B_HOLD.push(if hold { 1 } else { 0 })
 	B_DOWN.push(0)
+	PRESSES.push(0)
 	true
 on_event(cb uint): ON_EV = cb;
 event_id() byte[>..]: str(EV_ID)
@@ -277,3 +281,6 @@ pump():
 					if et == 13 || et == 14 { if dt > 8 { feed_key(dt - 8, et == 13) } } else if et == 15 || et == 16 { feed_mouse(x11_mouse_btn(dt), et == 15) }
 				c_call<i32>(fp("XFreeEventData"), XD, ffi::ptr(ev[..]))
 held(i int) bool: i >= 0 && i < B_DOWN.len && B_DOWN[i] != 0
+presses(i int) int:
+	if i < 0 || i >= PRESSES.len: return 0
+	n := PRESSES[i]; PRESSES[i] = 0; n

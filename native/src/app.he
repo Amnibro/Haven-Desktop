@@ -1533,11 +1533,14 @@ prepare():
 			if ends_with(nm, ".pem") || ends_with(nm, ".crt"):
 				pem.clear()
 				if read_file(str(cd[..], "/", nm)[..], pem): net::tls_add_roots(pem[..])
-start(a App&, g Art&) ui::Context:
-	prepare()
-	a.mbox.resize(512, 0); a.url.resize(256, 0); a.user.resize(64, 0); a.pass.resize(128, 0); a.mask.resize(128, 0); a.p2.resize(128, 0); a.m2.resize(128, 0); a.p3.resize(128, 0); a.m3.resize(128, 0); a.x1.resize(128, 0); a.fold.resize(700, 0); a.x2.resize(128, 0); a.box.resize(CAP, 0); a.find.resize(200, 0); a.tbox.resize(CAP, 0); a.pq.resize(96, 0); a.out.resize(700, 0); a.quiet = a.quiet || envs("HN_QUIET").len > 0; at := ui::create_font_atlas(); keep byte[>..][>..] ~= []; e := envs("HN_EMOJI"); h := envs("XDG_CACHE_HOME")
+start(a App&, g Art&, legacy bool = true) ui::Context:
+	if legacy: prepare()
+	a.mbox.resize(512, 0); a.url.resize(256, 0); a.user.resize(64, 0); a.pass.resize(128, 0); a.mask.resize(128, 0); a.p2.resize(128, 0); a.m2.resize(128, 0); a.p3.resize(128, 0); a.m3.resize(128, 0); a.x1.resize(128, 0); a.fold.resize(700, 0); a.x2.resize(128, 0); a.box.resize(CAP, 0); a.find.resize(200, 0); a.tbox.resize(CAP, 0); a.pq.resize(96, 0); a.out.resize(700, 0); a.quiet = a.quiet || envs("HN_QUIET").len > 0
+	sheet::load(g.sh, defs::text()[..])
+	if !legacy: return ui::Context{0}
+	at := ui::create_font_atlas(); keep byte[>..][>..] ~= []; e := envs("HN_EMOJI"); h := envs("XDG_CACHE_HOME")
 	r := font(at, keep, "NotoSans-Regular.ttf", 17.0); g.f = md::Fonts{r: r, b: font(at, keep, "NotoSans-Bold.ttf", 17.0), i: font(at, keep, "NotoSans-Italic.ttf", 17.0), m: font(at, keep, "NotoSansMono-Regular.ttf", 15.0)}
 	def_em := if os_kind() == 1 { str("/System/Library/Fonts/Apple Color Emoji.ttc") } else if os_kind() == 2 { str("C:/Windows/Fonts/seguiemj.ttf") } else { str("/usr/share/fonts/noto/NotoColorEmoji.ttf") }
 	croot := if h.len > 0 { h } else if os_kind() == 1 { str(envs("HOME"), "/Library/Caches") } else if os_kind() == 2 { str(dir(), "/cache") } else { str(envs("HOME"), "/.cache") }
 	g.em.path = if e.len > 0 { e } else { def_em }; g.em.dir = str(croot, "/haven-native-emoji")
-	ui::bake(at); c := ui::create_context(r); theme(c); sheet::load(g.sh, defs::text()[..]); c
+	ui::bake(at); c := ui::create_context(r); theme(c); c

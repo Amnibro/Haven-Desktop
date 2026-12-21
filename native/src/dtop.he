@@ -68,7 +68,7 @@ wire():
 		if ok: n += 1
 	driver byte[>..] ~= []
 	env("SDL_VIDEO_DRIVER", driver)
-	if n > 0 && HOOK == 0: HOOK = if driver[..] != "offscreen" && input_hook::start_mode(true) { 1 } else { -1 }
+	if n > 0 && HOOK == 0 && !gfx::focused(): HOOK = if driver[..] != "offscreen" && input_hook::start_mode(true) { 1 } else { -1 }
 	if n == 0 && HOOK == 1:
 		input_hook::stop()
 		HOOK = 0
@@ -113,7 +113,7 @@ feed(code int, down bool):
 	for i FED.len:
 		if FED[i] == code: at = i
 	if down && at < 0: FED.push(code)
-	if !down && at >= 0: FED[at] = 0
+	if !down && at >= 0: remove_at(FED, at)
 modname(kn const byte[:]) const byte[:]:
 	if ends_with(kn, "Ctrl") || ends_with(kn, "GUI"): return "CommandOrControl"
 	if ends_with(kn, "Shift"): return "Shift"
@@ -143,7 +143,7 @@ capture(a app::App&, e gfx::Event) bool:
 	if !key && !btn: return false
 	kn := if key { gfx::key_name(e.scancode as int) } else { str("") }
 	if REC < 0:
-		if HOOK != 1: feed(if key { codeof(kn[..]) } else { 0 - (e.button as int) }, e.down)
+		if HOOK != 1 && IDX.len > 0: feed(if key { codeof(kn[..]) } else { 0 - (e.button as int) }, e.down)
 		return false
 	if btn:
 		if e.down: finish(str("Mouse", e.button as int)[..])
@@ -280,11 +280,20 @@ click(a app::App&, n int) bool:
 step(a app::App&):
 	load()
 	up_step()
-	if STALE: wire()
+	if call_of(a) >= 0:
+		if !gfx::focused() && HOOK == 0 && !STALE && IDX.len > 0: release(); STALE = true
+		if gfx::focused() && HOOK != 0: input_hook::stop(); HOOK = 0; STALE = true
+		if STALE: wire()
+	else if !STALE || IDX.len > 0 || HOOK != 0:
+		release(); input_hook::stop(); input_hook::clear(); IDX.clear()
+		HELD = 0; PTMHELD = false; PTMUSER = false; HOOK = 0; STALE = true
 	if HOOK == 1: input_hook::pump()
 	else if !gfx::focused() && FED.len > 0: release()
 	for i 4:
 		if IDX.len <= i || IDX[i] < 0: continue
+		if i < 2 || (i == 2 && !ptthold()):
+			if input_hook::presses(IDX[i]) % 2 == 1: act(a, i, true)
+			continue
 		down := input_hook::held(IDX[i])
 		if down != ((HELD & (1 << i)) != 0):
 			HELD ^= 1 << i
