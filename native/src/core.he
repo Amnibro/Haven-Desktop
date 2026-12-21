@@ -34,7 +34,7 @@ struct Vst { id int = 0, cam byte[>..] = [], scr byte[>..] = [], camon bool = fa
 struct Mq { id byte[>..] = [], url byte[>..] = [], title byte[>..] = [], by byte[>..] = [] }
 struct Mus { on bool = false, url byte[>..] = [], title byte[>..] = [], by byte[>..] = [], tid byte[>..] = [], uid int = 0, play bool = false, pos real = 0.0, dur real = 0.0, at real = 0.0, q Mq[>..] = [], res Mq[>..] = [], sst int = 0 }
 struct Attachment { panel int = 0, parent int = 0, channel byte[>..] = [], path byte[>..] = [] }
-struct MediaPost { files Attachment[>..] = [], text byte[>..] = [], body byte[>..] = [], channel byte[>..] = [], reply int = 0, silent bool = false, next int = 0 }
+struct MediaPost { parent int = 0, files Attachment[>..] = [], text byte[>..] = [], body byte[>..] = [], channel byte[>..] = [], reply int = 0, silent bool = false, next int = 0 }
 struct Srv { watch delivery::Watch = delivery::Watch{}, streak int = 0, link_tv int = 0, kick int = 0, list_due real = 0.0, list_tries int = 0, posts MediaPost[>..] = [], grouped bool = false, unsent MediaPost[>..] = [], pastefiles byte[>..][>..] = [], friends int[>..] = [], friendready bool = false, cpq net::Http[>..] = [], cpboot net::Http[>..] = [], ptok byte[>..] = [], ptok_at real = 0.0, upt int = 0, hsc byte[>..] = [], mwarn byte[>..][>..] = [], evn byte[>..][>..] = [], evd byte[>..][>..] = [], envs byte[>..] = [], setgen int = 0, conns byte[>..] = [], connsgen int = 0, ctok byte[>..] = [], ctokgen int = 0, lis byte[>..] = [], lisgen int = 0, sess byte[>..] = [], sessgen int = 0, thl byte[>..] = [], thlgen int = 0, media byte[>..] = [], mediagen int = 0, lists byte[>..][>..] = [], hush bool = false, fuse bool = false, fuses int = 0, fuseask bool = false, resend bool = false, alias byte[>..] = [], pref byte[>..] = [], info byte[>..] = [], settings byte[>..] = [], rma int = -1, rmb int = -1, rmq byte[>..] = [], rp bool = true, rps int = -1, pgt real = 0.0, pgs real = 0.0, pgm int = -1, rca int = -1, rcc byte[>..] = [], rcr int = 0, rcd int = 0, rcw int = 0, rcoff bool = false, icet real = 0.0, mus Mus = Mus{}, vcap int[>..] = [], vraw byte[>..] = [], vset byte[>..] = [], vpend VPend[>..] = [], sgk SgK[>..] = [], vask int[>..] = [], vst Vst[>..] = [], base byte[>..] = [], token byte[>..] = [], me byte[>..] = [], uid int = 0, ss net::Sio[>..] = [], hs net::Http[>..] = [], st int = 0, err byte[>..] = [], chans Chan[>..] = [], cur byte[>..] = [], msgs Msg[>..] = [], users User[>..] = [], bottom bool = true, retry real = 0.0, more bool = true, older bool = false, pre int = 0, jump int = 0, hunt bool = false, lit int = 0, litat real = 0.0, mid bool = false, newer bool = false, rev int = 0, fresh bool = false, typers Typer[>..] = [], tsent real = 0.0, up net::Http[>..] = [], upq byte[>..][>..] = [], upn byte[>..] = [], upe byte[>..] = [], note byte[>..] = [], noted real = 0.0, side Msg[>..] = [], smode int = 0, sparent int = 0, stitle byte[>..] = [], alerts byte[>..][>..] = [], seen_at int = 0, keys e2e::Keys = e2e::Keys{}, peers e2e::Peer[>..] = [], secret byte[>..] = [], kdir byte[>..] = [], kstate int = 0, call rtc::Call[>..] = [], cup int = 0, want byte[>..] = [], got byte[>..] = [], gotn int = 0, pa int = -1, form byte[>..] = [], ba int = -1, pr byte[>..] = [], upr byte[>..] = [], upc byte[>..] = [], ficon byte[>..][>..] = [], fbanner byte[>..][>..] = [], fpick byte[>..][>..] = [], sbreq byte[>..][>..] = [], pip byte[>..] = [], pipm Msg[>..] = [], pipgen int = 0, pipin bool = false, pw int = 0, pwa byte[>..] = [], pwb byte[>..] = [], pwh byte[>..] = [], pwk byte[>..] = [], pwks byte[>..] = [], pwq byte[>..] = [], pwqs byte[>..] = [], pwx net::Http[>..] = [], pwt real = 0.0, tv int = 0, chal byte[>..] = [], hold byte[>..] = [], mode int = 0, knew int = 0, gr grp::Grp[>..] = [], sg grp::Sign = grp::Sign{}, sgst int = 0, dk dsa::Key = dsa::Key{}, pqst int = 0, rcode byte[>..] = [], rwho byte[>..] = [], vu Voice[>..] = [], vols int[>..] = [], talked bool = false, vact real = 0.0, iced bool = false, cues byte[>..][>..] = [], mem byte[>..] = [], roles byte[>..] = [], rla int = -1, emj byte[>..] = [], emh net::Http[>..] = [], sidegen int = 0, stotal int = 0, spage int = 1, nbad bool = false, wrap byte[>..] = [], att Attachment[>..] = [], remember bool = true }
 obj(d json::Doc&, n int) bool: n >= 0 && json::kind(d, n) == json::K_OBJ
 kids(d json::Doc&, n int) int: if n >= 0 && (json::kind(d, n) == json::K_ARR || json::kind(d, n) == json::K_OBJ) { d.nodes[n].first } else { -1 }
@@ -520,10 +520,14 @@ thread(s Srv&, id int, listed const byte[:] = ""):
 	if s.st != S_LIVE || id <= 0 || s.ss.len == 0 || (k < 0 && listed.len == 0): return
 	name := if k >= 0 { copy(s.msgs[k].user) } else { str(listed) }
 	panel(s, 3, str("Thread on ", name, "'s message")[..], id); net::sio_emit(s.ss[0], "get-thread-messages", str("{\"parentId\":", id, "}")[..]); net::sio_emit(s.ss[0], "mark-thread-read", str("{\"parentId\":", id, "}")[..])
-thread_say(s Srv&, text const byte[:]) bool:
-	if s.st != S_LIVE || s.sparent <= 0 || text.len == 0: return false
-	typed := emote(s, text)
-	b byte[>..] ~= []; b.append(str("{\"parentId\":", s.sparent, ",\"content\":")[..]); json::format_string(b, typed[..]); b.push('}'); net::sio_emit(s.ss[0], "send-thread-message", b[..])
+thread_say(s Srv&, text const byte[:], parent int = 0, reply int = 0) bool:
+	id := if parent > 0 { parent } else { s.sparent }
+	if s.st != S_LIVE || s.ss.len == 0 || id <= 0 || text.len == 0: return false
+	typed := if parent > 0 { str(text) } else { emote(s,text) }
+	b ~= str("{\"parentId\":",id,",\"content\":")
+	json::format_string(b,typed[..])
+	if reply > 0: b.append(str(",\"replyTo\":",reply)[..])
+	b.push('}'); net::sio_emit(s.ss[0],"send-thread-message",b[..])
 pin(s Srv&, id int, on bool) bool: act(s, if on { "pin-message" } else { "unpin-message" }, id, "", "")
 dm(s Srv&, uid int):
 	if s.st == S_LIVE && s.ss.len > 0 && uid > 0: net::sio_emit(s.ss[0], "start-dm", str("{\"targetUserId\":", uid, "}")[..])
@@ -667,15 +671,16 @@ groupable(s Srv&) bool:
 	if k < 0 || s.chans[k].dm || is_grp(s,k) || s.chans[k].mode == 1 || s.fuse || s.fuses > 0: return false
 	count, last := staged(s)
 	count > 0
-queue_post(s Srv&, text const byte[:], reply int) bool:
-	if s.st != S_LIVE || s.cur.len == 0: return false
-	off := hush_at(text)
-	post ~= MediaPost{text: str(text), body: str(text[off..]), channel: copy(s.cur), reply: reply, silent: s.hush || off > 0}
+queue_post(s Srv&, text const byte[:], reply int, thread bool = false) bool:
+	if s.st != S_LIVE || s.cur.len == 0 || (thread && (s.smode != 3 || s.sparent <= 0)): return false
+	off := if thread { 0 } else { hush_at(text) }; panel := if thread { 1 } else { 0 }
+	post ~= MediaPost{parent:if thread { s.sparent } else { 0 },text: str(text), body: str(text[off..]), channel: copy(s.cur), reply: reply, silent: s.hush || off > 0}
 	for i s.att.len:
-		if attachment_here(s,i): post.files.push(copy(s.att[i]))
+		if attachment_here(s,i,panel): post.files.push(copy(s.att[i]))
 	if post.files.len == 0 || post.files.len > 10: note(s,"Attach up to 10 files per message"); return false
-	s.posts.push(post); s.hush = false
-	flush_att(s,0,true)
+	s.posts.push(post)
+	if !thread: s.hush = false
+	flush_att(s,panel,true)
 	true
 finish_post(s Srv&, line const byte[:], ok bool):
 	s.grouped = false
@@ -689,12 +694,13 @@ finish_post(s Srv&, line const byte[:], ok bool):
 		p.body.append(line)
 		if p.next < p.files.len: return
 	raw := copy(p.body); reply := p.reply; quiet := p.silent
-	if valid && say_to(s,raw[..],reply,quiet,0):
+	parent := p.parent
+	if valid && (if parent > 0 { thread_say(s,raw[..],parent,reply) } else { say_to(s,raw[..],reply,quiet,0) }):
 		for i s.posts[0].files.len:
 			path := copy(s.posts[0].files[i].path); discardpaste(s,path[..])
 	else:
 		for i s.posts[0].next..s.posts[0].files.len:
-			if s.upq.len > 0 && starts_with(s.upq[0][..],"+#"): remove_at(s.upq,0)
+			if s.upq.len > 0 && (starts_with(s.upq[0][..],"+#") || starts_with(s.upq[0][..],"+@")): remove_at(s.upq,0)
 		s.unsent.push(copy(s.posts[0]))
 		note(s,"Attachment send failed. Your draft was kept.")
 	remove_at(s.posts,0); s.rev += 1
@@ -707,7 +713,7 @@ flush_att(s Srv&, panel int = 0, group bool = false):
 	while i < s.att.len:
 		if !attachment_here(s, i, panel): i += 1; continue
 		p := copy(s.att[i].path)
-		route := if panel == 1 { str("@", s.sparent, "#", s.cur) } else { str(if group { "+#" } else { "#" }, s.att[i].channel) }
+		route := if panel == 1 { str(if group { "+@" } else { "@" }, s.sparent, "#", s.cur) } else { str(if group { "+#" } else { "#" }, s.att[i].channel) }
 		upload_as(s, p[..], route[..]); remove_at(s.att, i)
 	s.rev += 1
 upload_as(s Srv&, path const byte[:], route const byte[:]): p byte[>..] ~= []; p.append(route); p.push('\n'); p.append(path); s.upq.push(p); s.rev += 1
@@ -719,7 +725,7 @@ up_done(s Srv&):
 	line := if s.upe.len > 0 && hasurl { sealed_line(s, u[..]) } else if is_pic(u[..]) { copy(u) } else { str("[file:", if nm.len > 0 { nm } else { s.upn }, "](", u, "|", size_text(gi(d, root, "fileSize")), ")") }
 	if s.grouped: finish_post(s,line[..],hasurl)
 	else if ok && s.upr.len == 0:
-		if s.upt > 0: net::sio_emit(s.ss[0], "send-thread-message", str("{\"parentId\":", s.upt, ",\"content\":", jq(line[..])[..], "}")[..])
+		if s.upt > 0: thread_say(s,line[..],s.upt)
 		else: say(s, line[..], 0)
 	s.upt = 0
 	if ok && u.len > 0 && (s.upr[..] == "/api/upload-avatar" || s.upr[..] == "/api/upload-border" || s.upr[..] == "/api/upload-banner"):
@@ -734,7 +740,7 @@ up_step(s Srv&):
 	if s.up.len == 0:
 		s.upt = 0; s.upc.clear()
 		head byte[>..] ~= []; head.append(s.upq[0][..])
-		s.grouped = starts_with(head[..],"+#")
+		s.grouped = starts_with(head[..],"+#") || starts_with(head[..],"+@")
 		if s.grouped: remove_at(head,0)
 		if find(head[..], "\n") > 0 && head[0] == '#':
 			nl := find(head[..], "\n"); s.upc.append(head[1..nl])

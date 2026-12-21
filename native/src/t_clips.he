@@ -11,7 +11,9 @@ use hv_paint
 use os
 use gfx
 use net.httpd
+REPORT byte[>..] ~= []
 check(ok bool, label const byte[:]):
+	REPORT.append(str(if ok { "PASS " } else { "FAIL " },label,"\n")[..])
 	if !ok: clips::reset(); print("FAIL ", label); exit(1)
 	print("PASS ", label)
 settle():
@@ -68,6 +70,20 @@ clipboard(root const byte[:]):
 		path := copy(client.srv[0].att[0].path); data byte[>..] ~= []
 		check(read_file(path[..],data) && data.len > 0,"clipboard image preserved")
 		core::drop_att(client.srv[0],0); check(!file_exists(path[..]),"unsent image removable")
+	client.send = false; client.srv[0].sparent = 73; client.srv[0].smode = 3; client.srv[0].pip = str("dm")
+	for pass 4:
+		panel := 1+pass%2
+		app::paste(client,panel); file := app::pickpath()
+		if pass == 2: client.srv[0].sparent = 74
+		if pass == 3: client.srv[0].pip = str("changed")
+		start := clock()
+		while client.pick && clock()-start < 3.0: app::picked(client); sleep_ms(7)
+		check(!client.pick && !client.send && client.srv[0].upq.len == 0,"secondary paste never posts by itself")
+		check(!file_exists(file[..]) && !file_exists(str(file,".ok")[..]) && !file_exists(str(file,".png")[..]),"clipboard files released")
+		if pass >= 2: check(client.srv[0].att.len == 0,"ignore clipboard after destination changes"); continue
+		count,k := core::staged(client.srv[0],panel)
+		check(count == 1 && k >= 0 && client.srv[0].att.len == 1 && file_exists(client.srv[0].att[k].path[..]),if panel == 1 { "thread clipboard" } else { "PiP clipboard" })
+		core::drop_att(client.srv[0],k,panel)
 	proc::kill(pid,9); rc,ok := proc::wait(pid)
 main():
 	a := args()
@@ -124,3 +140,4 @@ main():
 	clips::reset()
 	clipboard(root[..])
 	gfx::close()
+	if !write_file(str(a[1],"/passed.txt")[..],REPORT[..]): exit(1)

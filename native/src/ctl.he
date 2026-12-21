@@ -152,17 +152,25 @@ save_draft(s core::Srv&):
 	i := core::find_chan(s, CURRENT[..])
 	if i >= 0: s.chans[i].draft = hin::value(box)
 restore_post(a app::App&):
-	if a.srv[a.at].unsent.len == 0 || a.edit != 0 || a.reply != 0 || CURRENT[..] != a.srv[a.at].cur[..]: return
-	box := composer()
-	if box == 0 || hin::value(box).len > 0: return
-	n, last := core::staged(a.srv[a.at])
-	if n > 0: return
+	if a.srv[a.at].unsent.len == 0 || CURRENT[..] != a.srv[a.at].cur[..]: return
 	for j a.srv[a.at].unsent.len:
 		if a.srv[a.at].unsent[j].channel[..] != CURRENT[..]: continue
+		parent := a.srv[a.at].unsent[j].parent
+		if parent > 0:
+			if !thr::ready(a.srv[a.at]) || parent != a.srv[a.at].sparent || thr::RID != 0: continue
+		else if a.edit != 0 || a.reply != 0: continue
+		box := if parent > 0 { page::el("thread-input") } else { composer() }
+		if box == 0 || hin::value(box).len > 0: continue
+		n,last := core::staged(a.srv[a.at],if parent > 0 { 1 } else { 0 })
+		if n > 0: continue
 		post := copy(a.srv[a.at].unsent[j])
 		remove_at(a.srv[a.at].unsent,j)
 		for i post.files.len: a.srv[a.at].att.push(copy(post.files[i]))
-		hin::setvalue(box,post.text[..]); save_draft(a.srv[a.at]); FIX = 3
+		hin::setvalue(box,post.text[..])
+		if parent > 0:
+			if post.reply > 0: thr::reply_set(a.srv[a.at],post.reply)
+			return
+		save_draft(a.srv[a.at]); FIX = 3
 		if post.reply > 0: reply(a,post.reply)
 		if post.silent: a.srv[a.at].hush = true
 		return

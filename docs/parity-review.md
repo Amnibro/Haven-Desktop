@@ -14,6 +14,12 @@ Run `t_parity` with an empty profile and networking disabled. It uses a local DO
 
 The live integration tests require a disposable home under `/tmp/`, an `HN_DIR` inside it and an explicit `HN_URL` of the form `http://127.0.0.1:3978`. Use a throwaway account on a test server. These tests can send messages, change settings and place calls. Never point them at a forwarded production service.
 
-## Remaining verification
+## Desktop clipboard, thread delivery and server switching on December 21
+
+The isolated Linux client accepted an X11 PNG in a thread and a PiP chat. The clipboard test switched the target before the data arrived and verified that the app discarded the pending files without posting. The thread tests checked that a group of uploads retains its caption and original parent and that failed uploads restore the correct draft.
+
+The desktop harness enabled Message Timestamps and switched between two loopback servers 18 times. The harness returned to the original channel with relative times visible and no messages sent. A separate media test exercised local and authenticated loopback MP4 loading, playback, pause and resume. These tests do not cover the Wayland clipboard, a relay call or third-party plugins.
+
+## Earlier offline verification
 
 The Linux desktop welcome page and both mobile preview layouts rendered offline. Live cross-client updates, server switches during a real OS picker, relay calls, embedded games and third-party plugins require separate checks. The mobile Android package is a debug build. No device or iOS runtime was used.

@@ -31,6 +31,7 @@ use vmsg
 use vfmt
 use vcui
 use rail
+use thr
 use rtc
 check(ok bool, name const byte[:]):
 	if !ok: print("FAIL ", name); exit(1)
@@ -208,6 +209,21 @@ main():
 	check(find(packet[..],"caption\\n/uploads/0.png\\n/uploads/1.png") >= 0 && find(packet[..],"\"replyTo\":77") >= 0 && cmd.srv[0].posts.len == 0,"one captioned reply")
 	core::stage_att(cmd.srv[0],"/missing/fixture.png"); cmd.box = str("keep"); cmd.bl = 4; app::submit_chat(cmd); core::up_step(cmd.srv[0])
 	check(cmd.srv[0].unsent.len == 1 && cmd.srv[0].unsent[0].text[..] == "keep" && cmd.srv[0].ss[0].outq[..] == packet[..],"retain failed group without sending")
+	threaded ~= app::App{}; threaded.srv.push(core::Srv{}); threaded.srv[0].cur = str("lobby"); threaded.srv[0].uid = 3
+	threaded.srv[0].st = core::S_LIVE; threaded.srv[0].ss.push(net::Sio{st:3,poll:true}); threaded.srv[0].chans.push(core::Chan{code:str("lobby")})
+	threaded.srv[0].sparent = 37; threaded.srv[0].smode = 3; threaded.srv[0].hush = true
+	for path ["one.png","two.png"]: core::stage_att(threaded.srv[0],path,1)
+	check(core::queue_post(threaded.srv[0],"@silent caption",71,true) && threaded.srv[0].upq[0][..] == "+@37#lobby\none.png" && threaded.srv[0].hush,"group the thread without taking main composer flags")
+	threaded.srv[0].sparent = 71
+	for i 2:
+		remove_at(threaded.srv[0].upq,0); threaded.srv[0].grouped = true
+		threaded.srv[0].up.push(net::Http{status:200,body:str("{\"url\":\"/uploads/",i,".png\"}")}); core::up_done(threaded.srv[0])
+		if i == 0: check(threaded.srv[0].ss[0].outq.len == 0,"wait for all thread uploads")
+	wire := copy(threaded.srv[0].ss[0].outq)
+	check(find(wire[..],"send-thread-message") >= 0 && find(wire[..],"@silent caption\\n/uploads/0.png\\n/uploads/1.png") >= 0 && find(wire[..],"\"replyTo\":71") >= 0 && find(wire[..],"\"parentId\":37") >= 0,"thread media keeps parent and reply across navigation")
+	core::stage_att(threaded.srv[0],"/missing/fixture.png",1)
+	core::queue_post(threaded.srv[0],"return caption",0,true); core::up_step(threaded.srv[0])
+	check(threaded.srv[0].unsent.len == 1 && threaded.srv[0].unsent[0].parent == 71 && threaded.srv[0].ss[0].outq[..] == wire[..],"failed attachment holds caption for its own thread")
 	key := core::destination(a); check(core::stage_att(a, "note.png") && a.upq.len == 0, "attachment waits for Send")
 	a.cur = str("other"); core::flush_att(a)
 	check(a.upq.len == 0 && a.att.len == 1 && key[..] != core::destination(a)[..], "no cross-channel attachment")
@@ -227,6 +243,13 @@ main():
 	a.remember = true; check(core::saved_token(a)[..] == "fixture", "remembered sign-in")
 	core::clear_account(a)
 	check(a.uid == 0 && a.chans.len == 0 && a.users.len == 0 && a.upq.len == 0 && a.wrap.len == 0 && a.secret.len == 0 && a.token.len == 0 && a.base[..] == "https://alpha.invalid", "logout clears account state and retains server")
+	dom::reset(); page::PAGES += 1; page::ROOT = dom::document("<html><body><textarea id=\"message-input\"></textarea><textarea id=\"thread-input\"></textarea></body></html>")
+	thr::PCH = str("lobby"); ctl::CURRENT = str("lobby"); thr::DRAFT = str("\n3\nthread/lobby/37")
+	ctl::restore_post(threaded)
+	check(threaded.srv[0].unsent.len == 1 && hin::value(page::el("message-input")).len == 0 && !thr::post_reply(threaded.srv[0],"stale"),"never restore to main or to a stale thread")
+	thr::DRAFT = str("\n3\nthread/lobby/71"); ctl::restore_post(threaded)
+	check(threaded.srv[0].unsent.len == 0 && hin::value(page::el("thread-input"))[..] == "return caption" && threaded.srv[0].att.len == 1,"restore failed upload to same thread")
+	thr::reset()
 	dom::reset(); page::PAGES += 1
 	page::ROOT = dom::document("<html><body><div></div><div></div><input type=\"checkbox\" id=\"automod-enabled\"></body></html>")
 	adm::RT = page::PAGES; adm::snap()

@@ -330,18 +330,16 @@ send(s core::Srv&):
 	n := page::el("thread-input")
 	t := modal::clean(hin::value(n)[..])
 	count, last := core::staged(s, 1)
-	if n == 0 || (t.len == 0 && count == 0) || s.sparent <= 0 || s.st != core::S_LIVE || s.ss.len == 0: return
-	post_reply(s, t[..]); if count > 0: core::flush_att(s, 1)
-	hin::setvalue(n, "")
+	if n == 0 || (t.len == 0 && count == 0) || !ready(s): return
+	if count > 0 && !frm::blog_on(s):
+		if !core::queue_post(s,t[..],RID,true): return
+	else:
+		if t.len > 0 && !post_reply(s,t[..]): return
+		if count > 0: core::flush_att(s,1)
+	hin::setvalue(n,"")
 	reply_clear()
-post_reply(s core::Srv&, t const byte[:]):
-	if t.len == 0 || s.sparent <= 0 || s.smode != 3 || s.st != core::S_LIVE || s.ss.len == 0 || PCH[..] != s.cur[..]: return
-	b byte[>..] ~= []
-	b.append(str("{\"parentId\":", s.sparent, ",\"content\":")[..])
-	json::format_string(b, t)
-	if RID != 0: b.append(str(",\"replyTo\":", RID)[..])
-	b.push('}')
-	net::sio_emit(s.ss[0], "send-thread-message", b[..])
+ready(s core::Srv&) bool: s.sparent > 0 && s.smode == 3 && s.st == core::S_LIVE && s.ss.len > 0 && PCH.len > 0 && PCH[..] == s.cur[..] && DRAFT[..] == str(s.base,"\n",s.uid,"\nthread/",s.cur,"/",s.sparent)[..]
+post_reply(s core::Srv&, t const byte[:]) bool: ready(s) && core::thread_say(s,t,s.sparent,RID)
 seed(s core::Srv&, id int):
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(s.thl[..], d)
