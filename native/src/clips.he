@@ -5,10 +5,27 @@ use hv_paint
 use hv_img
 use hv_input
 use vfmt
+use rtc
 use os
 use net.http
 use net.tls
 use dictionary
+use gfx
+extern "libSDL3.so.0" {
+	pause_stream(s uint) bool = "SDL_PauseAudioStreamDevice";
+}
+VIDEO ~= -1
+AUDIO ~= -1
+SOUND ~= 0
+STREAM ~= 0 as uint
+FRAME ~= gfx::Texture{0}
+PIX byte[>..] ~= []
+PCM byte[>..] ~= []
+START ~= 0.0
+HALT ~= 0.0
+COUNT ~= 0
+PLAYED ~= 0
+FRAME_BYTES := 512 * 288 * 4
 ACTIVE ~= -1
 CHILD ~= 0
 UNTIL ~= 0.0
@@ -24,11 +41,22 @@ FAILED ~= false
 close_http():
 	if HTTP.len > 0 && HTTP[0].c.fd >= 0: net::tls_close(HTTP[0].c)
 	HTTP.clear()
+reap(pid int):
+	if pid <= 0: return
+	proc::kill(pid, 9)
+	rc, done := proc::wait(pid)
 stop():
 	close_http()
-	if CHILD > 0:
-		proc::kill(CHILD, 9)
-		rc, done := proc::wait(CHILD)
+	reap(CHILD); reap(SOUND)
+	proc::close_fd(VIDEO); proc::close_fd(AUDIO)
+	if STREAM != 0: rtc::a_destroy(STREAM)
+	if FRAME.id != 0:
+		k := paint::IKEYS.get(ACTIVE as i32, 0 as i32)
+		if k > 0: paint::IMGS[k - 1].frame = gfx::Texture{0}
+		gfx::release(FRAME); FRAME = gfx::Texture{0}
+	VIDEO = -1; AUDIO = -1; SOUND = 0; STREAM = 0 as uint
+	START = 0.0; HALT = 0.0; COUNT = 0; PLAYED = 0; PIX.clear(); PCM.clear()
+	paint::RUNNING = false; paint::PAUSED = false
 	if TEMP.len > 0: delete_file(TEMP[..])
 	if POSTER.len > 0: delete_file(POSTER[..])
 	TEMP.clear(); POSTER.clear(); PATH.clear()
@@ -38,9 +66,58 @@ reset():
 finish(ok bool):
 	if paint::PLAYING >= 0 && !ok: FAILED = true
 	stop(); hin::REPAINT = true
+toggle():
+	if VIDEO < 0: stop(); hin::REPAINT = true; return
+	paint::PAUSED = !paint::PAUSED
+	if paint::PAUSED:
+		HALT = clock()
+		if STREAM != 0: pause_stream(STREAM)
+	else:
+		if START > 0.0: START += clock() - HALT
+		UNTIL = clock() + 7.0
+		if STREAM != 0: rtc::a_resume(STREAM)
+	hin::REPAINT = true
+sound():
+	if AUDIO < 0: return
+	for _ 7:
+		if STREAM != 0 && rtc::a_queued(STREAM) > 24000: break
+		PCM.clear()
+		n := proc::read_fd(AUDIO, PCM)
+		if n == -1: break
+		if n <= 0:
+			proc::close_fd(AUDIO); AUDIO = -1; reap(SOUND); SOUND = 0; break
+		if STREAM == 0: rtc::a_init(0x10 as! u32); STREAM = rtc::speaker()
+		if STREAM != 0 && rtc::a_put(STREAM, PCM[..]): PLAYED += n
+playback():
+	if paint::PAUSED: return
+	if paint::RUNNING && !paint::MOVIE_SEEN: toggle(); return
+	if START > 0.0: sound()
+	if clock() > UNTIL: finish(false); return
+	end := clock() + 0.003
+	while PIX.len < FRAME_BYTES && clock() < end:
+		n := proc::read_fd(VIDEO, PIX)
+		if n == -1: return
+		if n <= 0:
+			if n == 0 && COUNT > 0 && clock() - START < COUNT / 24.0: return
+			finish(n == 0 && COUNT > 0); return
+	if PIX.len < FRAME_BYTES || clock() - START < COUNT / 24.0: return
+	if COUNT == 0:
+		START = clock(); sound()
+		if !paint::hasimage(ACTIVE): paint::image(ACTIVE, PIX[..], 512, 288)
+		FRAME = gfx::texture(gfx::TextureDesc{width: 512 as i32, height: 288 as i32})
+		k := paint::IKEYS.get(ACTIVE as i32, 0 as i32)
+		if k <= 0 || FRAME.id == 0: finish(false); return
+		paint::IMGS[k - 1].frame = FRAME; paint::IMGS[k - 1].changing = true
+		paint::RUNNING = true
+	gfx::update_texture(FRAME, PIX[..FRAME_BYTES])
+	rest := str(PIX[FRAME_BYTES..PIX.len]); PIX.clear(); PIX.append(rest[..])
+	COUNT += 1; UNTIL = clock() + 7.0; hin::REPAINT = true
 launch():
 	if paint::PLAYING >= 0:
-		CHILD = proc::spawn(["ffplay","-v","error","-autoexit","-window_title","Haven Video","-protocol_whitelist","file","-format_whitelist",FORMATS,PATH[..]], "")
+		v, fd, err := proc::spawn_pipes(["ffmpeg","-nostdin","-v","quiet","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-i",PATH[..],"-an","-vf","fps=24,scale=512:288:force_original_aspect_ratio=decrease,pad=512:288:(ow-iw)/2:(oh-ih)/2","-threads","1","-pix_fmt","rgba","-f","rawvideo","pipe:1"],"",[])
+		CHILD = v; VIDEO = fd; proc::close_fd(err)
+		a, pcm, ae := proc::spawn_pipes(["ffmpeg","-nostdin","-v","quiet","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-i",PATH[..],"-vn","-ac","1","-ar","48000","-f","f32le","pipe:1"],"",[])
+		SOUND = a; AUDIO = pcm; proc::close_fd(ae); UNTIL = clock() + 7.0
 	else:
 		CHILD = proc::spawn(["ffmpeg","-nostdin","-v","error","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-i",PATH[..],"-an","-vf","scale=480:270:force_original_aspect_ratio=decrease,thumbnail=9","-frames:v","1","-threads","1","-y",POSTER[..]], "")
 		UNTIL = clock() + 7.0
@@ -80,6 +157,7 @@ download():
 	close_http(); launch()
 tick(base const byte[:], token const byte[:], cache const byte[:], local bool):
 	if HTTP.len > 0: download(); return
+	if VIDEO >= 0: playback(); return
 	if CHILD > 0:
 		rc, done := proc::wait(CHILD, false)
 		if !done:

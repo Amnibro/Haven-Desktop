@@ -193,6 +193,20 @@ main():
 	cmd app::App ~= app::App{}; cmd.srv.push(core::Srv{cur: str("general")}); cmd.box = str("/clear"); cmd.bl = cmd.box.len
 	core::stage_att(cmd.srv[0], "private.png"); app::submit_chat(cmd)
 	check(cmd.srv[0].upq.len == 0 && cmd.srv[0].att.len == 1, "commands leave attachments untouched")
+	cmd.srv[0].chans.push(core::Chan{code:str("general")}); cmd.srv[0].st = core::S_LIVE; cmd.srv[0].ss.push(net::Sio{st:3,poll:true})
+	cmd.box = str("caption"); cmd.bl = cmd.box.len; cmd.reply = 77
+	core::stage_att(cmd.srv[0],"two.png"); app::submit_chat(cmd)
+	check(cmd.srv[0].posts.len == 1 && cmd.srv[0].ss[0].outq.len == 0 && cmd.srv[0].upq[0][..] == "+#general\nprivate.png", "no premature caption")
+	for i 2:
+		if cmd.srv[0].upq.len == 0: print("FAIL early finish ",cmd.srv[0].unsent.len," unsent ",cmd.srv[0].posts.len," pending"); exit(1)
+		remove_at(cmd.srv[0].upq,0); cmd.srv[0].grouped = true
+		cmd.srv[0].up.push(net::Http{status:200,body:str("{\"url\":\"/uploads/",i,".png\"}")})
+		core::up_done(cmd.srv[0])
+		if i == 0: check(cmd.srv[0].ss[0].outq.len == 0,"wait for all attachments")
+	packet := copy(cmd.srv[0].ss[0].outq)
+	check(find(packet[..],"caption\\n/uploads/0.png\\n/uploads/1.png") >= 0 && find(packet[..],"\"replyTo\":77") >= 0 && cmd.srv[0].posts.len == 0,"one captioned reply")
+	core::stage_att(cmd.srv[0],"/missing/fixture.png"); cmd.box = str("keep"); cmd.bl = 4; app::submit_chat(cmd); core::up_step(cmd.srv[0])
+	check(cmd.srv[0].unsent.len == 1 && cmd.srv[0].unsent[0].text[..] == "keep" && cmd.srv[0].ss[0].outq[..] == packet[..],"retain failed group without sending")
 	key := core::destination(a); check(core::stage_att(a, "note.png") && a.upq.len == 0, "attachment waits for Send")
 	a.cur = str("other"); core::flush_att(a)
 	check(a.upq.len == 0 && a.att.len == 1 && key[..] != core::destination(a)[..], "no cross-channel attachment")

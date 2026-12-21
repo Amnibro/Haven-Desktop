@@ -151,6 +151,21 @@ save_draft(s core::Srv&):
 	if box == 0 || CURRENT.len == 0: return
 	i := core::find_chan(s, CURRENT[..])
 	if i >= 0: s.chans[i].draft = hin::value(box)
+restore_post(a app::App&):
+	if a.srv[a.at].unsent.len == 0 || a.edit != 0 || a.reply != 0 || CURRENT[..] != a.srv[a.at].cur[..]: return
+	box := composer()
+	if box == 0 || hin::value(box).len > 0: return
+	n, last := core::staged(a.srv[a.at])
+	if n > 0: return
+	for j a.srv[a.at].unsent.len:
+		if a.srv[a.at].unsent[j].channel[..] != CURRENT[..]: continue
+		post := copy(a.srv[a.at].unsent[j])
+		remove_at(a.srv[a.at].unsent,j)
+		for i post.files.len: a.srv[a.at].att.push(copy(post.files[i]))
+		hin::setvalue(box,post.text[..]); save_draft(a.srv[a.at]); FIX = 3
+		if post.reply > 0: reply(a,post.reply)
+		if post.silent: a.srv[a.at].hush = true
+		return
 change_draft(s core::Srv&):
 	if CURRENT[..] == s.cur[..]: return
 	save_draft(s)
@@ -1057,6 +1072,7 @@ fit():
 	top := if page::WIDE as real / page::SCALE <= 480.0 { 90.0 } else { 120.0 }
 	page::setstyle(box, "height", str(min(floor(max(B.sh as real, room) + 0.5), top) as int, "px")[..])
 idle(calling bool):
+	if clips::VIDEO >= 0 && clips::HALT == 0.0: wait_event(0 as uint, 2); return
 	if calling: sleep_ms(4); return
 	wait_event(0 as uint, if page::STAGE != 3 || page::PENDING > 0 { 7 } else if !gfx::focused() { 70 } else { 16 })
 LASTPOST ~= 0.0
@@ -1076,11 +1092,15 @@ tick(a app::App&, g app::Art&, n int) bool:
 	ev := gfx::events()
 	ready := page::STAGE == 3
 	wheeled ~= false
+	next_text ~= 0
 	for i ev.len:
+		if i < next_text: continue
+		if ready && ev[i].kind == gfx::EVENT_KEY && hin::field(hin::FOCUSED) && (gfx::IME_TEXT.len > 0 || (ev[i].mods & (gfx::MOD_CTRL | gfx::MOD_ALT)) == (gfx::MOD_CTRL | gfx::MOD_ALT)): continue
 		if ev[i].kind == gfx::EVENT_MOUSE_WHEEL: wheeled = true
 		if ready && dtop::capture(a, ev[i]): continue
 		if ready && thm::nav(ev[i]): continue
 		if ready: thm::typed(ev[i])
+		if ready && ev[i].kind == gfx::EVENT_TEXT && hin::field(hin::FOCUSED): next_text = hin::commit_run(ev[..],i); continue
 		if ready: thc::pointer(a.srv[a.at], ev[i])
 		side := ev[i].kind == gfx::EVENT_MOUSE_BUTTON && (ev[i].button as int == 4 || ev[i].button as int == 5)
 		if ready && side:
@@ -1113,6 +1133,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		e2ui::step(a.srv[a.at])
 		mtools::step(a.srv[a.at])
 		prof::step(a.srv[a.at])
+		if !a.send: restore_post(a)
 		attbar(a.srv[a.at])
 		jumpbtn(a.srv[a.at])
 		mobile_poll(a)

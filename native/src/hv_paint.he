@@ -60,6 +60,9 @@ HITS Hit[>..] ~= []
 NEAR i32[>..<] ~= []
 MOVIES i32[>..<] ~= []
 PLAYING ~= -1
+RUNNING ~= false
+PAUSED ~= false
+MOVIE_SEEN ~= false
 EDITBOX ~= 0
 EDITSCROLL ~= 0.0
 SELR float4[>..] ~= []
@@ -970,6 +973,7 @@ replaced(b int, x real, y real, ctx int):
 		if src < 0: return
 		k := IKEYS.get(src as i32, 0 as i32)
 		vec := k == 0 && svg::docof(src) > 0
+		if clip && PLAYING == src: MOVIE_SEEN = true
 		if lazy && k == 0 && !vec: NEAR.push(src as i32)
 		if clip && k == 0:
 			MOVIES.push(src as i32)
@@ -981,6 +985,7 @@ replaced(b int, x real, y real, ctx int):
 		else:
 			nw = IMGS[k - 1].w
 			nh = IMGS[k - 1].h
+			if clip && PLAYING == src && RUNNING: nw = 512.0; nh = 288.0
 			if (cy as real + chh as real) * S as real > 0.0 && cy as real * S as real < HEIGHT as real: IMGS[k - 1].at = STAMP
 		dw ~= cw as real; dh ~= chh as real
 		if s.ofit > 0:
@@ -994,7 +999,7 @@ replaced(b int, x real, y real, ctx int):
 		q := device(ix, iy, dw, dh)
 		e := device(cx, cy, cw, chh)
 		push(8, 0, q, radii(s, B.w, B.h), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{e.x - q.x, e.y - q.y, e.z, e.w}, float4{0.0, 0.0, 1.0, 1.0}, ctx, k)
-		if clip: playmark(cx, cy, cw, chh, ctx, true, PLAYING == src)
+		if clip && (PLAYING != src || !RUNNING || PAUSED): playmark(cx, cy, cw, chh, ctx, true, PLAYING == src && !RUNNING)
 		return
 	control(b, x, y, ctx)
 attrnumber(n int, k const byte[:], fallback real) real:
@@ -1140,7 +1145,7 @@ canvas(root int) u32:
 	if c != 0 && alpha(style::STY[c].bg) > 0: BACK = c; return style::STY[c].bg
 	0xffffffff as u32
 begin(w int, h int):
-	NEAR.clear(); MOVIES.clear()
+	NEAR.clear(); MOVIES.clear(); MOVIE_SEEN = false
 	READABLE.clear()
 	WIDTH = w; HEIGHT = h; STAMP += 1
 	INSTS.clear(); POLYS.clear(); BATCHES.clear(); CTXS.clear(); LATER.clear(); HITS.clear()

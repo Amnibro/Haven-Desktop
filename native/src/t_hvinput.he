@@ -5,6 +5,7 @@ use hv_style
 use hv_layout
 use hv_ua
 use gfx
+use os
 BAD ~= 0
 check(name const byte[:], ok bool):
 	if !ok: BAD += 1
@@ -34,6 +35,26 @@ main():
 	for i hin::OUT.len:
 		if hin::OUT[i].kind == hin::SUBMIT && hin::OUT[i].node == box: sent = true
 	check("return submits a data-submit field", sent)
+	for g ["👩🏽‍💻","🇺🇸","é","1️⃣","👨‍👩‍👧‍👦","❤️"]:
+		hin::setvalue(box,str("x",g,"y")[..]); key("End",root); key("Left",root); key("Backspace",root)
+		check(str("backspace ",g)[..],hin::value(box)[..] == "xy" && hin::CARET == 1)
+		hin::setvalue(box,str("x",g,"y")[..]); key("Home",root); key("Right",root); key("Delete",root)
+		check(str("delete ",g)[..],hin::value(box)[..] == "xy" && hin::CARET == 1)
+	hin::setvalue(box,"🌻"); text('a',root)
+	check("replacement keeps cursor on a valid boundary",hin::value(box)[..] == "🌻a" || hin::value(box)[..] == "a🌻")
+	hin::setvalue(box,"teh"); key("End",root); hin::OUT.clear(); gfx::IME_TEXT = str("the"); key("Backspace",root); key("Return",root)
+	check("composing keys stay in IME",hin::value(box)[..] == "teh" && hin::OUT.len == 0)
+	gfx::IME_TEXT.clear(); hin::keyed("A",true,false,root); text('t',root); text('h',root); text('e',root)
+	check("correction replaces selection",hin::value(box)[..] == "the")
+	batch gfx::Event[>..] ~= []
+	ev ~= gfx::Event{..}; ev.kind = gfx::EVENT_TEXT
+	for cp [0x1f469,0x1f3fd,0x200d,0x1f4bb]: ev.codepoint = cp as u32; batch.push(ev)
+	ev.kind = gfx::EVENT_KEY; batch.push(ev)
+	hin::OUT.clear(); end := hin::commit_run(batch[..],0)
+	check("one commit per emoji",end == 4 && hin::value(box)[..] == "the👩🏽‍💻" && hin::OUT.len == 1)
+	hin::keyed("Z",true,false,root); check("undo whole commit",hin::value(box)[..] == "the")
+	dom::setattr(box,"maxlength","4"); hin::splice("🇺🇸z")
+	check("limit keeps flag intact",hin::value(box)[..] == "the🇺🇸")
 	d := dom::byid("d")
 	dom::empty(d)
 	fresh := dom::element("textarea")
@@ -56,3 +77,4 @@ main():
 	hin::caret(); hin::reveal(); hin::blink(); hin::leave(); hin::scrollend(0, 0.0)
 	for e gfx::events(): hin::feed(e, 0)
 	print(if BAD == 0 { "ALL PASS" } else { "FAILURES " }, if BAD == 0 { "" } else { str(BAD) })
+	if BAD != 0: exit(1)

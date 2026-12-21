@@ -1382,8 +1382,10 @@ alive(a App&) bool:
 	ok
 signed(a App&) bool: a.at >= 0 && a.at < a.srv.len && a.srv[a.at].token.len > 0
 submit_chat(a App&):
-	tx byte[>..] ~= []; tx.append(a.box[0..a.bl]); command := a.bl > 0 && slash(a, tx[..]); ok := if a.bl == 0 { a.edit == 0 } else if command { true } else if a.edit > 0 { core::edit(a.srv[a.at], a.edit, tx[..]) } else { core::say(a.srv[a.at], tx[..], a.reply) }
-	if ok && !command && a.edit == 0 && a.srv[a.at].att.len > 0: core::flush_att(a.srv[a.at])
+	tx byte[>..] ~= []; tx.append(a.box[0..a.bl]); command := a.bl > 0 && slash(a, tx[..])
+	group := !command && a.edit == 0 && a.srv[a.at].att.len > 0 && core::groupable(a.srv[a.at])
+	ok := if group { core::queue_post(a.srv[a.at],tx[..],a.reply) } else if a.bl == 0 { a.edit == 0 } else if command { true } else if a.edit > 0 { core::edit(a.srv[a.at], a.edit, tx[..]) } else { core::say(a.srv[a.at], tx[..], a.reply) }
+	if ok && !group && !command && a.edit == 0 && a.srv[a.at].att.len > 0: core::flush_att(a.srv[a.at])
 	if ok: a.bl = 0; a.reply = 0; a.edit = 0; a.srv[a.at].bottom = true
 step(a App&, g Art&, n int, panel int = 0) int:
 	sig ~= 0; rv ~= a.srv.len; drops := gfx::dropped_files()

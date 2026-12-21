@@ -9,6 +9,7 @@ use vec
 use os
 use gfx
 use ffi
+use text.utf
 extern "libSDL3.so.0" {
 	s_syscur(id i32) uint = "SDL_CreateSystemCursor";
 	s_setcur(c uint) bool = "SDL_SetCursor";
@@ -273,29 +274,37 @@ setvalue(n int, v const byte[:]):
 	dom::setattr(n, "value", c[..])
 	dom::DIRTY = keep
 	RELAYOUT = true
-	if n == FOCUSED: CARET = min(CARET, c.len); ANCHOR = min(ANCHOR, c.len)
+	if n == FOCUSED: CARET = boundary(c[..],CARET); ANCHOR = boundary(c[..],ANCHOR)
+boundary(v const byte[:], at int) int:
+	i := clamp(at,0,v.len)
+	if i == 0 || i == v.len || (v[i - 1] < 128 && v[i] < 128 && v[i] != 10): return i
+	fwd(v,back(v,i))
 back(v const byte[:], i int) int:
-	j ~= i - 1
-	while j > 0 && (v[j] & 0xc0) == 0x80: j -= 1
-	max(j, 0)
+	if i <= 0: return 0
+	j ~= min(i,v.len) - 1
+	while j > 0 && (v[j] >= 128 || v[j - 1] >= 128 || v[j] == 10): j -= 1
+	while j < i:
+		end := fwd(v,j)
+		if end >= i || end == j: break
+		j = end
+	j
 fwd(v const byte[:], i int) int:
-	j ~= i + 1
-	while j < v.len && (v[j] & 0xc0) == 0x80: j += 1
-	min(j, v.len)
+	if i >= v.len { v.len } else if v[i] < 128 && v[i] != 13 && (i + 1 == v.len || v[i + 1] < 128) { i + 1 } else { text::grapheme_end(v,i) }
 gap(c byte) bool: c == ' ' || c == '\n' || c == '\t' || c == '.' || c == ',' || c == '!' || c == '?'
 wordb(v const byte[:], i int) int:
 	j ~= i
 	while j > 0 && gap(v[j - 1]): j -= 1
 	while j > 0 && !gap(v[j - 1]): j -= 1
-	j
+	boundary(v,j)
 wordf(v const byte[:], i int) int:
 	j ~= i
-	while j < v.len && gap(v[j]): j += 1
-	while j < v.len && !gap(v[j]): j += 1
+	while j < v.len && gap(v[j]): j = fwd(v,j)
+	while j < v.len && !gap(v[j]): j = fwd(v,j)
 	j
 chars(v const byte[:]) int:
 	c ~= 0
-	for i v.len: if (v[i] & 0xc0) != 0x80: c += 1
+	i ~= 0
+	while i < v.len: i = fwd(v,i); c += 1
 	c
 atchar(v const byte[:], k int) int:
 	i ~= 0
@@ -319,21 +328,39 @@ splice(s const byte[:]):
 	v := value(n)
 	lo := min(min(CARET, ANCHOR), v.len)
 	hi := min(max(CARET, ANCHOR), v.len)
-	room := limit(n) - chars(v[0..lo]) - chars(v[hi..v.len])
-	add := atchar(s, max(room, 0))
+	cap := limit(n)
+	add ~= s.len
+	if lo + v.len - hi + add > cap:
+		room := cap - chars(v[..lo]) - chars(v[hi..])
+		add = atchar(s,max(room,0))
+		if s.len > 0 && add == 0:
+			joined := str(v[..lo],s,v[hi..])
+			if chars(joined[..]) > cap: return
+			add = s.len
+	if add == 0 && hi == lo: return
 	out byte[>..] ~= []
 	out.append(v[0..lo]); out.append(s[0..add]); out.append(v[hi..v.len])
 	snapshot(v[..])
 	setvalue(n, out[..])
-	CARET = lo + add; ANCHOR = CARET; BLINK = clock(); REPAINT = true
+	CARET = boundary(out[..],lo + add); ANCHOR = CARET; BLINK = clock(); REPAINT = true
 	emit(CHANGE, n)
 utf8(cp int, out byte[>..]&):
 	if cp < 0x80: out.push(cp as! byte)
 	else if cp < 0x800: out.push((0xc0 | (cp >> 6)) as! byte); out.push((0x80 | (cp & 0x3f)) as! byte)
 	else if cp < 0x10000: out.push((0xe0 | (cp >> 12)) as! byte); out.push((0x80 | ((cp >> 6) & 0x3f)) as! byte); out.push((0x80 | (cp & 0x3f)) as! byte)
 	else: out.push((0xf0 | (cp >> 18)) as! byte); out.push((0x80 | ((cp >> 12) & 0x3f)) as! byte); out.push((0x80 | ((cp >> 6) & 0x3f)) as! byte); out.push((0x80 | (cp & 0x3f)) as! byte)
+printable(cp int) bool: cp >= 32 && cp != 127 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff)
+commit_run(ev const gfx::Event[:], at int) int:
+	end ~= at
+	b byte[>..] ~= []
+	while end < ev.len && ev[end].kind == gfx::EVENT_TEXT:
+		cp := ev[end].codepoint as int
+		if printable(cp): utf8(cp,b)
+		end += 1
+	if b.len > 0: splice(b[..])
+	end
 typed(cp int):
-	if cp < 32 || !field(FOCUSED): return
+	if !printable(cp) || !field(FOCUSED): return
 	b byte[>..] ~= []
 	utf8(cp, b)
 	splice(b[..])
@@ -502,6 +529,7 @@ af_emit(n int, k const byte[:]):
 		w = max(1, (B.w as real * SC + 0.5) as int); h = max(1, (B.h as real * SC + 0.5) as int)
 	write_file_atomic(str(d[..], "/af-state.txt")[..], str(k, "\n", x, "\n", y, "\n", w, "\n", h, "\n")[..])
 start_ime(n int):
+	gfx::IME_TEXT.clear(); gfx::IME_START = 0; gfx::IME_LEN = 0
 	if gfx::WIN == 0: return
 	if !field(n): s_tstop(gfx::WIN); af_emit(0, "none"); return
 	k := field_kind(n); p := s_pnew() as! u32
@@ -563,6 +591,7 @@ tabto(rev bool, root int):
 	focus(all[nx], true)
 	if field(FOCUSED): ANCHOR = 0
 keyed(name const byte[:], ctrl bool, shift bool, root int):
+	if field(FOCUSED) && gfx::IME_TEXT.len > 0: return
 	if name == "Tab" && !ctrl: tabto(shift, root); return
 	n := FOCUSED
 	if !field(n):
@@ -813,7 +842,7 @@ release(button int):
 	if c != 0: click(c)
 feed(e gfx::Event, root int):
 	mods := e.mods as int
-	ctrl := (mods & (gfx::MOD_CTRL | gfx::MOD_GUI) as int) != 0
+	ctrl := (mods & (gfx::MOD_CTRL | gfx::MOD_GUI) as int) != 0 && (mods & gfx::MOD_ALT as int) == 0
 	shift := (mods & gfx::MOD_SHIFT as int) != 0
 	if e.kind == gfx::EVENT_MOUSE_MOTION: point(e.x as real, e.y as real)
 	else if e.kind == gfx::EVENT_MOUSE_BUTTON:
@@ -822,7 +851,7 @@ feed(e gfx::Event, root int):
 		else: release(e.button as int)
 	else if e.kind == gfx::EVENT_MOUSE_WHEEL: wheel(e.y as real, e.x as real)
 	else if e.kind == gfx::EVENT_TEXT:
-		if !ctrl: typed(e.codepoint as int)
+		typed(e.codepoint as int)
 	else if e.kind == gfx::EVENT_KEY && e.down:
 		kn := gfx::key_name(e.scancode as int)
 		keyed(kn[..], ctrl, shift, root)
