@@ -420,10 +420,21 @@ save_edit(s core::Srv&, box int):
 	v := hin::value(box)
 	if EDITID > 0 && v.len > 0: core::edit(s, EDITID, v[..])
 	unedit()
+AFTERPASTE ~= -1
+PASTETEXT byte[>..] ~= []
+PASTEREPLY ~= 0
+afterpaste(a app::App&):
+	if AFTERPASTE < 0: return
+	if AFTERPASTE != app::PASTEGEN || app::PICKDEST[..] != core::destination(a.srv[a.at])[..] || a.reply != PASTEREPLY || composer() == 0 || hin::value(composer())[..] != PASTETEXT[..]:
+		AFTERPASTE = -1; PASTETEXT.clear(); return
+	if a.pick: return
+	AFTERPASTE = -1; PASTETEXT.clear(); send(a)
 send(a app::App&):
 	box := composer()
 	if box == 0: return
 	v := hin::value(box)
+	if a.pick && app::PASTING && a.pickfor == 0 && app::PICKDEST[..] == core::destination(a.srv[a.at])[..]:
+		AFTERPASTE = app::PASTEGEN; PASTETEXT = copy(v); PASTEREPLY = a.reply; return
 	count, last := core::staged(a.srv[a.at])
 	if v.len == 0 && count == 0: return
 	if vfmt::trim(v[..]) == "/rules": hin::setvalue(box, ""); rpts::open_policy(a.srv[a.at]); return
@@ -1003,6 +1014,7 @@ reload(a app::App&):
 	if cur.len > 0: core::enter(a.srv[a.at], cur[..])
 	panels::toast("Reloaded", "info")
 open_page(a app::App&):
+	AFTERPASTE = -1; PASTETEXT.clear()
 	thr::reset(); dmpip::reset(); adm::reset(); gate::activate(a)
 	if gifpick::OPEN: gifpick::shut()
 	pick::STICK.clear()
@@ -1114,6 +1126,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 			a.send = false; a.bl = 0; a.reply = 0; a.edit = 0; suggest::SEND = false; hin::OUT.clear()
 			return false
 		if suggest::SEND: suggest::SEND = false; send(a)
+		afterpaste(a)
 		st := pick::take()
 		if st.len > 0:
 			if ETARGET == 0: core::say(a.srv[a.at], st[..], a.reply); unreply(a)

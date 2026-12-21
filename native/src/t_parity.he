@@ -1,6 +1,7 @@
 use core
 use app
 use ctl
+use pickers
 use gate
 use dmm
 use page
@@ -263,6 +264,11 @@ main():
 	check(hin::value(box)[..] == "alpha" && hin::CARET == 5, "restore first chat text and caret")
 	a.cur = str("other"); ctl::change_draft(a)
 	check(hin::value(box)[..] == "beta", "restore second chat text")
+	hin::ANCHOR = 1; hin::CARET = 3; hin::focus(0,false); pick::insert(box,"🍀")
+	check(hin::value(box)[..] == "b🍀a" && hin::CARET == 5,"emoji picker replaces selection after search focus")
+	hin::keyed("Z",true,false,page::ROOT)
+	check(hin::value(box)[..] == "beta","emoji picker undo")
+	hin::setvalue(box,"beta")
 	prior byte[>..] ~= str("srv/1/thread/a")
 	hin::UNDOV.push(str("private")); hin::binddraft(box, prior, "srv/1/thread/b")
 	check(hin::value(box).len == 0 && hin::UNDOV.len == 0 && hin::FOCUSED == 0, "changing threads clears selection and undo")

@@ -793,13 +793,14 @@ toggle(s core::Srv&, anchor int):
 	ANCHOR = anchor
 	OPEN = 1
 insert(composer int, e const byte[:]):
-	if composer == 0: return
-	v := hin::value(composer)
-	at := clamp(if hin::FOCUSED == composer { hin::CARET } else { v.len }, 0, v.len)
-	t := str(v[0..at], e, v[at..v.len])
-	hin::setvalue(composer, t[..])
+	if composer == 0 || !dom::valid(composer) || e.len == 0: return
+	saved := hin::FOCUSED != composer && hin::LASTAREA == composer
+	at := hin::LASTCARET; anchor := hin::LASTANCHOR
 	hin::focus(composer, false)
-	hin::CARET = at + e.len; hin::ANCHOR = hin::CARET
+	if saved:
+		v := hin::value(composer)
+		hin::CARET = hin::boundary(v[..],at); hin::ANCHOR = hin::boundary(v[..],anchor)
+	hin::splice(e)
 	dom::DIRTY = 1
 send(i int):
 	STICK = copy(TU[i])

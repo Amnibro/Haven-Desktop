@@ -46,6 +46,29 @@ remote(src const byte[:], root const byte[:]):
 			sleep_ms(7)
 		check(sent && !clips::FAILED && clips::ACTIVE < 0 && paint::hasimage(id) && (i == 0 || clock() - t > 0.5),"remote preview and playback")
 	net::httpd_stop(host)
+clipboard(root const byte[:]):
+	if app::envs("HN_TEST_CLIPBOARD")[..] != "1": return
+	app::DIR_OV = str(root)
+	dom::reset(); page::PAGES += 1; page::ROOT = dom::document("<html><body><textarea id=\"message-input\"></textarea></body></html>")
+	client ~= app::App{}; client.srv.push(core::Srv{cur:str("test")})
+	box := ctl::composer(); hin::setvalue(box,"caption"); hin::focus(box,false)
+	png := str(root,"/poster.png")
+	pid := proc::spawn(["xclip","-quiet","-selection","clipboard","-t","image/png","-i",png[..]],"")
+	check(pid > 0,"isolated clipboard owner")
+	sleep_ms(100)
+	for pass 2:
+		app::paste(client)
+		if pass == 1: ctl::send(client)
+		check(!client.send && client.srv[0].upq.len == 0,"no send while clipboard is pending")
+		start := clock()
+		while client.pick && clock() - start < 3.0: app::picked(client); sleep_ms(7)
+		ctl::afterpaste(client)
+		if client.srv[0].att.len != 1: proc::kill(pid,9); rc,ok := proc::wait(pid); check(false,"clipboard image")
+		check(client.send == (pass == 1) && client.srv[0].upq.len == 0 && hin::value(box)[..] == "caption","paste stages and only explicit Send resumes")
+		path := copy(client.srv[0].att[0].path); data byte[>..] ~= []
+		check(read_file(path[..],data) && data.len > 0,"clipboard image preserved")
+		core::drop_att(client.srv[0],0); check(!file_exists(path[..]),"unsent image removable")
+	proc::kill(pid,9); rc,ok := proc::wait(pid)
 main():
 	a := args()
 	if a.len < 2 || !is_dir(a[1][..]): exit(2)
@@ -99,4 +122,5 @@ main():
 	check(clips::CHILD == 0 && paint::PLAYING < 0 && file_exists(src[..]), "cleanup preserves source")
 	remote(src[..],root[..])
 	clips::reset()
+	clipboard(root[..])
 	gfx::close()

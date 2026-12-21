@@ -258,8 +258,12 @@ binddraft(n int, prior byte[>..]&, key const byte[:]):
 		if DRAFTKEYS[i][..] == key:
 			v := copy(DRAFTS[i]); remove_at(DRAFTKEYS, i); remove_at(DRAFTS, i); setvalue(n, v[..]); return
 	setvalue(n, "")
+LASTAREA ~= 0
+LASTCARET ~= 0
+LASTANCHOR ~= 0
 setvalue(n int, v const byte[:]):
 	if n == 0: return
+	if n == LASTAREA: LASTAREA = 0
 	if dom::tagname(n) == "select":
 		c ~= dom::step(n, n)
 		while c != 0:
@@ -548,6 +552,7 @@ start_ime(n int):
 		s_tarea(gfx::WIN, ffi::ptr(rb[..]), 0 as i32)
 	af_emit(n, k)
 reset():
+	LASTAREA = 0
 	unmark(); paint::READABLE.clear()
 	if FOCUSED != 0: start_ime(0)
 	paint::HITS.clear(); HOT = 0; HKIND = 0; DOWN = 0; FOCUSED = 0; CARET = 0; ANCHOR = 0; SELALL = false; SELECTING = false; HSCROLL = 0.0; DRAGNODE = 0; DRAGSIDE = false; SLIDE = 0; PAN = 0; PANMOVED = false; OUT.clear(); STYLES.clear(); HOVER_STYLES.clear(); UNDOV.clear(); UNDOC.clear()
@@ -557,6 +562,7 @@ focus(n int, ring bool):
 	if n == FOCUSED: return
 	old := FOCUSED
 	if old != 0:
+		if dom::tagname(old) == "textarea": LASTAREA = old; LASTCARET = CARET; LASTANCHOR = ANCHOR
 		mark(old, dom::FOCUS | dom::RING, false); within(old, false); restate(old); emit(BLUR, old)
 	FOCUSED = n
 	if n != 0:

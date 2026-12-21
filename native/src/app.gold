@@ -31,6 +31,9 @@ struct Get { h net::Http[>..] = [], body byte[>..] = [], st int = 0, key byte[>.
 struct Prev { url byte[>..] = [], title byte[>..] = [], desc byte[>..] = [], site byte[>..] = [], img byte[>..] = [], st int = 0, pic bool = false }
 struct Art { mp int = 0, mfd int = -1, mer int = -1, mst int = 0, mtid byte[>..] = [], msrc byte[>..] = [], mh net::Http[>..] = [], mp0 real = 0.0, mfed int = 0, mbuf byte[>..] = [], mend bool = false, mdone bool = false, mgot bool = false, mout uint = 0, yp int = 0, yfd int = -1, yer int = -1, ybuf byte[>..] = [], mt0 real = 0.0, msec int = -1, sbh net::Http[>..] = [], sbf net::Http[>..] = [], sbn byte[>..][>..] = [], sbu byte[>..][>..] = [], sbv int[>..] = [], sbst int = 0, sbq int = -1, sbl f32 = 1.0, sbpg int = 0, sbpl f32[>..] = [], f md::Fonts = md::Fonts{}, em emo::Atlas = emo::Atlas{}, pics Pic[>..] = [], ph net::Http[>..] = [], pi int = -1, gh net::Http[>..] = [], gm byte[>..] = [], bsel int = 0, bcid byte[>..] = [], bopt byte[>..] = [], bpick int[>..] = [], bmin int = 1, bmax int = 1, fno int = 0, lid int[>..] = [], lfr int[>..][>..] = [], cn byte[>..][>..] = [], cu byte[>..][>..] = [], ch net::Http[>..] = [], cfor int = -1, tt gfx::Texture[>..] = [], tk int[>..] = [], tw int[>..] = [], th int[>..] = [], tn int[>..] = [], sh sheet::View = sheet::View{}, ek Get = Get{}, stk Get = Get{}, gf Get = Get{}, bc Get = Get{}, mt Get = Get{}, mtok byte[>..] = [], mprox bool = false, pv Prev[>..] = [], pg Get = Get{}, pn int = -1, ee byte[>..][>..] = [], kw byte[>..][>..] = [] }
 PICKDEST byte[>..] ~= []
+PASTING ~= false
+PASTEGEN ~= 0
+PASTEEND ~= 0.0
 struct App { rping bool = true, gh int = 0, ghk byte[>..] = [], foc bool = true, musw bool = false, mvol int = 70, mbox byte[>..] = [], ml int = 0, sbw bool = false, sbvol int = 100, srv core::Srv[>..] = [], at int = 0, url byte[>..] = [], user byte[>..] = [], pass byte[>..] = [], mask byte[>..] = [], box byte[>..] = [], ul int = 0, nl int = 0, pl int = 0, bl int = 0, form bool = false, fs ui::Scroll = ui::Scroll{0, 0}, sig int = -1, w f32 = 0.0, h f32 = 0.0, keep bool = true, menu int = 0, mset bool = false, mx f32 = 0.0, my f32 = 0.0, reply int = 0, edit int = 0, idle int = 3, lx f32 = 0.0, ly f32 = 0.0, rs int = -1, pick bool = false, all bool = false, drawn int = 0, last ui::Rect = ui::Rect{0.0, 0.0, 0.0, 0.0}, focus int = 0, r0 ui::Rect = ui::Rect{0.0, 0.0, 0.0, 0.0}, r1 ui::Rect = ui::Rect{0.0, 0.0, 0.0, 0.0}, r2 ui::Rect = ui::Rect{0.0, 0.0, 0.0, 0.0}, r3 ui::Rect = ui::Rect{0.0, 0.0, 0.0, 0.0}, r4 ui::Rect = ui::Rect{0.0, 0.0, 0.0, 0.0}, find byte[>..] = [], fl int = 0, tbox byte[>..] = [], tl int = 0, ps ui::Scroll = ui::Scroll{0, 0}, quiet bool = false, todo int = 0, ring int = 0, send bool = false, conf bool = false, bye bool = false, ss ui::Scroll = ui::Scroll{0, 0}, ws ui::Scroll = ui::Scroll{0, 0}, pk int = 0, pkfor int = 0, pq byte[>..] = [], pql int = 0, pks ui::Scroll = ui::Scroll{0, 0}, plus bool = false, sel int = 0, prof int = 0, pfq int = 0, pickfor int = 0, out byte[>..] = [], outl int = 0, tools bool = false, ask int = 0, askid int = 0, fold byte[>..] = [], fdn int = 0, fm int = 0, agree bool = false, pwin int = 0, p2 byte[>..] = [], m2 byte[>..] = [], p3 byte[>..] = [], m3 byte[>..] = [], p2l int = 0, p3l int = 0, x1 byte[>..] = [], x2 byte[>..] = [], x1l int = 0, x2l int = 0, vwin bool = false, vptt bool = false, vkey byte[>..] = [], vmode int = 1, vsens int = 10, vout int = 100, vec bool = false, vlis bool = false, vmj bool = false, vdin byte[>..] = [], vdout byte[>..] = [], vcap bool = false, vdirty bool = false, twin bool = false, rgbt real = 0.0, sst uint = 0, slast real = 0.0, sall bool = false, scue bool = true, svol int = 50, sn int[>..] = [], swin bool = false, lang byte[>..] = [], tray bool = false, hid bool = false, wake real = 0.0, badge int = -1, notray bool = false, hstart bool = false, askt byte[>..] = [] }
 envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
 skin ~= 0
@@ -1139,6 +1142,7 @@ feed(c ui::Context, a App&, g Art&, s core::Srv&, W f32, H f32):
 	if act == 3: core::panel(s, 0, "", 0)
 pick_file(a App&, many bool = false):
 	if a.pick || a.at < 0 || a.at >= a.srv.len: return
+	PASTING = false; PASTEGEN += 1
 	PICKDEST = core::destination(a.srv[a.at])
 	p := str(dir(), "/pick"); delete_file(p[..]); delete_file(str(p, ".ok")[..])
 	if envs("HN_MOBILE").len > 0: write_file_atomic(str(dir(), "/pick-req")[..], if many { "many" } else { "one" }); a.pick = true; return
@@ -1152,6 +1156,7 @@ pick_file(a App&, many bool = false):
 	proc::spawn(["sh", "-c", sh, "_", p[..]], ""); a.pick = true
 paste(a App&, panel int = 0):
 	if a.pick || a.at < 0 || a.at >= a.srv.len: return
+	PASTING = true; PASTEGEN += 1; PASTEEND = clock() + 5.0
 	PICKDEST = core::destination(a.srv[a.at])
 	p := str(dir(), "/pick"); a.pickfor = if panel == 2 { 3 } else if panel == 1 { -1 } else { 0 }; a.pick = true; delete_file(p[..]); delete_file(str(p, ".ok")[..])
 	if os_kind() == 1:
@@ -1164,12 +1169,18 @@ ATK ~= 0
 stage(s core::Srv&, p const byte[:], panel int = 0):
 	d := str(dir(), "/att"); make_dir(d[..]); ATK += 1
 	q := if p == str(dir(), "/pick.png")[..] { str(d, "/paste-", ATK, ".png") } else { str(p) }
-	if q[..] != p: rename_file(p, q[..]); s.pastefiles.push(copy(q))
+	if q[..] != p:
+		if !rename_file(p,q[..]): PASTEGEN += 1; core::note(s,"Could not attach the clipboard image"); return
+		s.pastefiles.push(copy(q))
 	if !core::stage_att(s, q[..], panel): core::discardpaste(s, q[..])
 picked(a App&):
 	b byte[>..] ~= []; p := str(dir(), "/pick"); n ~= 0
-	if !read_file(str(p, ".ok")[..], b): return
-	a.pick = false; b.clear(); read_file(p[..], b)
+	if !read_file(str(p, ".ok")[..], b):
+		if PASTING && clock() > PASTEEND: PASTING = false; PASTEGEN += 1; a.pick = false; core::note(a.srv[a.at],"Clipboard timed out. Your draft was kept.")
+		return
+	a.pick = false; PASTING = false; b.clear(); read_file(p[..], b)
+	if b.len >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf:
+		path := str(b[3..]); b = path
 	if PICKDEST[..] != core::destination(a.srv[a.at])[..]: core::note(a.srv[a.at], "Selection canceled after switching chats"); return
 	while n < b.len && b[n] != '\n': n += 1
 	if a.pickfor >= 6:
@@ -1412,7 +1423,7 @@ step(a App&, g Art&, n int, panel int = 0) int:
 		for i a.srv[a.at].msgs.len { a.srv[a.at].msgs[i].hw = 0.0 }
 	notify(a)
 	if live && sheet::step(g.sh, a.srv[a.at]): a.idle = 3
-	if live && a.pick && n % 20 == 0: picked(a)
+	if live && a.pick: picked(a)
 	if live { for i drops.len { stage(a.srv[a.at], drops[i][..], panel) } }
 	rv
 tail(a App&, g Art&):
