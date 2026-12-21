@@ -6,6 +6,7 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 
 - Server switches clear the old page's text, close pending downloads and release cached image and font bytes. The Linux x86_64 review build returns unused pages of large buffers to the OS.
 - Unfocused windows pause animated GIFs. Idle windows wait for input between network checks. Calls keep their existing polling interval.
+- Hidden panels defer image requests until opened. Downloaded images with fixed dimensions repaint without resizing the whole page.
 - Server icons and management actions now check that the original server still occupies the selected row. Switching servers leaves the old call. A failed page load retries automatically.
 - Remote camera and screen tiles now display decoded video. Call status reports when local keys are missing or peer keys are pending.
 - Message Timestamps refreshes relative times. Auto-Translate and Haven Glyphs follow the active account. Disabling the icon pack restores the original controls.

@@ -12,6 +12,8 @@ use page
 use modals
 use hv_dom
 use hv_layout
+use hv_style
+use hv_ua
 use hv_input
 use hv_css
 use hv_value
@@ -39,6 +41,16 @@ main():
 	page::arrived(j)
 	check(page::PENDING == 0 && !page::pump() && page::JOBS[j].body.len == 0 && page::done("/fonts/benchmark.woff2"), "release cached font body and sleep after last job")
 	page::JOBS.clear()
+	tiles := dom::document("<html><body><div id='tray' style='display:none'><img src='/hidden.png'></div><img src='/shown.png' style='width:37px;height:37px'></body></html>")
+	ua::load(); css::viewport(800.0, 600.0); style::restyle(tiles); img::scan(tiles)
+	check(img::WANT.len == 1 && dom::name(img::WANT[0]) == "/shown.png", "hidden tray queues no images")
+	img::WANT.clear(); dom::unset(dom::byid("tray"), "style"); style::restyle(tiles); img::scan(tiles)
+	check(img::WANT.len == 2, "opening tray requests its images")
+	layout::run(tiles, 800.0, 600.0)
+	check(!img::needs_size("/shown.png") && img::needs_size("/hidden.png"), "only intrinsic images need a new layout")
+	other := dom::byid("tray"); dom::setattr(dom::NODES[other].first, "src", "/shown.png")
+	check(img::needs_size("/shown.png"), "shared image keeps intrinsic sizing")
+	img::WANT.clear(); style::flush(); css::reset(); dom::reset(); layout::reset()
 	call core::Srv ~= core::Srv{}
 	check(core::call_protection(call) == "", "no call indicator outside a call")
 	call.call.push(rtc::Call{on:true})

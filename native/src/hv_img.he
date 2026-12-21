@@ -2,6 +2,7 @@ namespace img
 use gif
 use hv_dom
 use hv_style
+use hv_value
 use hv_layout
 use hv_paint
 use hv_svg
@@ -108,13 +109,17 @@ want(url const byte[:]):
 		return
 	for q WANT: if q == a: return
 	WANT.push(a as i32)
+needs_size(url const byte[:]) bool:
+	for i layout::BOXES.len:
+		let b .= layout::BOXES[i]
+		if b.kind != layout::REPLACED || !dom::valid(b.node) || dom::attrv(b.node, "src") != url: continue
+		let s .= layout::st(i)
+		if s.w.k != value::FIXED || s.h.k != value::FIXED || value::percentish(s.w) || value::percentish(s.h): return true
+	false
 scan_sub(root int, from_layer int):
-	if root != 0 && dom::NODES[root].tag != 0 && dom::tagname(root) == "img":
-		keep byte[>..] ~= []
-		keep.append(dom::attrv(root, "src"))
-		want(keep[..])
-	n ~= if root != 0 { dom::step(root, root) } else { 0 }
+	n ~= root
 	while n != 0:
+		if n < style::STY.len && dom::NODES[n].tag != 0 && style::STY[n].display == style::D_NONE: n = dom::step(n, root, false); continue
 		if dom::NODES[n].tag != 0 && dom::tagname(n) == "img":
 			keep byte[>..] ~= []
 			keep.append(dom::attrv(n, "src"))
