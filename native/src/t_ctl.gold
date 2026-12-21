@@ -223,8 +223,9 @@ switches(times int):
 	for i times:
 		dest := 1-A.at
 		if A.srv[dest].st != core::S_LIVE || !aim(str("[data-idx=",dest,"]")[..]): print("FAIL switch target ",i); exit(1)
+		previous := copy(A.srv[dest].cur); had := A.srv[dest].msgs.len > 0
 		start := clock(); click(1)
-		if A.at != dest || A.srv[dest].st != core::S_LIVE || page::STAGE != 3 || ctl::switched(A) || ctl::composer() == 0 || A.srv[dest].msgs.len == 0: print("FAIL switch ",i," target ",dest," active ",A.at," stage ",page::STAGE); exit(1)
+		if A.at != dest || A.srv[dest].st != core::S_LIVE || page::STAGE != 3 || ctl::switched(A) || ctl::composer() == 0 || (had && A.srv[dest].msgs.len == 0) || previous[..] != A.srv[dest].cur[..]: print("FAIL switch ",i," target ",dest," active ",A.at," stage ",page::STAGE," composer ",ctl::composer()," messages ",A.srv[dest].msgs.len); exit(1)
 		print("SWITCH ",i+1," target ",dest," ms ",((clock()-start)*1000.0) as int); flush_stdout()
 	print("PASS switches ",times)
 step(s const byte[:]):

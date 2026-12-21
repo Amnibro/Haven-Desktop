@@ -139,11 +139,28 @@ doblock(s core::Srv&, uid int):
 	bn := core::uname(s, uid)
 	BN.clear(); BN.append(bn[..])
 	BQ = net::sio_call(s.ss[0], "block-user", str("{\"userId\":", uid, "}")[..])
+invitable(c core::Chan&, admin bool, top bool) bool:
+	if c.dm || c.name.len == 0 || top && c.parent != 0: return false
+	if admin: return true
+	d json::Doc ~= json::Doc{}
+	r,e := json::parse(c.js[..],d)
+	private := c.priv || core::gb(d,r,"is_private") || core::gi(d,r,"is_private") == 1 || core::gs(d,r,"code_visibility")[..] == "private"
+	!private || core::gb(d,r,"canInvitePrivate") || core::gi(d,r,"canInvitePrivate") == 1
+removable(s core::Srv&, k int, uid int) bool:
+	if k < 0 || k >= s.chans.len || s.uid <= 0 || uid <= 0 || uid == s.uid || !s.chans[k].dm || !s.chans[k].group: return false
+	d json::Doc ~= json::Doc{}
+	r,e := json::parse(s.chans[k].js[..],d)
+	if core::gi(d,r,"created_by") != s.uid: return false
+	m ~= core::kids(d,json::member(d,r,"group_members"))
+	while m >= 0:
+		if core::gi(d,m,"id") == uid: return true
+		m = d.nodes[m].next
+	false
 pickfill(s core::Srv&):
 	PI.clear(); PS.clear()
 	w := vmsg::me(s)
 	for i s.chans.len:
-		if s.chans[i].dm || s.chans[i].group || s.chans[i].name.len == 0 || s.chans[i].parent != 0 || (s.chans[i].priv && !w.admin): continue
+		if !invitable(s.chans[i],w.admin,true): continue
 		PI.push(s.chans[i].id); PS.push(str(s.chans[i].name[..]))
 openpick(s core::Srv&, uid int, name const byte[:], mode int, fetch bool):
 	UU = uid; PM = mode

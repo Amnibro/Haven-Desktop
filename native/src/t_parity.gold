@@ -35,6 +35,9 @@ use thr
 use rtc
 use cmenu
 use cfn
+use usr
+use prefs
+use view
 check(ok bool, name const byte[:]):
 	if !ok: print("FAIL ", name); exit(1)
 	print("PASS ", name)
@@ -58,8 +61,66 @@ test_channel_menu():
 	ctl::clearmenus(); cfn::step(a.srv[0])
 	check(!cfn::ON && !cmenu::ON && cmenu::WANT.len == 0 && cfn::EDIT == 0 && cfn::GONE == 0 && ctl::GONE == 0 && cfn::GQ < 0,"server change drops menu handles and pending actions")
 	dom::reset(); page::PAGES += 1; page::ROOT = 0
+member_action(key const byte[:]) int:
+	buttons int[>..] ~= []
+	modal::all(modal::MENU,"user-ctx-btn",buttons)
+	for i buttons: if dom::attrv(i,"data-ctx") == key: return i
+	0
+test_people():
+	dom::reset(); page::PAGES += 1
+	page::ROOT = dom::document("<html><body><div data-user-id='17' class='user-item'><button id='dm' class='user-dm-btn' data-dm-uid='17'></button></div><div data-user-id='21'><span id='poster' class='thread-msg-author'></span><i id='pad' class='thread-msg-avatar thread-msg-compact-spacer'></i></div></body></html>")
+	a ~= app::App{}; a.srv.push(core::Srv{uid:7,cur:str("group")}); a.srv[0].info = str("{\"effectiveLevel\":25}")
+	a.srv[0].ss.push(net::Sio{st:3,poll:true}); a.srv[0].st = core::S_LIVE
+	check(ctl::author(page::el("poster")) == 21 && ctl::author(page::el("pad")) == 0,"thread author and compact spacer hit testing")
+	check(ctl::panel(a,page::el("dm")) && find(a.srv[0].ss[0].outq[..],"start-dm") >= 0 && dom::hasattr(page::el("dm"),"disabled"),"member message button starts DM")
+	dmm::release_dm()
+	check(!dom::hasattr(page::el("dm"),"disabled"),"member DM button recovers")
+	a.srv[0].chans.push(core::Chan{js:str("{\"created_by\":7,\"group_members\":[{\"id\":7},{\"id\":17,\"username\":\"Three\"}]}"),code:str("group"),dm:true,group:true})
+	a.srv[0].chans.push(core::Chan{js:str("{\"code_visibility\":\"private\"}"),name:str("Hidden"),code:str("private")})
+	a.srv[0].chans.push(core::Chan{js:str("{\"canInvitePrivate\":true}"),name:str("Delegated"),code:str("delegate"),parent:7,priv:true})
+	check(!usr::invitable(a.srv[0].chans[1],false,false) && usr::invitable(a.srv[0].chans[2],false,false) && !usr::invitable(a.srv[0].chans[2],false,true),"invite and add pickers distinguish private access and subchannels")
+	modal::user_menu(a.srv[0],7,float2{0.0,0.0})
+	check(modal::MENU == 0,"self moderation limited to admins")
+	modal::user_menu(a.srv[0],17,float2{0.0,0.0})
+	check(modal::MENU > 0 && member_action("addch") == 0 && member_action("remove-member") > 0 && member_action("kick") > 0,"group owner controls and private-only menu")
+	check(!usr::removable(a.srv[0],0,7) && !usr::removable(a.srv[0],0,19),"group owner cannot remove self or stranger")
+	modal::menu_close()
+	a.srv[0].uid = 19
+	dmm::remove_member(a.srv[0],"group",17,true)
+	check(find(a.srv[0].ss[0].outq[..],"remove-group-member") < 0,"confirm rechecks ownership")
+	a.srv[0].uid = 7
+	dmm::remove_member(a.srv[0],"group",17,true)
+	check(find(a.srv[0].ss[0].outq[..],"remove-group-member") >= 0,"confirmed member removal packet")
+	dom::reset(); page::PAGES += 1; page::ROOT = 0
+test_dm_order():
+	s ~= core::Srv{base:str("http://127.0.0.1:1"),uid:43,st:core::S_LIVE,kdir:str(".")}
+	s.ss.push(net::Sio{st:3,poll:true}); s.pref = str("{\"dm_sort\":\"recent\"}")
+	s.chans.push(core::Chan{id:94,name:str("Space"),code:str("third"),dm:true,latest:7})
+	s.chans.push(core::Chan{id:21,name:str("Nova"),code:str("second"),dm:true,latest:179})
+	s.chans.push(core::Chan{id:14,name:str("Aurora"),code:str("first"),dm:true,latest:7})
+	s.chans.push(core::Chan{id:9,name:str("Aurora"),code:str("also"),dm:true,latest:7})
+	prefs::set(s,"dm.sort","manual"); prefs::set(s,"dm.order","")
+	recent := org::dm_list(s)
+	check(recent.len == 4 && recent[0] == 1 && recent[1] == 3 && recent[2] == 2 && recent[3] == 0,"DM account recent uses latest message and stable name ties")
+	org::dm_mode_set(s,"manual")
+	check(look::prefstr(s,"dm_order")[..] == "[\"second\",\"also\",\"first\",\"third\"]" && org::dm_list(s)[0] == 1,"manual starts in shown order and syncs JSON")
+	look::prefpatch(s,"dm_order","[\"third\",\"first\"]")
+	custom := org::dm_list(s)
+	check(custom[0] == 0 && custom[1] == 2 && custom[2] == 1 && custom[3] == 3,"saved manual order keeps new DMs stable")
+	look::prefpatch(s,"dm_sort","alpha")
+	look::prefpatch(s,"pinned_dms","[\"third\"]")
+	prefs::set(s,"dm.tags","{\"second\":\"Team&Desk\",\"third\":\"A\"}")
+	rows := org::dm_rows(s,true)
+	check(rows.len == 4 && rows[0].k == 0 && rows[0].tag.len == 0 && rows[1].k == 1 && rows[2].k == 3 && rows[3].k == 2,"pinned before categories and untagged DMs")
+	prefs::set(s,org::dm_fold_key("Team&Desk")[..],"1")
+	o := view::dms(s)
+	check(find(o[..],"dm-pinned") >= 0 && find(o[..],"Team&amp;Desk") >= 0 && find(o[..],"dm-category-arrow collapsed") >= 0 && find(o[..],"__uncategorized__") >= 0,"DM categories escape and retain collapse state")
+	look::prefpatch(s,"dm_order",""); prefs::set(s,"dm.order","second,third,also")
+	check(org::dm_order_str(s)[..] == "[\"second\",\"third\",\"also\"]","legacy comma list migrates to JSON")
 main():
+	test_dm_order()
 	test_channel_menu()
+	test_people()
 	check(vfmt::uploadpath("/uploads/item-7.enc") && !vfmt::uploadpath("/uploads/../other") && !vfmt::uploadpath("/uploads/private?id=1") && !vfmt::uploadpath("https://invalid.test/uploads/item-7.enc"), "encrypted attachment paths stay in this server's upload directory")
 	departed ~= core::Srv{}
 	departed.call.push(rtc::Call{}); departed.vu.push(core::Voice{id: 7}); vst := core::vst_at(departed, 7)

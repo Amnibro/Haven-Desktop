@@ -11,6 +11,8 @@ use vmsg
 use look
 use thm
 use cty
+use cmenu
+use dmm
 use json
 use net.http
 SEL byte[>..] ~= []
@@ -20,12 +22,24 @@ CSCODE byte[>..] ~= []
 SRVL ~= true
 CSORT byte[>..] ~= []
 TPLGEN ~= -1
-DMOPEN ~= false
 opt(v const byte[:], lb const byte[:], sel bool) byte[>..]: str("<option value=\"", vfmt::e(v)[..], "\"", if sel { " selected" } else { "" }, ">", vfmt::e(lb)[..], "</option>")
 dm_sort_mode(s core::Srv&) byte[>..]:
-	v := prefs::get(s, "dm.sort", "")
-	if v[..] == "alpha" || v[..] == "manual" { v } else { str("recent") }
-dm_order_str(s core::Srv&) byte[>..]: prefs::get(s, "dm.order", "")
+	account := look::prefstr(s,"dm_sort")
+	if account[..] == "recent" || account[..] == "alpha" || account[..] == "manual": return account
+	v := prefs::get(s,"dm.sort","")
+	if v[..] == "recent" || v[..] == "alpha" || v[..] == "manual": return v
+	if dmm::code_list(dm_order_str(s)[..]).len > 0 { str("manual") } else { str("recent") }
+dm_order_str(s core::Srv&) byte[>..]:
+	account := look::prefstr(s,"dm_order")
+	if dmm::code_list(account[..]).len > 0: return account
+	local := prefs::get(s,"dm.order","")
+	if local.len == 0 || starts_with(vfmt::trim(local[..]),"["): return local
+	value := str("[")
+	for item split(local[..],','):
+		if item.len == 0: continue
+		if value.len > 1: value.push(',')
+		json::format_string(value,item)
+	value.push(']'); value
 dm_tags_str(s core::Srv&) byte[>..]: prefs::get(s, "dm.tags", "")
 dm_tag_of(s core::Srv&, code const byte[:]) byte[>..]:
 	raw := dm_tags_str(s)
@@ -50,14 +64,6 @@ dm_tag_set(s core::Srv&, code const byte[:], tag const byte[:]):
 		o.append(str(core::jq(code)[..], ":", core::jq(tag)[..])[..])
 	o.push('}')
 	prefs::set(s, "dm.tags", o[..])
-	thm::save(s, "dm_tags", o[..])
-dm_order_pos(s core::Srv&, code const byte[:]) int:
-	raw := dm_order_str(s)
-	i ~= 0
-	for p split(raw[..], ','):
-		if p == code: return i
-		if p.len > 0: i += 1
-	999999
 open_org(s core::Srv&, parent const byte[:], srv bool):
 	SRVL = srv
 	PCODE = vfmt::cp(parent)
@@ -135,19 +141,57 @@ open_dm_org(s core::Srv&):
 	hin::setvalue(page::el("dm-organize-tag-input"), "")
 	render_dm_org(s)
 	modal::open("dm-organize-modal")
-dm_list(s core::Srv&) int[>..]:
+struct DmRow { k int = 0, pin int = 0, pos int = 0, recent int = 0, name byte[>..] = [], label byte[>..] = [], code byte[>..] = [], tag byte[>..] = [] }
+dm_before(a DmRow&, b DmRow&) bool:
+	if a.pin != b.pin: return a.pin < b.pin
+	if a.tag[..] != b.tag[..]: return b.tag.len == 0 || a.tag.len > 0 && a.tag[..] < b.tag[..]
+	if a.pos != b.pos: return a.pos < b.pos
+	if a.recent != b.recent: return a.recent > b.recent
+	if a.name[..] != b.name[..]: return a.name[..] < b.name[..]
+	a.code[..] < b.code[..]
+dm_rows(s core::Srv&, sidebar bool) DmRow[>..]:
+	rows DmRow[>..] ~= []
+	mode := dm_sort_mode(s)
+	pins := dmm::codes(s)
+	ranks := dmm::code_list(dm_order_str(s)[..])
+	raw := dm_tags_str(s); d json::Doc ~= json::Doc{}
+	root,e := json::parse(raw[..],d)
+	for i s.chans.len:
+		if !s.chans[i].dm: continue
+		label := dmm::named(s,i); code := copy(s.chans[i].code)
+		pin ~= 0; pos ~= 0
+		if sidebar:
+			for j pins.len: if pins[j][..] == code[..]: pin = j+1; break
+		if mode[..] == "manual":
+			pos = ranks.len+i
+			for j ranks.len: if ranks[j][..] == code[..]: pos = j; break
+		tag := if sidebar && pin == 0 && root >= 0 { core::gs(d,root,code[..]) } else { str("") }
+		rows.push(DmRow{i,if pin > 0 { pin } else { 0x7fffffff },pos,if mode[..] == "recent" { s.chans[i].latest } else { 0 },vfmt::lower(label[..]),label,code,tag})
+	if rows.len > 1: sort(rows[..]) { a,b => dm_before(a,b) }
+	rows
+dm_list(s core::Srv&, sidebar bool = false) int[>..]:
 	o int[>..] ~= []
-	for i s.chans.len: if s.chans[i].dm: o.push(i)
-	m := dm_sort_mode(s)
-	for i 1..o.len:
-		j ~= i
-		while j > 0 && dm_ahead(s, o[j], o[j - 1], m[..]):
-			t := o[j]; o[j] = o[j - 1]; o[j - 1] = t; j -= 1
+	for row dm_rows(s,sidebar): o.push(row.k)
 	o
-dm_ahead(s core::Srv&, a int, b int, m const byte[:]) bool:
-	if m == "alpha": return vfmt::lower(s.chans[a].name[..])[..] < vfmt::lower(s.chans[b].name[..])[..]
-	if m == "manual": return dm_order_pos(s, s.chans[a].code[..]) < dm_order_pos(s, s.chans[b].code[..])
-	s.chans[a].id > s.chans[b].id
+store_order(s core::Srv&, list const int[:]):
+	value := str("[")
+	for i list.len:
+		if i > 0: value.push(',')
+		json::format_string(value,s.chans[list[i]].code[..])
+	value.push(']')
+	prefs::set(s,"dm.order",value[..])
+	thm::save(s,"dm_order",value[..])
+dm_mode_set(s core::Srv&, choice const byte[:]):
+	mode := str(choice)
+	if mode[..] != "recent" && mode[..] != "alpha" && mode[..] != "manual": return
+	if mode[..] == "manual" && dmm::code_list(dm_order_str(s)[..]).len == 0:
+		items := dm_list(s,true)
+		if items.len > 0: store_order(s,items[..])
+	prefs::set(s,"dm.sort",mode[..])
+	thm::save(s,"dm_sort",mode[..])
+	s.rev += 1
+dm_fold_key(tag const byte[:]) byte[>..]: str("dm.fold.",hash(tag))
+dm_folded(s core::Srv&, tag const byte[:]) bool: prefs::get(s,dm_fold_key(tag)[..],"0")[..] == "1"
 render_dm_org(s core::Srv&):
 	list := dm_list(s)
 	o byte[>..] ~= []
@@ -155,7 +199,7 @@ render_dm_org(s core::Srv&):
 		let c .= s.chans[k]
 		sel := c.code[..] == DMSEL[..]
 		tg := dm_tag_of(s, c.code[..])
-		o.append(str("<div class=\"organize-item", if sel { " selected" } else { "" }, "\" data-dmorg-code=\"", vfmt::e(c.code[..])[..], "\"><span class=\"organize-item-name\">", if c.group { "👥 " } else { "@ " }, vfmt::e(c.name[..])[..], "</span>", if tg.len > 0 { str("<span class=\"organize-tag-badge\">", vfmt::e(tg[..])[..], "</span>") } else { str("") }, "</div>")[..])
+		o.append(str("<div class=\"organize-item", if sel { " selected" } else { "" }, "\" data-dmorg-code=\"", vfmt::e(c.code[..])[..], "\"><span class=\"organize-item-name\">", if c.group { "👥 " } else { "@ " }, vfmt::e(dmm::named(s,k)[..])[..], "</span>", if tg.len > 0 { str("<span class=\"organize-tag-badge\">", vfmt::e(tg[..])[..], "</span>") } else { str("") }, "</div>")[..])
 	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("channels.no_dms_to_organize")[..])[..], "</p>")[..])
 	page::fill(page::el("dm-organize-list"), o[..])
 	dm_btns(s)
@@ -181,26 +225,23 @@ dm_move(s core::Srv&, dir int):
 	to := at + dir
 	if at < 0 || to < 0 || to >= list.len: return
 	t := list[at]; list[at] = list[to]; list[to] = t
-	o byte[>..] ~= []
-	for i list.len: o.append(str(if i > 0 { "," } else { "" }, s.chans[list[i]].code[..])[..])
-	prefs::set(s, "dm.order", o[..])
-	thm::save(s, "dm_order", o[..])
+	store_order(s,list[..])
 	render_dm_org(s)
 	s.rev += 1
 toggle_dm_sort(s core::Srv&, anchor int):
 	m := page::el("dm-sort-menu")
 	if m == 0: return
-	DMOPEN = !DMOPEN
-	if !DMOPEN: page::setstyle(m, "display", "none"); return
+	was := cmenu::ON && cmenu::MENU[..] == "dm-sort-menu"
+	cmenu::close()
+	if was: return
+	modal::menu_close()
+	cmenu::MENU = str("dm-sort-menu")
+	page::attr(anchor,"aria-expanded","true")
 	cur := dm_sort_mode(s)
 	items int[>..] ~= []
 	modal::all(m, "channel-ctx-item", items)
 	for it items: page::attr(it, "aria-checked", if dom::attrv(it, "data-dm-sort") == cur[..] { "true" } else { "false" })
-	r := modal::rectof(anchor)
-	page::setstyle(m, "left", str(r[0] as int, "px")[..])
-	page::setstyle(m, "top", str((r[3] + 4.0) as int, "px")[..])
-	page::setstyle(m, "display", "block")
-	dom::DIRTY = 1
+	cmenu::place(m,anchor)
 open_sub_panel(s core::Srv&):
 	render_sub_panel(s)
 	modal::open("sub-panel-modal")
@@ -333,19 +374,17 @@ del_template(s core::Srv&):
 	page::setstyle(page::el("new-channel-template-del"), "display", "none")
 	panels::toast(page::t1("channel_functions.template_deleted", "name", nm)[..], "success")
 click(s core::Srv&, n int) bool:
-	if DMOPEN:
-		sb := modal::owner(n, "data-dm-sort")
-		if sb != 0:
-			m := dom::attrv(sb, "data-dm-sort")
-			prefs::set(s, "dm.sort", m)
-			thm::save(s, "dm_sort", m)
-			DMOPEN = false
-			page::setstyle(page::el("dm-sort-menu"), "display", "none")
-			s.rev += 1
-			return true
-		if !modal::named(n, "dm-sort-btn"):
-			DMOPEN = false
-			page::setstyle(page::el("dm-sort-menu"), "display", "none")
+	if cmenu::ON && cmenu::MENU[..] == "dm-sort-menu":
+		sb := modal::owner(n,"data-dm-sort")
+		if sb != 0 && modal::inside(page::el("dm-sort-menu"),sb):
+			m := str(dom::attrv(sb,"data-dm-sort"))
+			cmenu::close(); dm_mode_set(s,m[..]); return true
+		if !modal::named(n,"dm-sort-btn"): cmenu::close()
+	header := dom::up_cls(n,"dm-category-header")
+	if header != 0:
+		tag := str(dom::attrv(header,"data-category"))
+		prefs::set(s,dm_fold_key(tag[..])[..],if dm_folded(s,tag[..]) { "0" } else { "1" })
+		s.rev += 1; return true
 	if modal::named(n, "organize-channels-btn"): cm_open(s, ""); return true
 	if modal::named(n, "arrange-channels-btn"): open_org(s, "", true); return true
 	if modal::named(n, "organize-dms-btn"): open_dm_org(s); return true
@@ -629,8 +668,6 @@ changed(s core::Srv&, n int) bool:
 		render_org(s); s.rev += 1; return true
 	if id == "dm-organize-sort":
 		v := hin::value(n)
-		prefs::set(s, "dm.sort", v[..])
-		thm::save(s, "dm_sort", v[..])
-		render_dm_org(s); s.rev += 1; return true
+		dm_mode_set(s,v[..]); render_dm_org(s); return true
 	false
 step(s core::Srv&): sync_templates(s); cm_poll(s)

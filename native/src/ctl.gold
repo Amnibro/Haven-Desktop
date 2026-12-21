@@ -328,6 +328,7 @@ answer(s core::Srv&):
 	if kind >= 47 && kind <= 50: dmm::confirmed(s, kind, code[..])
 	if kind >= 51 && kind <= 54: roles::confirmed(s, kind, id, typed[..])
 	if kind >= 55 && kind <= 58: perm::confirmed(s, kind, id, typed[..])
+	if kind == 59: dmm::remove_member(s,code[..],id,true)
 	if kind == 61: cfn::confirmed(s, typed[..])
 	if kind == 62: ssrv::confirmed(s)
 	if kind == 63: cview::confirmed(s)
@@ -558,6 +559,14 @@ emojis(a app::App&, n int) bool:
 	pick::click(a.srv[a.at], n, etarget())
 	FIX = 3
 	true
+author(n int) int:
+	if upto(n,"msg-toolbar") != 0 || upto(n,"thread-msg-toolbar") != 0 || upto(n,"thread-msg-compact-spacer") != 0: return 0
+	for cls ["message-author","message-avatar","message-avatar-img","user-item","thread-msg-author","thread-msg-avatar"]:
+		if upto(n,cls) != 0: return num(dom::attrv(holding(n,"data-user-id"),"data-user-id"))
+	0
+membermenu(s core::Srv&, n int, uid int):
+	r := modal::rectof(n)
+	modal::user_menu(s,uid,float2{r[0] as f32,(r[3]+4.0) as f32},if upto(n,"profile-popup") != 0 { 0 } else { n })
 panel(a app::App&, n int) bool:
 	if named(n, "pinned-toggle-btn"): panels::toggle_pins(a.srv[a.at])
 	else if named(n, "pinned-close"): panels::close_pins()
@@ -585,7 +594,18 @@ panel(a app::App&, n int) bool:
 			page::cls(ab, "mobile-right-open", on); page::cls(ab, "mobile-sidebar-open", false)
 			if ov != 0: page::cls(ov, "active", on)
 	else if named(n, "mobile-overlay") || named(n, "mobile-sidebar-close") || named(n, "mobile-right-close"): mobile_close()
+	else if upto(n,"user-dm-btn") != 0: dmm::dmclick(a.srv[a.at],upto(n,"user-dm-btn"))
+	else if upto(n,"user-gear-btn") != 0:
+		btn := upto(n,"user-gear-btn")
+		membermenu(a.srv[a.at],btn,num(dom::attrv(btn,"data-uid")))
 	else if upto(n, "profile-popup-close") != 0: panels::close_profile()
+	else if upto(n,"profile-gear-btn") != 0: membermenu(a.srv[a.at],upto(n,"profile-gear-btn"),panels::PROFILE)
+	else if upto(n,"profile-block-btn") != 0:
+		uid := num(dom::attrv(upto(n,"profile-block-btn"),"data-block-uid"))
+		panels::close_profile()
+		if uid > 0 && uid != a.srv[a.at].uid: ctx::act(a.srv[a.at],"blockfor",uid)
+	else if upto(n,"profile-popup-avatar") != 0 && dom::tagname(upto(n,"profile-popup-avatar")) == "img": lbox::open(dom::attrv(upto(n,"profile-popup-avatar"),"src"),false)
+	else if upto(n,"profile-popup-banner") != 0: lbox::open(dom::attrv(upto(n,"profile-popup-banner"),"data-banner"),false)
 	else if upto(n, "profile-dm-btn") != 0:
 		uid := num(dom::attrv(upto(n, "profile-dm-btn"), "data-dm-uid"))
 		panels::close_profile()
@@ -596,8 +616,7 @@ panel(a app::App&, n int) bool:
 		page::setstyle(view::classed(card, "profile-bio-full"), "display", "")
 		page::setstyle(upto(n, "profile-bio-toggle"), "display", "none")
 	else if upto(n, "profile-popup") != 0: return true
-	else if upto(n, "message-author") != 0 || upto(n, "message-avatar") != 0 || upto(n, "user-item") != 0:
-		panels::open_profile(a.srv[a.at], num(dom::attrv(holding(n, "data-user-id"), "data-user-id")), n)
+	else if author(n) > 0: panels::open_profile(a.srv[a.at],author(n),n)
 	else:
 		panels::close_profile()
 		return false
@@ -857,6 +876,10 @@ recursive click(a app::App&, n int):
 		if w.len > 0: tool(a, w[..], thr::WID, thr::WNODE)
 		return
 	if modal::click(a.srv[a.at], n):
+		if modal::XA[..] == "remove-member":
+			modal::XA.clear()
+			code := copy(a.srv[a.at].cur)
+			dmm::remove_member(a.srv[a.at],code[..],modal::XU,false)
 		if modal::PICKA.len > 0:
 			pk := str(modal::PICKA[..])
 			modal::PICKA.clear()
@@ -1002,8 +1025,9 @@ events(a app::App&):
 		else if o.kind == hin::CONTEXT && upto(n, "category-label") != 0: cat_ask(a.srv[a.at], upto(n, "category-label"))
 		else if o.kind == hin::CONTEXT && upto(n, "emoji-item") != 0: pick::fav(a.srv[a.at], upto(n, "emoji-item"))
 		else if o.kind == hin::CONTEXT && modal::named(n, "send-btn"): modal::sch_open(a.srv[a.at], "")
-		else if o.kind == hin::CONTEXT && (upto(n, "message-author") != 0 || upto(n, "message-avatar") != 0 || upto(n, "user-item") != 0):
-			modal::user_menu(a.srv[a.at], num(dom::attrv(holding(n, "data-user-id"), "data-user-id")), gfx::mouse_pos())
+		else if o.kind == hin::CONTEXT && author(n) > 0 && (author(n) != a.srv[a.at].uid || vmsg::me(a.srv[a.at]).admin):
+			cmenu::close()
+			modal::user_menu(a.srv[a.at],author(n),float2{o.x as f32,o.y as f32},n)
 		else if o.kind == hin::CONTEXT && mtools::context(n, o.x as int, o.y as int): FIX = 3
 		else if o.kind == hin::CONTEXT && modal::owner(n, "data-msg-id") != 0 && dom::up_cls(n, "media-gallery-modal") == 0 && upto(n, "chat-image") == 0 && upto(n, "aud") == 0 && upto(n, "edit-textarea") == 0: modal::msg_menu(a.srv[a.at], n, o.x as int, o.y as int)
 	hin::OUT.clear()

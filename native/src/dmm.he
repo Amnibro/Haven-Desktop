@@ -21,15 +21,16 @@ PQ ~= -1
 DQ ~= -1
 struct Person { id int = 0, name byte[>..] = [] }
 pins(s core::Srv&) byte[>..]: look::prefstr(s, "pinned_dms")
-codes(s core::Srv&) byte[>..][>..]:
+codes(s core::Srv&) byte[>..][>..]: code_list(pins(s)[..])
+code_list(raw const byte[:]) byte[>..][>..]:
 	o byte[>..][>..] ~= []
-	raw := pins(s)
 	d json::Doc ~= json::Doc{}
-	r, e := json::parse(raw[..], d)
+	r,e := json::parse(raw,d)
+	if r < 0 || !starts_with(vfmt::trim(raw),"["): return o
 	c ~= core::kids(d, r)
 	while c >= 0:
 		v, ok := json::as_string(d, c)
-		if ok: o.push(str(v))
+		if ok && v.len > 0: o.push(str(v))
 		c = d.nodes[c].next
 	o
 pinned(s core::Srv&, code const byte[:]) bool: find(pins(s)[..], str("\"", code, "\"")[..]) >= 0
@@ -62,7 +63,34 @@ alone(s core::Srv&, k int) bool:
 		if core::gi(d, m, "id") != s.uid: return false
 		m = d.nodes[m].next
 	true
-named(s core::Srv&, k int) byte[>..]: str(if s.chans[k].name.len > 0 { s.chans[k].name[..] } else { "group" })
+named(s core::Srv&, k int) byte[>..]:
+	if !s.chans[k].group:
+		if s.chans[k].name.len == 0: return page::tr("channels.unknown_user")
+		return usr::nick(s,s.chans[k].peer,s.chans[k].name[..])
+	if s.chans[k].name.len > 0 && s.chans[k].name[..] != "Group DM": return copy(s.chans[k].name)
+	d json::Doc ~= json::Doc{}
+	r,e := json::parse(s.chans[k].js[..],d)
+	m ~= core::kids(d,json::member(d,r,"group_members"))
+	out byte[>..] ~= []
+	while m >= 0:
+		id := core::gi(d,m,"id")
+		if id > 0 && id != s.uid:
+			n := usr::nick(s,id,core::gs(d,m,"username")[..])
+			if n.len > 0:
+				if out.len > 0: out.append(", ")
+				out.append(n[..])
+		m = d.nodes[m].next
+	if out.len > 0 { out } else { page::tr("groups.default_name") }
+remove_member(s core::Srv&, code const byte[:], uid int, confirmed bool):
+	k := core::find_chan(s,code)
+	if s.ss.len == 0 || !usr::removable(s,k,uid): return
+	if confirmed:
+		net::sio_emit(s.ss[0],"remove-group-member",str("{\"code\":",core::jq(code),",\"userId\":",uid,"}")[..])
+		return
+	who := usr::nick(s,uid,core::uname(s,uid)[..]); name := named(s,k)
+	text := page::sub(page::t1("groups.remove_confirm","name",who[..])[..],"group",name[..])
+	ctl::OVERCODE = str(code)
+	ctl::ask(59,uid,str("⚠️ ",text)[..],"",page::tr("groups.remove_member")[..],true)
 files(s core::Srv&) byte[>..]:
 	o byte[>..] ~= []
 	if s.cur[..] != CODE[..]: return str("[]")
@@ -216,8 +244,22 @@ FQ ~= -1
 FNAME byte[>..] ~= []
 FROWS byte[>..] ~= []
 FREV ~= -1
+DMWAIT ~= 0
+DMUNTIL ~= 0.0
+dmclick(s core::Srv&, btn int):
+	uid := ctl::num(dom::attrv(btn,"data-dm-uid"))
+	if uid <= 0 || s.ss.len == 0 || s.st != core::S_LIVE || dom::hasattr(btn,"disabled"): return
+	panels::close_profile()
+	panels::toast(page::t1("users.opening_dm","name",usr::nick(s,uid,core::uname(s,uid)[..])[..])[..],"info")
+	release_dm()
+	DMWAIT = btn; DMUNTIL = clock()+5.0
+	page::attr(btn,"disabled",""); page::setstyle(btn,"opacity","0.5")
+	core::dm(s,uid)
+release_dm():
+	if DMWAIT > 0 && dom::valid(DMWAIT) && dom::iscls(DMWAIT,"user-dm-btn"): page::noattr(DMWAIT,"disabled"); page::setstyle(DMWAIT,"opacity","")
+	DMWAIT = 0
 reset():
-	PQ = -1; DQ = -1; FQ = -1; FREV = -1; FROWS.clear(); FNAME.clear(); ADDTO.clear(); CODE.clear(); WHO.clear()
+	DMWAIT = 0; PQ = -1; DQ = -1; FQ = -1; FREV = -1; FROWS.clear(); FNAME.clear(); ADDTO.clear(); CODE.clear(); WHO.clear()
 friends(s core::Srv&):
 	if !modal::isopen("friends-modal") || FREV == s.rev: return
 	FREV = s.rev
@@ -272,6 +314,9 @@ click(s core::Srv&, n int) bool:
 		return true
 	false
 step(s core::Srv&):
+	if DMWAIT > 0:
+		k := core::find_chan(s,s.cur[..])
+		if clock() >= DMUNTIL || !dom::valid(DMWAIT) || k >= 0 && s.chans[k].dm && s.chans[k].peer == ctl::num(dom::attrv(DMWAIT,"data-dm-uid")): release_dm()
 	if s.ss.len == 0: return
 	friends(s)
 	fb byte[>..] ~= []
