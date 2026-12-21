@@ -71,6 +71,9 @@ use hv_layout
 use gfx
 use json
 use os
+extern "libSDL3.so.0" {
+	wait_event(event uint, ms i32) bool = "SDL_WaitEventTimeout";
+}
 BASE byte[>..] ~= []
 SERVER ~= -1
 RETRY_PAGE ~= 0.0
@@ -1019,7 +1022,7 @@ front(a app::App&, g app::Art&) bool:
 	moved := page::loadstep()
 	painted := page::render()
 	if page::STAGE == 3: view::scheme()
-	if !painted && !moved: sleep_ms(if gfx::focused() { 12 } else { 40 })
+	if !painted && !moved && ev.len == 0: idle(false)
 	painted
 fit():
 	if FIX == 0: return
@@ -1034,6 +1037,9 @@ fit():
 	room := layout::lineheight(layout::st(b)) + (B.pt + B.pb) as real
 	top := if page::WIDE as real / page::SCALE <= 480.0 { 90.0 } else { 120.0 }
 	page::setstyle(box, "height", str(min(floor(max(B.sh as real, room) + 0.5), top) as int, "px")[..])
+idle(calling bool):
+	if calling: sleep_ms(4); return
+	wait_event(0 as uint, if page::STAGE != 3 || page::PENDING > 0 { 7 } else if !gfx::focused() { 70 } else { 16 })
 tick(a app::App&, g app::Art&, n int) bool:
 	app::step(a, g, n)
 	if !app::signed(a) || a.srv[a.at].st == core::S_AUTH: return front(a, g)
@@ -1116,5 +1122,5 @@ tick(a app::App&, g app::Art&, n int) bool:
 		panels::rpeek(hin::HOT)
 		rail::draw(a)
 		view::scheme()
-	if !painted && !moved && ev.len == 0: sleep_ms(if core::in_call(a.srv[a.at]) { 4 } else { 16 })
+	if !painted && !moved && ev.len == 0: idle(core::in_call(a.srv[a.at]))
 	painted

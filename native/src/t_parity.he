@@ -6,6 +6,7 @@ use dmm
 use page
 use modals
 use hv_dom
+use hv_layout
 use hv_input
 use hv_css
 use hv_value
@@ -24,6 +25,16 @@ check(ok bool, name const byte[:]):
 	if !ok: print("FAIL ", name); exit(1)
 	print("PASS ", name)
 main():
+	dom::atom("discarded-server-text"); layout::masked("secret")
+	dom::reset(); layout::reset()
+	check(dom::known("discarded-server-text") < 0 && dom::POOL.len == 0, "page reset releases old strings and atoms")
+	check(dom::view(layout::masked("abc")) == "•••", "password mask rebuilt in current page")
+	j := page::want("/fonts/benchmark.woff2")
+	check(page::want("/fonts/benchmark.woff2") == j && page::PENDING == 1, "duplicate asset does not queue another fetch")
+	page::JOBS[j].st = 2; page::JOBS[j].cached = true; page::JOBS[j].body = str("cached")
+	page::arrived(j)
+	check(page::PENDING == 0 && !page::pump() && page::JOBS[j].body.len == 0 && page::done("/fonts/benchmark.woff2"), "release cached font body and sleep after last job")
+	page::JOBS.clear()
 	call core::Srv ~= core::Srv{}
 	check(core::call_protection(call) == "", "no call indicator outside a call")
 	call.call.push(rtc::Call{on:true})

@@ -116,7 +116,9 @@ sample_avatar(s core::Srv&):
 	if gone("1") || (p.len == 0 && u.len == 0): page::text(page::el("profile-theme-note"), page::tr("modals.edit_profile.theme_from_avatar_none")[..]); return
 	data byte[>..] ~= []; px byte[>..] ~= []
 	if p.len > 0: read_file(p[..], data)
-	else: data.append(page::body(page::resolve(u[..], "/")[..]))
+	else:
+		url := page::resolve(u[..], "/"); data.append(page::body(url[..]))
+		if data.len == 0 && page::done(url[..]) && !page::local(): read_file(page::cachefile(url[..])[..], data)
 	w, h, ok := img::decode(data[..], px)
 	if !ok || !palette(px[..], w, h): page::text(page::el("profile-theme-note"), page::tr("modals.edit_profile.theme_from_avatar_failed")[..]); return
 	looks(s); unsure()

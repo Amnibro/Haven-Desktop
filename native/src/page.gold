@@ -1,7 +1,7 @@
 into page.he
 lang he
 namespace page
-use std, os, gfx, json, net.http, ffi
+use std, os, gfx, json, net.http, net.tls, ffi
 
 ```he
 use hv_dom
@@ -20,13 +20,14 @@ extern "libSDL3.so.0" {
 	sdl_safe(w uint, r uint) bool = "SDL_GetWindowSafeArea";
 	sdl_wsize(w uint, pw uint, ph uint) bool = "SDL_GetWindowSize";
 }
-struct Job { url byte[>..] = [], img byte[>..] = [], h net::Http[>..] = [], body byte[>..] = [], st int = 0 }
+struct Job { cached bool = false, url byte[>..] = [], img byte[>..] = [], h net::Http[>..] = [], body byte[>..] = [], st int = 0 }
 BASE byte[>..] ~= []
 TOKEN byte[>..] ~= []
 CACHE byte[>..] ~= []
 SHEET byte[>..] ~= []
 PAGE byte[>..] ~= []
 JOBS Job[>..] ~= []
+PENDING ~= 0
 DICT json::Doc ~= json::Doc{}
 DROOT ~= -1
 ROOT ~= 0
@@ -54,6 +55,7 @@ want(url const byte[:]) int:
 	k := job(url)
 	if k >= 0: return k
 	JOBS.push(Job{url: copyof(url)})
+	PENDING += 1
 	JOBS.len - 1
 body(url const byte[:]) const byte[:]:
 	k := job(url)
@@ -94,7 +96,7 @@ start(i int):
 		q := find(path[..], "?")
 		j.st = if read_file(path[0..if q < 0 { path.len } else { q }], j.body) { 2 } else { 3 }
 		return
-	if (find(u, "?v=") >= 0 || find(u, "/fonts/") >= 0) && read_file(cachefile(u)[..], j.body) && j.body.len > 0: j.st = 2; return
+	if (find(u, "?v=") >= 0 || find(u, "/fonts/") >= 0) && read_file(cachefile(u)[..], j.body) && j.body.len > 0: j.cached = true; j.st = 2; return
 	own := u.len > 0 && u[0] == '/'
 	if !own && !starts_with(u, "https://") && !starts_with(u, "http://"): j.st = 3; return
 	full := if own { str(BASE, u) } else { str(u) }
@@ -105,11 +107,13 @@ finish(i int, ok bool):
 	path := cachefile(JOBS[i].url[..])
 	if ok:
 		JOBS[i].body = copy(JOBS[i].h[0].body)
-		if !local(): write_file_atomic(path[..], JOBS[i].body[..])
-	else: read_file(path[..], JOBS[i].body)
+		if !local(): JOBS[i].cached = write_file_atomic(path[..], JOBS[i].body[..])
+	else: JOBS[i].cached = read_file(path[..], JOBS[i].body)
 	JOBS[i].st = if ok || JOBS[i].body.len > 0 { 2 } else { 3 }
+	if JOBS[i].h[0].c.fd >= 0: net::tls_close(JOBS[i].h[0].c)
 	JOBS[i].h.clear()
 pump() bool:
+	if PENDING == 0: return false
 	busy ~= 0
 	got ~= false
 	for i JOBS.len: if JOBS[i].st == 1: busy += 1
@@ -123,6 +127,7 @@ pump() bool:
 			finish(i, JOBS[i].h[0].status >= 200 && JOBS[i].h[0].status < 300); got = true; arrived(i)
 	got
 arrived(i int):
+	PENDING -= 1
 	u := copyof(JOBS[i].url[..])
 	if find(u[..], ".css") >= 0 && JOBS[i].img.len == 0:
 		list byte[>..][>..] ~= []
@@ -130,6 +135,7 @@ arrived(i int):
 		for k list.len: want(resolve(list[k][..], parent(u[..]))[..])
 	if JOBS[i].img.len > 0 && JOBS[i].st == 2:
 		if img::admit(JOBS[i].img[..], JOBS[i].body[..]): hin::RELAYOUT = true
+	if JOBS[i].cached && (JOBS[i].img.len > 0 || starts_with(u[..], "/fonts/")): JOBS[i].body = []
 parent(u const byte[:]) byte[>..]:
 	i ~= u.len
 	while i > 0 && u[i - 1] != '/': i -= 1
@@ -165,6 +171,9 @@ cssready() bool:
 open(base const byte[:], token const byte[:], page const byte[:], sheet const byte[:], lang const byte[:], cache const byte[:]):
 	BASE = copyof(base); TOKEN = copyof(token); CACHE = copyof(cache); PAGE = copyof(page); SHEET = copyof(sheet)
 	make_dir(CACHE[..])
+	for i JOBS.len:
+		if JOBS[i].st == 1 && JOBS[i].h.len > 0 && JOBS[i].h[0].c.fd >= 0: net::tls_close(JOBS[i].h[0].c)
+	PENDING = 0
 	JOBS.clear(); STAGE = 1; DROOT = -1
 	EXTRA.clear(); LAYCSS.clear(); LOCALS.clear(); LATEFONT = 0
 	if page != "/index.html" || token.len > 0: OWN.clear()
@@ -480,6 +489,7 @@ images():
 		full := resolve(url[..], "/")
 		if job(full[..]) >= 0: continue
 		JOBS.push(Job{url: full, img: url})
+		PENDING += 1
 	img::WANT.clear()
 LASTDRAW ~= 0.0
 render() bool:
@@ -527,7 +537,7 @@ render() bool:
 	if KEEP >= 0.0 && STICK != 0: hin::scrollend(STICK, KEEP); KEEP = -1.0
 	if STICK != 0 && STUCK && hin::fromend(STICK) > 0.5: hin::scrollend(STICK, 0.0)
 	if anim::RUNNING && (gfx::focused() || anim::FINITE) && clock() - LASTDRAW >= (if anim::FINITE { 0.016 } else { 0.033 }): hin::REPAINT = true
-	if img::play(clock()): hin::REPAINT = true
+	if gfx::focused() && img::play(clock()): hin::REPAINT = true
 	if !hin::REPAINT: return false
 	hin::caret()
 	anim::apply(clock())

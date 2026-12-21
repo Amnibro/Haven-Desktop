@@ -40,6 +40,23 @@ HC_LIB=<helium>/hc/lib <helium>/build/hcn build haven.he -o ../../haven-desktop
 
 Run `./haven-desktop [--version] [url]`. Runtime libraries (`libSDL3.so.0`, `libfreetype.so.6`, `libharfbuzz.so.0`, `libfontconfig.so.1`, and optional `libopus.so.0`, `libvpx.so.*`, `libspeexdsp.so.1`) are loaded from `<exe dir>/lib/` first, then system library paths.
 
+### Linux x86_64 review build
+
+The review build uses a private copy of the Helium runtime. When Haven releases a buffer larger than 32 KiB, the runtime keeps its first 8 KiB available for reuse and returns the rest of its used pages to Linux. The helper checks the runtime source and stops if the expected allocator code has changed.
+
+From the repository root, set `GOLD_HELIUM` to the pinned Helium release directory. Use the checked-in Helium sources or regenerate them with Gold first.
+
+```bash
+export GOLD_HC="$GOLD_HELIUM/build/hcn" HC_LIB="$GOLD_HELIUM/hc/lib"
+stage=$(mktemp -d)
+cp -a "$HC_LIB" "$stage/lib" &&
+(cd tools && gold build haven-runtime.gold && "$GOLD_HC" build haven-runtime.he -o "$stage/haven-runtime") &&
+"$stage/haven-runtime" "$HC_LIB/rt.he" "$stage/lib/rt.he" &&
+(cd native/src && HC_LIB="$stage/lib" "$GOLD_HC" build haven.he -o ../../haven-desktop)
+```
+
+Remove the private staging directory after the build. The binary has no dependency on that directory.
+
 ### Cross-platform C builds (macOS / Windows / Linux ARM64)
 
 ```bash
