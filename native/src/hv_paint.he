@@ -606,12 +606,31 @@ unseen(x real, y real, w real, h real, slack real, ctx int) bool:
 	r := bounds(device(x - slack, y - slack, w + slack * 2.0, h + slack * 2.0), CTXS[ctx])
 	c := CTXS[ctx].clip
 	r.z <= c.x || r.x >= c.z || r.w <= c.y || r.y >= c.w
+struct Readable { node int, frag int, r float4, x real, scale real }
+READABLE Readable[>..<] ~= []
+struct Mark { node int, frag int, left real, wide real }
+MARKS Mark[>..<] ~= []
+readable(i int, x real, y real, ctx int):
+	f := layout::FR[i]
+	n := layout::BOXES[f.box].node as int
+	if !dom::valid(n) || f.b <= f.a || f.w <= 0.0: return
+	p := if dom::NODES[n].tag == 0 { dom::NODES[n].up as int } else { n }
+	if !dom::valid(p) || dom::tagname(p) == "input" || dom::tagname(p) == "textarea" || dom::tagname(p) == "button": return
+	c := CTXS[ctx]
+	r := bounds(device(x, y, f.w, f.h), c)
+	v := float4{max(r.x, c.clip.x), max(r.y, c.clip.y), min(r.z, c.clip.z), min(r.w, c.clip.w)}
+	if v.z <= v.x || v.w <= v.y: return
+	j := READABLE.len
+	READABLE.push(Readable{n, i, v, r.x, (r.z - r.x) / f.w})
+	if j < MARKS.len && MARKS[j].node == n && MARKS[j].frag == i && MARKS[j].wide > 0.0:
+		fill(x + MARKS[j].left, y, MARKS[j].wide, f.h, zero(), 0x997e602d as u32, ctx)
 textfrag(i int, ox real, oy real, ctx int):
 	f := layout::FR[i]
 	let s .= layout::st(f.box)
 	if s.vis == 1: return
 	if s.pe == 0: tn := layout::BOXES[f.box].node as int; hit(if tn != 0 && dom::NODES[tn].tag == 0 { dom::NODES[tn].up as int } else { tn }, 5, ox + f.x, oy + f.y, f.w, f.h, ctx)
 	if unseen(ox + f.x, oy + f.y, f.w, f.h, s.fsize, ctx): return
+	if s.pe == 0: readable(i, ox + f.x, oy + f.y, ctx)
 	ch := layout::chain(s)
 	x := ox + f.x; base := oy + f.base
 	src := layout::TXT[f.a..f.b]
@@ -1097,6 +1116,7 @@ canvas(root int) u32:
 	if c != 0 && alpha(style::STY[c].bg) > 0: BACK = c; return style::STY[c].bg
 	0xffffffff as u32
 begin(w int, h int):
+	READABLE.clear()
 	WIDTH = w; HEIGHT = h; STAMP += 1
 	INSTS.clear(); POLYS.clear(); BATCHES.clear(); CTXS.clear(); LATER.clear(); HITS.clear()
 	CUR = 0; DEPTH = 0; FRESH = false; BLURRED = false

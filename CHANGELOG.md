@@ -4,6 +4,11 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 
 ## Local review build
 
+- Drag across message text and links to copy a selection. Editors keep their own selection and clipboard shortcuts. The message menu can copy the whole message.
+- PiP and thread composers accept pasted images, file selections and dropped files. Reopened encrypted DM images use the conversation's keys.
+- Use matching GIF button outlines and a consistent default glyph set when the server provides it. Preserve explicit icon preferences.
+- Skip redundant panel checks between frames while idle. Input, downloads and calls still receive immediate updates.
+
 - Translucent elements share a render pass when their bounds are disjoint. Single draws apply opacity directly.
 - Reuse an unchanged background beneath animated content. Short GIFs replay from GPU memory after their first loop. Extra frames share a 32 MiB pixel budget and a 177-texture limit. Larger animations continue streaming.
 - Startup loads the chosen layout and skips the legacy UI setup. Public immutable uploads can reuse the local copy until the server's freshness limit or seven days.

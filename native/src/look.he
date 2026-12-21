@@ -73,7 +73,8 @@ pick(s core::Srv&, row const byte[:], val const byte[:], save bool):
 	if save: prefs::set(s, str("pk.", id)[..], val)
 restore(s core::Srv&):
 	for row split(pk(), '\n'):
-		v := prefs::get(s, str("pk.", fld(row, 0))[..], fld(row, 3))
+		dflt := if fld(row, 0) == "toolbar-icon-picker" && page::body("/js/icon-packs-data.js").len > 0 { "glyphs" } else { fld(row, 3) }
+		v := prefs::get(s, str("pk.", fld(row, 0))[..], dflt)
 		pick(s, row, v[..], false)
 spbound(id const byte[:]) bool:
 	for row split(sp(), '\n'): if fld(row, 0) == id: return true

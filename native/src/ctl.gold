@@ -438,6 +438,13 @@ tool(a app::App&, what const byte[:], id int, at int):
 	else if what == "seen-by": mtools::open_seen_by(a.srv[a.at], id)
 	else if what == "report": rpts::open_report(a.srv[a.at], id)
 	else if what == "tags" || what == "edit-tags": mtools::open_tag_modal(a.srv[a.at], id)
+	else if what == "copy-text":
+		let s .= a.srv[a.at]
+		k := core::find_msg(s, id); p := dmpip::index(s, id)
+		if p >= 0 && dmpip::inside(at): gfx::set_clipboard(s.pipm[p].text[..])
+		else if k >= 0: gfx::set_clipboard(s.msgs[k].text[..])
+		else:
+			for i s.side.len: if s.side[i].id == id: gfx::set_clipboard(s.side[i].text[..]); break
 	else if what == "copy-link": gfx::set_clipboard(str(a.srv[a.at].base, "/app#channel=", a.srv[a.at].cur[..], "&message=", id)[..])
 ontop() bool:
 	if modal::top() != 0: return true
@@ -670,9 +677,6 @@ dock(a app::App&, n int) bool:
 	if !dmpip::inside(n): return false
 	if dom::upid(n, "dm-pip-fullscreen") != 0:
 		code byte[>..] ~= []; code.append(a.srv[a.at].pip[..]); dmpip::close(a.srv[a.at]); enter(a, code[..]); return true
-	if dom::upid(n, "dm-pip-upload-btn") != 0:
-		if !a.pick: a.pickfor = 3; app::pick_file(a, true)
-		return true
 	dmpip::click(a.srv[a.at], n)
 dm_open(a app::App&, row int, twice bool):
 	code byte[>..] ~= []; code.append(dom::attrv(row, "data-code"))
@@ -694,6 +698,11 @@ recursive click(a app::App&, n int):
 		else if named(n, "confirm-modal-cancel") || named(n, "prompt-modal-cancel") || n == OVER: close()
 		return
 	if page::el("sync-servers-btn") != 0 && view::within(n, page::el("sync-servers-btn")): gate::sync(a, true); return
+	if named(n, "upload-btn") || named(n, "thread-upload-btn") || named(n, "dm-pip-upload-btn"):
+		if !a.pick:
+			a.pickfor = if named(n, "dm-pip-upload-btn") { 3 } else if named(n, "thread-upload-btn") { -1 } else { 0 }
+			app::pick_file(a, true)
+		return
 	lr := view::layclick(a.srv[a.at], n)
 	if lr < 0: return
 	if lr > 0: click(a, lr); return
@@ -834,9 +843,6 @@ recursive click(a app::App&, n int):
 	if named(n, "send-btn"): send(a); return
 	if named(n, "join-channel-btn"): join(a); return
 	if named(n, "create-channel-btn"): create(a); return
-	if a.pick && (named(n, "upload-btn") || named(n, "thread-upload-btn")): return
-	if named(n, "upload-btn"): a.pickfor = 0; app::pick_file(a, true); return
-	if named(n, "thread-upload-btn"): a.pickfor = -1; app::pick_file(a, true); return
 	if emojis(a, n): return
 	if named(n, "logout-btn"): core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1; return
 	if named(n, "mentions-btn"): panels::mentions(a.srv[a.at], "mentions"); return
@@ -879,6 +885,7 @@ keys(a app::App&, e gfx::Event) bool:
 	if e.kind != gfx::EVENT_KEY || !e.down: return false
 	kn := gfx::key_name(e.scancode as int)
 	ctrl := ((e.mods as int) & ((gfx::MOD_CTRL | gfx::MOD_GUI) as int)) != 0
+	if ctrl && (kn[..] == "C" || kn[..] == "Insert" || kn[..] == "A" || kn[..] == "X") && (hin::field(hin::FOCUSED) || hin::COPIED.len > 0): return false
 	if ((e.mods as int) & (gfx::MOD_ALT as int)) != 0 && !ctrl:
 		fr := view::fcalt(a.srv[a.at], kn[..])
 		if fr > 0: click(a, fr)
@@ -902,7 +909,10 @@ keys(a app::App&, e gfx::Event) bool:
 	if kn[..] == "Up" && focused != 0 && focused == composer() && hin::value(focused).len == 0 && prefs::get(a.srv[a.at], "ctl.up-arrow-edit", "1")[..] != "0":
 		id := core::last_own(a.srv[a.at])
 		if id > 0: edit(a, id); return true
-	if ctrl && kn[..] == "V" && !a.pick && (focused == 0 || focused == composer()): app::paste(a)
+	if ctrl && kn[..] == "V" && !a.pick:
+		if focused != 0 && focused == dmpip::input(): app::paste(a, 2)
+		else if focused != 0 && focused == page::el("thread-input"): app::paste(a, 1)
+		else if focused == 0 || focused == composer(): app::paste(a)
 	if (ctrl && kn[..] == "R") || kn[..] == "F5": reload(a); return true
 	false
 switched(a app::App&) bool: a.at < 0 || a.at >= a.srv.len || a.at != SERVER || a.srv[a.at].base[..] != BASE[..]
@@ -1042,8 +1052,14 @@ fit():
 idle(calling bool):
 	if calling: sleep_ms(4); return
 	wait_event(0 as uint, if page::STAGE != 3 || page::PENDING > 0 { 7 } else if !gfx::focused() { 70 } else { 16 })
+LASTPOST ~= 0.0
+drop_panel() int:
+	if gfx::dropped_files().len == 0 || page::STAGE != 3: return 0
+	pt := gfx::mouse_pos()
+	n, kind := hin::under(pt.x, pt.y)
+	if dmpip::inside(n) { 2 } else if named(n, "thread-panel") { 1 } else { 0 }
 tick(a app::App&, g app::Art&, n int) bool:
-	app::step(a, g, n)
+	app::step(a, g, n, drop_panel())
 	if !app::signed(a) || a.srv[a.at].st == core::S_AUTH: return front(a, g)
 	gate::synced(a)
 	if !switched(a) && page::STAGE == 3: view::layframe(a.srv[a.at])
@@ -1102,8 +1118,10 @@ tick(a app::App&, g app::Art&, n int) bool:
 		pick::fetch(a.srv[a.at])
 		pick::tick(a.srv[a.at])
 		sync(a)
+		page::decrypt_images(a.srv[a.at])
 	painted := page::render()
-	if page::STAGE == 3:
+	if page::STAGE == 3 && (painted || moved || ev.len > 0 || core::in_call(a.srv[a.at]) || clock() - LASTPOST >= 0.033):
+		LASTPOST = clock()
 		land(a)
 		fit()
 		pick::settle(); modal::settle(a.srv[a.at]); cmenu::fit(); thr::step(a.srv[a.at]); gal::step(a.srv[a.at]); sett::step(a.srv[a.at]); eyes::step(); look::step(a.srv[a.at]); nav::step(a.srv[a.at]); tzm::step(a.srv[a.at]); thm::step(a.srv[a.at]); fx::step(a.srv[a.at]); thc::step(a.srv[a.at]); avt::step(a.srv[a.at]); colorpop::step(); for ni a.srv.len { ntf::step(a.srv[ni]); acct::step(a.srv[ni]) }; lprev::step(a.srv[a.at]); xlat::step(a.srv[a.at], a.lang[..]); rpts::step(a.srv[a.at]); bots::step(a.srv[a.at]); avail::step(a.srv[a.at]); packs::step(a.srv[a.at], app::dir()[..]); if packs::ASKED { packs::ASKED = false; ask(70, 0, packs::ASKT[..], packs::ASKB[..], page::tr("modals.common.confirm")[..], false) }; dmpip::step(a.srv[a.at]); if acct::GONE { acct::GONE = false; core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1 }; adm::step(a.srv[a.at]); mem::step(a.srv[a.at]); ctx::step(a.srv[a.at]); abk::step(a.srv[a.at]); alg::step(a.srv[a.at]); mlg::step(a.srv[a.at]); usr::step(a.srv[a.at]); rac::step(a.srv[a.at]); pend(); adt::step(a.srv[a.at]); sdat::step(a.srv[a.at]); gifpick::step(a.srv[a.at]); vrec::step(a.srv[a.at]); aplay::step(a.srv[a.at])

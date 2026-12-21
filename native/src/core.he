@@ -594,8 +594,9 @@ up_name(m const byte[:]) byte[>..]:
 	for z n.len { c := n[z]; good := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || (c == '.' && o.len > 0 && o[o.len - 1] != '.'); o.push(if good { c } else { '_' }) }
 	if o.len == 0 { str("file") } else { o }
 be4(b const byte[:], i int) int: ((b[i] as int) << 24) | ((b[i + 1] as int) << 16) | ((b[i + 2] as int) << 8) | (b[i + 3] as int)
-blob_open(s Srv&, fk const byte[:], data const byte[:]) byte[>..], bool:
-	e byte[>..] ~= []; kf := find_chan(s, s.cur[..]); p := dm_peer(s); g := gfind(s, s.cur[..]); raw := e2e::unb(fk)
+blob_open(s Srv&, fk const byte[:], data const byte[:], room const byte[:] = "") byte[>..], bool:
+	code := if room.len > 0 { str(room) } else { copy(s.cur) }
+	e byte[>..] ~= []; kf := find_chan(s, code[..]); p := peer_of(s, code[..]); g := gfind(s, code[..]); raw := e2e::unb(fk)
 	if data.len < 29: return e, false
 	if raw.len == 32: r, ok := crypto::aead_open(crypto::AES_GCM, raw[..], data[0..12], "", data[12..data.len]); return r, ok
 	if is_grp(s, kf):

@@ -1156,10 +1156,10 @@ pick_file(a App&, many bool = false):
 		run_command(str("powershell -NoProfile -STA -Command \"", ps[..], "\"")[..]); a.pick = true; return
 	sh := if many { "(kdialog --getopenfilename \"$HOME\" --multiple --separate-output 2>/dev/null || zenity --file-selection --multiple --separator=\"\n\" 2>/dev/null) > \"$1\"; touch \"$1.ok\"" } else { "(kdialog --getopenfilename \"$HOME\" 2>/dev/null || zenity --file-selection 2>/dev/null) > \"$1\"; touch \"$1.ok\"" }
 	proc::spawn(["sh", "-c", sh, "_", p[..]], ""); a.pick = true
-paste(a App&):
+paste(a App&, panel int = 0):
 	if a.pick || a.at < 0 || a.at >= a.srv.len: return
 	PICKDEST = core::destination(a.srv[a.at])
-	p := str(dir(), "/pick"); a.pickfor = 0; a.pick = true; delete_file(p[..]); delete_file(str(p, ".ok")[..])
+	p := str(dir(), "/pick"); a.pickfor = if panel == 2 { 3 } else if panel == 1 { -1 } else { 0 }; a.pick = true; delete_file(p[..]); delete_file(str(p, ".ok")[..])
 	if os_kind() == 1:
 		proc::spawn(["sh", "-c", "HV_P=\"$1.png\" osascript -e 'try' -e 'set d to the clipboard as «class PNGf»' -e 'set f to open for access POSIX file (system attribute \"HV_P\") with write permission' -e 'set eof f to 0' -e 'write d to f' -e 'close access f' -e 'return \"ok\"' -e 'end try' >/dev/null 2>&1; [ -s \"$1.png\" ] && printf '%s.png\n' \"$1\" > \"$1\"; touch \"$1.ok\"", "_", p[..]], ""); return
 	if os_kind() == 2:
@@ -1167,11 +1167,11 @@ paste(a App&):
 		run_command(str("powershell -WindowStyle Hidden -NoProfile -STA -Command \"", ps[..], "\"")[..]); return
 	proc::spawn(["sh", "-c", "if wl-paste -l 2>/dev/null | grep -qx image/png; then wl-paste -t image/png > \"$1.png\" && printf '%s.png\n' \"$1\" > \"$1\"; elif xclip -selection clipboard -t TARGETS -o 2>/dev/null | grep -qx image/png; then xclip -selection clipboard -t TARGETS -o >/dev/null && xclip -selection clipboard -t image/png -o > \"$1.png\" && printf '%s.png\n' \"$1\" > \"$1\"; fi; touch \"$1.ok\"", "_", p[..]], "")
 ATK ~= 0
-stage(s core::Srv&, p const byte[:]):
+stage(s core::Srv&, p const byte[:], panel int = 0):
 	d := str(dir(), "/att"); make_dir(d[..]); ATK += 1
 	q := if p == str(dir(), "/pick.png")[..] { str(d, "/paste-", ATK, ".png") } else { str(p) }
 	if q[..] != p: rename_file(p, q[..]); s.pastefiles.push(copy(q))
-	core::stage_att(s, q[..])
+	if !core::stage_att(s, q[..], panel): core::discardpaste(s, q[..])
 picked(a App&):
 	b byte[>..] ~= []; p := str(dir(), "/pick"); n ~= 0
 	if !read_file(str(p, ".ok")[..], b): return
@@ -1182,11 +1182,9 @@ picked(a App&):
 		for ln split(b[..], '\n'):
 			if ln.len > 0: a.srv[a.at].fpick.push(str(a.pickfor, "|", ln))
 		return
-	if n > 0 && a.pickfor == 0:
-		for ln split(b[..], '\n'):
-			if ln.len > 0: stage(a.srv[a.at], ln)
-	if n > 0 && (a.pickfor == 3 || a.pickfor < 0):
-		for ln split(b[..], '\n'): if ln.len > 0: core::stage_att(a.srv[a.at], ln, if a.pickfor == 3 { 2 } else { 1 })
+	if n > 0 && (a.pickfor <= 0 || a.pickfor == 3):
+		panel := if a.pickfor == 3 { 2 } else if a.pickfor < 0 { 1 } else { 0 }
+		for ln split(b[..], '\n'): if ln.len > 0: stage(a.srv[a.at], ln, panel)
 	if n > 0 && (a.pickfor == 4 || a.pickfor == 5):
 		picked_path byte[>..] ~= []; picked_path.append(b[0..n])
 		if a.pickfor == 4: a.srv[a.at].ficon.push(picked_path)
@@ -1393,7 +1391,7 @@ submit_chat(a App&):
 	tx byte[>..] ~= []; tx.append(a.box[0..a.bl]); command := a.bl > 0 && slash(a, tx[..]); ok := if a.bl == 0 { a.edit == 0 } else if command { true } else if a.edit > 0 { core::edit(a.srv[a.at], a.edit, tx[..]) } else { core::say(a.srv[a.at], tx[..], a.reply) }
 	if ok && !command && a.edit == 0 && a.srv[a.at].att.len > 0: core::flush_att(a.srv[a.at])
 	if ok: a.bl = 0; a.reply = 0; a.edit = 0; a.srv[a.at].bottom = true
-step(a App&, g Art&, n int) int:
+step(a App&, g Art&, n int, panel int = 0) int:
 	sig ~= 0; rv ~= a.srv.len; drops := gfx::dropped_files()
 	for i a.srv.len:
 		if i != a.at && core::in_call(a.srv[i]): core::call_leave(a.srv[i])
@@ -1419,7 +1417,7 @@ step(a App&, g Art&, n int) int:
 	notify(a)
 	if live && sheet::step(g.sh, a.srv[a.at]): a.idle = 3
 	if live && a.pick && n % 20 == 0: picked(a)
-	if live { for i drops.len { stage(a.srv[a.at], drops[i][..]) } }
+	if live { for i drops.len { stage(a.srv[a.at], drops[i][..], panel) } }
 	rv
 tail(a App&, g Art&):
 	live := signed(a)

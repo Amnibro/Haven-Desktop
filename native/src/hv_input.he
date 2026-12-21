@@ -504,6 +504,7 @@ start_ime(n int):
 		s_tarea(gfx::WIN, ffi::ptr(rb[..]), 0 as i32)
 	af_emit(n, k)
 reset():
+	unmark(); paint::READABLE.clear()
 	if FOCUSED != 0: start_ime(0)
 	paint::HITS.clear(); HOT = 0; HKIND = 0; DOWN = 0; FOCUSED = 0; CARET = 0; ANCHOR = 0; SELALL = false; SELECTING = false; HSCROLL = 0.0; DRAGNODE = 0; DRAGSIDE = false; SLIDE = 0; PAN = 0; PANMOVED = false; OUT.clear(); STYLES.clear(); HOVER_STYLES.clear(); UNDOV.clear(); UNDOC.clear()
 focus(n int, ring bool):
@@ -549,6 +550,10 @@ keyed(name const byte[:], ctrl bool, shift bool, root int):
 	if name == "Tab" && !ctrl: tabto(shift, root); return
 	n := FOCUSED
 	if !field(n):
+		if ctrl && (name == "C" || name == "Insert") && COPIED.len > 0: gfx::set_clipboard(COPIED[..]); return
+		if ctrl && name == "A" && paint::READABLE.len > 0:
+			RSCOPE = readscope(HOT); RSTART = 0; ROFF = 0; marktext(paint::READABLE.len - 1, 2147483647); RSTART = -1; return
+		if name == "Escape": unmark()
 		if (name == "Return" || name == "Keypad Enter" || name == "Space") && n != 0: click(n)
 		return
 	v := value(n)
@@ -582,7 +587,7 @@ keyed(name const byte[:], ctrl bool, shift bool, root int):
 		if dom::tagname(n) == "textarea" && (shift || !dom::hasattr(n, "data-submit")): splice("\n")
 		else: emit(SUBMIT, n)
 	else if ctrl && name == "A": ANCHOR = 0; CARET = v.len
-	else if ctrl && (name == "C" || name == "X"):
+	else if ctrl && (name == "C" || name == "X" || name == "Insert"):
 		if CARET != ANCHOR && !secret(n):
 			gfx::set_clipboard(v[min(CARET, ANCHOR)..max(CARET, ANCHOR)])
 			if name == "X": splice("")
@@ -591,7 +596,7 @@ keyed(name const byte[:], ctrl bool, shift bool, root int):
 		c byte[>..] ~= []
 		area := dom::tagname(n) == "textarea"
 		for i t.len: if t[i] != '\r': c.push(if t[i] == '\n' && !area { ' ' } else { t[i] })
-		splice(c[..])
+		if c.len > 0: splice(c[..])
 	else if ctrl && name == "Z" && UNDOV.len > 0:
 		last := UNDOV.pop()
 		setvalue(n, last[..]); CARET = min(UNDOC.pop(), last.len); ANCHOR = CARET; emit(CHANGE, n)
@@ -653,9 +658,74 @@ slide():
 		dom::setattr(SLIDE, "value", txt[..])
 		dom::DIRTY = keep
 		REPAINT = true; emit(CHANGE, SLIDE)
+COPIED byte[>..] ~= []
+RSTART ~= -1
+ROFF ~= 0
+unmark():
+	if paint::MARKS.len > 0: REPAINT = true
+	RSTART = -1; COPIED.clear(); paint::MARKS.clear()
+readscope(n int) int:
+	if !dom::valid(n): return 0
+	m ~= n
+	while m != 0:
+		id := dom::attrv(m, "id")
+		if id == "thread-panel" || id == "dm-pip-panel" || dom::iscls(m, "modal") || dom::attrv(m, "role") == "dialog": return m
+		m = up(m)
+	0
+RSCOPE ~= 0
+readat(x real, y real, exact bool) int, int:
+	best ~= -1; score ~= 1.0e18
+	for j paint::READABLE.len:
+		r := paint::READABLE[j].r
+		dx := max(max((r.x as real) - x, x - r.z), 0.0)
+		dy := max(max((r.y as real) - y, y - r.w), 0.0)
+		if exact && (dx > 3.0 || dy > 1.0): continue
+		dist := dx * dx + dy * dy * 7.0
+		if dist <= score && readscope(paint::READABLE[j].node) == RSCOPE: score = dist; best = j
+	if best < 0: return -1, 0
+	q := paint::READABLE[best]
+	if q.frag >= layout::FR.len: return -1, 0
+	f := layout::FR[q.frag]
+	ch, size, tall, lh := fieldfont(f.box)
+	src := layout::TXT[f.a..f.b]
+	w := (x - q.x) / max(q.scale, 0.001)
+	pos ~= 0; prior ~= 0.0
+	while pos < src.len:
+		end := fwd(src, pos)
+		adv := font::width(ch, size, src[..end])
+		if w < (prior + adv) * 0.5: break
+		pos = end; prior = adv
+	return best, pos
+marktext(j int, off int):
+	if j < 0 || RSTART < 0 || max(j, RSTART) >= paint::READABLE.len: return
+	reverse := j < RSTART || (j == RSTART && off < ROFF)
+	first := min(RSTART, j); last := max(RSTART, j)
+	COPIED.clear(); paint::MARKS.clear(); paint::MARKS.resize(last + 1, paint::Mark{0, 0, 0.0, 0.0}); REPAINT = true
+	prior ~= -1
+	low := paint::READABLE[first].r; high := paint::READABLE[last].r
+	row := off != 2147483647 && low.y < high.w && high.y < low.w
+	for k first..last + 1:
+		q := paint::READABLE[k]
+		if readscope(q.node) != RSCOPE || (row && (q.r.y >= max(low.w, high.w) || q.r.w <= min(low.y, high.y))): continue
+		if q.frag >= layout::FR.len: unmark(); return
+		f := layout::FR[q.frag]
+		src := layout::TXT[f.a..f.b]
+		a := if k != first { 0 } else if reverse { off } else { ROFF }
+		b := min(src.len, if k != last { src.len } else if reverse { ROFF } else { off })
+		if a >= b: continue
+		if prior >= 0:
+			prev := paint::READABLE[prior].r
+			if q.r.y >= prev.w - 1.0 || q.r.w <= prev.y: COPIED.push('\n')
+			else if q.r.x > prev.z + 1.0 && COPIED[COPIED.len - 1] != ' ' && src[a] != ' ': COPIED.push(' ')
+		prior = k; COPIED.append(src[a..b])
+		ch, size, tall, lh := fieldfont(f.box)
+		left := font::width(ch, size, src[..a])
+		paint::MARKS[k] = paint::Mark{q.node, q.frag, left, font::width(ch, size, src[..b]) - left}
 point(x real, y real):
 	MX = x; MY = y
 	if DRAGNODE != 0: drag(); return
+	if RSTART >= 0:
+		j, off := readat(x, y, false); marktext(j, off); return
 	if PAN != 0 && !SELECTING && SLIDE == 0:
 		dy := y - PANY; dx := x - PANX
 		if PANMOVED || abs(dy) > 8.0 * SC || abs(dx) > 8.0 * SC:
@@ -680,6 +750,7 @@ press(button int, clicks int, shift bool):
 	n, k := under(MX, MY)
 	if button == 3: emit(CONTEXT, n); return
 	if button != 1: return
+	unmark()
 	if k >= 1 && k <= 4 || k == 7 || k == 8: grab(n, k); return
 	DOWN = n
 	states(0, n, dom::ACTIVE)
@@ -698,9 +769,20 @@ press(button int, clicks int, shift bool):
 		SELECTING = clicks < 2; BLINK = clock(); REPAINT = true
 	if f != 0 && dom::tagname(f) == "input" && dom::attrv(f, "type") == "range": SLIDE = f; slide()
 	if panon() && !field(f) && SLIDE == 0: PAN = n; PANX = MX; PANY = MY; PANMOVED = false
-	if clicks == 2: emit(DOUBLE, n)
+	if !panon() && !field(f) && (f == 0 || dom::tagname(f) == "a" || dom::tagname(f) == "div"):
+		RSCOPE = readscope(n)
+		j, off := readat(MX, MY, true)
+		if j >= 0:
+			RSTART = j; ROFF = off
+			if clicks >= 2:
+				fr := layout::FR[paint::READABLE[j].frag]
+				src := layout::TXT[fr.a..fr.b]
+				ROFF = if clicks > 2 { 0 } else { wordb(src, off) }
+				marktext(j, if clicks > 2 { src.len } else { wordf(src, off) }); RSTART = -1
+	if clicks == 2 && COPIED.len == 0: emit(DOUBLE, n)
 release(button int):
 	if button != 1: return
+	RSTART = -1
 	SELECTING = false
 	PAN = 0; PANMOVED = false
 	if DRAGNODE != 0: DRAGNODE = 0; return
@@ -710,6 +792,7 @@ release(button int):
 	DOWN = 0
 	if d == 0: return
 	states(d, 0, dom::ACTIVE)
+	if COPIED.len > 0: return
 	c := common(d, n)
 	if c != 0: click(c)
 feed(e gfx::Event, root int):

@@ -289,7 +289,8 @@ packicon(n int):
 	cp := ICONMAP.get(dom::known(raw) as i32, 0 as i32)
 	if cp == 0: return
 	p := dom::NODES[n].up as int
-	if !dom::valid(p) || (dom::tagname(p) != "button" && !dom::hasattr(p, "data-haven-icon") && !dom::iscls(p, "settings-nav-item") && !dom::iscls(p, "user-action-btn")): return
+	if !dom::valid(p): return
+	if dom::tagname(p) != "button" && !dom::hasattr(p, "data-haven-icon") && !dom::iscls(p, "settings-nav-item") && !dom::iscls(p, "user-action-btn") && !dom::iscls(p, "channel-hash") && !dom::iscls(p, "settings-nav-icon") && !dom::iscls(p, "section-icon") && !dom::iscls(p, "channel-join-voice") && !dom::iscls(p, "thread-panel-icon") && !dom::iscls(p, "title-emoji") && !dom::iscls(p, "ch-disabled-badge") && dom::up_cls(p, "channel-indicators") == 0 && dom::up_cls(p, "checkbox-row") == 0: return
 	if dom::iscls(p, "theme-btn") || dom::iscls(p, "effect-btn") || dom::iscls(p, "soundboard-btn") || dom::iscls(p, "reaction") || dom::up_cls(p, "message-content") != 0 || dom::up_cls(p, "emoji-picker") != 0: return
 	v byte[>..] ~= []; push_utf8(v, cp)
 	dom::NODES[n].tag = dom::atom("i") as i32; dom::setattr(n, "class", "haven-icon haven-glyph"); dom::setattr(n, "data-native-glyph", "1"); dom::setattr(n, "data-glyph", v[..]); dom::setattr(n, "aria-hidden", "true")
@@ -341,12 +342,59 @@ trim(s const byte[:]) const byte[:]:
 	while a < b && (s[a] == ' ' || s[a] == '\n' || s[a] == '\t' || s[a] == '\r'): a += 1
 	while b > a && (s[b - 1] == ' ' || s[b - 1] == '\n' || s[b - 1] == '\t' || s[b - 1] == '\r'): b -= 1
 	s[a..b]
+SEALED int[>..] ~= []
+uploadpath(u const byte[:]) bool:
+	if !starts_with(u, "/uploads/") || u.len <= 9 || find(u, "..") >= 0: return false
+	for i 9..u.len:
+		c := u[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '.' && c != '-' && c != '_': return false
+	true
+unseal(s core::Srv&, n int) bool:
+	if !dom::valid(n) || dom::tagname(n) != "img" || !dom::iscls(n, "e2e-img-pending"): return true
+	u := copyof(dom::attrv(n, "data-e2e-src"))
+	if !uploadpath(u[..]): return true
+	row ~= n
+	while row != 0 && !dom::hasattr(row, "data-msg-id"): row = dom::NODES[row].up as int
+	if row == 0: return true
+	id, ok := parse_int(dom::attrv(row, "data-msg-id"))
+	if !ok || id <= 0: return true
+	pip := dom::upid(n, "dm-pip-panel") != 0
+	room := if pip { copy(s.pip) } else { copy(s.cur) }
+	line byte[>..] ~= []
+	if pip:
+		for i s.pipm.len: if s.pipm[i].id == id: line.append(s.pipm[i].text[..]); break
+	else:
+		k := core::find_msg(s, id as int)
+		if k >= 0: line.append(s.msgs[k].text[..])
+		else:
+			for i s.side.len: if s.side[i].id == id: line.append(s.side[i].text[..]); break
+	if room.len == 0 || !core::is_sealed(line[..]) || core::up_path(line[..])[..] != u[..]: return true
+	key := str("sealed:", room, "/", id, u)
+	if !img::known(dom::atom(key[..])):
+		j := want(u[..])
+		if JOBS[j].st < 2: return false
+		if JOBS[j].st != 2: return true
+		b byte[>..] ~= []
+		if JOBS[j].body.len > 0: b.append(JOBS[j].body[..])
+		else if !read_file(cachefile(u[..])[..], b): return true
+		fk := core::up_fk(line[..])
+		raw, valid := core::blob_open(s, fk[..], b[..], room[..])
+		if JOBS[j].cached: JOBS[j].body = []
+		if !valid || img::vectorish(raw[..]) || !img::admit(key[..], raw[..]): return true
+	dom::setattr(n, "src", key[..]); dom::cls(n, "e2e-img-pending", false); hin::dirty(n)
+	true
+decrypt_images(s core::Srv&):
+	i ~= SEALED.len - 1
+	while i >= 0:
+		if unseal(s, SEALED[i]): remove_at(SEALED, i)
+		i -= 1
 glyphs(root int):
 	if !dom::valid(root): return
 	if dom::NODES[root].tag != 0 && dom::tagname(root) == "button": glyph(root)
 	m ~= dom::step(root, root)
 	while m != 0:
 		if dom::NODES[m].tag != 0 && dom::tagname(m) == "button": glyph(m)
+		if dom::NODES[m].tag != 0 && dom::tagname(m) == "img" && dom::iscls(m, "e2e-img-pending"): SEALED.push(m)
 		if ICONMODE.len > 0: packicon(m)
 		m = dom::step(m, root)
 ALLCSS byte[>..] ~= []
@@ -407,6 +455,8 @@ sheets():
 	if OWN.len > 0: css::sheet(OWN[..])
 	if LAYCSS.len > 0: css::sheet(LAYCSS[..])
 	if SAFECSS.len > 0: css::sheet(SAFECSS[..])
+	css::sheet("#dm-toggle-header button:not(:hover),#channels-toggle button:not(:hover),#thread-panel .thread-panel-header button:not(:hover){background:transparent!important;box-shadow:none!important;border-color:transparent!important;color:var(--text-muted)}")
+	css::sheet("#dm-pip-gif-btn,#thread-gif-btn{display:inline-flex;align-items:center;justify-content:center;align-self:center;width:2.125rem;height:1.5rem;box-sizing:border-box;border:1px solid var(--text-muted)!important;border-radius:var(--radius-sm);color:var(--text-muted);background:transparent;padding:0;flex-shrink:0}#dm-pip-gif-btn:hover,#thread-gif-btn:hover{color:var(--accent);border-color:var(--accent)!important}#channels-toggle .chrome-chip:not(:hover),#channel-list .channel-hash,#channel-list .channel-hash .haven-icon,#channel-list .temp-channel-create-btn:not(:hover){background:transparent!important;box-shadow:none!important}html[data-toolbaricons=emoji] .tb-icon-mono,html[data-toolbaricons=color] .tb-icon-mono,html:not([data-toolbaricons=emoji]):not([data-toolbaricons=color]) .tb-icon-emoji{display:none!important}")
 RESHEETS ~= 0
 LATEFONT ~= 0
 resheet():
@@ -455,6 +505,7 @@ layout(p const byte[:]):
 	resheet()
 PAGES ~= 0
 build():
+	SEALED.clear()
 	css::reset(); style::flush(); dom::reset(); layout::reset(); hin::reset(); img::reset()
 	font::WEB.clear(); font::SPECS.clear(); font::flush()
 	PAGES += 1; STICK = 0; KEEP = -1.0; BOTTOM = 0; STUCK = true
