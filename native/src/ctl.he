@@ -982,7 +982,7 @@ reload(a app::App&):
 	if cur.len > 0: core::enter(a.srv[a.at], cur[..])
 	panels::toast("Reloaded", "info")
 open_page(a app::App&):
-	thr::reset(); dmpip::reset(); gate::activate(a)
+	thr::reset(); dmpip::reset(); adm::reset(); gate::activate(a)
 	if gifpick::OPEN: gifpick::shut()
 	pick::STICK.clear()
 	BASE = vfmt::cp(a.srv[a.at].base[..]); SERVER = a.at
@@ -1034,6 +1034,7 @@ front(a app::App&, g app::Art&) bool:
 	gate::tick(a)
 	app::tail(a, g)
 	moved := page::loadstep()
+	if page::STAGE == 3 && view::PROBE == 0: view::scheme()
 	painted := page::render()
 	if page::STAGE == 3: view::scheme()
 	if !painted && !moved && ev.len == 0: idle(false)
@@ -1125,6 +1126,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		pick::tick(a.srv[a.at])
 		sync(a)
 		page::decrypt_images(a.srv[a.at])
+		if view::PROBE == 0: view::scheme()
 	painted := page::render()
 	if page::STAGE == 3 && (painted || moved || ev.len > 0 || core::in_call(a.srv[a.at]) || clock() - LASTPOST >= 0.033):
 		LASTPOST = clock()

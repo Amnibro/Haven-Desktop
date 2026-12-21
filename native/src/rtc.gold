@@ -125,8 +125,8 @@ fx(c Call&, buf f32[>..]&):
 		pack(m[..], r); b.resize(1920, 0); se_play(c.es, ffi::ptr(r[..])); se_cap(c.es, ffi::ptr(a[..]), ffi::ptr(b[..])); a = b
 	sp_run(c.pp, ffi::ptr(a[..]))
 	for i 960 { x := (a[i * 2] as int) | ((a[i * 2 + 1] as int) << 8); buf[i] = ((if x >= 32768 { x - 65536 } else { x }) as f32) / 32767.0 }
-make(id int, ctl bool, quiet bool) Peer:
-	p ~= Peer{id: id, ctl: ctl}; b := crypto::random_bytes(8); dec, ok := codec::opus_dec_open(48000, 1)
+make(id int, ctl bool, quiet bool, relay bool = false) Peer:
+	p ~= Peer{id: id, ctl: ctl, ro: relay}; b := crypto::random_bytes(8); dec, ok := codec::opus_dec_open(48000, 1)
 	p.fd = net::udp_open(0); p.lu = rnd(4); p.lp = rnd(12); p.tie = crypto::random_bytes(8); p.ssrc = ((b[0] as int) << 24 | (b[1] as int) << 16 | (b[2] as int) << 8 | (b[3] as int)) & 0x7fffffff; p.seq = ((b[4] as int) << 8 | (b[5] as int)) & 0x7fff; p.ts = ((b[6] as int) << 16) | ((b[7] as int) << 8)
 	p.d.push(dtls::Dtls{}); dtls::prep(p.d[0]); p.dec.push(dec); p.play = if quiet { 0 as uint } else { speaker() }; p.bad = !ok || p.fd < 0
 	p
@@ -183,7 +183,8 @@ local(p Peer&, lip int, offer bool, vsid const byte[:]) byte[>..]:
 			b.append(str(p.mls[i][0..sp], " 0", rest[sp2..], "\r\nc=IN IP4 0.0.0.0\r\na=mid:", p.mids[i], "\r\na=inactive\r\n")[..]); continue
 		took = true
 		b.append(str("m=audio 9 UDP/TLS/RTP/SAVPF ", p.pt, "\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:", p.lu, "\r\na=ice-pwd:", p.lp, "\r\na=fingerprint:sha-256 ", fp, "\r\na=setup:", if p.d[0].serve { "passive" } else { "active" }, "\r\na=mid:", mid, "\r\na=sendrecv\r\na=rtcp-mux\r\na=rtpmap:", p.pt, " opus/48000/2\r\na=fmtp:", p.pt, " minptime=10;useinbandfec=1\r\na=msid:haven-mic-", p.ssrc, " haven-mic-", p.ssrc, "-a\r\na=ssrc:", p.ssrc, " cname:haven\r\na=ssrc:", p.ssrc, " msid:haven-mic-", p.ssrc, " haven-mic-", p.ssrc, "-a\r\n")[..])
-		b.append(str("a=ssrc:", p.ssrc, " cname:haven\r\na=ssrc:", p.ssrc, " msid:haven mic\r\na=candidate:1 1 udp 2122260223 ", ipt(lip), " ", port, " typ host\r\na=end-of-candidates\r\n")[..])
+		b.append(str("a=ssrc:", p.ssrc, " cname:haven\r\na=ssrc:", p.ssrc, " msid:haven mic\r\n")[..])
+		if !p.ro: b.append(str("a=candidate:1 1 udp 2122260223 ", ipt(lip), " ", port, " typ host\r\na=end-of-candidates\r\n")[..])
 	if offer && vsid.len > 0 && !hv && can: grp.append(" "); grp.append(own[..]); vline(p, b, fp[..], own[..], 96, "sendonly", vsid)
 	o.append(str("v=0\r\no=- ", p.ssrc, " 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE ", grp, "\r\na=msid-semantic: WMS *\r\n")[..]); o.append(b[..]); o
 check(p Peer&, ip int, port int, via bool):
@@ -195,7 +196,7 @@ pick(p Peer&, ip int, port int, via bool, now real):
 	had := p.sip != 0; p.sip = ip; p.sport = port; p.via = via
 	if !had && p.d[0].st == 0: dtls::start(p.d[0], now)
 stun(p Peer&, k const byte[:], ip int, port int, via bool, now real):
-	if p.ro && !via && !(p.stip != 0 && ip == p.stip && port == p.stpt): return
+	if p.ro && !via: return
 	t := ((k[0] as int) << 8) | (k[1] as int); had ~= false
 	if p.stip != 0 && ip == p.stip && port == p.stpt:
 		m0 := net::stun_parse(k)
@@ -356,12 +357,13 @@ pstep(p Peer&, now real):
 		if got <= 0: break
 		b0 := k[0] as int
 		if p.tip != 0 && (ip as int) == p.tip && port == p.tpt && b0 < 4 && got >= 20: turn_in(p, k[..], now); continue
+		if p.ro: continue
 		p.heard = now
 		if b0 < 4 && got >= 20: stun(p, k[..], ip as int, port, false, now)
 		if b0 >= 20 && b0 < 64 && p.d[0].st > 0: dtls::feed(p.d[0], k[..], now)
 		if b0 >= 128 && b0 < 192 && got > 12 && ((k[1] as int) & 127) >= 72 && ((k[1] as int) & 127) <= 78: rtcp(p, k[..])
 		if b0 >= 128 && b0 < 192: media(p, k[..])
-	if p.stip != 0 && !p.sgot && p.stn < 5 && now - p.stx > 0.4: p.stx = now; p.stn += 1; net::udp_send(p.fd, p.stip as! u32, p.stpt, net::stun_binding_request(crypto::random_bytes(12)[..])[..])
+	if !p.ro && p.stip != 0 && !p.sgot && p.stn < 5 && now - p.stx > 0.4: p.stx = now; p.stn += 1; net::udp_send(p.fd, p.stip as! u32, p.stpt, net::stun_binding_request(crypto::random_bytes(12)[..])[..])
 	if p.tip != 0 && p.tst == 0: p.tst = 1; p.ttx = now; talloc(p)
 	if p.tst == 1 && now - p.ttx > 0.5 && p.trn < 7: p.ttx = now; p.trn += 1; talloc(p)
 	if p.tst == 3:
@@ -369,7 +371,7 @@ pstep(p Peer&, now real):
 			seen ~= false
 			for j p.tpm.len { if p.tpm[j] == p.rip[i] { seen = true } }
 			if !seen: p.tpm.push(p.rip[i]); p.tpa = 0.0
-		if now - p.tpa > 240.0 && p.tpm.len > 0:
+		if (p.tpa == 0.0 || now - p.tpa > 240.0) && p.tpm.len > 0:
 			p.tpa = now
 			for j p.tpm.len { tperm(p, p.tpm[j]) }
 		if now - p.tref > 300.0: p.tref = now; trefresh(p)
@@ -474,11 +476,11 @@ gone(c Call&, id int):
 	k := find_peer(c, id)
 	if k >= 0: drop(c.peers[k]); remove_at(c.peers, k)
 offer_to(c Call&, id int):
-	gone(c, id); c.peers.push(make(id, true, c.quiet)); ekfill(c, c.peers.len - 1); desc(c, c.peers.len - 1, true, "")
+	gone(c, id); c.peers.push(make(id, true, c.quiet, c.ro)); ekfill(c, c.peers.len - 1); desc(c, c.peers.len - 1, true, "")
 on_offer(c Call&, id int, sdp const byte[:], oid const byte[:]):
 	k ~= find_peer(c, id); uf := find(sdp, "a=ice-ufrag:"); e := if uf >= 0 { find(sdp[uf..], "\n") } else { -1 }
 	if k >= 0 && (uf < 0 || e < 12 || trim(sdp[uf + 12..uf + e]) != c.peers[k].ru[..]): gone(c, id); k = -1
-	if k < 0: c.peers.push(make(id, false, c.quiet)); k = c.peers.len - 1; ekfill(c, k)
+	if k < 0: c.peers.push(make(id, false, c.quiet, c.ro)); k = c.peers.len - 1; ekfill(c, k)
 	remote(c.peers[k], sdp); desc(c, k, false, oid)
 on_answer(c Call&, id int, sdp const byte[:]):
 	k := find_peer(c, id)
@@ -496,10 +498,15 @@ reopen(c Call&):
 	c.mic = if c.tone > 0.0 || c.quiet || c.listen { 0 as uint } else { a_open(dev_id(true, c.din[..]) as! u32, sp, 0 as uint, 0 as uint) }
 	if c.mic != 0: a_resume(c.mic)
 	fx_on(c)
+route(c Call&, quiet bool) bool:
+	c.lip = if c.ro { 0 } else { local_ip() }
+	c.stip = if c.ro || quiet || c.sth.len == 0 { 0 } else { lookup(c.sth[..], c.stp) }
+	c.tip = if (quiet && !c.ro) || c.tuh.len == 0 { 0 } else { lookup(c.tuh[..], c.tup) }
+	!c.ro || c.tip != 0
 join(c Call&, code const byte[:], now real):
 	enc, ok := codec::opus_enc_open(48000, 1, 2048)
-	c.code = str(code); c.on = true; c.lip = local_ip(); c.next = now; c.enc.clear(); c.enc.push(enc); a_init(0x10 as! u32)
-	reopen(c); c.talk = false; c.spk = 0.0; c.stip = if c.quiet || c.sth.len == 0 { 0 } else { lookup(c.sth[..], c.stp) }; c.tip = if c.quiet || c.tuh.len == 0 { 0 } else { lookup(c.tuh[..], c.tup) }
+	c.code = str(code); c.on = true; c.next = now; c.enc.clear(); c.enc.push(enc); a_init(0x10 as! u32)
+	reopen(c); c.talk = false; c.spk = 0.0
 	say(c, "voice-join", str("{\"code\":\"", c.code, "\"", if c.e2 { ",\"voiceE2ee\":true" } else { "" }, "}")[..])
 video_off(c Call&):
 	was := c.vid; c.vid = 0; gnm::reset(c.face)
@@ -569,7 +576,7 @@ step(c Call&, now real):
 		if c.tip != 0 && c.peers[i].tip == 0: c.peers[i].tu = copy(c.tuu); c.peers[i].tw = copy(c.tuw); c.peers[i].tpt = c.tup; c.peers[i].ro = c.ro; c.peers[i].tip = c.tip
 		cb byte[>..] ~= []; c.peers[i].now = now; c.peers[i].deaf = c.deaf; c.peers[i].out = (c.out as f32) / 100.0; c.peers[i].stip = c.stip; c.peers[i].stpt = c.stp; pstep(c.peers[i], now)
 		if c.peers[i].tlc.len > 0: tb := str("{\"code\":\"", c.code, "\",\"targetUserId\":", c.peers[i].id, ",\"candidate\":{\"candidate\":\"", c.peers[i].tlc, "\",\"sdpMid\":null,\"sdpMLineIndex\":0}}"); c.peers[i].tlc.clear(); say(c, "voice-ice-candidate", tb[..])
-		if c.peers[i].lc.len == 0: continue
+		if c.ro || c.peers[i].lc.len == 0: continue
 		cb.append(str("{\"code\":\"", c.code, "\",\"targetUserId\":", c.peers[i].id, ",\"candidate\":{\"candidate\":\"", c.peers[i].lc, "\",\"sdpMid\":null,\"sdpMLineIndex\":0}}")[..]); c.peers[i].lc.clear(); say(c, "voice-ice-candidate", cb[..])
 	vstep(c, now)
 	if c.next < now - 0.2: c.next = now

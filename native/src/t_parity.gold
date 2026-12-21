@@ -36,6 +36,23 @@ check(ok bool, name const byte[:]):
 	print("PASS ", name)
 main():
 	check(vfmt::uploadpath("/uploads/item-7.enc") && !vfmt::uploadpath("/uploads/../other") && !vfmt::uploadpath("/uploads/private?id=1") && !vfmt::uploadpath("https://invalid.test/uploads/item-7.enc"), "encrypted attachment paths stay in this server's upload directory")
+	departed ~= core::Srv{}
+	departed.call.push(rtc::Call{}); departed.vu.push(core::Voice{id: 7}); vst := core::vst_at(departed, 7)
+	core::call_leave(departed)
+	check(vst == 0 && departed.vu.len == 0 && departed.vst.len == 0, "hangup drops the old voice roster and video controls")
+	departed.call[0].ro = true; departed.call[0].tuh = str("0.0.0.0")
+	check(!core::call_route(departed, true) && departed.call[0].lip == 0 && departed.nbad, "unusable forced relay fails before microphone startup")
+	relayed ~= rtc::Call{}
+	check(core::ice_settings(relayed, "{\"iceTransportPolicy\":\"relay\",\"iceServers\":[{\"urls\":[\"stun:localhost\",\"turn:localhost:3478?transport=tcp\",\"turn:127.0.0.1:39777?transport=udp\"],\"username\":\"test\",\"credential\":\"fixture\"}]}") && relayed.ro && relayed.sth.len == 0 && relayed.tuh[..] == "127.0.0.1" && relayed.tup == 39777, "relay policy skips STUN and selects the supported TURN URL")
+	relayed.quiet = true; relayed.lip = 0xc0000207; relayed.code = str("test")
+	rtc::offer_to(relayed, 7)
+	check(relayed.peers[0].ro && find(relayed.sig[1][..], " typ host") < 0 && find(relayed.sig[1][..], "192.0.2.7") < 0 && find(relayed.sig[1][..], "end-of-candidates") < 0, "no direct address or premature end of candidates in a relay offer")
+	answer := rtc::local(relayed.peers[0], relayed.lip, false, "")
+	check(find(answer[..], " typ host") < 0 && find(answer[..], "192.0.2.7") < 0, "no direct address in a relay answer")
+	rtc::gone(relayed, 7)
+	check(!core::ice_settings(relayed, "{\"iceTransportPolicy\":\"relay\",\"iceServers\":[{\"urls\":\"turns:localhost:5349\"}]}") && relayed.ro && relayed.tuh.len == 0, "unsupported relay cannot fall back to direct")
+	check(core::ice_settings(relayed, "{\"iceServers\":[]}") && !relayed.ro && relayed.tuh.len == 0 && relayed.tuw.len == 0, "clear prior relay settings on return to direct calling")
+	check(!core::ice_settings(relayed, "{}"), "missing ICE policy response cannot initiate a call")
 	oldfile := vfmt::format("[file:notes.txt](/uploads/notes.txt)\n[file:clip.wav](/uploads/clip.wav)", "", "")
 	check(find(oldfile[..], "file-download-link") >= 0 && find(oldfile[..], "clip.wav") >= 0 && find(oldfile[..], "[file:") < 0 && find(oldfile[..], "file-size") < 0, "attachments without sizes render as file and audio controls")
 	check(find(vfmt::format("[file:notes.txt](/uploads/notes.txt|77 B)", "", "")[..], "(77 B)") >= 0, "keep attachment size labels")
@@ -204,6 +221,9 @@ main():
 	check(page::ROOT == oldroot && stale >= dom::NODES.len, "smaller document reuses root index")
 	adm::imm(a)
 	check(adm::IN.len == 0 && adm::IV.len == 0, "discard old admin fields before polling")
+	adm::reset()
+	adm::step(a)
+	check(adm::RT == -1 && adm::IN.len == 0, "a closed admin panel leaves management requests dormant")
 	look::bind(a)
 	check(look::PI == 0, "discard pending preference from old page")
 	check(dom::attrv(stale, "id").len == 0 && dom::up_attr(stale, "id") == 0, "stale attribute lookup is inert")
@@ -249,7 +269,16 @@ main():
 	a.info = str("{}"); a.settings = str("{}"); changed := vmsg::me(a)
 	check(before.admin && again.nogif && !changed.admin && !changed.nogif, "permissions and GIF availability follow changed server data")
 	check(gfx::misuse_count() == 0, "expired focus handles a missing window safely")
+	check(page::valid_tag("W/\"test\"") && page::valid_tag("\"strong\"") && !page::valid_tag("W/") && !page::valid_tag("\"abc\"\r\nFoo: \"bar\""), "only a single valid entity tag can enter the request")
+	check(page::revalidate("/app.html") && page::revalidate("/locales/en.json") && !page::revalidate("/api/me") && !page::revalidate("https://other.invalid/style.css"), "limit startup validation to local shell assets")
 	if app::envs("HN_TEST_WINDOW").len > 0:
+		fp := str(app::dir(), "/validation-", time() as int)
+		tmp byte[>..] ~= []
+		check(write_file_atomic(fp[..], "tested") && write_file_atomic(str(fp, ".etag")[..], str(hash("tested"), " W/\"fixture\"")[..]), "prepare the conditional request")
+		check(page::validator(fp[..], tmp)[..] == "If-None-Match: W/\"fixture\"\r\n" && tmp[..] == "tested", "validator retains the matching file")
+		tmp.clear(); write_file_atomic(fp[..], "different")
+		check(page::validator(fp[..], tmp).len == 0 && tmp.len == 0, "interrupted cache updates trigger a fresh request")
+		delete_file(fp[..]); delete_file(str(fp, ".etag")[..])
 		check(gfx::open("Window bounds", 1280, 800, gfx::PRESENT_ON_WORK as int), "open the test window")
 		page::WIDE = 1280; page::TALL = 800
 		count := page::RESHEETS

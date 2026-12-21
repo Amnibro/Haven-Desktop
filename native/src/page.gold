@@ -111,6 +111,20 @@ fresh_image(u const byte[:]) bool:
 	if !read_file(str(cachefile(u), ".until")[..], exp): return false
 	at, ok := parse_int(exp[..])
 	ok && at > time() as int
+revalidate(u const byte[:]) bool:
+	u == "/app.html" || u == "/index.html" || u == "/css/style.css" || u == "/js/icon-packs-data.js" || starts_with(u, "/plugins/") || starts_with(u, "/locales/")
+valid_tag(t const byte[:]) bool:
+	a := if starts_with(t, "W/") { 2 } else { 0 }
+	if t.len < a + 2 || t.len > 257 || t[a] != '"' || t[t.len - 1] != '"': return false
+	for i a + 1..t.len - 1: if t[i] < 33 || t[i] == '"' || t[i] == 127: return false
+	true
+validator(path const byte[:], b byte[>..]&) byte[>..]:
+	v byte[>..] ~= []
+	if !read_file(str(path, ".etag")[..], v): return str("")
+	k := find(v[..], " ")
+	if k <= 0 || !valid_tag(v[k + 1..v.len]) || !read_file(path, b) || b.len == 0: return str("")
+	if v[0..k] != str(hash(b[..]))[..]: b.clear(); return str("")
+	str("If-None-Match: ", v[k + 1..v.len], "\r\n")
 start(i int):
 	let j .= JOBS[i]
 	u := j.url[..]
@@ -123,18 +137,34 @@ start(i int):
 	own := u.len > 0 && u[0] == '/'
 	if !own && !starts_with(u, "https://") && !starts_with(u, "http://"): j.st = 3; return
 	full := if own { str(BASE, u) } else { str(u) }
-	head := if own && TOKEN.len > 0 { str("Authorization: Bearer ", TOKEN[..], "\r\n") } else { str("") }
+	head ~= if own && TOKEN.len > 0 { str("Authorization: Bearer ", TOKEN[..], "\r\n") } else { str("") }
+	if j.img.len == 0 && revalidate(u):
+		prev byte[>..] ~= []
+		cond := validator(cachefile(u)[..], prev)
+		if cond.len > 0: head.append(cond[..]); j.body.append(prev[..]); j.cached = true
 	j.h.push(net::http_start("GET", full[..], head[..], ""))
 	j.st = 1
 finish(i int, ok bool):
 	path := cachefile(JOBS[i].url[..])
+	code := JOBS[i].h[0].status
+	check := JOBS[i].img.len == 0 && revalidate(JOBS[i].url[..])
 	if ok:
 		JOBS[i].body = copy(JOBS[i].h[0].body)
-		if !local(): JOBS[i].cached = write_file_atomic(path[..], JOBS[i].body[..])
+		head := copy(JOBS[i].h[0].head)
+		store := !local() && (!check || find(lower(net::http_header(head[..], "cache-control")[..])[..], "no-store") < 0)
+		JOBS[i].cached = store && write_file_atomic(path[..], JOBS[i].body[..])
+		if check:
+			tag := net::http_header(head[..], "etag")
+			meta := str(path, ".etag")
+			if JOBS[i].cached && valid_tag(tag[..]) && net::http_header(head[..], "vary")[..] != "*": write_file_atomic(meta[..], str(hash(JOBS[i].body[..]), " ", tag)[..])
+			else: delete_file(meta[..])
+			if !store: delete_file(path[..])
 		if JOBS[i].cached && JOBS[i].img.len > 0 && starts_with(JOBS[i].url[..], "/uploads/"):
 			ttl := public_age(JOBS[i].h[0].head[..])
 			if ttl > 0: write_file_atomic(str(path, ".until")[..], str((time() as int) + ttl)[..])
-	else: JOBS[i].cached = read_file(path[..], JOBS[i].body)
+	else if check && (code == 304 || code >= 400 && code < 500):
+		if code != 304 || !JOBS[i].cached: JOBS[i].body.clear(); JOBS[i].cached = false
+	else if !JOBS[i].cached: JOBS[i].cached = read_file(path[..], JOBS[i].body)
 	JOBS[i].st = if ok || JOBS[i].body.len > 0 { 2 } else { 3 }
 	if JOBS[i].h[0].c.fd >= 0: net::tls_close(JOBS[i].h[0].c)
 	JOBS[i].h.clear()
@@ -197,11 +227,14 @@ cssready() bool:
 	for i JOBS.len:
 		if find(JOBS[i].url[..], ".css") >= 0 && JOBS[i].st < 2: return false
 	true
+cancel(q net::Http[>..]&):
+	for i q.len: if q[i].c.fd >= 0: net::tls_close(q[i].c)
+	q.clear()
 open(base const byte[:], token const byte[:], page const byte[:], sheet const byte[:], lang const byte[:], cache const byte[:]):
 	BASE = copyof(base); TOKEN = copyof(token); CACHE = copyof(cache); PAGE = copyof(page); SHEET = copyof(sheet)
 	make_dir(CACHE[..])
 	for i JOBS.len:
-		if JOBS[i].st == 1 && JOBS[i].h.len > 0 && JOBS[i].h[0].c.fd >= 0: net::tls_close(JOBS[i].h[0].c)
+		if JOBS[i].st == 1: cancel(JOBS[i].h)
 	PENDING = 0
 	JOBS.clear(); STAGE = 1; DROOT = -1
 	EXTRA.clear(); LAYCSS.clear(); LOCALS.clear(); LATEFONT = 0
@@ -451,6 +484,7 @@ sheets():
 	if SAFECSS.len > 0: css::sheet(SAFECSS[..])
 	css::sheet("#dm-toggle-header button:not(:hover),#channels-toggle button:not(:hover),#thread-panel .thread-panel-header button:not(:hover){background:transparent!important;box-shadow:none!important;border-color:transparent!important;color:var(--text-muted)}")
 	css::sheet("#dm-pip-gif-btn,#thread-gif-btn{display:inline-flex;align-items:center;justify-content:center;align-self:center;width:2.125rem;height:1.5rem;box-sizing:border-box;border:1px solid var(--text-muted)!important;border-radius:var(--radius-sm);color:var(--text-muted);background:transparent;padding:0;flex-shrink:0}#dm-pip-gif-btn:hover,#thread-gif-btn:hover{color:var(--accent);border-color:var(--accent)!important}#channels-toggle .chrome-chip:not(:hover),#channel-list .channel-hash,#channel-list .channel-hash .haven-icon,#channel-list .temp-channel-create-btn:not(:hover){background:transparent!important;box-shadow:none!important}html[data-toolbaricons=emoji] .tb-icon-mono,html[data-toolbaricons=color] .tb-icon-mono,html:not([data-toolbaricons=emoji]):not([data-toolbaricons=color]) .tb-icon-emoji{display:none!important}")
+	css::sheet("html .user-bar[data-haven-region=account]{gap:.125rem!important;padding-inline:.375rem!important}html .user-bar[data-haven-region=account]>.user-bar-avatar{margin-right:.25rem}html .user-bar[data-haven-region=account]>.icon-btn{display:inline-flex;align-items:center;justify-content:center;flex:0 0 1.5rem;width:1.5rem;min-width:1.5rem;padding-inline:0!important}")
 	css::sheet("#message-input-area[data-dense-tools] .input-actions-divider{display:none!important}#message-input-area[data-dense-tools] .input-actions-box{gap:0!important}#message-input-area[data-dense-tools] .input-actions-box>button:not(.btn-gif){width:2rem!important;min-width:2rem!important;padding-inline:0!important}#thread-panel .thread-panel-header-top button .haven-icon,.panel-title .title-emoji .haven-icon{margin-right:.25rem}")
 	css::sheet("[data-compact-composer] #message-input-area .input-actions-box.open,#message-input-area .composer-overflow.open{width:23rem;max-width:calc(100% - 2.5rem)}[data-compact-composer] #message-input-area .input-actions-box.open>button,#message-input-area .composer-overflow.open>button{height:auto!important;flex-shrink:0}[data-compact-composer] #message-input-area .input-actions-box.open>button::after,#message-input-area .composer-overflow.open>button::after{flex:1;min-width:0;white-space:normal;text-align:left}")
 RESHEETS ~= 0

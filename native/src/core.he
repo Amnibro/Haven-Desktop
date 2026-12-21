@@ -1160,23 +1160,51 @@ call_flush(s Srv&):
 	while s.call.len > 0 && k + 1 < s.call[0].sig.len && (s.st == S_LIVE): net::sio_emit(s.ss[0], s.call[0].sig[k][..], s.call[0].sig[k + 1][..]); k += 2
 	if s.call.len > 0: s.call[0].sig.clear()
 vstate(s Srv&, ev const byte[:], k const byte[:], on bool): net::sio_emit(s.ss[0], ev, str("{\"code\":\"", s.call[0].code, "\",\"", k, "\":", if on { "true" } else { "false" }, "}")[..])
-ice_cfg(s Srv&):
-	d json::Doc ~= json::Doc{}; host byte[>..] ~= str("stun.cloudflare.com"); port ~= 3478; s.iced = true; s.icet = clock(); tuh byte[>..] ~= []; tup ~= 3478; tuu byte[>..] ~= []; tuw byte[>..] ~= []
-	h := net::http_json("GET", str(s.base, "/api/ice-servers")[..], s.token[..], "", 1500); root, e := json::parse(h.body[..], d); n ~= if root >= 0 { kids(d, json::member(d, root, "iceServers")) } else { -1 }
-	if h.status == 200 && root >= 0 && json::member(d, root, "iceServers") >= 0: host.clear()
+ice_settings(c rtc::Call&, body const byte[:]) bool:
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(body, d)
+	if !obj(d, root): return false
+	servers := json::member(d, root, "iceServers")
+	if servers < 0 || json::kind(d, servers) != json::K_ARR: return false
+	policy := gs(d, root, "iceTransportPolicy")
+	if policy.len > 0 && policy[..] != "all" && policy[..] != "relay": return false
+	c.ro = policy[..] == "relay"; c.sth = str(""); c.tuh = str(""); c.tuu = str(""); c.tuw = str(""); c.stp = 3478; c.tup = 3478
+	n ~= kids(d, servers)
 	while n >= 0:
-		u := json::member(d, n, "urls"); t := if json::kind(d, u) == json::K_ARR && kids(d, u) >= 0 { str(json::text_of(d, kids(d, u))) } else { gs(d, n, "urls") }; q := find(t[..], "?"); r := if q > 5 { t[5..q] } else if t.len > 5 { t[5..t.len] } else { t[0..0] }; cl := find(r, ":")
-		if host.len == 0 && starts_with(t[..], "stun:") && r.len > 0:
-			host.append(if cl > 0 { r[0..cl] } else { r }); pn, pok := parse_int(if cl > 0 { r[cl + 1..r.len] } else { "3478" }); port = if pok && pn > 0 { pn } else { 3478 }
-		if tuh.len == 0 && starts_with(t[..], "turn:") && r.len > 0 && find(t[..], "transport=tcp") < 0:
-			tuh.append(if cl > 0 { r[0..cl] } else { r }); tn, tok := parse_int(if cl > 0 { r[cl + 1..r.len] } else { "3478" }); tup = if tok && tn > 0 { tn } else { 3478 }; tuu = gs(d, n, "username"); tuw = gs(d, n, "credential")
+		u := json::member(d, n, "urls")
+		many := u >= 0 && json::kind(d, u) == json::K_ARR
+		k ~= if many { kids(d, u) } else { u }
+		while k >= 0:
+			t, ok := json::as_string(d, k)
+			k = if many { d.nodes[k].next } else { -1 }
+			if !ok || t.len <= 5: continue
+			q := find(t, "?")
+			if q >= 0 && (q <= 5 || t[q..t.len] != "?transport=udp"): continue
+			r := t[5..if q < 0 { t.len } else { q }]
+			cl := find(r, ":")
+			port, valid := parse_int(if cl >= 0 { r[cl + 1..r.len] } else { "3478" })
+			if !valid || port <= 0 || port > 65535 || cl == 0: continue
+			host := if cl < 0 { r } else { r[0..cl] }
+			if !c.ro && c.sth.len == 0 && starts_with(t, "stun:"): c.sth = str(host); c.stp = port
+			if c.tuh.len == 0 && starts_with(t, "turn:"): c.tuh = str(host); c.tup = port; c.tuu = gs(d, n, "username"); c.tuw = gs(d, n, "credential")
 		n = d.nodes[n].next
-	if host.len == 0 && tuh.len > 0: host = copy(tuh); port = tup
-	s.call[0].sth = copy(host); s.call[0].stp = port; s.call[0].tuh = copy(tuh); s.call[0].tup = tup; s.call[0].tuu = copy(tuu); s.call[0].tuw = copy(tuw)
+	if !c.ro && c.sth.len == 0 && c.tuh.len > 0: c.sth = copy(c.tuh); c.stp = c.tup
+	!c.ro || c.tuh.len > 0
+ice_cfg(s Srv&):
+	h := net::http_json("GET", str(s.base, "/api/ice-servers")[..], s.token[..], "", 1500)
+	c ~= rtc::Call{}
+	s.iced = h.status == 200 && ice_settings(c, h.body[..]); s.icet = clock()
+	if !s.iced: return
+	s.call[0].ro = c.ro; s.call[0].sth = copy(c.sth); s.call[0].stp = c.stp; s.call[0].tuh = copy(c.tuh); s.call[0].tup = c.tup; s.call[0].tuu = copy(c.tuu); s.call[0].tuw = copy(c.tuw)
+call_route(s Srv&, quiet bool) bool:
+	if !quiet: ice_cfg(s)
+	if (quiet || s.iced) && rtc::route(s.call[0], quiet): return true
+	note(s, lang::t("Could not load voice settings or a compatible relay."), true)
+	false
 call_into(s Srv&, code const byte[:], tone real, quiet bool):
 	if s.st != S_LIVE || code.len == 0: return
 	if s.call.len == 0: s.call.push(rtc::Call{})
-	if !quiet && (!s.iced || clock() - s.icet > 600.0): ice_cfg(s)
+	if !call_route(s, quiet): return
 	if s.call[0].on: rtc::leave(s.call[0])
 	s.call[0].tone = tone; s.call[0].quiet = quiet; s.call[0].deaf = false; s.call[0].dm = false; s.call[0].mute = s.call[0].listen; s.call[0].e2 = s.keys.on && s.sg.on; s.call[0].uid = s.uid; rtc::join(s.call[0], code, clock()); call_flush(s); s.vu.clear(); s.vst.clear(); s.vraw.clear(); s.vset.clear(); s.vpend.clear(); s.vask.clear(); s.vcap.clear(); s.talked = false; s.rev += 1; s.cues.push(str("voice_join"))
 	if s.call[0].mute: vstate(s, "voice-mute-state", "muted", true)
@@ -1187,7 +1215,7 @@ decline(s Srv&):
 	s.rcode.clear(); s.rev += 1
 call_leave(s Srv&):
 	if in_call(s): s.cues.push(str("voice_leave"))
-	if s.call.len > 0: rtc::leave(s.call[0]); call_flush(s); mus_off(s); s.rev += 1
+	if s.call.len > 0: rtc::leave(s.call[0]); call_flush(s); mus_off(s); s.vu.clear(); s.vst.clear(); s.rev += 1
 call_mute(s Srv&):
 	if !in_call(s) || s.call[0].listen: return
 	both := s.call[0].mute && s.call[0].dm
@@ -1495,6 +1523,7 @@ mus_up(s Srv&, i int):
 	for k s.mus.q.len { j := if k == i - 1 { i } else if k == i { i - 1 } else { k }; x.append(str(if k > 0 { "," } else { "" }, jq(s.mus.q[j].id[..]))[..]) }
 	x.append("]"); mus_emit(s, "music-queue-reorder", x[..])
 call_rejoin(s Srv&):
+	if !call_route(s, s.call[0].quiet): call_leave(s); return
 	ids int[>..] ~= []
 	for i s.call[0].peers.len { ids.push(s.call[0].peers[i].id) }
 	for i ids.len { rtc::gone(s.call[0], ids[i]) }

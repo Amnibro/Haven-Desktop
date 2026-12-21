@@ -11,11 +11,20 @@ tl(s core::Srv&, kind int) int:
 	n
 main():
 	testguard::check()
+	relay := envs("HN_TEST_RELAY").len > 0; routed ~= false; direct ~= false
 	s core::Srv ~= core::Srv{}; t0 := clock(); core::sign_in(s, envs("HN_URL")[..], envs("HN_USER")[..], envs("HN_PASS")[..]); hold, _ := parse_int(envs("HN_HOLD")[..]); joined ~= false; best ~= 0; hz ~= 0.0; st ~= 0; esen ~= false; e0 ~= -1; eaud ~= 0; tall ~= 0; tcam ~= 0; tscr ~= 0; tleft ~= -1; thid ~= 0.0; vs0 ~= false; vn ~= 0; vw ~= 0; vh ~= 0; lr ~= 0; lb ~= 0; rr ~= 0; rb ~= 0; why byte[>..] ~= []; vsent ~= false; vfn ~= 0; vok ~= false; up ~= 0.0; stl ~= false; ldn ~= false; lup ~= false
 	while clock() - t0 < (hold as real):
 		core::pump(s); sleep_ms(3)
-		if !joined && s.st == core::S_LIVE && s.cur.len > 0 && clock() - t0 > 1.5 && (envs("HN_E2").len == 0 || (s.keys.on && s.sg.on) || clock() - t0 > 8.0): s.sg.on = s.sg.on && envs("HN_NOE2").len == 0; core::call_join(s, 440.0, true); joined = true
+		if !joined && s.st == core::S_LIVE && s.cur.len > 0 && clock() - t0 > 1.5 && (envs("HN_E2").len == 0 || (s.keys.on && s.sg.on) || clock() - t0 > 8.0):
+			if relay:
+				if s.call.len == 0: s.call.push(rtc::Call{})
+				core::ice_cfg(s)
+				if !s.call[0].ro || s.call[0].tuh[..] != "127.0.0.1": print("FAIL fixture relay policy missing"); exit(1)
+			s.sg.on = s.sg.on && envs("HN_NOE2").len == 0; core::call_join(s, 440.0, true); joined = true
 		if s.call.len > 0 && s.call[0].peers.len > 0:
+			if relay && s.call[0].peers[0].sip != 0:
+				routed = routed || (s.call[0].peers[0].via && s.call[0].peers[0].tst == 3)
+				direct = direct || !s.call[0].peers[0].via
 			st = s.call[0].peers[0].d[0].st; best = max(best, s.call[0].peers[0].rxn); why = copy(s.call[0].peers[0].why)
 			up = if st == 3 && up == 0.0 { clock() } else { up }; vfn = s.call[0].vfn; vok = vok || s.call[0].peers[0].vok
 			lk := core::vfind(s, s.call[0].peers[0].id); lost := lk >= 0 && s.vu[lk].lost; ldn = ldn || lost; lup = lup || (ldn && !lost)
@@ -44,6 +53,7 @@ main():
 	if envs("HN_SEE").len > 0: print(result(vn > 5 && vw == 320 && vh == 180), " the other native client's video decodes: frames=", vn, " ", vw, "x", vh)
 	if envs("HN_CAMERA").len > 0: print(result(vn > 5 && vw > 0 && vh > 0), " camera frames decoded: ", vn, " ", vw, "x", vh)
 	if envs("HN_LINK").len > 0: print(result(ldn && lup), " a silent link shows as connection trouble and clears when it returns: down=", ldn, " back=", lup)
+	if relay: print(result(routed && !direct), " media used the loopback TURN relay throughout the call")
 	print("sent frames ", sent)
 	core::call_leave(s); core::pump(s); sleep_ms(200)
 	if FAILED: exit(1)

@@ -4,6 +4,9 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 
 ## Local review build
 
+- Honor the server's relay-only setting when joining or reconnecting a call. Keep direct addresses out of relay offers and answers. Support UDP TURN endpoints from lists and reject unsupported relay-only configurations.
+- Revalidate cached page, language and layout files at launch. Load management data when Admin opens and cancel pending management requests when switching servers.
+- Include the theme color probe in the first render and make room for account names beside the sidebar buttons.
 - Show download links and audio players for older attachments that omit the file size. Keep the same upload path checks for encrypted and ordinary attachments.
 - Skip a full stylesheet rebuild when the window reports unchanged safe area rules. Releasing a stale editor now checks that the window is still open.
 - Restore the last signed-in server on launch. Ignore late thread lists for other channels and open older topics from the Threads list.

@@ -263,27 +263,28 @@ imm(s core::Srv&):
 	if am != 0 && on != 0:
 		page::setstyle(am, "opacity", if dom::hasattr(on, "checked") { "1" } else { "0.45" })
 		page::setstyle(am, "pointer-events", if dom::hasattr(on, "checked") { "" } else { "none" })
+reset():
+	page::cancel(abk::BL); page::cancel(abk::BA); page::cancel(adt::TQ)
+	page::cancel(amx::TQ); page::cancel(amx::TS); page::cancel(amx::SQ)
+	amx::TH = -1; amx::TX = -1; amx::MB = -1; amx::XQ = -1; amx::PICK = false; amx::TON = false
+	amx::MEM.clear(); amx::TAGS.clear(); amx::TURL.clear()
+	adc::BNQ = -1; adc::RRQ = -1; adc::VQ = -1; adc::VD = -1; adc::VI = -1
+	cty::CQ = -1; cty::DQ = -1; cty::SQ = -1; cty::CT.clear(); cty::CGEN += 1
+	IN.clear(); IV.clear(); WAS = false; RT = -1
 step(s core::Srv&):
-	imm(s)
-	adl::watch()
-	adc::step(s)
 	cty::step(s)
 	ivl::step(s)
-	amx::step(s)
 	mgr::step(s)
+	if sett::ADMIN_PAGE != page::PAGES || s.st != core::S_LIVE || s.ss.len == 0: return
 	op := sett::opened()
-	if WAS && !op: apply(s)
-	WAS = op
-	if GEN != s.setgen || RT != page::PAGES:
-		GEN = s.setgen
-		fresh := RT != page::PAGES
-		RT = page::PAGES
+	if op || WAS: imm(s); adl::watch()
+	adc::step(s)
+	amx::step(s)
+	fresh := RT != page::PAGES
+	if fresh || GEN != s.setgen || WAS && !op:
+		GEN = s.setgen; RT = page::PAGES
 		apply(s)
 		if fresh && page::el("admin-mod-panel") != 0:
-			adl::open(s)
-			adc::open(s)
-			cty::open(s)
-			amx::open(s)
-			abk::open(s)
-			adt::open(s)
+			adl::open(s); adc::open(s); amx::open(s); abk::open(s); adt::open(s)
+	WAS = op
 ```
