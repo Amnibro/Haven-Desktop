@@ -311,8 +311,16 @@ synced(a app::App&):
 seed(a app::App&):
 	legacy()
 	FRESH = a.srv.len == 0
-	BOOTED = app::signed(a)
 	bar(a)
+	last := pref("serverUrl")
+	j := listed(a, last[..])
+	if last.len > 0 && j >= 0 && a.srv[j].token.len > 0: a.at = j
+	BOOTED = app::signed(a)
+activate(a app::App&):
+	if !a.keep || !app::signed(a) || a.srv[a.at].base.len == 0: return
+	u := copy(a.srv[a.at].base)
+	if same(pref("serverUrl")[..], u[..]): return
+	skip := pref("skip"); visit(u[..], ""); flush(u[..], skip[..])
 unlist(url const byte[:]):
 	past()
 	k ~= 0

@@ -20,6 +20,7 @@ LQ byte[>..] ~= []
 LS byte[>..] ~= []
 LU ~= false
 PCH byte[>..] ~= []
+DRAFT byte[>..] ~= []
 PU byte[>..] ~= []
 PA byte[>..] ~= []
 PT byte[>..] ~= []
@@ -122,16 +123,22 @@ header(s core::Srv&):
 	page::text(page::el("thread-parent-preview"), vmsg::cut(vmsg::preview(PT[..])[..], 120)[..])
 	page::text(page::el("thread-panel-title"), page::tr("msg_toolbar.thread")[..])
 close():
+	hin::binddraft(page::el("thread-input"), DRAFT, "")
 	p := page::el("thread-panel")
 	if p != 0 && PCH.len > 0: page::setstyle(p, "display", "none")
 	PCH.clear()
 	SIDE = -1
 	reply_clear()
 	dom::DIRTY = 1
-open(s core::Srv&, id int):
+reset():
+	if DRAFT.len > 0: close()
+	OPEN = false; LOADED = false; GEN = -1; SIDE = -1; RID = 0; WID = 0; WNODE = 0; SCR = 0; GRAB = 0; DOCKWIDTH = 0
+	WANT.clear(); PCH.clear(); PU.clear(); PA.clear(); PT.clear(); PS.clear()
+open(s core::Srv&, id int, listed bool = false):
 	p := page::el("thread-panel")
 	k := core::find_msg(s, id)
-	if p == 0 || (k < 0 && PU.len == 0): return
+	ci := core::find_chan(s, s.cur[..])
+	if p == 0 || id <= 0 || ci < 0 || s.st != core::S_LIVE || s.ss.len == 0 || (k < 0 && (!listed || PU.len == 0)): return
 	if s.smode == 3 && s.sparent == id && PCH.len > 0: close(); s.smode = 0; s.sparent = 0; return
 	if k >= 0:
 		d json::Doc ~= json::Doc{}
@@ -141,13 +148,15 @@ open(s core::Srv&, id int):
 		PA.clear(); PA.append(av[..])
 		PS.clear(); PS.append(shape(core::gs(d, root, "avatar_shape")[..])[..])
 		PT.clear(); PT.append(s.msgs[k].text[..])
+	reply_clear()
+	hin::binddraft(page::el("thread-input"), DRAFT, str(s.base, "\n", s.uid, "\nthread/", s.cur, "/", id)[..])
 	PCH.clear(); PCH.append(s.cur[..])
-	core::thread(s, id)
+	core::thread(s, id, PU[..])
 	page::setstyle(p, "display", "flex")
 	header(s)
 	w ~= vmsg::me(s)
 	sb := page::el("thread-panel-select")
-	if sb != 0: page::setstyle(sb, "display", if !s.chans[core::find_chan(s, s.cur[..])].dm && (w.admin || w.level >= 25 || vmsg::has(w, "move_messages")) { "" } else { "none" })
+	if sb != 0: page::setstyle(sb, "display", if !s.chans[ci].dm && (w.admin || w.level >= 25 || vmsg::has(w, "move_messages")) { "" } else { "none" })
 	sr := modal::rectof(page::el("status-bar"))
 	topmost ~= p
 	while topmost != 0 && dom::tagname(topmost) != "html": topmost = dom::NODES[topmost].up as int
@@ -201,12 +210,47 @@ jumper():
 	if UNSEEN > 99: many = str("99+")
 	text := if UNSEEN == 0 { str("") } else { page::t1(if UNSEEN == 1 { "thread_runtime.new_replies_one" } else { "thread_runtime.new_replies_other" }, "count", many[..]) }
 	page::text(page::el("thread-jump-count"), text[..])
+GRAB ~= 0
+DOCKWIDTH ~= 0
+X0 ~= 0.0
+Y0 ~= 0.0
+L0 ~= 0.0
+T0 ~= 0.0
+W0 ~= 0.0
+H0 ~= 0.0
+drag():
+	n := hin::DOWN
+	if n == 0 || dom::upid(n, "thread-panel") == 0: GRAB = 0; return
+	p := page::el("thread-panel")
+	if p == 0 || GRAB < 0: return
+	mx := hin::MX / hin::SC; my := hin::MY / hin::SC
+	if GRAB == 0:
+		pop := dom::iscls(p, "pip")
+		GRAB = if !pop && dom::up_cls(n, "thread-panel-resizer") != 0 { 1 } else if pop && dom::up_cls(n, "thread-panel-header-top") != 0 && dom::up_cls(n, "icon-btn") == 0 { 2 } else if pop { 3 } else { -1 }
+		if GRAB < 0: return
+		r := modal::rectof(p); X0 = mx; Y0 = my; L0 = r[0]; T0 = r[1]; W0 = r[2] - L0; H0 = r[3] - T0
+		if GRAB == 3 && (mx < r[2] - 14.0 || my < r[3] - 14.0): GRAB = -1; return
+		return
+	if abs(mx - X0) + abs(my - Y0) < 2.0: return
+	vw := layout::VW as real; vh := layout::VH as real
+	if GRAB == 1:
+		DOCKWIDTH = min(max(300.0, W0 + X0 - mx), min(920.0, vw * 0.78)) as int
+		page::setstyle(p, "width", str(DOCKWIDTH, "px")[..]); return
+	page::setstyle(p, "right", "auto"); page::setstyle(p, "bottom", "auto")
+	left := max(0.0, min(vw - W0, L0 + (if GRAB == 2 { mx - X0 } else { 0.0 })))
+	top := max(0.0, min(vh - H0, T0 + (if GRAB == 2 { my - Y0 } else { 0.0 })))
+	page::setstyle(p, "left", str(left as int, "px")[..]); page::setstyle(p, "top", str(top as int, "px")[..])
+	if GRAB == 3:
+		page::setstyle(p, "width", str(min(vw - left, max(300.0, W0 + mx - X0)) as int, "px")[..])
+		page::setstyle(p, "height", str(min(vh - top, max(240.0, H0 + my - Y0)) as int, "px")[..])
 pipflip():
 	p := page::el("thread-panel")
 	b := page::el("thread-panel-pip")
 	if p == 0 || b == 0: return
 	on := !dom::iscls(p, "pip")
 	dom::cls(p, "pip", on)
+	for prop ["top", "left", "right", "bottom", "width", "height"]: page::setstyle(p, prop, "")
+	if !on && DOCKWIDTH > 0: page::setstyle(p, "width", str(DOCKWIDTH, "px")[..])
 	page::text(b, if on { "▣" } else { "⧉" })
 	page::attr(b, "title", page::tr(if on { "thread_runtime.dock_panel" } else { "thread_runtime.pop_out" })[..])
 	page::attr(b, "aria-pressed", if on { "true" } else { "false" })
@@ -287,7 +331,7 @@ send(s core::Srv&):
 	hin::setvalue(n, "")
 	reply_clear()
 post_reply(s core::Srv&, t const byte[:]):
-	if t.len == 0 || s.sparent <= 0: return
+	if t.len == 0 || s.sparent <= 0 || s.smode != 3 || s.st != core::S_LIVE || s.ss.len == 0 || PCH[..] != s.cur[..]: return
 	b byte[>..] ~= []
 	b.append(str("{\"parentId\":", s.sparent, ",\"content\":")[..])
 	json::format_string(b, t)
@@ -324,7 +368,7 @@ click(s core::Srv&, n int) bool:
 			list_close()
 			PU.clear()
 			seed(s, id)
-			open(s, id)
+			open(s, id, true)
 			return true
 		return modal::inside(root, n)
 	if dom::upid(n, "threads-toggle-btn") != 0: list_open(s); return true
@@ -348,9 +392,9 @@ step(s core::Srv&):
 		q := hin::value(page::el("threads-list-search"))
 		if q[..] != LQ[..] || sel("threads-list-sort")[..] != LS[..] || checked("threads-list-unread-only") != LU:
 			LS.clear(); LS.append(sel("threads-list-sort")[..]); LU = checked("threads-list-unread-only"); vsave(s); paint(s)
-	if PCH.len > 0 && s.cur[..] != PCH[..]: close(); s.smode = 0; s.sparent = 0
+	if PCH.len > 0 && (s.cur[..] != PCH[..] || s.smode != 3): close()
 	if PCH.len > 0 && s.smode == 3 && s.sidegen != SIDE: render(s)
-	if PCH.len > 0: jumper()
+	if PCH.len > 0: jumper(); drag()
 	if SCR > 0:
 		b := layout::boxof(page::el("thread-messages"))
 		SCR = if b != 0 { SCR - 1 } else { SCR }

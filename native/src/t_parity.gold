@@ -26,6 +26,7 @@ use hv_img
 use hv_svg
 use look
 use tstamp
+use vmsg
 use vcui
 use rail
 use rtc
@@ -226,4 +227,20 @@ main():
 	check(hin::value(box)[..] == "alpha" && hin::CARET == 5, "restore first chat text and caret")
 	a.cur = str("other"); ctl::change_draft(a)
 	check(hin::value(box)[..] == "beta", "restore second chat text")
+	prior byte[>..] ~= str("srv/1/thread/a")
+	hin::UNDOV.push(str("private")); hin::binddraft(box, prior, "srv/1/thread/b")
+	check(hin::value(box).len == 0 && hin::UNDOV.len == 0 && hin::FOCUSED == 0, "changing threads clears selection and undo")
+	hin::setvalue(box, "reply"); hin::binddraft(box, prior, "")
+	hin::binddraft(box, prior, "srv/2/thread/a")
+	check(hin::value(box).len == 0, "account change isolates thread drafts")
+	hin::binddraft(box, prior, "srv/1/thread/a")
+	check(hin::value(box)[..] == "beta", "reopen first thread")
+	hin::binddraft(box, prior, "srv/1/thread/b")
+	check(hin::value(box)[..] == "reply", "reopen second thread")
+	hin::setvalue(box, ""); hin::binddraft(box, prior, ""); hin::binddraft(box, prior, "srv/1/thread/b")
+	check(hin::value(box).len == 0, "sent replies do not come back")
+	a.info = str("{\"isAdmin\":true}"); a.settings = str("{\"gif_search_available\":\"false\"}")
+	before := vmsg::me(a); again := vmsg::me(a)
+	a.info = str("{}"); a.settings = str("{}"); changed := vmsg::me(a)
+	check(before.admin && again.nogif && !changed.admin && !changed.nogif, "permissions and GIF availability follow changed server data")
 ```

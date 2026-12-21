@@ -15,6 +15,7 @@ SHOWN ~= -1
 SEEN ~= -1
 PIN ~= 0.0
 OWN byte[>..] ~= []
+DRAFT byte[>..] ~= []
 PX ~= 0.0
 PY ~= 0.0
 PW ~= 420.0
@@ -46,7 +47,7 @@ open(s core::Srv&, code const byte[:]):
 	core::pip_ask(s)
 	box := load(s)
 	dress(s, box)
-	if input() != 0: hin::setvalue(input(), ""); hin::focus(input(), false)
+	if input() != 0: hin::focus(input(), false)
 load(s core::Srv&) bool:
 	saved := prefs::get(s, "pip.dm", "")
 	vals real[>..] ~= []
@@ -71,6 +72,7 @@ place():
 dress(s core::Srv&, sized bool):
 	k := core::find_chan(s, s.pip[..])
 	if k < 0 || panel() == 0: return
+	hin::binddraft(input(), DRAFT, str(s.base, "\n", s.uid, "\npip/", s.pip)[..])
 	if input() != 0: page::attr(input(), "data-submit", "1")
 	header(s, k)
 	grip()
@@ -169,7 +171,10 @@ close(s core::Srv&):
 	s.pip.clear(); s.pipm.clear(); s.pipgen += 1; GRAB = 0
 	unreply()
 	hide()
-	if input() != 0: hin::setvalue(input(), "")
+	hin::binddraft(input(), DRAFT, "")
+reset():
+	hin::binddraft(input(), DRAFT, "")
+	OWN.clear(); GRAB = 0; REPLY = 0; SEEN = -1; SHOWN = -1; PIN = 0.0
 escape(s core::Srv&) bool:
 	if s.pip.len == 0: return false
 	if REPLY > 0: unreply(); return true

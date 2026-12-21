@@ -3,6 +3,7 @@ use core
 use page
 use hv_dom
 use hv_input
+use hv_layout
 use vfmt
 use prefs
 use panels
@@ -690,7 +691,6 @@ summ(n int) int:
 	while m != 0 && !(dom::NODES[m].tag != 0 && dom::tagname(m) == "summary"): m = dom::NODES[m].up as int
 	m
 click(s core::Srv&, n int) bool:
-	if cclick(s, n): return true
 	rs := dom::up_cls(n, "btn-sm")
 	if rs != 0 && dom::attrv(rs, "id") == "composer-buttons-reset": prefs::set(s, "composer.order", ""); prefs::set(s, "composer.folded", ""); crows(s); return true
 	if rs != 0 && dom::attrv(rs, "id") == "toolbar-order-reset-btn": prefs::set(s, "toolbar.order", ""); rows(s); dom::DIRTY = 1; return true
@@ -863,7 +863,32 @@ capply(s core::Srv&):
 	if shown: dom::setattr(top, "data-composer-folded", "")
 	else: dom::unset(top, "data-composer-folded")
 	dom::DIRTY = 1
+FITPASS ~= -1
+cfits():
+	if FITPASS == page::GEOMETRY: return
+	FITPASS = page::GEOMETRY
+	n := page::el("message-input-area")
+	if n == 0 || layout::boxof(n) == 0: return
+	top ~= n
+	while top != 0 && dom::tagname(top) != "html": top = dom::NODES[top].up as int
+	if top == 0: return
+	wide ~= layout::BOXES[layout::boxof(n)].w as real
+	panel := page::el("thread-panel")
+	if panel != 0 && layout::boxof(panel) != 0 && !dom::iscls(panel, "pip") && !dom::iscls(panel, "thread-panel-forum"):
+		lane := modal::rectof(dom::NODES[n].up as int)
+		edge := layout::VW - layout::BOXES[layout::boxof(panel)].w
+		extra := (lane[2] - edge) as int
+		if extra > 0 && edge - lane[0] >= 287.0:
+			wide = edge - lane[0]
+			page::setstyle(n, "margin-right", str(extra, "px")[..]); page::attr(n, "data-thread-inset", "1")
+		else if dom::hasattr(n, "data-thread-inset"): page::setstyle(n, "margin-right", ""); dom::unset(n, "data-thread-inset")
+	else if dom::hasattr(n, "data-thread-inset"): page::setstyle(n, "margin-right", ""); dom::unset(n, "data-thread-inset")
+	if wide <= 0.0: return
+	if wide < 707.0 && !dom::hasattr(top, "data-compact-composer"): dom::setattr(top, "data-compact-composer", "auto"); dom::DIRTY = 1
+	else if wide >= 707.0 && dom::attrv(top, "data-compact-composer") == "auto": cclose(); dom::unset(top, "data-compact-composer"); dom::DIRTY = 1
+	page::flag(n, "data-dense-tools", wide < 847.0 && !dom::hasattr(top, "data-compact-composer"))
 cstep(s core::Srv&):
+	cfits()
 	l := page::el("composer-buttons-list")
 	if CROOT != page::PAGES:
 		CROOT = page::PAGES
@@ -936,7 +961,7 @@ cclick(s core::Srv&, n int) bool:
 		inside := modal::inside(box, n) || modal::inside(menu, n)
 		top ~= box
 		while dom::NODES[top].up != 0 && dom::tagname(top) != "html": top = dom::NODES[top].up as int
-		if !inside || ((modal::inside(menu, n) || dom::hasattr(top, "data-compact-composer")) && dom::up_cls(n, "input-actions-box") != box): cclose(); dom::DIRTY = 1
+		if !inside || modal::inside(menu, n) || dom::hasattr(top, "data-compact-composer"): cclose(); dom::DIRTY = 1
 	false
 mdline(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []

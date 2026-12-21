@@ -4,6 +4,10 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 
 ## Local review build
 
+- Restore the last signed-in server on launch. Ignore late thread lists for other channels and open older topics from the Threads list.
+- Keep thread and direct message drafts separate. Send stickers and GIFs to the conversation that opened the picker.
+- Resize a docked thread by dragging the edge. Move a floating thread by its header. On narrow toolbars the plus menu keeps the main editor and Send button visible.
+- Reuse parsed permissions and display settings until the server data changes.
 - Drag across message text and links to copy a selection. Editors keep their own selection and clipboard shortcuts. The message menu can copy the whole message.
 - PiP and thread composers accept pasted images, file selections and dropped files. Reopened encrypted DM images use the conversation's keys.
 - Use matching GIF button outlines and a consistent default glyph set when the server provides it. Preserve explicit icon preferences.

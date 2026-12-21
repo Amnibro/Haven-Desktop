@@ -13,7 +13,7 @@ use lang
 use vfmt
 use tstamp
 use page
-struct Me { id int = 0, relative bool = false, admin bool = false, level int = 0, perms byte[>..] = [], icons bool = false, after bool = false }
+struct Me { id int = 0, relative bool = false, admin bool = false, level int = 0, perms byte[>..] = [], icons bool = false, after bool = false, nogif bool = false }
 struct Room { dm bool = false, forum bool = false, ann bool = false, react bool = true, blocked bool = false, share bool = true }
 tr(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
 tint(name const byte[:]) const byte[:]:
@@ -65,8 +65,14 @@ ago(t int) byte[>..]:
 	if mins < 60: return page::t1("thread_runtime.minutes_ago", "count", str(mins)[..])
 	if mins < 1440: return page::t1("thread_runtime.hours_ago", "count", str(mins / 60)[..])
 	page::t1("thread_runtime.days_ago", "count", str(mins / 1440)[..])
+MEINFO byte[>..] ~= []
+MESET byte[>..] ~= []
+MEVAL ~= Me{}
 me(s core::Srv&) Me:
 	o Me ~= Me{id: s.uid, relative: prefs::get(s, "ctl.pl.p.MessageTimestamps.plugin.js", "0")[..] == "1"}
+	if MEINFO[..] == s.info[..] && MESET[..] == s.settings[..]:
+		o.admin = MEVAL.admin; o.level = MEVAL.level; o.perms = copy(MEVAL.perms); o.icons = MEVAL.icons; o.after = MEVAL.after; o.nogif = MEVAL.nogif
+		return o
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(s.info[..], d)
 	if root >= 0:
@@ -78,6 +84,9 @@ me(s core::Srv&) Me:
 	if r2 >= 0:
 		o.icons = core::gs(d2, r2, "role_icon_chat")[..] == "true"
 		o.after = core::gs(d2, r2, "role_icon_after_name")[..] == "true"
+		o.nogif = core::gs(d2, r2, "gif_search_available")[..] == "false"
+	MEINFO = copy(s.info); MESET = copy(s.settings)
+	MEVAL = Me{admin: o.admin, level: o.level, perms: copy(o.perms), icons: o.icons, after: o.after, nogif: o.nogif}
 	o
 has(m Me&, p const byte[:]) bool: m.admin || find(m.perms[..], "\"*\"") >= 0 || find(m.perms[..], str("\"", p, "\"")[..]) >= 0
 room(s core::Srv&, m Me&) Room:

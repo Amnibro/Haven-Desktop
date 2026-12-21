@@ -698,6 +698,7 @@ recursive click(a app::App&, n int):
 		else if named(n, "confirm-modal-cancel") || named(n, "prompt-modal-cancel") || n == OVER: close()
 		return
 	if page::el("sync-servers-btn") != 0 && view::within(n, page::el("sync-servers-btn")): gate::sync(a, true); return
+	if sdat::cclick(a.srv[a.at], n): return
 	if named(n, "upload-btn") || named(n, "thread-upload-btn") || named(n, "dm-pip-upload-btn"):
 		if !a.pick:
 			a.pickfor = if named(n, "dm-pip-upload-btn") { 3 } else if named(n, "thread-upload-btn") { -1 } else { 0 }
@@ -983,6 +984,9 @@ reload(a app::App&):
 	if cur.len > 0: core::enter(a.srv[a.at], cur[..])
 	panels::toast("Reloaded", "info")
 open_page(a app::App&):
+	thr::reset(); dmpip::reset(); gate::activate(a)
+	if gifpick::OPEN: gifpick::shut()
+	pick::STICK.clear()
 	BASE = vfmt::cp(a.srv[a.at].base[..]); SERVER = a.at
 	page::PLUGINS.clear()
 	page::LAYOUT = view::layfile(a.srv[a.at])
@@ -1086,7 +1090,11 @@ tick(a app::App&, g app::Art&, n int) bool:
 			return false
 		if suggest::SEND: suggest::SEND = false; send(a)
 		st := pick::take()
-		if st.len > 0: hin::setvalue(composer(), st[..]); send(a)
+		if st.len > 0:
+			if ETARGET == 0: core::say(a.srv[a.at], st[..], a.reply); unreply(a)
+			else if ETARGET == dmpip::input(): dmpip::quick(a.srv[a.at], st[..])
+			else if ETARGET == page::el("thread-input"): thr::post_reply(a.srv[a.at], st[..])
+			ETARGET = 0
 		if wheeled || gfx::mouse_down(1): scrolling(a.srv[a.at])
 		view::sought(a.srv[a.at])
 		chm::step(a.srv[a.at])

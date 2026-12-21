@@ -169,6 +169,7 @@ show(s core::Srv&):
 	if box != 0: hin::focus(box, false)
 	dom::DIRTY = 1
 TARGET ~= 0
+DEST byte[>..] ~= []
 float(id const byte[:]):
 	g := page::el("gif-picker")
 	a := page::el(id)
@@ -185,7 +186,7 @@ dock():
 	page::drop(g)
 post(a app::App&, url const byte[:]) bool:
 	shut()
-	if !starts_with(url, "https://") && !starts_with(url, "http://"): return false
+	if DEST[..] != core::destination(a.srv[a.at])[..] || (!starts_with(url, "https://") && !starts_with(url, "http://")): return false
 	if TARGET == 1: thr::post_reply(a.srv[a.at], url); return false
 	if TARGET == 2: dmpip::quick(a.srv[a.at], url); return false
 	if a.srv[a.at].fuse:
@@ -204,7 +205,7 @@ click(a app::App&, n int) int:
 		was := OPEN && TARGET == which
 		shut()
 		if was: return 1
-		TARGET = which
+		TARGET = which; DEST = core::destination(a.srv[a.at])
 		show(a.srv[a.at])
 		if which > 0: float(if which == 1 { "thread-gif-btn" } else { "dm-pip-gif-btn" })
 		return 1
@@ -247,9 +248,8 @@ key(a app::App&, name const byte[:]) bool:
 	false
 step(s core::Srv&):
 	w ~= vmsg::me(s)
-	d json::Doc ~= json::Doc{}
-	root, err := json::parse(s.settings[..], d)
-	none := root >= 0 && core::gs(d, root, "gif_search_available")[..] == "false"
+	if OPEN && DEST[..] != core::destination(s)[..]: shut()
+	none := w.nogif
 	top := view::body()
 	html := if top == 0 { 0 } else { dom::NODES[top].up as int }
 	if html != 0:

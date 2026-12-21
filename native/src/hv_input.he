@@ -241,6 +241,22 @@ value(n int) byte[>..]:
 	if dom::hasattr(n, "value"): v.append(dom::attrv(n, "value"))
 	else if dom::tagname(n) == "textarea" && dom::NODES[n].first != 0: v.append(dom::view(dom::NODES[dom::NODES[n].first].text))
 	v
+DRAFTKEYS byte[>..][>..] ~= []
+DRAFTS byte[>..][>..] ~= []
+binddraft(n int, prior byte[>..]&, key const byte[:]):
+	if prior[..] == key: return
+	if !dom::valid(n): prior.clear(); return
+	if n == FOCUSED: focus(0, false)
+	if prior.len > 0:
+		v := value(n)
+		if v.len > 0:
+			DRAFTKEYS.push(copy(prior)); DRAFTS.push(v)
+			if DRAFTS.len > 77: remove_at(DRAFTKEYS, 0); remove_at(DRAFTS, 0)
+	prior = str(key)
+	for i DRAFTKEYS.len:
+		if DRAFTKEYS[i][..] == key:
+			v := copy(DRAFTS[i]); remove_at(DRAFTKEYS, i); remove_at(DRAFTS, i); setvalue(n, v[..]); return
+	setvalue(n, "")
 setvalue(n int, v const byte[:]):
 	if n == 0: return
 	if dom::tagname(n) == "select":
