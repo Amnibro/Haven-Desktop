@@ -28,12 +28,35 @@ use vcui
 use rail
 use thr
 use rtc
+use cmenu
+use cfn
 use net.sio
 use gfx
 check(ok bool, name const byte[:]):
 	if !ok: print("FAIL ", name); exit(1)
 	print("PASS ", name)
+test_channel_menu():
+	dom::reset(); page::PAGES += 1
+	page::ROOT = dom::document("<html><body><div id='channel-ctx-menu'><button data-action='channel-settings'><span class='cfn-arrow'></span></button><div id='channel-settings-group'><button class='channel-ctx-item' data-action='channel-functions'></button><div id='channel-functions-panel'></div></div></div></body></html>")
+	menu := page::el("channel-ctx-menu"); group := page::el("channel-settings-group"); toggle := cmenu::find_act(menu,"channel-settings")
+	cmenu::settings(menu,false)
+	check(toggle != 0 && group != 0 && dom::attrv(toggle,"style") == "" && dom::attrv(group,"style") == "display:none","allowed channel settings start collapsed")
+	cmenu::settings(menu,true)
+	check(cmenu::EXPANDED && dom::attrv(group,"style") == "" && dom::attrv(toggle,"aria-expanded") == "true","nested channel settings open")
+	cmenu::show(menu,"channel-functions",false); cmenu::settings(menu,true)
+	check(!cmenu::EXPANDED && dom::attrv(toggle,"style") == "display:none","no channel settings when permissions hide every item")
+	a ~= app::App{}; a.srv.push(core::Srv{cur:str("chat")}); a.srv[0].chans.push(core::Chan{js:str("{\"canManageSubs\":true}"),code:str("other")})
+	check(cmenu::manager(a.srv[0]),"manager available through delegated channel permission")
+	ctl::chan_tool(a,"leave-voice","other")
+	check(a.ring == 0 && a.srv[0].cur[..] == "chat","leave voice ignores a stale click")
+	a.srv[0].call.push(rtc::Call{on:true}); ctl::chan_tool(a,"leave-voice","other")
+	check(a.ring == 2 && a.srv[0].cur[..] == "chat","leave voice exits without joining another channel")
+	cfn::EDIT = 997; cfn::GONE = 998; cfn::ON = true; cfn::GQ = 27; ctl::GONE = 999; cmenu::ON = true; cmenu::WANT = str("delete")
+	ctl::clearmenus(); cfn::step(a.srv[0])
+	check(!cfn::ON && !cmenu::ON && cmenu::WANT.len == 0 && cfn::EDIT == 0 && cfn::GONE == 0 && ctl::GONE == 0 && cfn::GQ < 0,"server change drops menu handles and pending actions")
+	dom::reset(); page::PAGES += 1; page::ROOT = 0
 main():
+	test_channel_menu()
 	check(vfmt::uploadpath("/uploads/item-7.enc") && !vfmt::uploadpath("/uploads/../other") && !vfmt::uploadpath("/uploads/private?id=1") && !vfmt::uploadpath("https://invalid.test/uploads/item-7.enc"), "encrypted attachment paths stay in this server's upload directory")
 	departed ~= core::Srv{}
 	departed.call.push(rtc::Call{}); departed.vu.push(core::Voice{id: 7}); vst := core::vst_at(departed, 7)

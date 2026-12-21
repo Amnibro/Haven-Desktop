@@ -2,6 +2,8 @@
 
 ## Live fixture and rendering, December 21
 
+The channel menu now exposes Channel Settings if at least one nested action is available. The original test missed both Settings and Functions. The corrected menu expanded the group and opened the Functions panel at 1280 × 800. With that panel open the controller completed 18 rail switches. A second sequence kept the relative timestamps visible across 18 switches. The offline tests cover delegated access, empty groups, stale editor handles and Leave Voice without changing the selected chat.
+
 The isolated controller signed in to two disposable loopback servers. The `switches:18` test clicked the server rail and checked the active server, connection, page, composer and history after each transition. The Message Timestamps plugin showed four relative times before and after the sequence. For this test set `HN_PEER_PORT` to the second fixture's port. Use disposable databases, accounts and an isolated network.
 
 The emulator call delivered 192 Android camera frames and 745 audio packets to the desktop test peer. The emulator displayed the peer's moving bars. Separate host runs with the mobile and desktop transports verified encrypted audio and video. Speech, relay calls and simultaneous camera and screen sharing remain separate tests.

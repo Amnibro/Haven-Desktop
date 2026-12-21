@@ -38,6 +38,8 @@ find_line(func const byte[:]) byte[>..]:
 		if look::fld(ln, 0) == func: return vfmt::cp(ln)
 	str("")
 pan() int: page::el("channel-functions-panel")
+reset():
+	EDIT = 0; GONE = 0; ON = false; PLACE = false; GQ = -1; PAT = 0; ERRS = 0.0; CODE.clear(); EFN.clear(); SIG.clear(); PREV.clear(); WANT.clear(); LOCKIDS.clear(); LOCKNAMES.clear(); TG.clear()
 visible() bool:
 	p := pan()
 	if p == 0 || !ON: return false
@@ -47,6 +49,7 @@ hide():
 	stop()
 	p := pan()
 	if p != 0: page::setstyle(p, "display", "none")
+	cmenu::indicator(page::el("channel-ctx-menu"),"channel-functions",false)
 	ON = false
 	dom::DIRTY = 1
 stop():
@@ -263,6 +266,7 @@ toggle(s core::Srv&):
 	p := pan()
 	if p == 0: return
 	if visible() && CODE[..] == cmenu::CODE[..]: hide(); return
+	if s.ss.len == 0 || s.st != core::S_LIVE: return
 	stop()
 	CODE.clear()
 	CODE.append(cmenu::CODE[..])
@@ -270,6 +274,7 @@ toggle(s core::Srv&):
 	PLACE = true
 	SIG.clear()
 	page::setstyle(p, "display", "block")
+	cmenu::indicator(page::el("channel-ctx-menu"),"channel-functions",true)
 	wantroles(s)
 	fill(s)
 wantroles(s core::Srv&): s.rla = net::sio_call(s.ss[0], "get-roles", "{}")
@@ -280,9 +285,7 @@ place():
 	if pr[2] <= pr[0]: return
 	PLACE = false
 	mr := modal::rectof(m)
-	b := page::el("channel-ctx-menu")
-	c ~= dom::NODES[b].first as int
-	while c != 0 && dom::attrv(c, "data-action") != "channel-functions": c = dom::NODES[c].next as int
+	c := cmenu::find_act(m,"channel-functions")
 	br := if c != 0 { modal::rectof(c) } else { modal::rectof(m) }
 	pw := pr[2] - pr[0]
 	ph := pr[3] - pr[1]
@@ -562,6 +565,7 @@ step(s core::Srv&):
 			s.chans[k].js.append(PREV[..])
 			patch(s, k, "code", core::jq(CODE[..])[..])
 		PAT = 0
+	if GQ >= 0 && (s.ss.len == 0 || s.st != core::S_LIVE): GQ = -1
 	if GQ >= 0:
 		g byte[>..] ~= []
 		if net::sio_ack(s.ss[0], GQ, g):

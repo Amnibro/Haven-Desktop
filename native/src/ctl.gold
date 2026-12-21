@@ -269,8 +269,10 @@ chan_tool(a app::App&, what const byte[:], code const byte[:]):
 	else if what == "rename-channel":
 		nm := str(a.srv[a.at].chans[k].name[..])
 		ask(20, a.srv[a.at].chans[k].id, page::tr("modals.rename_channel.title")[..], page::t1("modals.rename_channel.prompt", "name", nm[..])[..], page::tr("modals.common.ok")[..], false, true, nm[..])
-	else if what == "join-voice" || what == "leave-voice":
-		enter(a, cc[..]); a.ring = 1
+	else if what == "leave-voice":
+		if core::in_call(a.srv[a.at]): a.ring = 2
+	else if what == "join-voice":
+		enter(a,cc[..]); a.ring = 1
 shorts(s core::Srv&) byte[>..]:
 	d json::Doc ~= json::Doc{}
 	root, e := json::parse(s.settings[..], d)
@@ -1030,7 +1032,10 @@ reload(a app::App&):
 	if a.srv[a.at].ss.len > 0: net::sio_emit(a.srv[a.at].ss[0], "get-channels", "")
 	if cur.len > 0: core::enter(a.srv[a.at], cur[..])
 	panels::toast("Reloaded", "info")
+clearmenus():
+	GONE = 0; cfn::reset(); cmenu::reset()
 open_page(a app::App&):
+	clearmenus()
 	AFTERPASTE = -1; PASTETEXT.clear()
 	thr::reset(); dmpip::reset(); adm::reset(); gate::activate(a)
 	if gifpick::OPEN: gifpick::shut()

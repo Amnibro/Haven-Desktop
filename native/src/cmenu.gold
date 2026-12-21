@@ -22,6 +22,7 @@ MENU byte[>..] ~= []
 PX ~= -1.0
 PY ~= 0.0
 FIT ~= false
+EXPANDED ~= false
 AY ~= 0.0
 recursive find_act(n int, act const byte[:]) int:
 	c ~= dom::NODES[n].first as int
@@ -35,10 +36,37 @@ recursive find_act(n int, act const byte[:]) int:
 vis(n int, on bool):
 	if n != 0: page::attr(n, "style", if on { "" } else { "display:none" })
 show(menu int, act const byte[:], on bool): vis(find_act(menu, act), on)
+reset():
+	ON = false; FIT = false; EXPANDED = false; PX = -1.0; PY = 0.0; CODE.clear(); MENU.clear(); WANT.clear()
+permission(d json::Doc&, root int, field const byte[:]) bool: core::gb(d,root,field) || core::gi(d,root,field) == 1
+manager(s core::Srv&) bool:
+	for i s.chans.len:
+		if s.chans[i].dm || find(s.chans[i].js[..],"canManageSubs") < 0: continue
+		d json::Doc ~= json::Doc{}; r,e := json::parse(s.chans[i].js[..],d)
+		if r >= 0 && permission(d,r,"canManageSubs"): return true
+	false
+indicator(menu int, act const byte[:], active bool):
+	button := find_act(menu,act)
+	if button == 0: return
+	page::attr(button,"aria-expanded",if active { "true" } else { "false" })
+	arrow := view::classed(button,"cfn-arrow")
+	if arrow != 0: page::text(arrow,if active { "▼" } else { "▶" })
+settings(menu int, expand bool):
+	group := page::el("channel-settings-group"); toggle := find_act(menu,"channel-settings")
+	if group == 0 || toggle == 0: return
+	any ~= false; child ~= dom::NODES[group].first as int
+	while child != 0:
+		if dom::iscls(child,"channel-ctx-item") && find(dom::attrv(child,"style"),"display:none") < 0 && find(dom::attrv(child,"style"),"display: none") < 0: any = true; break
+		child = dom::NODES[child].next as int
+	EXPANDED = expand && any
+	vis(toggle,any); vis(group,EXPANDED)
+	indicator(menu,"channel-settings",EXPANDED)
+	if !EXPANDED: page::setstyle(page::el("channel-functions-panel"),"display","none")
+	FIT = true; dom::DIRTY = 1
 close():
 	m := page::el(MENU[..])
 	if m != 0: page::setstyle(m, "display", "none")
-	ON = false
+	ON = false; FIT = false; EXPANDED = false
 	dom::DIRTY = 1
 place(menu int, btn int):
 	r := modal::rectof(btn)
@@ -47,6 +75,7 @@ place(menu int, btn int):
 	top := if at { PY } else { r[3] + 4.0 }
 	AY = if at { PY } else { r[1] }
 	PX = -1.0
+	page::setstyle(menu,"max-height",""); page::setstyle(menu,"overflow-y","")
 	page::setstyle(menu, "top", str(top as int, "px")[..])
 	page::setstyle(menu, "left", str(left as int, "px")[..])
 	page::setstyle(menu, "display", "block")
@@ -87,8 +116,8 @@ open(s core::Srv&, code const byte[:], btn int):
 	me := vmsg::me(s)
 	admin := me.admin
 	mc := admin || vmsg::has(me, "create_channel")
-	cs := admin || core::gi(d, root, "canManageSettings") == 1
-	cb := admin || core::gi(d, root, "canManageSubs") == 1
+	cs := admin || permission(d,root,"canManageSettings")
+	cb := admin || permission(d,root,"canManageSubs")
 	ismod := admin || me.level >= 25
 	subs ~= false; others ~= false
 	for i s.chans.len:
@@ -105,9 +134,9 @@ open(s core::Srv&, code const byte[:], btn int):
 	show(menu, "channel-functions", cs)
 	show(menu, "channel-type", cs)
 	show(menu, "move-to-subserver", SUBMGR && !c.dm && c.parent == 0)
-	if !mc && cs:
+	wh := mc || vmsg::has(me,"manage_webhooks")
+	if !mc && (cs || wh):
 		for i sep.len: if dom::tagname(sep[i]) == "hr": vis(sep[i], true); break
-	wh := mc || vmsg::has(me, "manage_webhooks")
 	show(menu, "webhooks", wh)
 	dl := mc || vmsg::has(me, "delete_channel") || (core::gi(d, root, "is_temp_voice") == 1 && core::gi(d, root, "created_by") == s.uid)
 	show(menu, "delete", dl)
@@ -121,18 +150,18 @@ open(s core::Srv&, code const byte[:], btn int):
 	vis(dv, rn || cc)
 	show(menu, "leave-channel", !admin)
 	show(menu, "hide-channel", admin)
-	show(menu, "manage-channels", !c.dm && (mc || cb))
+	show(menu, "manage-channels", !c.dm && (mc || cb || manager(s)))
 	show(menu, "organize", (mc || vmsg::has(me, "manage_sub_channels")) && c.parent == 0 && subs)
 	show(menu, "move-to-parent", (c.parent == 0 || cb) && others && !c.dm && !subs)
 	show(menu, "merge-channel", admin && !c.dm && !subs && others)
-	show(menu, "add-members", !c.dm && (admin || (if c.priv { core::gi(d, root, "canInvitePrivate") == 1 } else { vmsg::has(me, "invite_users") || vmsg::has(me, "manage_server") || vmsg::has(me, "kick_user") })))
+	show(menu, "add-members", !c.dm && (admin || (if c.priv || core::gs(d,root,"code_visibility")[..] == "private" { permission(d,root,"canInvitePrivate") } else { vmsg::has(me, "invite_users") || vmsg::has(me, "manage_server") || vmsg::has(me, "kick_user") })))
 	show(menu, "promote-channel", cb && c.parent != 0)
 	show(menu, "leave-voice", core::in_call(s))
 	show(menu, "join-voice", !core::in_call(s) && c.voice && vmsg::has(me, "use_voice"))
 	pan := page::el("channel-functions-panel")
 	if pan != 0: page::setstyle(pan, "display", "none")
-	ar := view::classed(menu, "cfn-arrow")
-	if ar != 0: page::text(ar, "▶")
+	settings(menu,false)
+	indicator(menu,"channel-functions",false)
 	mu := find_act(menu, "mute")
 	if mu != 0: page::text(mu, str(if core::coded(s, 0, code) { "🔕 " } else { "🔔 " }, page::tr(if core::coded(s, 0, code) { "channels.unmute_channel" } else { "channels.mute_channel" })[..])[..])
 	place(menu, btn)
@@ -165,6 +194,7 @@ click(s core::Srv&, n int) bool:
 	act := str(dom::attrv(b, "data-action"))
 	code := str(CODE[..])
 	k := core::find_chan(s, code[..])
+	if act[..] == "channel-settings": settings(m,!EXPANDED); return true
 	if act[..] == "channel-functions": return true
 	close()
 	if k < 0: return true
