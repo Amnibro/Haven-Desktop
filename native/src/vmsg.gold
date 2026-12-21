@@ -6,13 +6,14 @@ use std, json, os
 ```he
 use lprev
 use xlat
+use prefs
 use core
 use usr
 use lang
 use vfmt
 use tstamp
 use page
-struct Me { id int = 0, admin bool = false, level int = 0, perms byte[>..] = [], icons bool = false, after bool = false }
+struct Me { id int = 0, relative bool = false, admin bool = false, level int = 0, perms byte[>..] = [], icons bool = false, after bool = false }
 struct Room { dm bool = false, forum bool = false, ann bool = false, react bool = true, blocked bool = false, share bool = true }
 tr(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
 tint(name const byte[:]) const byte[:]:
@@ -65,7 +66,7 @@ ago(t int) byte[>..]:
 	if mins < 1440: return page::t1("thread_runtime.hours_ago", "count", str(mins / 60)[..])
 	page::t1("thread_runtime.days_ago", "count", str(mins / 1440)[..])
 me(s core::Srv&) Me:
-	o Me ~= Me{id: s.uid}
+	o Me ~= Me{id: s.uid, relative: prefs::get(s, "ctl.pl.p.MessageTimestamps.plugin.js", "0")[..] == "1"}
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(s.info[..], d)
 	if root >= 0:
@@ -419,7 +420,7 @@ message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler co
 	image := picture(vfmt::trim(m.text[..])) && (vfmt::uploadimage(vfmt::trim(m.text[..])) || vfmt::remoteimage(vfmt::trim(m.text[..])))
 	alt7 := if w.after { glyph } else { str("") }
 	alt8 := if w.after { str("") } else { glyph }
-	str("<div class=\"message", if status.len > 0 { " message-has-status" } else { "" }, if image { " message-has-image" } else { "" }, if m.pinned { " pinned" } else { "" }, if m.arch { " archived" } else { "" }, if m.hook { " webhook-message" } else { "" }, if imported.len > 0 { " imported-message" } else { "" }, extra[..], if sep { " message-user-sep" } else { "" }, "\"", data[..], "><div class=\"message-row\">", avatar[..], "<div class=\"message-body\">", banner(s, m, replyuid(d, root))[..], "<div class=\"message-header\">", alt8[..], "<span class=\"message-author\" style=\"color:", color[..], "\">", vfmt::e(shown[..])[..], "</span>", alt7[..], bot[..], persona[..], guest[..], badge[..], "<span class=\"message-time\" data-ftime=\"", vfmt::e(iso[..])[..], "\">", vfmt::e(stamp(m.at)[..])[..], "</span>", pinned[..], archived[..], status[..], "<span class=\"message-header-spacer\"></span></div><div class=\"message-content\">", content[..], edited[..], "</div>", xpill[..], tail[..], "</div>", tools[..], dots[..], "</div></div>")
+	str("<div class=\"message", if status.len > 0 { " message-has-status" } else { "" }, if image { " message-has-image" } else { "" }, if m.pinned { " pinned" } else { "" }, if m.arch { " archived" } else { "" }, if m.hook { " webhook-message" } else { "" }, if imported.len > 0 { " imported-message" } else { "" }, extra[..], if sep { " message-user-sep" } else { "" }, "\"", data[..], "><div class=\"message-row\">", avatar[..], "<div class=\"message-body\">", banner(s, m, replyuid(d, root))[..], "<div class=\"message-header\">", alt8[..], "<span class=\"message-author\" style=\"color:", color[..], "\">", vfmt::e(shown[..])[..], "</span>", alt7[..], bot[..], persona[..], guest[..], badge[..], "<span class=\"message-time\" data-ftime=\"", vfmt::e(iso[..])[..], "\">", vfmt::e(stamp(m.at)[..])[..], "</span>", if w.relative && m.at > 0 { str("<span class=\"msg-relative-time\" style=\"color:var(--text-muted);margin-left:0.4rem;opacity:0.7\">", tstamp::relative(m.at, time() as int), "</span>") } else { str("") }, pinned[..], archived[..], status[..], "<span class=\"message-header-spacer\"></span></div><div class=\"message-content\">", content[..], edited[..], "</div>", xpill[..], tail[..], "</div>", tools[..], dots[..], "</div></div>")
 replyuid(d json::Doc&, n int) int: core::gi(d, json::member(d, n, "replyContext"), "user_id")
 personaof(m core::Msg&) int:
 	d json::Doc ~= json::Doc{}

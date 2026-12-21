@@ -5,6 +5,7 @@ use calls
 use page
 use hv_dom
 use hv_input
+use hv_paint
 use modals
 use panels
 use prefs
@@ -26,6 +27,38 @@ URLSHOW ~= false
 LASTREV ~= -1
 LASTSEC ~= -1
 WCURL byte[>..] ~= []
+struct Live { uid int, kind int, tick int, at real, seen bool }
+FRAMES Live[>..] ~= []
+VPAGE ~= -1
+framekey(uid int, kind int) byte[>..]: str("haven-call-", uid, "-", kind)
+player(uid int, kind int) byte[>..]:
+	str("<video data-hv-frame=\"", framekey(uid, kind)[..], "\" style=\"display:block;width:", if kind == 1 { "17rem;height:9.5rem" } else { "100%;height:35vh" }, ";max-width:100%;object-fit:contain\"></video>")
+upload(uid int, kind int, tick int, at real, px byte[:], w int, h int):
+	k ~= -1
+	for i FRAMES.len: if FRAMES[i].uid == uid && FRAMES[i].kind == kind: k = i
+	if k < 0: k = FRAMES.len; FRAMES.push(Live{uid, kind, -1, 0.0, true})
+	FRAMES[k].seen = true
+	if FRAMES[k].tick == tick && FRAMES[k].at == at: return
+	FRAMES[k].tick = tick; FRAMES[k].at = at
+	paint::image(dom::atom(framekey(uid, kind)[..]), px, w, h); hin::REPAINT = true
+frames(s core::Srv&):
+	for i FRAMES.len: FRAMES[i].seen = false
+	if core::in_call(s):
+		ids int[>..] ~= []; core::tiles(s, ids)
+		for q ids.len:
+			i := ids[q] / 8; j := ids[q] % 8; kind := core::tile_kind(s, i, j)
+			if (kind == 1 && WMIN) || (kind == 2 && SMIN): continue
+			let v .= s.call[0].peers[i].vs[j]
+			upload(s.call[0].peers[i].id, kind, v.n, v.at, v.rgba[..], v.w, v.h)
+		if s.call[0].vid > 0 && s.call[0].src.len > 0 && s.call[0].vfn > 0:
+			let own .= s.call[0].src[0]
+			upload(s.uid, s.call[0].vid, s.call[0].vfn, 0.0, own.px[..], own.w, own.h)
+	i ~= FRAMES.len
+	while i > 0:
+		i -= 1
+		if FRAMES[i].seen: continue
+		empty byte[>..] ~= []; empty.resize(4, 0)
+		paint::image(dom::atom(framekey(FRAMES[i].uid, FRAMES[i].kind)[..]), empty[..], 1, 1); hin::REPAINT = true; remove_at(FRAMES, i)
 show(id const byte[:], on bool, d const byte[:] = ""):
 	n := page::el(id)
 	if n != 0: page::setstyle(n, "display", if on { d } else { "none" })
@@ -80,6 +113,7 @@ sync_roster(s core::Srv&):
 	w := vmsg::me(s)
 	cank := w.admin || w.level >= 25 || vmsg::has(w, "kick_user")
 	o byte[>..] ~= []
+	o.append(str("<div class=\"voice-protection\" style=\"font-size:12px;padding:5px 7px;color:var(", if !s.call[0].e2 || (s.vu.len > 1 && !s.call[0].sen) { "--warning, #e5a157" } else { "--text-secondary" }, ")\">", core::call_protection(s), "</div>")[..])
 	for i s.vu.len:
 		let v .= s.vu[i]
 		tk := core::talking(s, i)
@@ -103,12 +137,12 @@ sync_tiles(s core::Srv&):
 		nm := core::uname(s, t.id)
 		if t.camon && !t.hidec:
 			nc += 1
-			cams.append(str("<div class=\"webcam-tile\" data-tile-uid=\"", t.id, "\"><div class=\"tile-badge\">📷 ", vfmt::e(nm[..])[..], "</div><button type=\"button\" class=\"btn-xs tile-hide-btn\" data-thide-cam=\"", t.id, "\">✕</button></div>")[..])
+			cams.append(str("<div class=\"webcam-tile\" data-tile-uid=\"", t.id, "\">", player(t.id, 1)[..], "<div class=\"tile-badge\" style=\"position:absolute;left:5px;bottom:5px;background:rgba(0,0,0,.7);color:white;padding:3px 5px;border-radius:5px;pointer-events:none\">📷 ", vfmt::e(nm[..])[..], "</div><button type=\"button\" class=\"btn-xs tile-hide-btn\" style=\"position:absolute;top:5px;right:5px\" data-thide-cam=\"", t.id, "\">✕</button></div>")[..])
 		if t.scron && !t.hide:
 			ns += 1
-			scrs.append(str("<div class=\"screen-share-tile\" data-tile-uid=\"", t.id, "\"><div class=\"tile-badge\">🖥️ ", vfmt::e(nm[..])[..], "</div><button type=\"button\" class=\"btn-xs tile-hide-btn\" data-thide-scr=\"", t.id, "\">✕</button></div>")[..])
-	if s.call[0].vid == 1: nc += 1; cams.append(str("<div class=\"webcam-tile own-tile\"><div class=\"tile-badge\">📷 ", vfmt::e(s.me[..])[..], " (live)</div></div>")[..])
-	if s.call[0].vid == 2: ns += 1; scrs.append(str("<div class=\"screen-share-tile own-tile\"><div class=\"tile-badge\">🖥️ ", vfmt::e(s.me[..])[..], " (live)</div></div>")[..])
+			scrs.append(str("<div class=\"screen-share-tile\" data-tile-uid=\"", t.id, "\">", player(t.id, 2)[..], "<div class=\"tile-badge\" style=\"position:absolute;left:5px;bottom:5px;background:rgba(0,0,0,.7);color:white;padding:3px 5px;border-radius:5px;pointer-events:none\">🖥️ ", vfmt::e(nm[..])[..], "</div><button type=\"button\" class=\"btn-xs tile-hide-btn\" style=\"position:absolute;top:5px;right:5px\" data-thide-scr=\"", t.id, "\">✕</button></div>")[..])
+	if s.call[0].vid == 1: nc += 1; cams.append(str("<div class=\"webcam-tile own-tile\">", player(s.uid, 1)[..], "<div class=\"tile-badge\" style=\"position:absolute;left:5px;bottom:5px;background:rgba(0,0,0,.7);color:white;padding:3px 5px;border-radius:5px;pointer-events:none\">📷 ", vfmt::e(s.me[..])[..], " (live)</div></div>")[..])
+	if s.call[0].vid == 2: ns += 1; scrs.append(str("<div class=\"screen-share-tile own-tile\">", player(s.uid, 2)[..], "<div class=\"tile-badge\" style=\"position:absolute;left:5px;bottom:5px;background:rgba(0,0,0,.7);color:white;padding:3px 5px;border-radius:5px;pointer-events:none\">🖥️ ", vfmt::e(s.me[..])[..], " (live)</div></div>")[..])
 	show("webcam-container", nc > 0 && !WMIN, "block")
 	if nc > 0: page::fill(page::el("webcam-grid"), cams[..])
 	show("screen-share-container", ns > 0 && !SMIN, "block")
@@ -296,6 +330,9 @@ changed(a app::App&, n int) bool:
 	false
 step(a app::App&):
 	let s .= a.srv[a.at]
+	if VPAGE != page::PAGES:
+		VPAGE = page::PAGES; LASTREV = -1; VSOPEN = false; VSMOUNTED = false; MMIN = false; WMIN = false; SMIN = false; OLOPEN = false; URLSHOW = false; FRAMES.clear()
+	frames(s)
 	sec := clock() as int
 	if s.rev != LASTREV || (core::in_call(s) && s.mus.on && s.mus.play && sec != LASTSEC):
 		LASTREV = s.rev

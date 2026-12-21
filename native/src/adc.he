@@ -4,6 +4,7 @@ use page
 use hv_dom
 use hv_input
 use vfmt
+use vmsg
 use adl
 use mem
 use look
@@ -209,8 +210,6 @@ codes(d json::Doc&, root int):
 	RT.clear(); RT.append(core::gs(d, root, "registration_token")[..])
 	vi := page::el("vanity-code-input")
 	if vi != 0 && hin::FOCUSED != vi: hin::setvalue(vi, core::gs(d, root, "vanity_code")[..])
-	bp := page::el("blocked-names-panel")
-	if bp != 0: page::setstyle(bp, "display", "")
 blocked(s core::Srv&, body const byte[:]):
 	d json::Doc ~= json::Doc{}
 	r0, e := json::parse(body, d)
@@ -298,7 +297,11 @@ event(nm const byte[:], d json::Doc&, a int):
 		if lg != 0 && ln.len > 0:
 			dom::setattr(lg, "class", "")
 			page::text(lg, ln[..])
-open(s core::Srv&): net::sio_emit(s.ss[0], "voice-relay-status", ""); BNQ = net::sio_call(s.ss[0], "get-blocked-names", "")
+open(s core::Srv&):
+	net::sio_emit(s.ss[0], "voice-relay-status", ""); BNQ = -1
+	owner := vmsg::me(s); bp := page::el("blocked-names-panel")
+	if bp != 0: page::setstyle(bp, "display", if owner.admin { "" } else { "none" })
+	if owner.admin: BNQ = net::sio_call(s.ss[0], "get-blocked-names", "")
 vsave(s core::Srv&):
 	pr := hin::value(page::el("voice-relay-port"))
 	pv := vfmt::trim(pr[..])

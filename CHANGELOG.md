@@ -2,6 +2,12 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
+## Local review build
+
+- Server icons and management actions now check that the original server still occupies the selected row. Switching servers leaves the old call. A failed page load retries automatically.
+- Remote camera and screen tiles now display decoded video. Call status reports when local keys are missing or peer keys are pending.
+- Message Timestamps refreshes relative times. Auto-Translate and Haven Glyphs follow the active account. Disabling the icon pack restores the original controls.
+
 ## v3.1.9 (2026-12-19)
 
 - **Crash fixed.** A message with a character that only a bitmap font (such as Terminus) has could close the app (3.1.8).

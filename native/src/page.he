@@ -169,6 +169,7 @@ open(base const byte[:], token const byte[:], page const byte[:], sheet const by
 	EXTRA.clear(); LAYCSS.clear(); LOCALS.clear(); LATEFONT = 0
 	if page != "/index.html" || token.len > 0: OWN.clear()
 	if PLUGINS.len == 0: LAYOUT.clear()
+	if page == "/app.html": want("/js/icon-packs-data.js")
 	want(page); want(sheet)
 	for p PLUGINS: want(p[..])
 	if lang.len > 0: want((if lang[0] == '/' { copyof(lang) } else { str("/locales/", lang, ".json") })[..])
@@ -219,6 +220,48 @@ translate(root int):
 			if translated(m, "data-i18n-alt", v): dom::setattr(m, "alt", v[..])
 			if translated(m, "data-i18n-label", v): dom::setattr(m, "label", v[..])
 		m = dom::step(m, root)
+ICONMAP ~= dictionary<i32, i32>{}
+ICONMODE byte[>..] ~= []
+icondata(raw const byte[:]):
+	ICONMAP = dictionary<i32, i32>{}
+	a := find(raw, "{"); end ~= raw.len
+	while end > 0 && raw[end - 1] != '}': end -= 1
+	if a < 0 || a >= end: return
+	d json::Doc ~= json::Doc{}; root, err := json::parse(raw[a..end], d)
+	if root < 0: return
+	k ~= core::kids(d, json::member(d, root, "icons"))
+	while k >= 0:
+		cp := core::gi(d, k, "cp")
+		if cp >= 0xe000 && cp <= 0xf8ff:
+			e ~= core::kids(d, json::member(d, k, "emoji"))
+			while e >= 0:
+				alias, ok := json::as_string(d, e)
+				if ok && alias.len > 0: ICONMAP.insert(dom::atom(alias[..]) as i32, cp as i32)
+				e = d.nodes[e].next
+		k = d.nodes[k].next
+packicon(n int):
+	if !dom::valid(n): return
+	if dom::NODES[n].tag != 0:
+		if ICONMODE.len == 0 && dom::hasattr(n, "data-native-glyph") && dom::iscls(n, "haven-icon"):
+			dom::NODES[n].tag = 0; dom::NODES[n].an = 0; dom::NODES[n].cn = 0; dom::DIRTY = 1
+		return
+	if ICONMODE.len == 0: return
+	raw := trim(dom::view(dom::NODES[n].text))
+	if raw.len == 0 || raw.len > 35: return
+	cp := ICONMAP.get(dom::known(raw) as i32, 0 as i32)
+	if cp == 0: return
+	p := dom::NODES[n].up as int
+	if !dom::valid(p) || (dom::tagname(p) != "button" && !dom::hasattr(p, "data-haven-icon") && !dom::iscls(p, "settings-nav-item") && !dom::iscls(p, "user-action-btn")): return
+	if dom::iscls(p, "theme-btn") || dom::iscls(p, "effect-btn") || dom::iscls(p, "soundboard-btn") || dom::iscls(p, "reaction") || dom::up_cls(p, "message-content") != 0 || dom::up_cls(p, "emoji-picker") != 0: return
+	v byte[>..] ~= []; push_utf8(v, cp)
+	dom::NODES[n].tag = dom::atom("i") as i32; dom::setattr(n, "class", "haven-icon haven-glyph"); dom::setattr(n, "data-native-glyph", "1"); dom::setattr(n, "data-glyph", v[..]); dom::setattr(n, "aria-hidden", "true")
+iconmode(mode const byte[:]):
+	next := if mode == "glyphs" || mode == "line" || mode == "native" { str(mode) } else { str("") }
+	if ICONMODE[..] == next[..]: return
+	ICONMODE = next
+	n ~= ROOT
+	while n != 0: packicon(n); n = dom::step(n, ROOT)
+	dom::DIRTY = 1
 icon(g const byte[:]) byte[>..]:
 	o byte[>..] ~= []
 	d := if g == "+" { "M12 6.25v11.5M6.25 12h11.5" } else if g == "−" { "M6.25 12h11.5" } else if g == "×" { "M7 7l10 10M17 7L7 17" } else if g == "✕" { "M4 4l16 16M20 4L4 20" } else if g == "‹" { "M14 8l-4 4 4 4" } else if g == "›" { "M10 8l4 4-4 4" } else if g == "☰" { "M3.5 5h17M3.5 12h17M3.5 19h17" } else if g == "⋯" { "." } else { "" }
@@ -261,10 +304,12 @@ trim(s const byte[:]) const byte[:]:
 	while b > a && (s[b - 1] == ' ' || s[b - 1] == '\n' || s[b - 1] == '\t' || s[b - 1] == '\r'): b -= 1
 	s[a..b]
 glyphs(root int):
+	if !dom::valid(root): return
 	if dom::NODES[root].tag != 0 && dom::tagname(root) == "button": glyph(root)
 	m ~= dom::step(root, root)
 	while m != 0:
 		if dom::NODES[m].tag != 0 && dom::tagname(m) == "button": glyph(m)
+		if ICONMODE.len > 0: packicon(m)
 		m = dom::step(m, root)
 ALLCSS byte[>..] ~= []
 EXTRA byte[>..] ~= []
@@ -411,7 +456,7 @@ loadstep() bool:
 		if !done(PAGE[..]) || body(PAGE[..]).len == 0: STAGE = -1; return true
 		build(); STAGE = 2; return true
 	if STAGE == 2 && fontsready():
-		register(); glyphs(ROOT); STAGE = 3; dom::DIRTY = 1
+		ICONMODE.clear(); icondata(body("/js/icon-packs-data.js")); register(); glyphs(ROOT); STAGE = 3; dom::DIRTY = 1
 		return true
 	if STAGE == 3 && LATEFONT != 0 && fontsready():
 		LATEFONT = 0; register(); font::SPECS.clear(); style::flush(); dom::DIRTY = 1; hin::RELAYOUT = true
@@ -509,6 +554,7 @@ text(n int, s const byte[:]):
 	v := copyof(s)
 	keep := dom::DIRTY
 	dom::text(n, v[..])
+	if ICONMODE.len > 0: packicon(dom::NODES[n].first as int)
 	dom::DIRTY = keep
 	hin::dirty(n)
 fill(n int, html const byte[:]):

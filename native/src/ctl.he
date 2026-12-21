@@ -73,6 +73,8 @@ use json
 use os
 BASE byte[>..] ~= []
 SERVER ~= -1
+RETRY_PAGE ~= 0.0
+PLUGIN_TIME ~= -1
 REV ~= -1
 STAGED ~= false
 FIX ~= 0
@@ -980,6 +982,10 @@ open_page(a app::App&):
 	suggest::reset()
 	view::reset()
 sync(a app::App&):
+	slot := (time() as int) / 30
+	if slot != PLUGIN_TIME:
+		PLUGIN_TIME = slot
+		if prefs::get(a.srv[a.at], "ctl.pl.p.MessageTimestamps.plugin.js", "0")[..] == "1": REV = -1
 	if a.srv[a.at].rev == REV && CURRENT[..] == a.srv[a.at].cur[..]: return
 	REV = a.srv[a.at].rev
 	msgs := page::el("messages")
@@ -1032,10 +1038,10 @@ tick(a app::App&, g app::Art&, n int) bool:
 	app::step(a, g, n)
 	if !app::signed(a) || a.srv[a.at].st == core::S_AUTH: return front(a, g)
 	gate::synced(a)
-	view::layframe(a.srv[a.at])
+	if !switched(a) && page::STAGE == 3: view::layframe(a.srv[a.at])
 	if gate::MODE != 0: gate::MODE = 0; SERVER = -1
 	dtop::step(a)
-	if switched(a): open_page(a)
+	if switched(a) || (page::STAGE < 0 && clock() >= RETRY_PAGE): open_page(a); RETRY_PAGE = clock() + 3.0
 	ev := gfx::events()
 	ready := page::STAGE == 3
 	wheeled ~= false

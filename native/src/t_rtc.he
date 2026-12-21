@@ -2,6 +2,8 @@ use testguard
 use core
 use rtc
 use os
+FAILED ~= false
+result(ok bool) const byte[:]: FAILED = FAILED || !ok; if ok { "PASS" } else { "FAIL" }
 envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
 tl(s core::Srv&, kind int) int:
 	o int[>..] ~= []; core::tiles(s, o); n ~= 0
@@ -28,18 +30,20 @@ main():
 			if vn > 0 && vs0 && s.call[0].peers[0].vs[0].rgba.len == vw * vh * 4: lo := ((vh / 2) * vw + vw / 4) * 4; ro := ((vh / 2) * vw + vw * 3 / 4) * 4; lr = s.call[0].peers[0].vs[0].rgba[lo] as int; lb = s.call[0].peers[0].vs[0].rgba[lo + 2] as int; rr = s.call[0].peers[0].vs[0].rgba[ro] as int; rb = s.call[0].peers[0].vs[0].rgba[ro + 2] as int
 			if s.call[0].peers[0].rxs > 48000: hz = (s.call[0].peers[0].rxz as real) / 2.0 / ((s.call[0].peers[0].rxs as real) / 48000.0)
 	sent := if s.call.len > 0 { s.call[0].txn } else { 0 }
-	print(if st == 3 { "PASS" } else { "FAIL" }, " secure link with the other side: dtls=", st, " ", why[..])
-	print(if best > 50 { "PASS" } else { "FAIL" }, " audio arrives from the other side: packets=", best)
+	print(result(st == 3), " secure link with the other side: dtls=", st, " ", why[..])
+	print(result(best > 50), " audio arrives from the other side: packets=", best)
 	want, wok := parse_int(envs("HN_WANT")[..]); wz := if wok && want > 0 { want as real } else { 660.0 }
-	if envs("HN_E2").len > 0: print(if esen && eaud > 100 { "PASS" } else { "FAIL" }, " the call is encrypted end to end and the other side's audio still decodes: encrypted=", esen, " packets=", eaud, " keys=", s.keys.on, " signing=", s.sg.on)
-	if envs("HN_E2").len == 0: print(if hz > wz - 60.0 && hz < wz + 60.0 { "PASS" } else { "FAIL" }, " the other side's ", wz as int, " Hz tone decodes: ", hz as int, " Hz")
-	if envs("HN_VIDEO").len > 0: print(if vn > 5 && vw == 320 && vh == 240 && lr > 180 && lb < 80 && rb > 180 && rr < 80 { "PASS" } else { "FAIL" }, " the browser's video decodes: frames=", vn, " ", vw, "x", vh, " left r,b=", lr, ",", lb, " right r,b=", rr, ",", rb)
+	if envs("HN_E2").len > 0: print(result(esen && eaud > 100), " the call is encrypted end to end and the other side's audio still decodes: encrypted=", esen, " packets=", eaud, " keys=", s.keys.on, " signing=", s.sg.on)
+	if envs("HN_E2").len == 0: print(result(hz > wz - 60.0 && hz < wz + 60.0), " the other side's ", wz as int, " Hz tone decodes: ", hz as int, " Hz")
+	if envs("HN_VIDEO").len > 0: print(result(vn > 5 && vw == 320 && vh == 240 && lr > 180 && lb < 80 && rb > 180 && rr < 80), " the browser's video decodes: frames=", vn, " ", vw, "x", vh, " left r,b=", lr, ",", lb, " right r,b=", rr, ",", rb)
 	if s.call.len > 0 && s.call[0].peers.len > 0: print("video packets ", s.call[0].peers[0].vpk, " marks ", s.call[0].peers[0].vmk, " lost ", s.call[0].peers[0].vlost, " bad ", s.call[0].peers[0].vbad, " vpt ", s.call[0].peers[0].vpt)
-	if envs("HN_SEND").len > 0: print(if vok && vfn > 20 { "PASS" } else { "FAIL" }, " the other side accepts this side's video and frames go out: frames=", vfn, " accepted=", vok)
+	if envs("HN_SEND").len > 0: print(result(vok && vfn > 20), " the other side accepts this side's video and frames go out: frames=", vfn, " accepted=", vok)
 	if envs("HN_TILES").len > 0 && s.call.len > 0 && s.call[0].peers.len > 0 { for i s.call[0].peers[0].vs.len { print("stream ", i, " frames=", s.call[0].peers[0].vs[i].n, " ", s.call[0].peers[0].vs[i].w, "x", s.call[0].peers[0].vs[i].h, " key=", s.call[0].peers[0].vs[i].key, " id=", rtc::sid_of(s.call[0].peers[0], s.call[0].peers[0].vs[i].ssrc).len) } }
-	if envs("HN_TILES").len > 0: print(if tall == 2 && tcam == 1 && tscr == 1 { "PASS" } else { "FAIL" }, " camera and screen from one person show as two tiles: all=", tall, " camera=", tcam, " screen=", tscr)
-	if envs("HN_TILES").len > 0: print(if thid > 0.0 && tleft == 1 { "PASS" } else { "FAIL" }, " hiding the screen leaves the camera tile: left=", tleft)
-	if envs("HN_SEE").len > 0: print(if vn > 5 && vw == 320 && vh == 180 { "PASS" } else { "FAIL" }, " the other native client's video decodes: frames=", vn, " ", vw, "x", vh)
-	if envs("HN_LINK").len > 0: print(if ldn && lup { "PASS" } else { "FAIL" }, " a silent link shows as connection trouble and clears when it returns: down=", ldn, " back=", lup)
+	if envs("HN_TILES").len > 0: print(result(tall == 2 && tcam == 1 && tscr == 1), " camera and screen from one person show as two tiles: all=", tall, " camera=", tcam, " screen=", tscr)
+	if envs("HN_TILES").len > 0: print(result(thid > 0.0 && tleft == 1), " hiding the screen leaves the camera tile: left=", tleft)
+	if envs("HN_SEE").len > 0: print(result(vn > 5 && vw == 320 && vh == 180), " the other native client's video decodes: frames=", vn, " ", vw, "x", vh)
+	if envs("HN_CAMERA").len > 0: print(result(vn > 5 && vw > 0 && vh > 0), " camera frames decoded: ", vn, " ", vw, "x", vh)
+	if envs("HN_LINK").len > 0: print(result(ldn && lup), " a silent link shows as connection trouble and clears when it returns: down=", ldn, " back=", lup)
 	print("sent frames ", sent)
 	core::call_leave(s); core::pump(s); sleep_ms(200)
+	if FAILED: exit(1)

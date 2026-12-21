@@ -37,7 +37,7 @@ html(a app::App&) byte[>..]:
 		if i == a.at || a.srv[i].base.len == 0: continue
 		nm := label(a.srv[i])
 		up := vmsg::initial(nm[..])
-		o.append(str("<div class=\"server-icon remote\" data-idx=\"", i, "\" title=\"", vfmt::e(nm[..])[..], "\"><span class=\"server-icon-text\">", vfmt::e(up[..])[..], "</span><span class=\"server-status-dot ", tone(a.srv[i])[..], "\"></span><button class=\"server-remove\" title=\"", vfmt::e(page::tr("servers.remove")[..])[..], "\">&times;</button></div>")[..])
+		o.append(str("<div class=\"server-icon remote\" data-idx=\"", i, "\" data-haven-base=\"", hash(a.srv[i].base[..]) as int, "\" title=\"", vfmt::e(nm[..])[..], "\"><span class=\"server-icon-text\">", vfmt::e(up[..])[..], "</span><span class=\"server-status-dot ", tone(a.srv[i])[..], "\"></span><button class=\"server-remove\" title=\"", vfmt::e(page::tr("servers.remove")[..])[..], "\">&times;</button></div>")[..])
 	o
 draw(a app::App&):
 	list := page::el("server-list")
@@ -98,7 +98,7 @@ manage(a app::App&):
 		nm := label(a.srv[i])
 		t := tone(a.srv[i])
 		lab := page::tr(if t[..] == "online" { "servers.online" } else if t[..] == "offline" { "servers.offline" } else { "servers.checking" })
-		o.append(str("<div class=\"manage-server-row\" data-idx=\"", i, "\"><div class=\"manage-server-drag-handle\" title=\"", vfmt::e(page::tr("channels.drag_to_reorder")[..])[..], "\">⠿</div><div class=\"manage-server-icon\">", vfmt::e(vmsg::initial(nm[..])[..])[..], "</div><div class=\"manage-server-info\"><div class=\"manage-server-name\">", vfmt::e(nm[..])[..], "</div><div class=\"manage-server-url\">", vfmt::e(a.srv[i].base[..])[..], "</div></div><span class=\"manage-server-status ", t[..], "\">", vfmt::e(lab[..])[..], "</span><div class=\"manage-server-actions\"><button class=\"manage-server-visit\" title=\"", vfmt::e(page::tr("servers.open_tab")[..])[..], "\">🔗</button><button class=\"manage-server-edit\" title=\"", vfmt::e(page::tr("servers.edit")[..])[..], "\">✏️</button><button class=\"manage-server-delete danger-action\" title=\"", vfmt::e(page::tr("servers.remove")[..])[..], "\">🗑️</button></div></div>")[..])
+		o.append(str("<div class=\"manage-server-row\" data-idx=\"", i, "\" data-haven-base=\"", hash(a.srv[i].base[..]) as int, "\"><div class=\"manage-server-drag-handle\" title=\"", vfmt::e(page::tr("channels.drag_to_reorder")[..])[..], "\">⠿</div><div class=\"manage-server-icon\">", vfmt::e(vmsg::initial(nm[..])[..])[..], "</div><div class=\"manage-server-info\"><div class=\"manage-server-name\">", vfmt::e(nm[..])[..], "</div><div class=\"manage-server-url\">", vfmt::e(a.srv[i].base[..])[..], "</div></div><span class=\"manage-server-status ", t[..], "\">", vfmt::e(lab[..])[..], "</span><div class=\"manage-server-actions\"><button class=\"manage-server-visit\" title=\"", vfmt::e(page::tr("servers.open_tab")[..])[..], "\">🔗</button><button class=\"manage-server-edit\" title=\"", vfmt::e(page::tr("servers.edit")[..])[..], "\">✏️</button><button class=\"manage-server-delete danger-action\" title=\"", vfmt::e(page::tr("servers.remove")[..])[..], "\">🗑️</button></div></div>")[..])
 	page::fill(box, o[..])
 reset():
 	EDIT = -1
@@ -121,7 +121,11 @@ edit(a app::App&, i int):
 	b := page::el("save-server-btn")
 	if b != 0: page::text(b, page::tr("modals.common.save")[..])
 	modal::open("add-server-modal")
+current_row(a app::App&, n int, i int) bool:
+	if i < 0 || i >= a.srv.len || i == a.at || a.srv[i].base.len == 0: return false
+	dom::attrv(n, "data-haven-base") == str(hash(a.srv[i].base[..]) as int)[..]
 click(a app::App&, n int) bool:
+	if !dom::valid(n): return false
 	if modal::named(n, "add-server-btn"):
 		reset()
 		modal::put("add-server-name-input", "")
@@ -139,7 +143,7 @@ click(a app::App&, n int) bool:
 		j, good := parse_int(dom::attrv(row, "data-idx"))
 		act ~= n
 		while act != 0 && !dom::iscls(act, "manage-server-visit") && !dom::iscls(act, "manage-server-edit") && !dom::iscls(act, "manage-server-delete"): act = dom::NODES[act].up as int
-		if good && act != 0:
+		if good && act != 0 && current_row(a, row, j):
 			if dom::iscls(act, "manage-server-visit"): a.at = j; modal::close("manage-servers-modal")
 			else if dom::iscls(act, "manage-server-edit"): edit(a, j)
 			else: REMOVE = j
@@ -154,7 +158,7 @@ click(a app::App&, n int) bool:
 	while icon != 0 && !dom::iscls(icon, "remote"): icon = dom::NODES[icon].up as int
 	if icon == 0: return false
 	k, ok := parse_int(dom::attrv(icon, "data-idx"))
-	if !ok: return false
+	if !ok || !current_row(a, icon, k): return false
 	if m != 0: REMOVE = k; return true
 	a.at = k
 	true

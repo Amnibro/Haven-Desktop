@@ -51,7 +51,9 @@ eopen(e Enc&, w int, h int, kbps int) bool:
 	e.ctx.clear(); e.ctx.resize(128, 0); e.cfg.clear(); e.cfg.resize(640, 0); e.img.clear(); e.img.resize(192, 0); e.it.clear(); e.it.resize(8, 0); e.yuv.clear(); e.yuv.resize(w * h * 3 / 2, 0); e.w = w; e.h = h; e.ok = false
 	if e_iface() == 0 || (e_default(e_iface(), ffi::ptr(e.cfg[..]), 0 as u32) as int) != 0: return false
 	p32(e.cfg, 4, 2); p32(e.cfg, 12, w); p32(e.cfg, 16, h); p32(e.cfg, 28, 1); p32(e.cfg, 32, 1000); p32(e.cfg, 36, 1); p32(e.cfg, 44, 0); p32(e.cfg, 72, 1); p32(e.cfg, 112, kbps); p32(e.cfg, 116, 4); p32(e.cfg, 120, 52); p32(e.cfg, 132, 1000); p32(e.cfg, 136, 500); p32(e.cfg, 140, 700); p32(e.cfg, 168, 3000)
-	e.ok = (e_init(ffi::ptr(e.ctx[..]), e_iface(), ffi::ptr(e.cfg[..]), 0, 39 as i32) as int) == 0
+	for abi [39, 36]:
+		result := e_init(ffi::ptr(e.ctx[..]), e_iface(), ffi::ptr(e.cfg[..]), 0, abi as i32) as int
+		if result != 3: e.ok = result == 0; break
 	if e.ok: e_ctl(ffi::ptr(e.ctx[..]), 13 as i32, 8 as i32)
 	e.ok
 eclose(e Enc&):

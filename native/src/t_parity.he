@@ -15,11 +15,36 @@ use avt
 use hv_img
 use hv_svg
 use look
+use tstamp
+use vcui
+use rail
+use rtc
 use net.sio
 check(ok bool, name const byte[:]):
 	if !ok: print("FAIL ", name); exit(1)
 	print("PASS ", name)
 main():
+	call core::Srv ~= core::Srv{}
+	check(core::call_protection(call) == "", "no call indicator outside a call")
+	call.call.push(rtc::Call{on:true})
+	check(core::call_protection(call) == "E2EE off · Local keys unavailable", "missing local call keys")
+	call.call[0].e2 = true
+	check(core::call_protection(call) == "Waiting for others", "solo call status")
+	call.vu.push(core::Voice{id:1}); call.vu.push(core::Voice{id:2})
+	call.call[0].sen = true
+	check(core::call_protection(call) == "E2EE off · Waiting for peer keys", "no encryption claim before media keys")
+	call.call[0].sk.resize(44, 1)
+	check(core::call_protection(call) == "End-to-end encrypted", "active media encryption")
+	call.call[0].sen = false
+	check(core::call_protection(call) != "End-to-end encrypted", "peer key change updates call status")
+	check(tstamp::relative(1, 60)[..] == "just now" && tstamp::relative(1, 61)[..] == "1m ago" && tstamp::relative(1, 3601)[..] == "1h ago" && tstamp::relative(1, 86401)[..] == "1d ago", "message timestamp boundaries")
+	check(vcui::framekey(1, 2)[..] != vcui::framekey(2, 1)[..], "separate camera and screen keys")
+	page::ROOT = dom::document("<html><body><button id=\"glyph-test\">⚙</button><div class=\"message-content\"><button id=\"glyph-chat\">⚙</button></div></body></html>")
+	page::icondata("window.HAVEN_ICON_DATA = {\"icons\":{\"settings\":{\"cp\":57344,\"emoji\":[\"⚙\"]}}};"); page::iconmode("glyphs")
+	gi := dom::NODES[page::el("glyph-test")].first as int; gc := dom::NODES[page::el("glyph-chat")].first as int
+	check(dom::iscls(gi, "haven-icon") && dom::NODES[gc].tag == 0, "glyphs apply to controls and preserve chat")
+	page::iconmode("emoji"); check(dom::NODES[gi].tag == 0 && dom::view(dom::NODES[gi].text) == "⚙", "emoji restored on plugin disable")
+	dom::reset()
 	css::viewport(1280.0, 800.0)
 	css::viewport(990.0, 707.0)
 	check(value::length("100vw", 17.0).px == 990.0 && value::length("100dvh", 17.0).px == 707.0, "viewport units before layout after resize")
@@ -48,6 +73,12 @@ main():
 	fixture.srv.push(core::Srv{base: str("https://one.invalid")}); fixture.srv.push(core::Srv{base: str("https://two.invalid")})
 	ctl::SERVER = 0; ctl::BASE = copy(fixture.srv[0].base)
 	check(!ctl::switched(fixture), "active page")
+	staleIcon := dom::element("div"); dom::setattr(staleIcon, "class", "server-icon remote"); dom::setattr(staleIcon, "data-idx", "2")
+	rail::click(fixture, staleIcon); check(fixture.at == 0, "ignore a server icon removed from the current list")
+	dom::setattr(staleIcon, "data-idx", "-1"); rail::click(fixture, staleIcon); check(fixture.at == 0, "ignore negative server selection")
+	dom::setattr(staleIcon, "data-idx", "1"); dom::setattr(staleIcon, "data-haven-base", str(hash(fixture.srv[0].base[..]) as int)[..]); rail::click(fixture, staleIcon); check(fixture.at == 0, "ignore a stale row after reordering")
+	dom::setattr(staleIcon, "data-haven-base", str(hash(fixture.srv[1].base[..]) as int)[..]); rail::click(fixture, staleIcon); check(fixture.at == 1, "switch to the matching server")
+	fixture.at = 2; check(!app::signed(fixture), "expired active server is signed out")
 	fixture.at = 1
 	check(ctl::switched(fixture), "discard events after server change")
 	gate::SAT = 0; gate::merge(fixture, "{}")

@@ -1388,16 +1388,18 @@ alive(a App&) bool:
 	if act == 3: return false
 	if !ok && a.tray && shell::TR != 0: gfx::QUIT = false; shell::hide(); a.hid = true; return true
 	ok
-signed(a App&) bool: a.srv.len > 0 && a.srv[a.at].token.len > 0
+signed(a App&) bool: a.at >= 0 && a.at < a.srv.len && a.srv[a.at].token.len > 0
 submit_chat(a App&):
 	tx byte[>..] ~= []; tx.append(a.box[0..a.bl]); command := a.bl > 0 && slash(a, tx[..]); ok := if a.bl == 0 { a.edit == 0 } else if command { true } else if a.edit > 0 { core::edit(a.srv[a.at], a.edit, tx[..]) } else { core::say(a.srv[a.at], tx[..], a.reply) }
 	if ok && !command && a.edit == 0 && a.srv[a.at].att.len > 0: core::flush_att(a.srv[a.at])
 	if ok: a.bl = 0; a.reply = 0; a.edit = 0; a.srv[a.at].bottom = true
 step(a App&, g Art&, n int) int:
 	sig ~= 0; rv ~= a.srv.len; drops := gfx::dropped_files()
-	for i a.srv.len: core::pump(a.srv[i]); sig += a.srv[i].token.len * (i + 1) + a.srv[i].tv * 31; rv += a.srv[i].rev * 7 + a.srv[i].st
+	for i a.srv.len:
+		if i != a.at && core::in_call(a.srv[i]): core::call_leave(a.srv[i])
+		core::pump(a.srv[i]); sig += a.srv[i].token.len * (i + 1) + a.srv[i].tv * 31; rv += a.srv[i].rev * 7 + a.srv[i].st
 	if sig != a.sig && a.keep: save(a)
-	a.sig = sig; a.at = if a.at >= a.srv.len { 0 } else { a.at }; g.fno = n
+	a.sig = sig; a.at = if a.at < 0 || a.at >= a.srv.len { 0 } else { a.at }; g.fno = n
 	live := signed(a)
 	if live && pic_step(g, a.srv[a.at]): a.idle = 3
 	if live && grab_step(g, a.srv[a.at]): a.idle = 3

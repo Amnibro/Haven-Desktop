@@ -523,7 +523,7 @@ fb(key const byte[:], def const byte[:]) byte[>..]:
 laymark(s core::Srv&):
 	pk := page::el("layout-picker")
 	if pk == 0: return
-	cur := prefs::get(s, "layout", "")
+	cur := prefs::get(s, "layout", "CompactLayout")
 	m ~= dom::step(pk, pk)
 	while m != 0:
 		if dom::NODES[m].tag != 0 && dom::iscls(m, "layout-opt"):
@@ -616,14 +616,16 @@ plugins(s core::Srv&):
 			ln := core::gs(d, c, "name")
 			sn := if ln.len > 7 && ln[ln.len - 7..] == " Layout" { ln[0..ln.len - 7] } else { ln[..] }
 			lo.append(str("<button type=\"button\" class=\"layout-opt\" data-layout=\"", fl[0..fl.len - 10], "\" role=\"radio\" aria-checked=\"false\">", vfmt::e(sn)[..], "</button>")[..])
-		if fl[..] != "BraidLayout.plugin.js" && fl[..] != "CompactLayout.plugin.js":
+		else:
 			au := core::gs(d, c, "author")
 			vr := core::gs(d, c, "version")
 			mt := if vr.len > 0 { str(au[..], " • v", vr[..]) } else { str(au[..]) }
 			pn := core::gs(d, c, "name")
 			pd := core::gs(d, c, "description")
 			pk := str("p.", fl[..])
-			o.append(pcard(pn[..], pd[..], mt[..], pk[..], false)[..])
+			native := fl[..] == "AutoTranslate.plugin.js" || fl[..] == "MessageTimestamps.plugin.js" || fl[..] == "HavenGlyphs.plugin.js"
+			status := if native { copy(mt) } else { str(mt, " · Web only") }
+			o.append(pcard(pn[..], pd[..], status[..], pk[..], !native)[..])
 		c = d.nodes[c].next
 	if o.len == 0:
 		np := page::tr("settings.plugins_section.no_plugins")

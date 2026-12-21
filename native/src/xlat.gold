@@ -13,6 +13,7 @@ use os
 BASE byte[>..] ~= []
 CUR byte[>..] ~= []
 LANG byte[>..] ~= []
+OWNER ~= -1
 ON int ~= -1
 STH net::Http[>..] ~= []
 REQ net::Http[>..] ~= []
@@ -154,9 +155,12 @@ parse_batch(s core::Srv&):
 	if changed: s.rev += 1
 step(s core::Srv&, app_lang const byte[:]):
 	if s.st != core::S_LIVE || s.base.len == 0 || s.token.len == 0: return
+	if prefs::get(s, "ctl.pl.p.AutoTranslate.plugin.js", "1")[..] == "0":
+		if BASE.len > 0: reset(); s.rev += 1
+		return
 	tl := target(s, app_lang)
-	if BASE[..] != s.base[..]:
-		reset(); BASE = str(s.base[..]); LANG = str(tl[..]); CUR = str(s.cur[..])
+	if BASE[..] != s.base[..] || OWNER != s.uid:
+		reset(); OWNER = s.uid; BASE = str(s.base[..]); LANG = str(tl[..]); CUR = str(s.cur[..])
 		STH.push(net::http_start("GET", str(s.base[..], "/api/translate/status")[..], hdr(s, false)[..], ""))
 		return
 	if STH.len > 0 && net::http_pump(STH[0]) != net::HTTP_PENDING: parse_status()

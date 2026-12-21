@@ -10,7 +10,13 @@ use rtc
 use snd
 use lang
 use langs
-ok(t bool, what const byte[:]): print(if t { "PASS " } else { "FAIL " }, what); flush_stdout()
+FAILED ~= false
+ok(t bool, what const byte[:]): FAILED = FAILED || !t; print(if t { "PASS " } else { "FAIL " }, what); flush_stdout()
+pitch(b const f32[:], at int) int:
+	if at + 2400 > b.len: return 0
+	n ~= 0
+	for i at..at + 2399: if (b[i] >= 0.0) != (b[i + 1] >= 0.0): n += 1
+	n * 10
 snap(tag const byte[:]): s := app::envs("HN_SHOT"); if s.len > 0 { gfx::save_png(gfx::screen(), str(s, ".", tag, ".png")[..]) }
 power(b const f32[:]) real:
 	e ~= 0.0
@@ -33,9 +39,10 @@ main():
 	ok(p1 && p2, "push to talk sends only while the key is held")
 	ok(m1, "mute stops sending")
 	ok(both && eout < ein * 0.5, str("noise suppression and echo cancel load and cut steady noise: ", (eout * 100.0 / max(ein, 0.000001)) as int, "% left")[..])
-	print("speaker devices: ", ids.len); tn f32[>..] ~= []; snd::make("ping", 0.5, tn); zc ~= 0
-	for i 3840 - 1 { if i < tn.len - 1 && (tn[i] >= 0.0) != (tn[i + 1] >= 0.0) { zc += 1 } }
-	ok(tn.len == 9600 && zc > 130 && zc < 150 && snd::spec("bell").len > 0 && snd::spec("nope").len == 0, str("the ping tone is built at its web pitch: ", zc * 6, " Hz")[..])
+	print("speaker devices: ", ids.len); tn f32[>..] ~= []; snd::make("ping", 0.5, tn)
+	lo := pitch(tn[..], 0); hi := pitch(tn[..], 4320)
+	ok(tn.len == 8928 && abs(lo - 880) <= 10 && abs(hi - 1320) <= 10, str("overlapping ping notes at 880 and 1320 Hz measured within 10 Hz: ", lo, " and ", hi, " Hz")[..])
+	ok(snd::spec("bell").len > 0 && snd::spec("nope").len == 0, "only registered notification sounds resolve")
 	lang::load(langs::table("ru")); ru := lang::t("Sign out") == "Выйти" && lang::K.len > 150; lang::load(langs::table("de")); de := lang::t("Sign out") == "Abmelden" && lang::t("Leave call") == "Anruf verlassen" && lang::t("not a known string") == "not a known string"
 	ok(ru && de, str("languages load and translate: ", lang::K.len, " German strings")[..])
 	if !gfx::open("Haven", 1280, 800, gfx::PRESENT_ON_WORK as int): print("no window: ", gfx::error()[..]); exit(1)
@@ -63,4 +70,5 @@ main():
 	ok(vol, "a person's volume is kept per person")
 	ok(cued, "call actions play their sound")
 	gfx::close()
+	if FAILED: exit(1)
 ```

@@ -71,6 +71,9 @@ pick(s core::Srv&, row const byte[:], val const byte[:], save bool):
 	id := fld(row, 0)
 	setattr(tag("html"), fld(row, 2), val)
 	mark(page::el(id), fld(row, 1), val)
+	if id == "toolbar-icon-picker":
+		setattr(tag("html"), "data-icon-pack", val); page::iconmode(val)
+		if save: prefs::set(s, "ctl.pl.p.HavenGlyphs.plugin.js", if val == "glyphs" { "1" } else { "0" })
 	if save: prefs::set(s, str("pk.", id)[..], val)
 restore(s core::Srv&):
 	for row split(pk(), '\n'):
@@ -203,7 +206,9 @@ bind(s core::Srv&):
 		ok := id.len > 0 && (g == "select" || t == "checkbox" || t == "range" || t == "number" || (g == "input" && dom::hasattr(m, "data-setting")))
 		if ok:
 			k := str("ctl.", id[..])
-			if prefs::has(s, k[..]) && !spbound(id[..]):
+			if id[..] == "pl.p.HavenGlyphs.plugin.js": put(m, if page::ICONMODE[..] == "glyphs" { "1" } else { "0" })
+			else if id[..] == "pl.p.AutoTranslate.plugin.js": put(m, prefs::get(s, k[..], "1")[..])
+			else if prefs::has(s, k[..]) && !spbound(id[..]):
 				pv := prefs::get(s, k[..], "")
 				put(m, pv[..])
 				apply(s, id[..], m, pv[..])
@@ -220,6 +225,9 @@ flush(s core::Srv&):
 	if PI == 0: return
 	kk := kid(PI)
 	prefs::set(s, str("ctl.", kk[..])[..], PV[..])
+	if starts_with(kk[..], "pl.p."): s.rev += 1
+	if kk[..] == "pl.p.HavenGlyphs.plugin.js":
+		for row split(pk(), '\n'): if fld(row, 0) == "toolbar-icon-picker": pick(s, row, if PV[..] == "1" { "glyphs" } else { "emoji" }, true)
 	for i CI.len:
 		other := kid(CI[i])
 		if CI[i] == PI || other[..] != kk[..]: continue
@@ -245,6 +253,7 @@ poll(s core::Srv&):
 			apply(s, ki[..], CI[i], v[..])
 			CHG.clear(); CHG.append(ki[..])
 			CHN += 1
+			if starts_with(ki[..], "pl."): flush(s)
 			if find("|hide-own-score|hide-other-scores|hide-media-toggle|previews-folded-toggle|hide-embeds-toggle|a11y-lite-mode|banner-height-slider|banner-offset-slider|banner-header-mode|", str("|", ki[..], "|")[..]) >= 0: s.rev += 1
 stepbtn(n int) bool:
 	p ~= n

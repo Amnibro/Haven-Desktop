@@ -1,15 +1,13 @@
 into mob_xlat.he
 lang he
 namespace mob_xlat
-use core, prefs, json, net.http, sec_vault
+use std, json, net.http
 
 ```he
-namespace mob_xlat
 use core
 use prefs
 use sec_vault
-use json
-use net.http
+OWNER ~= -1
 BASE byte[>..] ~= []
 CUR byte[>..] ~= []
 LANG byte[>..] ~= []
@@ -45,10 +43,13 @@ hdr(s core::Srv&, js bool) byte[>..]:
 clear_chan():
 	TID.clear(); TVAL.clear(); TLANG.clear(); TORIG.clear(); TSAME.clear(); TRAW.clear(); QID.clear(); QRAW.clear()
 reset(s core::Srv&):
-	BASE = str(s.base[..]); CUR = str(s.cur[..]); AVAIL = -1; STH.clear(); REQ.clear(); clear_chan()
+	OWNER = s.uid; BASE = str(s.base[..]); CUR = str(s.cur[..]); AVAIL = -1; RETRY_AT = 0.0; STH.clear(); REQ.clear(); clear_chan()
 	l := prefs::get(s, "xlat.lang", ""); LANG = norm(if l.len > 0 { l[..] } else { "en" })
+	if find("|en|fr|de|es|pl|ru|uk|zh|pt|fa|ja|ko|", str("|", LANG[..], "|")[..]) < 0: LANG = str("en")
 	ON = prefs::get(s, "xlat.on", "1")[..] != "0"
-set_on(s core::Srv&, v bool): ON = v; prefs::set(s, "xlat.on", if v { "1" } else { "0" })
+set_on(s core::Srv&, v bool):
+	if !v: clear_chan(); REQ.clear()
+	ON = v; prefs::set(s, "xlat.on", if v { "1" } else { "0" })
 set_lang(s core::Srv&, code const byte[:]):
 	LANG = norm(code); prefs::set(s, "xlat.lang", LANG[..]); clear_chan()
 toggle(id int):
@@ -58,7 +59,7 @@ shown(id int, orig const byte[:]) const byte[:]:
 	k := find_i(TID[..], id)
 	if !ON || k < 0 || TSAME[k] || TORIG[k] || TVAL[k].len == 0 { orig } else { TVAL[k][..] }
 lang_name(code const byte[:]) const byte[:]:
-	if code == "en" { "English" } else if code == "pt" { "Portuguese" } else if code == "es" { "Spanish" } else if code == "fr" { "French" } else if code == "de" { "German" } else if code == "it" { "Italian" } else if code == "ja" { "Japanese" } else if code == "ko" { "Korean" } else if code == "zh" { "Chinese" } else if code == "ru" { "Russian" } else if code == "pl" { "Polish" } else if code == "uk" { "Ukrainian" } else { code }
+	if code == "en" { "English" } else if code == "pt" { "Portuguese" } else if code == "es" { "Spanish" } else if code == "fr" { "French" } else if code == "de" { "German" } else if code == "it" { "Italian" } else if code == "ja" { "Japanese" } else if code == "ko" { "Korean" } else if code == "zh" { "Chinese" } else if code == "ru" { "Russian" } else if code == "pl" { "Polish" } else if code == "uk" { "Ukrainian" } else if code == "fa" { "Persian" } else { code }
 badge(id int) byte[>..]:
 	k := find_i(TID[..], id)
 	if !ON || k < 0 || TSAME[k] || TVAL[k].len == 0: return str("")
@@ -69,7 +70,7 @@ put(id int, sl const byte[:], tr const byte[:], same bool, raw const byte[:]):
 	TID.push(id); TLANG.push(str(sl)); TVAL.push(str(tr)); TSAME.push(same); TORIG.push(false); TRAW.push(str(raw))
 step(s core::Srv&):
 	if s.st != core::S_LIVE || s.base.len == 0 || s.token.len == 0: return
-	if BASE[..] != s.base[..]: reset(s)
+	if BASE[..] != s.base[..] || OWNER != s.uid: reset(s)
 	if CUR[..] != s.cur[..]: CUR = str(s.cur[..]); clear_chan()
 	if AVAIL < 0 && STH.len == 0: STH.push(sec_vault::http_open("GET", str(s.base, "/api/translate/status")[..], hdr(s, false)[..], ""))
 	if STH.len > 0 && net::http_pump(STH[0]) != net::HTTP_PENDING:
@@ -89,16 +90,20 @@ step(s core::Srv&):
 				if v > 0:
 					raw byte[>..] ~= []
 					mk := core::find_msg(s, v)
-					if mk >= 0: raw.append(s.msgs[mk].text[..])
+					q := find_i(QID[..], v)
+					if mk < 0 || q < 0 || s.msgs[mk].burned || s.msgs[mk].raw.len > 0 || s.msgs[mk].text[..] != QRAW[q][..]: c = d.nodes[c].next; continue
+					raw.append(s.msgs[mk].text[..])
 					put(v, core::gs(d, c, "sourceLang")[..], core::gs(d, c, "translated")[..], core::gb(d, c, "same"), raw[..]); chg = true
 				c = d.nodes[c].next
 			if chg: s.rev += 1
 	if !ON || AVAIL != 1 || REQ.len > 0 || clock() < RETRY_AT: return
+	channel := core::find_chan(s, s.cur[..])
+	if channel < 0 || s.chans[channel].dm || s.chans[channel].enc: return
 	ids byte[>..] ~= []; cnt ~= 0
 	for i s.msgs.len:
 		if cnt >= 47: break
 		let m .= s.msgs[i]
-		if m.id <= 0 || m.burned || m.text.len < 2 || starts_with(m.text[..], "/uploads/") || starts_with(m.text[..], "http://") || starts_with(m.text[..], "https://"): continue
+		if m.id <= 0 || m.raw.len > 0 || m.burned || m.text.len < 2 || starts_with(m.text[..], "/uploads/") || starts_with(m.text[..], "http://") || starts_with(m.text[..], "https://"): continue
 		tk := find_i(TID[..], m.id)
 		if tk >= 0 && TRAW[tk][..] != m.text[..]: remove_at(TID, tk); remove_at(TVAL, tk); remove_at(TLANG, tk); remove_at(TORIG, tk); remove_at(TSAME, tk); remove_at(TRAW, tk)
 		qk := find_i(QID[..], m.id)
