@@ -10,6 +10,9 @@ use hv_dom
 use hv_style
 use hv_layout
 use hv_input
+use hv_paint
+use hv_img
+use hv_anim
 use core
 use lbox
 use picfile
@@ -282,6 +285,17 @@ step(s const byte[:]):
 			if n >= style::STY.len: continue
 			v := style::STY[n]
 			print("STYLE ",n," ",dom::attrv(n,"class")," bg ",v.bg," corner ",v.rtl.px," position ",v.position," filter ",v.fblur," box ",layout::boxof(n))
+	else if verb == "loops":
+		for i layout::BOXES.len:
+			b := layout::BOXES[i]; n := b.node as int
+			if b.st < 0 || b.st >= layout::BS.len || layout::BS[b.st].anim <= 0 || n <= 0: continue
+			a := style::ANIMS[layout::BS[b.st].anim - 1]
+			if a.count < 0.0: print("LOOP ",dom::name(a.name)," node ",dom::attrv(n,"id")," ",dom::attrv(n,"class")," box ",b.w," ",b.h," frames ",a.n," steps ",a.steps)
+	else if verb == "motion":
+		shown ~= 0
+		for a img::ANIMS:
+			if paint::shown(a.url): shown += 1
+		print("MOTION chat ",paint::CHAT," avatar ",paint::AVATAR," reduced ",paint::REDUCED," visible ",shown," total ",img::ANIMS.len," watched ",paint::GATES.len," loops ",img::CELLS," stamps ",paint::STAMP," replays ",paint::REPLAYS," focus ",gfx::focused()," animation ",anim::RUNNING)
 	else if verb == "photo":
 		print("PHOTO open ",lbox::OPEN," item ",lbox::IDX," count ",lbox::IMAGES.len," scale ",lbox::ZOOM," pan ",lbox::TX," ",lbox::TY," geometry ",page::GEOMETRY," menu ",mtools::IMGGEN," copied ",picfile::CLIP.len," save ",picfile::PENDING.len)
 	else if verb == "zoom":

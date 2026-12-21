@@ -174,7 +174,26 @@ test_groups():
 	a := modal::rectof(page::el("first")); b := modal::rectof(page::el("upper")); c := modal::rectof(page::el("lower"))
 	check(abs(a[3]-a[1]-288.0) < 0.01 && abs(b[0]-a[2]-3.0) < 0.01 && abs(c[0]-b[0]) < 0.01 && abs(c[1]-b[3]-3.0) < 0.01 && abs(c[3]-a[3]) < 0.01,"row spans reserve cells and keep the original gutters")
 	style::flush(); css::reset(); dom::reset(); layout::reset(); page::PAGES += 1; page::ROOT = 0; page::TOP = 0
+test_motion():
+	dom::reset()
+	parent := dom::element("div"); dom::cls(parent,"message",true)
+	avatar := dom::element("img"); dom::before(parent,avatar,0); dom::setattr(avatar,"data-animate","trigger")
+	photo := dom::element("img"); dom::before(parent,photo,0); dom::cls(photo,"chat-image",true)
+	paint::IMGS.push(paint::Img{gfx::Texture{0},7,7,0,true,gfx::Texture{0},true})
+	check(paint::motion(1,avatar) == paint::POSTER + 1 && paint::motion(1,photo) == 1,"shared GIF respects per-element defaults")
+	hin::REPAINT = false; hin::states(0,parent,dom::HOVER)
+	check(hin::REPAINT && paint::motion(1,avatar) == 1,"message hover wakes animated portrait")
+	dom::setattr(avatar,"data-animate","disabled")
+	check(paint::motion(1,avatar) == paint::POSTER + 1,"avatar owner blocks animation")
+	paint::REDUCED = true
+	check(paint::motion(1,photo) == paint::POSTER + 1,"reduced motion waits for a direct hover")
+	hin::states(parent,photo,dom::HOVER)
+	check(paint::motion(1,photo) == 1,"direct hover triggers animated chat media")
+	paint::CHAT = 2
+	check(paint::motion(1,photo) == paint::POSTER + 1,"never stays frozen while hovered")
+	paint::CHAT = 0; paint::REDUCED = false; paint::GATES.clear(); paint::IMGS.clear(); dom::reset()
 main():
+	test_motion()
 	test_groups()
 	test_images()
 	test_dm_order()
@@ -225,7 +244,7 @@ main():
 	check(paint::BATCHES[1].target == 1 && !paint::BATCHES[1].fresh && paint::BATCHES[2].first == 1 && paint::BATCHES[3].first == 3, "disjoint groups share a clear and composite in order")
 	paint::INSTS.clear(); paint::BATCHES.clear(); paint::LAYERTEX.clear()
 	paint::INSTS.resize(84, paint::Inst{..})
-	paint::IMGS.push(paint::Img{gfx::Texture{0}, 7, 7, 0, false, gfx::Texture{0}})
+	paint::IMGS.push(paint::Img{gfx::Texture{0}, 7, 7, 0, false, gfx::Texture{0},false})
 	paint::BATCHES.push(paint::Batch{0, 77, 0, 0, false}); paint::BATCHES.push(paint::Batch{77, 7, 1, 0, false})
 	check(paint::stable(0) == 0 && paint::stable(0) == 2, "unchanged scene can reuse both batches")
 	paint::IMGS[0].changing = true

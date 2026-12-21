@@ -14,7 +14,7 @@ struct View { vp float4 }
 struct Batch { first i32, count i32, tex i32, target i32, fresh bool }
 struct Ctx { clip float4, rclip float4, cradii float4, m float4, ox f32, oy f32, alpha f32, bright f32, gray f32, poly f32 }
 struct Slot { x i32, y i32, w i32, h i32, left i32, top i32, color bool }
-struct Img { tex gfx::Texture, w i32, h i32, at int, changing bool, frame gfx::Texture }
+struct Img { tex gfx::Texture, w i32, h i32, at int, changing bool, frame gfx::Texture, animated bool }
 struct Hit { node i32, kind i32, r float4 }
 struct Later { box i32, x f32, y f32, ctx i32, z i32, ctxroot bool }
 INSTS Inst[>..<] ~= []
@@ -25,6 +25,33 @@ LATER Later[>..<] ~= []
 BACK ~= 0
 SLOTS Slot[>..<] ~= []
 IMGS Img[>..<] ~= []
+POSTER := 1 << 29
+AVATAR ~= 1
+CHAT ~= 0
+REDUCED ~= false
+GATES int[>..] ~= []
+REPLAYS ~= 0
+hovergate(n int) bool:
+	for g GATES: if g == n: return true
+	false
+motion(k int, n int) int:
+	if k <= 0 || !IMGS[k - 1].animated || n <= 0: return k
+	owner := dom::attrv(n,"data-animate")
+	if owner == "disabled": return k + POSTER
+	trigger := owner == "trigger"
+	if !trigger && !dom::iscls(n,"chat-image") && !dom::iscls(n,"custom-emoji") && !dom::iscls(n,"sticker-img"): return k
+	mode := if trigger { AVATAR } else { CHAT }
+	if mode == 2: return k + POSTER
+	if mode == 0 && !REDUCED: return k
+	gate ~= n
+	if trigger:
+		p ~= n
+		while p != 0:
+			if dom::hasattr(p,"data-anim-play"): return k
+			if dom::iscls(p,"message") || dom::iscls(p,"message-compact"): gate = p; break
+			p = dom::NODES[p].up as int
+	GATES.push(gate)
+	if (dom::NODES[gate].flags & dom::HOVER) != 0 { k } else { k + POSTER }
 GKEYS ~= dictionary<int, i32>{}
 IKEYS ~= dictionary<i32, i32>{}
 LKEYS ~= dictionary<int, i32>{}
@@ -91,7 +118,7 @@ init(scale real):
 clear_images():
 	forget_scene()
 	for m IMGS: gfx::release(m.tex)
-	IMGS.clear(); IKEYS = dictionary<i32, i32>{}; VKEYS = dictionary<int, i32>{}
+	IMGS.clear(); GATES.clear(); IKEYS = dictionary<i32, i32>{}; VKEYS = dictionary<int, i32>{}
 resetatlas():
 	forget_scene()
 	GKEYS = dictionary<int, i32>{}
@@ -124,7 +151,7 @@ image(url int, rgba byte[:], w int, h int, opaque bool = false):
 		return
 	t := gfx::texture(gfx::TextureDesc{width: w as i32, height: h as i32})
 	gfx::update_texture(t, px[..])
-	IMGS.push(Img{t, w as i32, h as i32, 0, false, gfx::Texture{0}})
+	IMGS.push(Img{t, w as i32, h as i32, 0, false, gfx::Texture{0}, false})
 	IKEYS.insert(url as i32, IMGS.len as i32);
 hasimage(url int) bool: IKEYS.get(url as i32, 0 as i32) > 0
 shown(url int) bool:
@@ -141,7 +168,7 @@ stash(key int, out byte[>..]&, dw int, dh int) int:
 	else:
 		t := gfx::texture(gfx::TextureDesc{width: dw as i32, height: dh as i32})
 		gfx::update_texture(t, out[..])
-		IMGS.push(Img{t, dw as i32, dh as i32, 0, false, gfx::Texture{0}})
+		IMGS.push(Img{t, dw as i32, dh as i32, 0, false, gfx::Texture{0}, false})
 		k = -IMGS.len
 	VKEYS.insert(key, k as i32)
 	k
@@ -278,6 +305,7 @@ push(kind int, flags int, rect float4, radii float4, c0 float4, c1 float4, param
 	if c.alpha <= 0.001: return
 	if c.m.x == 1.0 && c.m.y == 0.0 && c.m.z == 0.0 && c.m.w == 1.0:
 		if rect.x + c.ox > c.clip.z + 2.0 || rect.y + c.oy > c.clip.w + 2.0 || rect.x + rect.z + c.ox < c.clip.x - 2.0 || rect.y + rect.w + c.oy < c.clip.y - 2.0: return
+	if tex > 0 && tex < POSTER: IMGS[tex - 1].at = STAMP
 	INSTS.push(Inst{rect, c.clip, c.rclip, radii, c.cradii, c0, c1, param, uv, c.m, float4{c.ox, c.oy, kind as f32, flags as f32}, float4{c.bright, c.gray, c.alpha, c.poly}})
 	i := INSTS.len - 1
 	if DEPTH > 0: grow(rect, c)
@@ -426,7 +454,7 @@ lutrow(at int, n int, len real, repeating bool, period f32&) real:
 		px[t * 4 + 3] = ((ca.w + (cb.w - ca.w) * f) * 255.0 + 0.5) as byte
 	gfx::update_texture(LUT, gfx::Region{y: r as i32, w: 256, h: 1}, px[..])
 	(r as real + 0.5) / 128.0
-layers(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, bl real, r float4, ctx int):
+layers(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, bl real, r float4, ctx int, node int):
 	if s.nlayers <= 0: return
 	ax := x + bl; ay := y + bt
 	aw := w - bl - br; ah := h - bt - bb
@@ -489,7 +517,6 @@ layers(s style::Style, x real, y real, w real, h real, bt real, br real, bb real
 					ty += dh; rows += 1
 					if !tall: break
 			if k == 0: continue
-			IMGS[k - 1].at = STAMP
 			m := IMGS[k - 1]
 			nw := m.w as real; nh := m.h as real
 			dw ~= nw; dh ~= nh
@@ -506,7 +533,7 @@ layers(s style::Style, x real, y real, w real, h real, bt real, br real, bb real
 			q := device(qx, qy, qw, qh)
 			tile := L.repeat != 1 && L.repeat != 7 && (dw < w - 0.5 || dh < h - 0.5)
 			uv := float4{((qx - ix) / dw) as f32, ((qy - iy) / dh) as f32, ((qx + qw - ix) / dw) as f32, ((qy + qh - iy) / dh) as f32}
-			push(8, if tile { 1 } else { 0 }, q, r, float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{0.0, 0.0, q.z, q.w}, uv, ctx, k)
+			push(8, if tile { 1 } else { 0 }, q, r, float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{0.0, 0.0, q.z, q.w}, uv, ctx, motion(k,node))
 border(x real, y real, w real, h real, r float4, t real, rt real, b real, l real, ct u32, cr u32, cb u32, cl u32, dashed int, ctx int):
 	if t <= 0.0 && rt <= 0.0 && b <= 0.0 && l <= 0.0: return
 	done ~= 0
@@ -528,7 +555,7 @@ outline(s style::Style, x real, y real, w real, h real, r float4, ctx int):
 	grow := (g * S) as f32
 	rr := float4{if r.x > 0.0 { r.x + grow } else { 0.0 }, if r.y > 0.0 { r.y + grow } else { 0.0 }, if r.z > 0.0 { r.z + grow } else { 0.0 }, if r.w > 0.0 { r.w + grow } else { 0.0 }}
 	border(x - g, y - g, w + 2.0 * g, h + 2.0 * g, rr, s.outw, s.outw, s.outw, s.outw, s.outc, s.outc, s.outc, s.outc, 0, ctx)
-box(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, bl real, ctx int):
+box(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, bl real, ctx int, node int = 0):
 	if s.mask > 0:
 		masked(s, x, y, w, h, bt, br, bb, bl, ctx)
 		return
@@ -539,7 +566,7 @@ box(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, b
 	r := radii(s, w, h)
 	shadows(s, x, y, w, h, r, false, bt, br, bb, bl, ctx)
 	fill(x, y, w, h, r, s.bg, ctx)
-	layers(s, x, y, w, h, bt, br, bb, bl, r, ctx)
+	layers(s, x, y, w, h, bt, br, bb, bl, r, ctx, node)
 	shadows(s, x, y, w, h, r, true, bt, br, bb, bl, ctx)
 	border(x, y, w, h, r, bt, br, bb, bl, s.bct, s.bcr, s.bcb, s.bcl, if s.bst >= 2 { 1 } else { 0 }, ctx)
 	outline(s, x, y, w, h, r, ctx)
@@ -552,7 +579,7 @@ decorate(b int, x real, y real, ctx int):
 	if B.kind == layout::TEXT || B.kind == layout::INLINE || B.kind == layout::BR: return
 	let s .= layout::st(b)
 	if s.pe == 0 && s.vis != 1: hit(B.node, 0, x, y, B.w, B.h, ctx)
-	if B.node != BACK || s.nlayers > 0: box(s, x, y, B.w, B.h, B.bt, B.br, B.bb, B.bl, ctx)
+	if B.node != BACK || s.nlayers > 0: box(s, x, y, B.w, B.h, B.bt, B.br, B.bb, B.bl, ctx, B.node as int)
 atlasput(w int, h int) int, int:
 	if AX + w + 1 > ASIZE:
 		AY += ASH + 1; AX = 1; ASH = 0
@@ -994,7 +1021,6 @@ replaced(b int, x real, y real, ctx int):
 			nw = IMGS[k - 1].w
 			nh = IMGS[k - 1].h
 			if clip && PLAYING == src && RUNNING: nw = 512.0; nh = 288.0
-			if (cy as real + chh as real) * S as real > 0.0 && cy as real * S as real < HEIGHT as real: IMGS[k - 1].at = STAMP
 		dw ~= cw as real; dh ~= chh as real
 		if s.ofit > 0:
 			fit := min(cw / nw, chh / nh)
@@ -1006,7 +1032,7 @@ replaced(b int, x real, y real, ctx int):
 		ix := cx + (cw - dw) / 2.0; iy := cy + (chh - dh) / 2.0
 		q := device(ix, iy, dw, dh)
 		e := device(cx, cy, cw, chh)
-		push(8, 0, q, radii(s, B.w, B.h), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{e.x - q.x, e.y - q.y, e.z, e.w}, float4{0.0, 0.0, 1.0, 1.0}, ctx, k)
+		push(8, 0, q, radii(s, B.w, B.h), float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{e.x - q.x, e.y - q.y, e.z, e.w}, float4{0.0, 0.0, 1.0, 1.0}, ctx, motion(k,B.node as int))
 		if clip && (PLAYING != src || !RUNNING || PAUSED): playmark(cx, cy, cw, chh, ctx, true, PLAYING == src && !RUNNING)
 		return
 	control(b, x, y, ctx)
@@ -1155,7 +1181,7 @@ canvas(root int) u32:
 begin(w int, h int):
 	NEAR.clear(); MOVIES.clear(); MOVIE_SEEN = false
 	READABLE.clear()
-	WIDTH = w; HEIGHT = h; STAMP += 1
+	WIDTH = w; HEIGHT = h; STAMP += 1; GATES.clear()
 	INSTS.clear(); POLYS.clear(); BATCHES.clear(); CTXS.clear(); LATER.clear(); HITS.clear()
 	CUR = 0; DEPTH = 0; FRESH = false; BLURRED = false
 	if w != LW || h != LH: surfaces(w, h)
@@ -1200,7 +1226,7 @@ stable(clear u32) int:
 	cut ~= 0; limit ~= 0
 	for i BATCHES.len:
 		b := BATCHES[i]
-		if b.tex > 0 && IMGS[b.tex - 1].changing: break
+		if b.tex > 0 && b.tex < POSTER && IMGS[b.tex - 1].changing: break
 		limit = i + 1
 		if !same || i >= HISTORY.len: continue
 		h := HISTORY[i]
@@ -1241,14 +1267,15 @@ pack_layers(cut int = 0):
 		AREAS.push(r)
 	pack_range(base, BATCHES.len)
 	BATCHES.clear(); BATCHES.append(PACKED[..])
-draw(target gfx::Texture, clear u32):
-	cut ~= stable(clear)
+draw(target gfx::Texture, clear u32, replay bool = false):
+	cut ~= if replay { SAVED } else { stable(clear) }
 	if cut > 0 && STILL.id == 0: STILL = rendertex(LW, LH)
 	if STILL.id == 0: cut = 0
 	reuse := cut > 0 && cut == SAVED
 	start := if !reuse { 0 } else if cut == BATCHES.len { INSTS.len } else { BATCHES[cut].first as int }
 	SAVED = 0
-	pack_layers(cut)
+	if replay: REPLAYS += 1
+	else: pack_layers(cut)
 	n := INSTS.len
 	need := n + (POLYS.len + 11) / 12
 	if need > CAP:
@@ -1256,8 +1283,8 @@ draw(target gfx::Texture, clear u32):
 		while CAP < need: CAP *= 2
 		z := bytes(CAP * 192)
 		BUF = gfx::buffer(gfx::BUFFER_STORAGE, CAP * 192, z[..])
-	if n > start: gfx::update_buffer(BUF, start * 192, bytes_of(INSTS[..])[start * 192..n * 192])
-	if POLYS.len > 0: gfx::update_buffer(BUF, n * 192, bytes_of(POLYS[..])[..POLYS.len * 16])
+	if !replay && n > start: gfx::update_buffer(BUF, start * 192, bytes_of(INSTS[..])[start * 192..n * 192])
+	if !replay && POLYS.len > 0: gfx::update_buffer(BUF, n * 192, bytes_of(POLYS[..])[..POLYS.len * 16])
 	c := color4(clear)
 	main := if BLURRED { SCENE } else { target }
 	open ~= -1
@@ -1283,7 +1310,7 @@ draw(target gfx::Texture, clear u32):
 			gfx::uniforms(gfx::VERTEX, 0, View{float4{(n * 12) as f32, HEIGHT as f32, 2.0 / WIDTH as f32, 2.0 / HEIGHT as f32}})
 		gfx::bind_texture(gfx::FRAGMENT, 0, ATLAS, SMP)
 		gfx::bind_texture(gfx::FRAGMENT, 1, LUT, SMP)
-		gfx::bind_texture(gfx::FRAGMENT, 2, if B.tex > 0 { if IMGS[B.tex - 1].frame.id != 0 { IMGS[B.tex - 1].frame } else { IMGS[B.tex - 1].tex } } else if B.tex < 0 { surface(-B.tex - 1, main, target) } else { BLANK }, SMP)
+		gfx::bind_texture(gfx::FRAGMENT, 2, if B.tex >= POSTER { IMGS[B.tex - POSTER - 1].tex } else if B.tex > 0 { if IMGS[B.tex - 1].frame.id != 0 { IMGS[B.tex - 1].frame } else { IMGS[B.tex - 1].tex } } else if B.tex < 0 { surface(-B.tex - 1, main, target) } else { BLANK }, SMP)
 		gfx::draw(4, B.count, 0, B.first)
 	if open >= 0: gfx::end_pass()
 	else if !cleared && gfx::begin_pass(target, gfx::Texture{0}, float4{c.x, c.y, c.z, 1.0}): gfx::end_pass()
