@@ -1,0 +1,82 @@
+into t_delivery.he
+lang he
+use std, os, json, net.sio
+```he
+use core
+use delivery
+FAIL ~= 0
+verify(ok bool,label const byte[:]):
+	if !ok: print("FAIL ",label); FAIL += 1
+main():
+	s ~= core::Srv{uid:5,cur:str("active")}
+	s.chans.push(core::Chan{code:str("test"),unread:2,ment:1})
+	core::on_event(s,"channel-read","[{\"channelCode\":\"test\",\"messageId\":120}]")
+	verify(s.chans[0].unread == 0 && s.chans[0].ment == 0,"other device read")
+	s.chans[0].forum = true; s.chans[0].unread = 7
+	core::on_event(s,"forum-read","[{\"channelCode\":\"test\"}]")
+	verify(s.chans[0].unread == 0,"forum cross-device read")
+	s.want = str("sessions-list")
+	core::on_event(s,"sessions-list","[{\"sessions\":[{\"device\":\"test\"}]}]")
+	verify(s.gotn == 1 && s.sessgen == 1,"session response reaches both handlers")
+	s.msgs.push(core::Msg{id:41,uid:7})
+	core::on_event(s,"message-burned","[{\"messageId\":41}]")
+	verify(s.msgs[0].burned,"message burned")
+	verify(!delivery::read_clears(2,121,120) && delivery::read_clears(2,120,120) && delivery::read_clears(1,120,0) && delivery::read_clears(1,100,120) && !delivery::read_clears(0,120,120),"read boundaries")
+	verify(delivery::delay_ms(0,-3.0) == 5000 && delivery::delay_ms(1,1.0) == 7000 && delivery::delay_ms(2,0.5) == 11000 && delivery::delay_ms(40,1.7) == 62000,"bounded backoff")
+	for e ["invalid token","Authentication required","session expired","JWT expired","AUTH_FAIL","Unauthorized","Invalid signature","You are banned from this server"]: verify(delivery::refusal(e) != 0,e)
+	for e ["rate limited","polling: HTTP 503","token bucket full","Invalid response","certificate expired","server error"]: verify(delivery::refusal(e) == 0,e)
+	verify(delivery::keep_login("sessions_revoked",1,2,true) && !delivery::keep_login("sessions_revoked",2,2,true) && !delivery::keep_login("banned",1,2,true) && !delivery::keep_login("password_changed",1,2,false),"session rotation")
+	w ~= delivery::Watch{}
+	delivery::arm(w,"music",5.0)
+	verify(delivery::step(w,14.9,"music",true,true,false) == 0 && delivery::step(w,15.0,"games",true,true,false) == 0 && delivery::step(w,15.0,"music",false,true,false) == 0 && delivery::step(w,15.0,"music",true,false,false) == 0,"ignore stale and unlisted watches")
+	delivery::observe(w,"elsewhere")
+	verify(delivery::step(w,15.0,"music",true,true,true) == 1 && delivery::step(w,25.0,"music",true,true,true) == 0 && delivery::step(w,25.0,"music",true,true,false) == 2,"rejoin before reconnect, protect calls")
+	delivery::arm(w,"music",5.0); delivery::observe(w,"music")
+	verify(delivery::step(w,20.0,"music",true,true,false) == 0,"delivery cancels retry")
+	stream byte[>..] ~= []; stream.resize(128,'x')
+	verify(find(delivery::video_start("X",stream[..],false)[..],"streamId") > 0,"longest stream id")
+	stream.push('y')
+	verify(delivery::video_start("X",stream[..],false)[..] == "{\"code\":\"X\"}" && delivery::video_start("X","",false)[..] == "{\"code\":\"X\"}","omit empty or oversized stream")
+	verify(delivery::video_start("A\"B","a\\b",true)[..] == "{\"code\":\"A\\\"B\",\"hasAudio\":false,\"streamId\":\"a\\\\b\"}","share payload")
+	p ~= core::Srv{uid:5,cur:str("chat")}
+	p.ss.push(net::Sio{st:3,poll:true}); p.st = core::S_LIVE
+	core::on_event(p,"channels-list","[[{\"code\":\"chat\"},{\"code\":\"two\",\"unreadCount\":4,\"latestMessageId\":125},{\"code\":\"three\",\"unread\":7,\"latest_message_id\":130}]]")
+	core::on_event(p,"channel-read","[{\"channelCode\":\"two\",\"messageId\":124}]")
+	core::on_event(p,"channel-read","[{\"channelCode\":\"three\",\"messageId\":121}]")
+	verify(p.chans[1].unread == 4 && p.chans[2].unread == 7,"server latest ID protects newer unread")
+	core::on_event(p,"new-message","[{\"channelCode\":\"two\",\"message\":{\"id\":135,\"user_id\":7,\"content\":\"hey\"}}]")
+	p.chans[1].draft = str("pending"); p.chans[1].vc = 2
+	core::on_event(p,"channels-list","[[{\"code\":\"chat\"},{\"code\":\"two\",\"unreadCount\":5,\"latestMessageId\":125},{\"code\":\"three\",\"unread\":7,\"latest_message_id\":130}]]")
+	verify(p.chans[1].draft[..] == "pending" && p.chans[1].vc == 2 && p.chans[1].latest == 135,"list update preserves active channel state")
+	core::on_event(p,"channel-read","[{\"channelCode\":\"two\",\"messageId\":125}]")
+	verify(p.chans[1].latest == 135 && p.chans[1].unread > 0,"read does not race a new message")
+	core::on_event(p,"channel-read","[{\"channelCode\":\"two\",\"messageId\":135}]")
+	verify(p.chans[1].unread == 0 && p.chans[2].unread == 7,"channel isolation")
+	delivery::arm(p.watch,"chat",1.0); p.ss[0].outq.clear(); core::check_delivery(p,11.0)
+	verify(find(p.ss[0].outq[..],"enter-channel") >= 0 && find(p.ss[0].outq[..],"get-messages") >= 0 && find(p.ss[0].outq[..],"get-channels") >= 0,"rejoin refreshes membership and timeline")
+	core::on_event(p,"online-users","[{\"channelCode\":\"chat\",\"users\":[]}]")
+	verify(p.watch.due == 0.0,"presence proves live delivery")
+	p.rps = -1; p.rp = true; p.ss[0].outq.clear()
+	core::reply_ping(p); nbytes := p.ss[0].outq.len; core::reply_ping(p)
+	verify(p.rps == 1 && nbytes == p.ss[0].outq.len && find(p.ss[0].outq[..],"\"reply-ping\",{\"on\":true}") >= 0,"send reply-ping once")
+	p.rp = false; p.ss[0].st = 2; core::reply_ping(p)
+	verify(p.rps == 1 && nbytes == p.ss[0].outq.len,"wait for writable connection")
+	p.ss[0].st = 3; core::reply_ping(p)
+	verify(p.rps == 0 && find(p.ss[0].outq[..],"\"reply-ping\",{\"on\":false}") >= 0,"disable reply push on reconnect")
+	p.me = str("Chris")
+	for t ["@chris!","hey (@Chris)","@EVERYONE","@Here."]: verify(core::ping(p,t),t)
+	for t ["a@chris","@@chris","@Chris-T","@christina","@heretic","@everyone_2"]: verify(!core::ping(p,t),t)
+	for i 2: core::on_event(p,"new-message","[{\"channelCode\":\"chat\",\"message\":{\"id\":234,\"user_id\":5,\"content\":\"hello\"}}]")
+	verify(p.msgs.len == 1 && p.msgs[0].id == 234,"current timeline deduplicates a message replay")
+	p.ss.clear(); p.ss.push(net::Sio{st:-1,err:str("Invalid packet")}); p.st = core::S_LINK; p.token = str("fixture")
+	core::connection_end(p,true)
+	verify(p.st == core::S_OFF && p.token[..] == "fixture" && p.streak == 1 && p.retry > clock(),"transient error does not erase login")
+	p.link_tv = 1; p.tv = 2
+	core::on_event(p,"force-logout","[{\"reason\":\"sessions_revoked\"}]"); core::connection_end(p,false)
+	verify(p.st == core::S_OFF && p.token[..] == "fixture" && p.kick == 0,"keep rotated token only")
+	p.link_tv = p.tv
+	core::on_event(p,"force-logout","[{\"reason\":\"sessions_revoked\"}]"); core::connection_end(p,false)
+	verify(p.st == core::S_AUTH && p.token.len == 0,"server rejection ends old session")
+	if FAIL > 0: exit(1)
+	print("PASS delivery")
+```

@@ -1,0 +1,31 @@
+namespace delivery
+use json
+struct Watch { code byte[>..] = [], due real = 0.0, tried bool = false }
+arm(w Watch&, code const byte[:], now real):
+	w.code = str(code); w.due = if code.len == 0 { 0.0 } else { now + 10.0 }; w.tried = false
+observe(w Watch&, code const byte[:]):
+	if w.due > 0.0 && code.len > 0 && code == w.code[..]: w.due = 0.0; w.tried = false
+step(w Watch&, now real, open const byte[:], listed bool, connected bool, call bool) int:
+	if w.due <= 0.0 || w.due > now || w.code[..] != open || !listed || !connected: return 0
+	if !w.tried: w.tried = true; w.due = now + 10.0; return 1
+	if call: return 0
+	w.due = 0.0; 2
+read_clears(unread int, latest int, read int) bool: unread > 0 && (read <= 0 || latest <= read)
+refusal(message const byte[:]) int:
+	m := lower(trim(message))
+	if find(m[..],"banned") >= 0: return 2
+	for t ["invalid token","authentication required","authentication failed","unauthorized","session expired","token expired","jwt expired","auth_fail","invalid signature"]:
+		if find(m[..],t) >= 0: return 1
+	if m[..] == "auth error" { 1 } else { 0 }
+delay_ms(streak int, jitter real) int:
+	n := if streak > 12 { 12 } else if streak < 1 { 1 } else { streak }
+	n * 5000 + (if jitter < 0.0 { 0 } else if jitter >= 1.0 { 2000 } else { (jitter*2000.0) as int })
+keep_login(reason const byte[:], previous int, version int, saved bool) bool:
+	saved && previous != version && (reason == "password_changed" || reason == "totp_enabled" || reason == "sessions_revoked")
+video_start(code const byte[:], sid const byte[:], share bool) byte[>..]:
+	o ~= str("{\"code\":"); json::format_string(o,code)
+	if share: o.append(",\"hasAudio\":false")
+	units ~= 0
+	for ch sid: if ch < 128 || ch >= 192: units += if ch >= 240 { 2 } else { 1 }
+	if units > 0 && units <= 128: o.append(",\"streamId\":"); json::format_string(o,sid)
+	o.push('}'); o
