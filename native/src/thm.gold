@@ -340,6 +340,7 @@ click(s core::Srv&, n int) bool:
 		return true
 	false
 WORN byte[>..] ~= []
+THEME_PAGE ~= -1
 SHEETS net::Http[>..] ~= []
 AGAIN real ~= 0.0
 escaped(name const byte[:]) byte[>..]:
@@ -352,14 +353,16 @@ escaped(name const byte[:]) byte[>..]:
 			o.push("0123456789ABCDEF"[(b as int) % 16])
 	o
 wear(s core::Srv&):
+	if THEME_PAGE != page::PAGES:
+		THEME_PAGE = page::PAGES; WORN.clear(); FILES.clear(); REQ.clear(); SEEN.clear(); SHEETS.clear()
 	t := saved(s, "theme", "haven")
 	if t[..] != WORN[..]:
 		WORN = vfmt::cp(t[..])
-		SHEETS.clear()
+		SHEETS.clear(); page::extra("")
 		if starts_with(t[..], "file:"):
 			page::attr(view::htmlel(), "data-theme", "haven")
 			SHEETS.push(net::http_start("GET", str(s.base[..], "/themes/", escaped(t[5..t.len])[..])[..], "", ""))
-		else: page::extra("")
+		else: page::attr(view::htmlel(), "data-theme", t[..])
 	if SHEETS.len == 0 || net::http_pump(SHEETS[0]) == net::HTTP_PENDING: return
 	if SHEETS[0].status == 200: page::extra(SHEETS[0].body[..])
 	SHEETS.clear()

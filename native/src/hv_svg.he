@@ -796,7 +796,10 @@ recursive fingerprint(n int, h int, depth int) int:
 			v = fingerprint(c, v, depth + 1)
 			c = dom::NODES[c].next
 	v
+DOCUMENT ~= -1
 admit(url int, src const byte[:]) bool:
+	if DOCUMENT != dom::GENERATION:
+		DOCUMENT = dom::GENERATION; DOCS.clear(); DOCCSS.clear(); DKEYS = dictionary<i32, i32>{}
 	host := dom::element("svgfile")
 	before := dom::STYLES.len
 	dom::parse(src, host)
@@ -819,7 +822,7 @@ admit(url int, src const byte[:]) bool:
 	DOCS.push(Doc{root as i32, at as i32, (DOCCSS.len - at) as i32})
 	DKEYS.insert(url as i32, DOCS.len as i32)
 	true
-docof(url int) int: DKEYS.get(url as i32, 0 as i32) as int
+docof(url int) int: if DOCUMENT == dom::GENERATION { DKEYS.get(url as i32, 0 as i32) as int } else { 0 }
 extent(url int) real, real:
 	k := docof(url)
 	if k <= 0: return 0.0, 0.0

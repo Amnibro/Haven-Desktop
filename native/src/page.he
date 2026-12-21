@@ -63,7 +63,7 @@ done(url const byte[:]) bool:
 	k >= 0 && JOBS[k].st >= 2
 cachefile(url const byte[:]) byte[>..]:
 	o byte[>..] ~= []
-	o.append(CACHE[..]); o.push('/')
+	o.append(CACHE[..]); o.push('/'); o.append(str(hash(BASE[..]), "-")[..])
 	for i min(url.len, 80):
 		c := url[i]
 		o.push(if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' { c } else { '_' })
@@ -166,6 +166,9 @@ open(base const byte[:], token const byte[:], page const byte[:], sheet const by
 	BASE = copyof(base); TOKEN = copyof(token); CACHE = copyof(cache); PAGE = copyof(page); SHEET = copyof(sheet)
 	make_dir(CACHE[..])
 	JOBS.clear(); STAGE = 1; DROOT = -1
+	EXTRA.clear(); LAYCSS.clear(); LOCALS.clear(); LATEFONT = 0
+	if page != "/index.html" || token.len > 0: OWN.clear()
+	if PLUGINS.len == 0: LAYOUT.clear()
 	want(page); want(sheet)
 	for p PLUGINS: want(p[..])
 	if lang.len > 0: want((if lang[0] == '/' { copyof(lang) } else { str("/locales/", lang, ".json") })[..])
@@ -368,7 +371,7 @@ layout(p const byte[:]):
 	resheet()
 PAGES ~= 0
 build():
-	css::reset(); dom::reset(); layout::reset(); hin::reset()
+	css::reset(); style::flush(); dom::reset(); layout::reset(); hin::reset(); img::reset()
 	PAGES += 1; STICK = 0; KEEP = -1.0; BOTTOM = 0; STUCK = true
 	ROOT = dom::document(body(PAGE[..]))
 	ua::load()

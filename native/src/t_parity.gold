@@ -17,6 +17,8 @@ use hv_value
 use org
 use adm
 use avt
+use hv_img
+use hv_svg
 use look
 check(ok bool, name const byte[:]):
 	if !ok: print("FAIL ", name); exit(1)
@@ -106,4 +108,12 @@ main():
 	check(avt::palette(px[..], 2, 1) && avt::LOW[..] == "#590000", "transparent pixels ignored with dark fallback")
 	px[3] = 0
 	check(!avt::palette(px[..], 2, 1), "reject transparent avatar palette")
+	check(img::admit("/icon.svg", "<svg width='25' height='30'></svg>"), "register page SVG")
+	u := dom::atom("/icon.svg")
+	check(svg::docof(u) != 0, "page owns its SVG")
+	dom::reset()
+	check(!img::known(u), "SVG handles expire on document reset")
+	page::BASE = str("https://one.invalid"); path := page::cachefile("/fonts/test.woff2")
+	page::BASE = str("https://two.invalid")
+	check(path[..] != page::cachefile("/fonts/test.woff2")[..], "separate server asset caches")
 ```
