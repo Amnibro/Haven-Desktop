@@ -640,7 +640,7 @@ enter(a app::App&, code const byte[:]):
 	prefs::set(a.srv[a.at], "last_channel", code)
 	if a.srv[a.at].cur[..] == code: return
 	unreply(a); unedit()
-	core::enter(a.srv[a.at], code); LANDED = clock() + 0.05
+	core::enter(a.srv[a.at], code)
 LANDED ~= 0.0
 fold(key const byte[:]):
 	view::fold(key)
@@ -712,7 +712,9 @@ panel(a app::App&, n int) bool:
 		return false
 	true
 landing(a app::App&):
-	if LANDED > 0.0 && clock() > LANDED: LANDED = 0.0; if composer() != 0 && page::visible(composer()) && modal::top() == 0: hin::focus(composer(), false)
+	if LANDED > 0.0 && clock() > LANDED:
+		if composer() != 0 && page::visible(composer()): LANDED = 0.0; if modal::top() == 0: hin::focus(composer(), false)
+		else if clock() > LANDED + 1.0: LANDED = 0.0
 	evt::step()
 	if evt::GO.len > 0 && core::find_chan(a.srv[a.at], evt::GO[..]) >= 0: code := copy(evt::GO); evt::GO.clear(); enter(a, code[..])
 	if evt::RING > 0.0 && clock() > evt::RING:
@@ -1269,7 +1271,7 @@ sync(a app::App&):
 	FIRSTID = first
 	if CURRENT[..] != a.srv[a.at].cur[..]:
 		change_draft(a.srv[a.at])
-		rpick::shut(); EDITID = 0
+		rpick::shut(); EDITID = 0; LANDED = if a.srv[a.at].cur.len > 0 { clock() + 0.05 } else { 0.0 }
 		panels::rclose()
 		unreply(a)
 	held := view::classed(view::message(EDITID), "edit-textarea")
