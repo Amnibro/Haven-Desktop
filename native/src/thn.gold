@@ -1,0 +1,132 @@
+into thn.he
+lang he
+namespace thn
+use std, json, net.sio
+
+```he
+use core
+use page
+use hv_dom
+use vfmt
+use prefs
+use npv
+struct News { home byte[>..] = [], code byte[>..] = [], id int = 0, count int = 0, mine bool = false, src byte[>..][>..] = [] }
+struct Call { home byte[>..] = [], code byte[>..] = [], id int = 0, msg int = 0 }
+NEWS News[>..] ~= []
+CALLS Call[>..] ~= []
+READY byte[>..][>..] ~= []
+DRAWN byte[>..] ~= []
+TURN ~= 0
+SEEN ~= 0
+WANT ~= 0
+GOAL ~= 0
+WHERE byte[>..] ~= []
+JUMP ~= 0
+spot(home const byte[:], id int) int:
+	for i NEWS.len: if NEWS[i].id == id && NEWS[i].home[..] == home: return i
+	-1
+entry(home const byte[:], code const byte[:], id int) int:
+	k := spot(home, id)
+	if k >= 0: return k
+	NEWS.push(News{home: str(home), code: str(code), id: id, src: [str(""), str("")]})
+	NEWS.len - 1
+fresh(s core::Srv&, id int, given int = -1, src const byte[:] = "", way int = 0) int:
+	k ~= spot(s.base[..], id)
+	if given < 0: return if k >= 0 { NEWS[k].count } else { 0 }
+	if k < 0: k = entry(s.base[..], s.cur[..], id)
+	if NEWS[k].src[way][..] != src:
+		if NEWS[k].count != given: TURN += 1
+		NEWS[k].src[way] = str(src); NEWS[k].count = given; NEWS[k].mine = given > 0
+	NEWS[k].count
+chip(n int) byte[>..]: if n <= 0 { str("") } else { str("<span class=\"thread-preview-new\"><span class=\"thread-new-dot\" aria-hidden=\"true\"></span>", vfmt::e(page::t1(if n == 1 { "thread_runtime.new_one" } else { "thread_runtime.new_other" }, "count", (if n > 99 { str("99+") } else { str(n) })[..])[..]), "</span>") }
+dotted(s core::Srv&, code const byte[:]) bool:
+	for i NEWS.len: if NEWS[i].mine && NEWS[i].count > 0 && NEWS[i].code[..] == code && NEWS[i].home[..] == s.base[..]: return !core::coded(s, 0, code)
+	false
+bells(s core::Srv&, code const byte[:]) int:
+	n ~= 0
+	for i CALLS.len: if CALLS[i].code[..] == code && CALLS[i].home[..] == s.base[..]: n += 1
+	n
+marks(s core::Srv&, code const byte[:], forum bool) byte[>..]:
+	n := bells(s, code); more := if n == 1 { "" } else { "s" }
+	str(if n > 0 { str("<span class=\"channel-badge thread-mention-badge\" title=\"", n, " mention", more, " in thread", more, "\" style=\"cursor:pointer\">🔔", if n > 9 { str("9+") } else { str(n) }, "</span>") } else { str("") }, if !forum && dotted(s, code) { str("<span class=\"channel-thread-dot\" title=\"", vfmt::e(page::tr("thread_runtime.sidebar_unread")[..]), "\"></span>") } else { str("") })
+load(s core::Srv&):
+	for i READY.len: if READY[i][..] == s.base[..]: return
+	if s.uid <= 0: return
+	READY.push(copy(s.base))
+	kept := prefs::get(s, "thread_mentions", "")
+	for r split(kept[..], ';'):
+		b := find(r, ","); e := if b > 0 { rfind(r, ",") } else { -1 }
+		if e <= b: continue
+		id, iok := parse_int(r[b + 1..e]); msg, mok := parse_int(r[e + 1..r.len])
+		if iok && mok: CALLS.push(Call{home: copy(s.base), code: str(r[0..b]), id: id, msg: msg})
+	TURN += 1
+save(s core::Srv&):
+	o byte[>..] ~= []
+	for i CALLS.len: if CALLS[i].home[..] == s.base[..]: o.append(str(CALLS[i].code, ",", CALLS[i].id, ",", CALLS[i].msg, ";")[..])
+	prefs::set(s, "thread_mentions", o[..]); TURN += 1
+clear(s core::Srv&, id int):
+	k := spot(s.base[..], id); i ~= CALLS.len; cut ~= false
+	if k >= 0 && NEWS[k].count > 0: NEWS[k].count = 0; NEWS[k].mine = false; TURN += 1
+	while i > 0:
+		i -= 1
+		if CALLS[i].id == id && CALLS[i].home[..] == s.base[..]: remove_at(CALLS, i); cut = true
+	if cut: save(s)
+record(s core::Srv&, code const byte[:], id int, msg int):
+	load(s)
+	for i CALLS.len: if CALLS[i].msg == msg && CALLS[i].home[..] == s.base[..]: return
+	CALLS.push(Call{home: copy(s.base), code: str(code), id: id, msg: msg}); save(s)
+reply(s core::Srv&, d json::Doc&, n int):
+	m := json::member(d, n, "message"); uid := core::gi(d, m, "user_id"); id := core::gi(d, n, "parentId")
+	if m < 0 || id <= 0 || uid == s.uid && uid > 0: return
+	code := core::gs(d, n, "channelCode"); text := core::gs(d, m, "content"); who := core::gs(d, m, "username"); k := core::find_chan(s, code[..])
+	named := core::ping(s, text[..]) || core::rping(s, text[..]); rc := json::member(d, m, "replyContext")
+	tome := rc >= 0 && core::gi(d, rc, "user_id") == s.uid || core::gi(d, n, "threadStartedFor") == s.uid
+	f ~= core::kids(d, json::member(d, n, "followerIds")); mine ~= false; open := s.smode == 3 && s.sparent == id
+	while f >= 0:
+		v, ok := json::as_i64(d, f)
+		mine = mine || ok && v as int == s.uid; f = d.nodes[f].next
+	if (named || tome) && !core::coded(s, 0, code[..]) && !open: record(s, code[..], id, core::gi(d, m, "id"))
+	if (named || tome || mine || open) && !core::gb(d, m, "silent"): s.cues.push(str(if named { "tmention" } else if tome { "treply" } else { "tmessage" }, "|", code, "|", uid, "|0|", who, "\n[thread] ", npv::preview(text[..], page::tr("notifications_runtime.more_rows")[..])))
+	if k >= 0 && s.chans[k].forum: return
+	if open: net::sio_emit(s.ss[0], "mark-thread-read", str("{\"parentId\":", id, "}")[..]); return
+	t := entry(s.base[..], code[..], id)
+	NEWS[t].count += 1; NEWS[t].mine = NEWS[t].mine || mine || named || tome; TURN += 1
+prune(s core::Srv&):
+	load(s)
+	o byte[>..] ~= []
+	for i CALLS.len: if CALLS[i].home[..] == s.base[..]: o.append(str(if o.len > 0 { "," } else { "" }, CALLS[i].id)[..])
+	if o.len > 0: s.tra = net::sio_call(s.ss[0], "get-thread-read-state", str("{\"parentIds\":[", o, "]}")[..])
+newest(s core::Srv&, code const byte[:]):
+	for i CALLS.len: if CALLS[i].code[..] == code && CALLS[i].home[..] == s.base[..]: WANT = CALLS[i].id; GOAL = CALLS[i].msg; WHERE = str(code)
+paint(s core::Srv&):
+	btn := page::el("threads-toggle-btn"); pill := page::el("thread-mentions-pill"); n ~= 0; b := bells(s, s.cur[..])
+	for i NEWS.len: if NEWS[i].count > 0 && NEWS[i].code[..] == s.cur[..] && NEWS[i].home[..] == s.base[..]: n += 1
+	now := str(btn, "|", pill, "|", n, "|", b, "|", page::LOC)
+	if now[..] == DRAWN[..]: return
+	DRAWN = copy(now)
+	if btn != 0:
+		tag ~= dom::firstcls(btn, "threads-btn-badge")
+		page::cls(btn, "threads-btn-has-new", n > 0)
+		if n == 0 && tag != 0: dom::drop(tag)
+		if n > 0:
+			if tag == 0: tag = dom::element("span"); page::attr(tag, "class", "threads-btn-badge"); dom::before(btn, tag, 0)
+			page::text(tag, (if n > 9 { str("9+") } else { str(n) })[..]); page::attr(tag, "title", page::t1(if n == 1 { "thread_runtime.threads_new_one" } else { "thread_runtime.threads_new_other" }, "count", str(n)[..])[..])
+	if pill != 0:
+		page::setstyle(pill, "display", if b == 0 { "none" } else { "" })
+		if b > 0: page::text(page::el("thread-mentions-pill-count"), str(b)[..]); page::attr(pill, "title", page::t1(if b == 1 { "thread_runtime.mention_one" } else { "thread_runtime.mention_other" }, "count", str(b)[..])[..])
+	dom::DIRTY = 1
+heard(s core::Srv&):
+	b byte[>..] ~= []
+	if s.tra < 0 || s.ss.len == 0 || !net::sio_ack(s.ss[0], s.tra, b): return
+	s.tra = -1
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(b[..], d); reads := json::member(d, json::element(d, root, 0), "reads"); i ~= CALLS.len; cut ~= false
+	while i > 0:
+		i -= 1
+		if CALLS[i].home[..] == s.base[..] && core::gi(d, reads, str(CALLS[i].id)[..]) >= CALLS[i].msg: remove_at(CALLS, i); cut = true
+	if cut: save(s)
+step(s core::Srv&):
+	load(s)
+	if TURN != SEEN: SEEN = TURN; s.rev += 1
+	paint(s)
+```

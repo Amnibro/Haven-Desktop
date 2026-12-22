@@ -23,6 +23,7 @@ use pcard
 use usr
 use frm
 use evt
+use thn
 OPEN ~= false
 GEN ~= -1
 SIDE ~= -1
@@ -64,7 +65,8 @@ setbox(id const byte[:], on bool):
 newhtml(n int) byte[>..]:
 	if n <= 0: return str("")
 	mark := vfmt::e(page::tr("thread_list.mark_read")[..])
-	str("<span class=\"thread-list-new\" role=\"button\" data-mark-read=\"x\" title=\"", mark[..], "\" aria-label=\"", mark[..], "\"><span class=\"thread-list-new-count\">", str("<span class=\"thread-preview-new\">", n, " new</span>")[..], "</span><span class=\"thread-list-new-mark thread-preview-new\" aria-hidden=\"true\">", mark[..], "</span></span>")
+	str("<button type=\"button\" class=\"thread-list-new\" data-mark-read=\"x\" title=\"", mark[..], "\" aria-label=\"", mark[..], "\"><span class=\"thread-list-new-count\">", thn::chip(n), "</span><span class=\"thread-list-new-mark thread-preview-new\" aria-hidden=\"true\">", mark[..], "</span></button>")
+unseen(s core::Srv&, d json::Doc&, x int) int: thn::fresh(s, core::gi(d, x, "id"), if json::member(d, x, "new_count") >= 0 { core::gi(d, x, "new_count") } else { -1 }, str(s.thlgen)[..], 1)
 rows(s core::Srv&, filter const byte[:], unread bool, first bool) byte[>..]:
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(s.thl[..], d)
@@ -75,13 +77,13 @@ rows(s core::Srv&, filter const byte[:], unread bool, first bool) byte[>..]:
 	while c >= 0:
 		total += 1
 		hit := needle.len == 0 || find(vfmt::lower(core::gs(d, c, "content")[..])[..], needle[..]) >= 0 || find(vfmt::lower(core::gs(d, c, "username")[..])[..], needle[..]) >= 0
-		fresh := core::gi(d, c, "new_count") > 0
+		fresh := unseen(s, d, c) > 0
 		if hit && (!unread || fresh): items.push(c)
 		c = d.nodes[c].next
 	if first:
 		ord int[>..] ~= []
-		for i items.len: if core::gi(d, items[i], "new_count") > 0: ord.push(items[i])
-		for i items.len: if core::gi(d, items[i], "new_count") <= 0: ord.push(items[i])
+		for i items.len: if unseen(s, d, items[i]) > 0: ord.push(items[i])
+		for i items.len: if unseen(s, d, items[i]) <= 0: ord.push(items[i])
 		items = ord
 	cnt := page::el("threads-list-count")
 	shown := if needle.len > 0 || unread { str(items.len, " / ", total) } else if total > 0 { str(total) } else { str("") }
@@ -95,7 +97,7 @@ rows(s core::Srv&, filter const byte[:], unread bool, first bool) byte[>..]:
 		replies := core::gi(d, x, "reply_count")
 		label := if replies == 1 { page::tr("thread_list.reply_one") } else { page::t1("thread_list.reply_other", "count", str(replies)[..]) }
 		when := tstamp::parse_iso(core::gs(d, x, "last_reply_at")[..])
-		o.append(str("<div class=\"thread-list-row\" role=\"button\" tabindex=\"0\" data-parent-id=\"", core::gi(d, x, "id"), "\"><span class=\"thread-list-preview\">", vfmt::e(vmsg::cut(vmsg::preview(core::gs(d, x, "content")[..])[..], 300)[..])[..], "</span><span class=\"thread-list-row-top\"><span class=\"thread-list-author\">", vfmt::e(core::gs(d, x, "username")[..])[..], "</span><span class=\"thread-list-replies\">", vfmt::e(label[..])[..], "</span><span class=\"thread-list-when\">", vfmt::e(vmsg::stamp(when)[..])[..], "</span>", newhtml(core::gi(d, x, "new_count"))[..], "</span></div>")[..])
+		o.append(str("<div class=\"thread-list-row\" role=\"button\" tabindex=\"0\" data-parent-id=\"", core::gi(d, x, "id"), "\"><span class=\"thread-list-preview\">", vfmt::e(vmsg::cut(vmsg::preview(core::gs(d, x, "content")[..])[..], 300)[..])[..], "</span><span class=\"thread-list-row-top\"><span class=\"thread-list-author\">", vfmt::e(core::gs(d, x, "username")[..])[..], "</span><span class=\"thread-list-replies\">", vfmt::e(label[..])[..], "</span><span class=\"thread-list-when\">", vfmt::e(vmsg::stamp(when)[..])[..], "</span>", newhtml(unseen(s, d, x))[..], "</span></div>")[..])
 	o
 paint(s core::Srv&):
 	body := page::el("threads-list-body")
@@ -148,7 +150,7 @@ open(s core::Srv&, id int, listed bool = false):
 	p := page::el("thread-panel")
 	k := core::find_msg(s, id)
 	ci := core::find_chan(s, s.cur[..])
-	if p == 0 || id <= 0 || ci < 0 || s.st != core::S_LIVE || s.ss.len == 0 || (k < 0 && (!listed || PU.len == 0)): return
+	if p == 0 || id <= 0 || ci < 0 || s.st != core::S_LIVE || s.ss.len == 0 || (k < 0 && !listed): return
 	if s.smode == 3 && s.sparent == id && PCH.len > 0: close(); s.smode = 0; s.sparent = 0; return
 	if k >= 0:
 		d json::Doc ~= json::Doc{}
@@ -158,6 +160,8 @@ open(s core::Srv&, id int, listed bool = false):
 		PA.clear(); PA.append(av[..])
 		PS.clear(); PS.append(shape(core::gs(d, root, "avatar_shape")[..])[..])
 		PT.clear(); PT.append(s.msgs[k].text[..])
+	if PU.len == 0: PU = page::tr("thread_runtime.starter"); PA.clear(); PT.clear(); PS = str(" avatar-circle")
+	thn::clear(s, id); s.shead.clear()
 	reply_clear()
 	hin::binddraft(page::el("thread-input"), DRAFT, str(s.base, "\n", s.uid, "\nthread/", s.cur, "/", id)[..])
 	PCH.clear(); PCH.append(s.cur[..])
@@ -372,7 +376,8 @@ click(s core::Srv&, n int) bool:
 		id, idok := parse_int(raw[..])
 		if row != 0 && dom::up_cls(n, "thread-list-new") != 0:
 			net::sio_emit(s.ss[0], "mark-thread-read", str("{\"parentId\":", id, "}")[..])
-			net::sio_emit(s.ss[0], "get-channel-threads", str("{\"code\":", core::jq(s.cur[..])[..], "}")[..])
+			thn::clear(s, id); GEN = -1; fc := core::find_chan(s, s.cur[..])
+			if fc >= 0 && s.chans[fc].forum: net::sio_emit(s.ss[0], "get-forum-unread", core::arg(s.cur[..], "")[..])
 			return true
 		if row != 0:
 			list_close()
@@ -396,6 +401,18 @@ click(s core::Srv&, n int) bool:
 		open(s, pid)
 		return true
 	return false
+closed(s core::Srv&, shut bool):
+	w := vmsg::me(s); r := vmsg::room(s, w); may := w.admin || vmsg::has(w, "delete_message")
+	page::cls(page::el("thread-panel"), "thread-locked", r.blocked || shut && !may)
+	page::setstyle(page::el("thread-closed-note"), "display", if shut || r.blocked { "" } else { "none" })
+	page::text(page::el("thread-closed-text"), (if r.blocked { page::tr("thread_runtime.read_only_no_replies") } else if shut { page::tr(if may { "forum.closed_you_can_reply" } else { "forum.closed_no_replies" }) } else { str("") })[..])
+origin(s core::Srv&):
+	if s.shead.len == 0: return
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.shead[..], d); user := core::gs(d, root, "user"); text := core::gs(d, root, "text")
+	if user.len > 0: PU = copy(user); PA = core::gs(d, root, "avatar"); PS = shape(core::gs(d, root, "shape")[..])
+	if text.len > 0: PT = copy(text)
+	closed(s, core::gb(d, root, "closed")); header(s); s.shead.clear()
 step(s core::Srv&):
 	if OPEN && s.thlgen != GEN: paint(s)
 	if OPEN:
@@ -403,7 +420,11 @@ step(s core::Srv&):
 		if q[..] != LQ[..] || sel("threads-list-sort")[..] != LS[..] || checked("threads-list-unread-only") != LU:
 			LS.clear(); LS.append(sel("threads-list-sort")[..]); LU = checked("threads-list-unread-only"); vsave(s); paint(s)
 	if PCH.len > 0 && (s.cur[..] != PCH[..] || s.smode != 3): close()
-	if PCH.len > 0 && s.smode == 3 && s.sidegen != SIDE: render(s)
+	if PCH.len > 0 && s.smode == 3 && s.sidegen != SIDE: origin(s); render(s)
+	if PCH.len > 0 && thn::JUMP > 0 && s.side.len > 0 && SIDE == s.sidegen:
+		spot := view::seek(page::el("thread-messages"), "data-msg-id", str(thn::JUMP)[..])
+		if spot == 0: thn::JUMP = 0
+		else if view::center(page::el("thread-messages"), spot): SCR = 0; thn::JUMP = 0; view::flash(spot)
 	if PCH.len > 0: jumper(); drag()
 	if SCR > 0:
 		b := layout::boxof(page::el("thread-messages"))

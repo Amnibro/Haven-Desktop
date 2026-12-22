@@ -1,0 +1,333 @@
+into impd.he
+lang he
+namespace impd
+use std, json, os, net.http
+
+```he
+use core
+use page
+use vmsg
+use vfmt
+use abk
+use cty
+use dcv
+use hv_dom
+use hv_input
+use modals
+use panels
+use mem
+use lprev
+use fry
+RQ net::Http[>..] ~= []
+RK ~= 0
+AUTH byte[>..] ~= []
+VIAF ~= false
+IID byte[>..] ~= []
+PREV byte[>..] ~= []
+GID byte[>..] ~= []
+GNAME byte[>..] ~= []
+JOB byte[>..] ~= []
+PICKED byte[>..] ~= []
+DUE ~= 0.0
+BACK ~= 0.0
+NEXTP ~= 0.0
+sa(k const byte[:]) byte[>..]: page::tr(str("settings.admin.", k)[..])
+di(k const byte[:]) byte[>..]: page::tr(str("modals.discord_import.", k)[..])
+show(id const byte[:], on bool): page::setstyle(page::el(id), "display", if on { "" } else { "none" }); dom::DIRTY = 1
+note(id const byte[:], text const byte[:], bad bool = false):
+	n := page::el(id)
+	show(id, true)
+	page::text(n, text)
+	page::setstyle(n, "color", if bad { "#ed4245" } else { "" })
+quiet(id const byte[:]): show(id, false); page::text(page::el(id), "")
+busy(id const byte[:], on bool, text const byte[:]):
+	n := page::el(id)
+	if on: page::attr(n, "disabled", "") else: page::noattr(n, "disabled")
+	page::text(n, text)
+	dom::DIRTY = 1
+bar(pct int, tint const byte[:] = ""): n := page::el("import-progress-fill"); page::setstyle(n, "width", str(pct, "%")[..]); page::setstyle(n, "background", tint); dom::DIRTY = 1
+ferry():
+	if page::el("import-ferry-missing") == 0: return
+	d json::Doc ~= json::Doc{}
+	st := if fry::CFG.len > 0 { json::member(d, cty::parse(fry::CFG, d), "state") } else { -1 }
+	none := st >= 0 && !core::gb(d, st, "hasToken")
+	show("import-ferry-connect-btn", !none); show("import-ferry-missing", none)
+tab(name const byte[:]):
+	tabs int[>..] ~= []
+	modal::all(page::el("import-modal"), "import-tab", tabs)
+	for t tabs: dom::cls(t, "active", dom::attrv(t, "data-tab") == name)
+	show("import-tab-file", name == "file"); show("import-tab-connect", name == "connect")
+reset(s core::Srv&):
+	RQ.clear(); RK = 0; AUTH.clear(); IID.clear(); PREV.clear(); JOB.clear(); DUE = 0.0; BACK = 0.0
+	show("import-step-upload", true); show("import-step-preview", false); show("import-step-done", false); show("import-upload-progress", false)
+	bar(0); page::text(page::el("import-upload-status"), sa("import_uploading")[..])
+	show("import-dropzone", true)
+	page::fill(page::el("import-channel-list"), "")
+	show("import-connect-step-token", true); show("import-connect-step-servers", false); show("import-connect-step-channels", false)
+	page::noattr(page::el("import-token-risk-ack"), "checked")
+	show("import-connect-gated", false)
+	hin::setvalue(page::el("import-discord-token"), "")
+	per := dom::firstcls(page::el("import-modal"), "import-personal-login")
+	if per != 0: page::noattr(per, "open")
+	ferry()
+	core::fire(s, "ferry:get-config", "")
+	quiet("import-connect-status"); quiet("import-fetch-status")
+	tab("file")
+open(s core::Srv&): reset(s); modal::open("import-modal"); dom::DIRTY = 1
+shut(): modal::close("import-modal"); dom::DIRTY = 1
+dropping() bool: page::visible(page::el("import-dropzone"))
+file(s core::Srv&, path const byte[:]):
+	slash := max(rfind(path, "/"), rfind(path, "\\")); name := path[slash + 1..path.len]; low := vfmt::lower(name)
+	if !ends_with(low[..], ".json") && !ends_with(low[..], ".zip"): cty::alert(sa("import_file_type_error")[..]); return
+	show("import-dropzone", false); show("import-upload-progress", true)
+	bar(0); page::text(page::el("import-upload-status"), page::t1("settings.admin.import_uploading_file", "name", name)[..])
+	RQ.clear(); RQ.push(abk::form(s, "/api/import/discord/upload", "file", path)); RK = 1; BACK = 0.0
+post(s core::Srv&, kind int, path const byte[:], body const byte[:]): RQ.clear(); RQ.push(net::http_start("POST", str(s.base[..], "/api/import/discord/", path)[..], abk::hdr(s, true)[..], body)); RK = kind
+connect(s core::Srv&, auth const byte[:], via bool):
+	AUTH = str(auth); VIAF = via
+	busy(if via { "import-ferry-connect-btn" } else { "import-connect-btn" }, true, "⏳")
+	note("import-connect-status", sa("import_connecting")[..])
+	post(s, 2, "connect", str("{", AUTH[..], "}")[..])
+flip(id const byte[:], link const byte[:]):
+	rows int[>..] ~= []; boxes int[>..] ~= []; every ~= true
+	modal::all(page::el(id), "import-channel-row", rows)
+	for r rows:
+		b := field(r, "checkbox")
+		if b == 0 || dom::hasattr(b, "disabled"): continue
+		boxes.push(b)
+		if !dom::hasattr(b, "checked"): every = false
+	for b boxes: if every { page::noattr(b, "checked") } else { page::attr(b, "checked", "") }
+	page::text(page::el(link), sa(if every { "select_all" } else { "deselect_all" })[..])
+	dom::DIRTY = 1
+field(row int, kind const byte[:]) int:
+	n ~= dom::step(row, row)
+	while n != 0:
+		if dom::tagname(n) == "input" && dom::attrv(n, "type") == kind: return n
+		n = dom::step(n, row)
+	0
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "open-import-btn"): open(s); return true
+	m := page::el("import-modal")
+	if m == 0 || n == 0 || !modal::inside(m, n): return false
+	if modal::named(n, "close-import-btn") || n == m: shut(); return true
+	if modal::named(n, "import-back-btn"): reset(s); return true
+	t := dom::up_cls(n, "import-tab")
+	if t != 0: tab(dom::attrv(t, "data-tab")); return true
+	if modal::named(n, "import-ferry-connect-btn"): connect(s, "\"useFerry\":true", true); return true
+	if modal::named(n, "import-open-ferry"): shut(); fry::open(s); return true
+	if modal::named(n, "import-connect-btn"):
+		if !dom::hasattr(page::el("import-token-risk-ack"), "checked"): return true
+		typed := hin::value(page::el("import-discord-token")); tok := vfmt::trim(typed[..])
+		if tok.len == 0: panels::toast(sa("import_paste_token")[..], "error") else: connect(s, str("\"discordToken\":", core::jq(tok)[..])[..], false)
+		return true
+	if modal::named(n, "import-connect-disconnect"): show("import-connect-step-servers", false); show("import-connect-step-token", true); hin::setvalue(page::el("import-discord-token"), ""); AUTH.clear(); return true
+	if modal::named(n, "import-connect-back-servers"): show("import-connect-step-channels", false); show("import-connect-step-servers", true); return true
+	if modal::named(n, "import-toggle-all"): flip("import-channel-list", "import-toggle-all"); return true
+	if modal::named(n, "import-connect-toggle-all"): flip("import-connect-channel-list", "import-connect-toggle-all"); return true
+	g := dom::up_cls(n, "import-server-card")
+	if g != 0: guild(s, dom::attrv(g, "data-guild"), dom::attrv(g, "data-name")); return true
+	if modal::named(n, "import-fetch-btn"): fetch(s); return true
+	if modal::named(n, "import-execute-btn"): run(); return true
+	false
+guild(s core::Srv&, id const byte[:], name const byte[:]):
+	GID = str(id); GNAME = str(name)
+	page::text(page::el("import-connect-guild-name"), GNAME[..])
+	show("import-connect-step-servers", false); show("import-connect-step-channels", true)
+	note("import-fetch-status", sa("import_loading_channels")[..])
+	post(s, 3, "guild-channels", str("{", AUTH[..], ",\"guildId\":", core::jq(GID[..])[..], "}")[..])
+picked(id const byte[:], rows int[>..]&):
+	every int[>..] ~= []
+	modal::all(page::el(id), "import-channel-row", every)
+	for r every:
+		b := field(r, "checkbox")
+		if b != 0 && dom::hasattr(b, "checked"): rows.push(r)
+fetch(s core::Srv&):
+	rows int[>..] ~= []; o byte[>..] ~= []
+	picked("import-connect-channel-list", rows)
+	if rows.len == 0: panels::toast(sa("select_channel_warning")[..], "error"); return
+	for r rows:
+		kind := dom::attrv(r, "data-kind"); par := dom::attrv(r, "data-parent-id"); tags := dom::attrv(r, "data-tags")
+		o.append(str(if o.len > 0 { "," } else { "" }, "{\"id\":", core::jq(dom::attrv(r, "data-channel-id"))[..], ",\"name\":", core::jq(dom::attrv(r, "data-channel-name"))[..], ",\"topic\":", core::jq(dom::attrv(r, "data-channel-topic"))[..], ",\"category\":", core::jq(dom::attrv(r, "data-channel-category"))[..], ",\"kind\":", core::jq(if kind.len > 0 { kind } else { "text" })[..], (if par.len > 0 { str(",\"parentId\":", core::jq(par)[..]) } else { str("") })[..], ",\"tags\":", if tags.len > 0 { tags } else { "[]" }, "}")[..])
+	busy("import-fetch-btn", true, str("⏳ ", sa("import_fetching")[..])[..])
+	note("import-fetch-status", page::t1(if rows.len == 1 { "settings.admin.import_fetching_one" } else { "settings.admin.import_fetching_other" }, "count", str(rows.len)[..])[..])
+	post(s, 4, "fetch", str("{", AUTH[..], ",\"guildName\":", core::jq(if GNAME.len > 0 { GNAME[..] } else { "Discord Import" })[..], ",\"guildId\":", core::jq(GID[..])[..], ",\"channels\":[", o[..], "]}")[..])
+run():
+	if IID.len == 0 || PREV.len == 0: return
+	rows int[>..] ~= []; o byte[>..] ~= []; total ~= 0
+	picked("import-channel-list", rows)
+	if rows.len == 0: cty::alert(sa("import_select_channel")[..]); return
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(PREV, d)
+	for w rows:
+		id := dom::attrv(w, "data-discord-id"); orig := dom::attrv(w, "data-original-name"); typed := hin::value(field(w, "text")); name := vfmt::trim(typed[..])
+		o.append(str(if o.len > 0 { "," } else { "" }, "{\"discordId\":", core::jq(id)[..], ",\"originalName\":", core::jq(orig)[..], ",\"name\":", core::jq(if name.len > 0 { name } else { orig })[..], "}")[..])
+	c ~= core::kids(d, json::member(d, r, "channels"))
+	while c >= 0:
+		cid := core::gs(d, c, "discordId"); nm := core::gs(d, c, "name"); hit ~= false
+		for w rows: if (cid.len > 0 && dom::attrv(w, "data-discord-id") == cid[..]) || dom::attrv(w, "data-original-name") == nm[..]: hit = true
+		if hit: total += core::gi(d, c, "messageCount")
+		c = d.nodes[c].next
+	PICKED = str("[", o[..], "]")
+	mem::askfor("impd|", page::tr("modals.common.confirm")[..], page::sub(page::t1(if rows.len == 1 { "settings.admin.import_confirm_one" } else { "settings.admin.import_confirm_other" }, "count", str(rows.len)[..])[..], "messages", dcv::commas(total)[..])[..], page::tr("modals.common.confirm")[..], false, false, "")
+confirmed(s core::Srv&):
+	busy("import-execute-btn", true, str("⏳ ", sa("import_importing")[..])[..])
+	post(s, 7, "execute", str("{\"importId\":", core::jq(IID[..])[..], ",\"selectedChannels\":", PICKED[..], ",\"copyFiles\":", if dom::hasattr(page::el("import-copy-files"), "checked") { "true" } else { "false" }, "}")[..])
+changed(n int) bool:
+	if n == 0 || n != page::el("import-token-risk-ack"): return false
+	on := dom::hasattr(n, "checked")
+	show("import-connect-gated", on)
+	if !on: hin::setvalue(page::el("import-discord-token"), "")
+	true
+servers(s core::Srv&, d json::Doc&, r int):
+	note("import-connect-status", ""); show("import-connect-status", false)
+	show("import-connect-step-token", false); show("import-connect-step-servers", true)
+	page::text(page::el("import-discord-username"), core::gs(d, json::member(d, r, "user"), "username")[..])
+	o byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, r, "guilds"))
+	while c >= 0:
+		id := core::gs(d, c, "id"); icon := core::gs(d, c, "icon"); name := core::gs(d, c, "name")
+		src := if icon.len > 0 { lprev::src(s, str("https://cdn.discordapp.com/icons/", id[..], "/", icon[..], ".png?size=64")[..]) } else { str("") }
+		o.append(str("<button class=\"import-server-card\" data-guild=\"", vfmt::e(id[..])[..], "\" data-name=\"", vfmt::e(name[..])[..], "\">", (if icon.len > 0 { str("<img ", (if src.len > 0 { str("src=\"", vfmt::e(src[..])[..], "\" ") } else { str("") })[..], "alt=\"\" class=\"import-server-icon\">") } else { str("<span class=\"import-server-icon-placeholder\">🏠</span>") })[..], " <span class=\"import-server-name\">", vfmt::e(name[..])[..], "</span></button>")[..])
+		c = d.nodes[c].next
+	page::fill(page::el("import-server-list"), o[..])
+tagged(d json::Doc&, c int, key const byte[:]) byte[>..], byte[>..]:
+	shown byte[>..] ~= []; raw byte[>..] ~= []
+	t ~= core::kids(d, json::member(d, c, "tags"))
+	while t >= 0:
+		plain, ok := json::as_string(d, t)
+		v := if key.len > 0 { core::gs(d, t, key) } else if ok { str(plain) } else { str("") }
+		shown.append(str(if shown.len > 0 { ", " } else { "" }, v[..])[..])
+		raw.append(str(if raw.len > 0 { "," } else { "" }, core::jq(v[..])[..])[..])
+		t = d.nodes[t].next
+	return shown, str("[", raw[..], "]")
+row(d json::Doc&, c int, thread bool, cat const byte[:], orphan bool = false) byte[>..]:
+	open := json::member(d, c, "readable") < 0 || core::gb(d, c, "readable")
+	kind := core::gs(d, c, "type"); name := core::gs(d, c, "name")
+	shown, raw := tagged(d, c, if thread { "" } else { "name" })
+	icon := if thread { "🧵" } else if kind[..] == "announcement" { "📢" } else if kind[..] == "forum" { "💬" } else if kind[..] == "media" { "🖼️" } else { "#" }
+	par := core::gs(d, c, "parentName")
+	more := if orphan && par.len > 0 { str(" <span class=\"muted-text\" style=\"font-size:0.625rem\">", vfmt::e(page::t1("settings.admin.import_in_channel", "name", par[..])[..])[..], "</span>") } else if orphan || shown.len == 0 { str("") } else { str(" <span class=\"muted-text\" style=\"font-size:0.625rem\">", if thread { "[" } else { "(" }, vfmt::e(shown[..])[..], if thread { "]" } else { ")" }, "</span>") }
+	o ~= str("<div class=\"import-channel-row", if thread { " import-thread-row" } else { "" }, if open { "" } else { " import-channel-blocked" }, "\" data-channel-id=\"", vfmt::e(core::gs(d, c, "id")[..])[..], "\" data-channel-name=\"", vfmt::e(name[..])[..], "\" data-channel-topic=\"", (if thread { str("") } else { vfmt::e(core::gs(d, c, "topic")[..]) })[..], "\" data-channel-category=\"", vfmt::e(cat)[..], "\" data-kind=\"", if thread { "thread" } else if kind.len > 0 { kind[..] } else { "text" }, "\"", (if thread { str(" data-parent-id=\"", vfmt::e(core::gs(d, c, "parentId")[..])[..], "\"") } else { str("") })[..], " data-tags=\"", vfmt::e(raw[..])[..], "\">")
+	o.append(str("<label><input type=\"checkbox\" ", if open { "checked" } else { "disabled" }, "> <span class=\"import-ch-name\"><span class=\"import-channel-type-icon\" aria-hidden=\"true\">", icon, "</span> ", vfmt::e(name[..])[..], more[..], if open { "" } else { " <span class=\"import-ch-lock\" aria-hidden=\"true\">🔒</span>" }, "</span></label> <span class=\"import-ch-count import-type-badge\">", (if thread { vfmt::e(sa("import_thread")[..]) } else { vfmt::e(kind[..]) })[..], "</span>")[..])
+	if !open: o.append(str(" <div class=\"import-ch-blocked-hint\">", vfmt::e(di("channel_hidden")[..])[..], "</div>")[..])
+	o.append("</div>")
+	o
+rooms(d json::Doc&, r int):
+	o byte[>..] ~= []; last byte[>..] ~= []; hidden ~= 0; ids byte[>..][>..] ~= []
+	list := json::member(d, r, "threads")
+	c ~= core::kids(d, json::member(d, r, "channels"))
+	while c >= 0:
+		cat := core::gs(d, c, "category"); id := core::gs(d, c, "id")
+		if cat.len > 0 && cat[..] != last[..]: o.append(str("<div class=\"import-channel-category\">", vfmt::e(cat[..])[..], "</div>")[..]); last = copy(cat)
+		o.append(row(d, c, false, cat[..])[..])
+		if json::member(d, c, "readable") >= 0 && !core::gb(d, c, "readable"): hidden += 1
+		t ~= core::kids(d, list)
+		while t >= 0:
+			if core::gs(d, t, "parentId")[..] == id[..]:
+				o.append(row(d, t, true, cat[..])[..])
+				if json::member(d, t, "readable") >= 0 && !core::gb(d, t, "readable"): hidden += 1
+			t = d.nodes[t].next
+		ids.push(id)
+		c = d.nodes[c].next
+	lone byte[>..] ~= []
+	t ~= core::kids(d, list)
+	while t >= 0:
+		par := core::gs(d, t, "parentId"); have ~= false
+		for i ids: if i[..] == par[..]: have = true
+		if !have:
+			lone.append(row(d, t, true, core::gs(d, t, "category")[..], true)[..])
+			if json::member(d, t, "readable") >= 0 && !core::gb(d, t, "readable"): hidden += 1
+		t = d.nodes[t].next
+	if lone.len > 0: o.append(str("<div class=\"import-channel-category\">", vfmt::e(sa("import_other_threads")[..])[..], "</div>", lone[..])[..])
+	page::fill(page::el("import-connect-channel-list"), o[..])
+	if hidden > 0: note("import-fetch-status", str("🔒 ", page::t1(if hidden == 1 { "modals.discord_import.channels_hidden_one" } else { "modals.discord_import.channels_hidden_other" }, "count", str(hidden)[..])[..])[..]) else: show("import-fetch-status", false)
+preview(d json::Doc&, r int, raw const byte[:], upload bool):
+	IID = core::gs(d, r, "importId"); PREV = str(raw)
+	show("import-step-upload", false); show("import-step-preview", true)
+	badge := page::el("import-format-badge"); kind := core::gs(d, r, "format")
+	page::text(badge, kind[..]); dom::cls(badge, "official", upload && kind[..] == "Discord Data Package")
+	page::text(page::el("import-server-name"), core::gs(d, r, "serverName")[..])
+	page::text(page::el("import-total-msgs"), page::t1("settings.admin.import_total_messages", "count", dcv::commas(core::gi(d, r, "totalMessages"))[..])[..])
+	o byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, r, "channels"))
+	while c >= 0:
+		name := vfmt::e(core::gs(d, c, "name")[..])
+		o.append(str("<div class=\"import-channel-row\" data-discord-id=\"", vfmt::e(core::gs(d, c, "discordId")[..])[..], "\" data-original-name=\"", name[..], "\"><label><input type=\"checkbox\" checked> <span class=\"import-ch-name\"><input type=\"text\" value=\"", name[..], "\" title=\"", vfmt::e(sa("import_rename_channel")[..])[..], "\"></span></label> <span class=\"import-ch-count\">", vfmt::e(page::t1("settings.admin.import_messages_short", "count", dcv::commas(core::gi(d, c, "messageCount"))[..])[..])[..], "</span></div>")[..])
+		c = d.nodes[c].next
+	page::fill(page::el("import-channel-list"), o[..])
+	dom::DIRTY = 1
+finish(s core::Srv&, d json::Doc&, r int):
+	show("import-step-preview", false); show("import-step-done", true)
+	n := core::gi(d, r, "channelsCreated")
+	o ~= page::sub(page::t1(if n == 1 { "settings.admin.import_success_one" } else { "settings.admin.import_success_other" }, "count", str(n)[..])[..], "messages", dcv::commas(core::gi(d, r, "messagesImported"))[..])
+	for ln split("channelsReused|import_reused\nmessagesSkipped|import_skipped\nfilesCopied|import_files_copied\nfilesLeftAsLinks|import_files_links", '\n'):
+		k := find(ln, "|"); v := core::gi(d, r, ln[0..k])
+		if v > 0: o.append(str(" ", page::t1(str("settings.admin.", ln[k + 1..ln.len])[..], "count", (if starts_with(ln, "channels") { str(v) } else { dcv::commas(v) })[..])[..])[..])
+	if core::gb(d, r, "diskFull"): o.append(str(" ", sa("import_files_disk")[..])[..])
+	page::text(page::el("import-done-msg"), o[..])
+	core::fire(s, "get-channels", "")
+	dom::DIRTY = 1
+failed(kind int, msg const byte[:]):
+	bad := str("❌ ", msg)
+	if kind == 1: bar(100, "#ed4245"); page::text(page::el("import-upload-status"), bad[..]); BACK = clock() + 3.0
+	if kind == 2: AUTH.clear(); note("import-connect-status", bad[..], true)
+	if kind == 3 || kind == 4 || kind == 5: note("import-fetch-status", bad[..], true)
+	if kind >= 7: cty::alert(page::t1("settings.admin.import_failed_alert", "error", msg)[..])
+	settle(kind)
+settle(kind int):
+	if kind == 2: busy(if VIAF { "import-ferry-connect-btn" } else { "import-connect-btn" }, false, (if VIAF { di("ferry_btn") } else { sa("import_connect_btn") })[..])
+	if kind == 4 || kind == 5: busy("import-fetch-btn", false, str("📥 ", sa("import_fetch_btn")[..])[..])
+	if kind >= 7: busy("import-execute-btn", false, str("📦 ", sa("import_btn")[..])[..])
+arrived(s core::Srv&, kind int, code int, body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	ok := code >= 200 && code < 300
+	if r < 0 || !ok:
+		why := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+		alt := if code == 0 { sa("import_network_error") } else if r < 0 && kind == 1 { page::t1("settings.admin.import_upload_failed_status", "status", str(code)[..]) } else if r < 0 { page::t1("settings.admin.import_bad_response", "status", str(code)[..]) } else { sa(if kind == 1 { "import_upload_failed" } else if kind == 2 { "import_connection_failed" } else if kind == 3 { "import_load_channels_failed" } else if kind < 7 { "import_fetch_failed" } else { "import_failed" }) }
+		msg ~= if why.len > 0 { str(why[..]) } else { alt }
+		part := if r >= 0 && kind == 8 { core::gi(d, r, "messagesImported") } else { 0 }
+		if part > 0: msg.append(str(" ", page::t1("settings.admin.import_write_partial", "count", dcv::commas(part)[..])[..])[..])
+		failed(kind, msg[..])
+		return
+	job := core::gs(d, r, "jobId")
+	if (kind == 4 || kind == 7) && job.len > 0: JOB = job; NEXTP = clock() + (if kind == 4 { 2.0 } else { 1.5 }); RK = kind + 1; return
+	if (kind == 5 || kind == 8) && core::gs(d, r, "state")[..] == "running":
+		NEXTP = clock() + (if kind == 5 { 2.0 } else { 1.5 }); RK = kind
+		if kind == 5: note("import-fetch-status", page::sub(page::sub(page::t1("settings.admin.import_fetch_progress", "messages", dcv::commas(core::gi(d, r, "messages"))[..])[..], "done", str(core::gi(d, r, "channelsDone"))[..])[..], "total", str(core::gi(d, r, "channelsTotal"))[..])[..]); return
+		total := core::gi(d, r, "messagesTotal"); files := core::gi(d, r, "filesCopied")
+		page::text(page::el("import-execute-btn"), str("⏳ ", (if total > 0 { page::sub(page::t1("settings.admin.import_write_progress", "done", dcv::commas(core::gi(d, r, "messagesDone"))[..])[..], "total", dcv::commas(total)[..]) } else { sa("import_importing") })[..], (if files > 0 { str(" · ", page::t1("settings.admin.import_files_progress", "count", dcv::commas(files)[..])[..]) } else { str("") })[..])[..])
+		dom::DIRTY = 1
+		return
+	if kind == 1: bar(100); page::text(page::el("import-upload-status"), sa("import_parsing")[..]); preview(d, r, body, true)
+	if kind == 2: servers(s, d, r)
+	if kind == 3: rooms(d, r)
+	if kind == 4 || kind == 5:
+		skip byte[>..] ~= []
+		c ~= core::kids(d, json::member(d, r, "skipped"))
+		while c >= 0:
+			v, has := json::as_string(d, c)
+			skip.append(str(if skip.len > 0 { ", " } else { "" }, v)[..])
+			c = d.nodes[c].next
+		if skip.len > 0: panels::toast(page::t1(if VIAF { "modals.discord_import.skipped_channels_ferry" } else { "modals.discord_import.skipped_channels" }, "names", skip[..])[..], "error")
+		preview(d, r, body, false)
+	if kind >= 7: finish(s, d, r)
+	settle(kind)
+step(s core::Srv&):
+	for i s.fpick.len:
+		k := find(s.fpick[i][..], "|")
+		if k <= 0 || s.fpick[i][0..k] != "18": continue
+		p := vfmt::cp(s.fpick[i][k + 1..s.fpick[i].len]); s.fpick[i].clear()
+		file(s, p[..])
+	if BACK > 0.0 && clock() >= BACK: BACK = 0.0; show("import-dropzone", true); show("import-upload-progress", false); bar(100)
+	if RQ.len == 0 && (RK == 5 || RK == 8) && clock() >= NEXTP: RQ.push(net::http_start("GET", str(s.base[..], "/api/import/discord/", if RK == 5 { "fetch/" } else { "execute/" }, abk::enc(JOB[..])[..])[..], abk::hdr(s, false)[..], ""))
+	if RQ.len == 0: return
+	if net::http_pump(RQ[0]) == net::HTTP_PENDING:
+		if RK != 1 || RQ[0].req.len == 0: return
+		pct := clamp(100 - RQ[0].c.wbuf.len * 100 / RQ[0].req.len, 0, 100) as int
+		if pct > 0 && dom::attrv(page::el("import-progress-fill"), "data-pct") != str(pct)[..]: page::attr(page::el("import-progress-fill"), "data-pct", str(pct)[..]); bar(pct); page::text(page::el("import-upload-status"), page::t1("settings.admin.import_uploading_pct", "pct", str(pct)[..])[..])
+		return
+	kind := RK; code := RQ[0].status; body := copy(RQ[0].body)
+	RQ.clear(); RK = 0
+	arrived(s, kind, code, body[..])
+```

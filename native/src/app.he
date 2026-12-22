@@ -14,6 +14,9 @@ use input_hook
 use musui
 use gnm
 use cam
+use impd
+use npv
+use rail
 use codec.wav
 use os
 use gfx
@@ -190,6 +193,7 @@ joined(s core::Srv&, i int) bool: i > 0 && s.msgs[i].uid == s.msgs[i - 1].uid &&
 tint(uid int) ui::Color: p := [0x7c6cff, 0x4fd1c5, 0xf6ad55, 0xfc8181, 0x63b3ed, 0xb794f4, 0x68d391]; col(p[(uid % 7 + 7) % 7])
 whow(s core::Srv&) f32: if s.smode == 0 { WHO } else { 340.0 }
 LPOP ~= -1000000.0
+LOOK ~= -2
 popok(s core::Srv&) bool:
 	v := prefs::get(s, "ctl.notif-popup-cooldown", "0")
 	if v[..] == "-1": return false
@@ -203,14 +207,14 @@ popok(s core::Srv&) bool:
 	true
 notify(a App&):
 	for i a.srv.len:
-		k ~= 0
-		while k + 2 < a.srv[i].alerts.len:
-			if !a.quiet && (!gfx::focused() || i != a.at || a.srv[i].alerts[k + 2][..] == "0") && popok(a.srv[i]):
-				shell::NOTES += 1
-				if os_kind() == 0: proc::spawn(["notify-send", "-a", "Haven", "--", a.srv[i].alerts[k][..], a.srv[i].alerts[k + 1][..]], "")
-				else if os_kind() == 1: proc::spawn(["osascript", "-e", "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run", a.srv[i].alerts[k][..], a.srv[i].alerts[k + 1][..]], "")
-			k += 3
-		a.srv[i].alerts.clear()
+		for k a.srv[i].reads.len: shell::unpost(a.srv[i].base[..], a.srv[i].reads[k][..])
+		k ~= 0; away := i != a.at || !gfx::focused(); name := if i == a.at { str("") } else { str(npv::clip(rail::label(a.srv[i])[..], 80, 80), " · ") }
+		while k + 3 < a.srv[i].pops.len:
+			mode := copy(a.srv[i].pops[k + 3])
+			due := if mode[..] == "message" { away || a.srv[i].pops[k + 2][..] != a.srv[i].cur[..] } else if mode[..] == "unfocused" { away } else if mode[..] == "hidden" { i != a.at || a.hid || gfx::MIN } else { true }
+			if due && (mode[..] == "unfocused" || popok(a.srv[i])): shell::post(a.srv[i].base[..], a.srv[i].pops[k + 2][..], str(name, a.srv[i].pops[k])[..], a.srv[i].pops[k + 1][..])
+			k += 4
+		a.srv[i].reads.clear(); a.srv[i].pops.clear(); a.srv[i].alerts.clear()
 inside(p float2, r ui::Rect) bool: p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
 open_url(s core::Srv&, u const byte[:]):
 	if core::is_sealed(u) || md::starts(u, "/uploads/"): GRAB.clear(); GRAB.append(u); return
@@ -1384,9 +1388,8 @@ step(a App&, g Art&, n int, panel int = 0) int:
 	if live: sb_step(g, a.srv[a.at], a.sbw)
 	if live: mus_step(g, a.srv[a.at], (musui::MVOL as f32) / 100.0)
 	for i a.srv.len { a.srv[i].rp = a.rping }
-	if gfx::focused() != a.foc:
-		a.foc = gfx::focused()
-		for i a.srv.len { core::focus(a.srv[i], a.foc) }
+	look := if gfx::focused() { a.at } else { -1 }
+	if look != LOOK: a.foc = gfx::focused(); LOOK = look; for i a.srv.len { core::focus(a.srv[i], i == look) }
 	if g.sbpl.len > 0:
 		if a.sst == 0: rtc::a_init(0x10 as! u32); a.sst = rtc::speaker()
 		rtc::a_put(a.sst, bytes_of(g.sbpl[..])); a.slast = clock() + (g.sbpl.len as real) / 48000.0; g.sbpl.clear()
@@ -1397,7 +1400,7 @@ step(a App&, g Art&, n int, panel int = 0) int:
 	notify(a)
 	if live && sheet::step(g.sh, a.srv[a.at]): a.idle = 3
 	if live && a.pick: picked(a)
-	if live { for i drops.len { stage(a.srv[a.at], drops[i][..], panel) } }
+	if live && drops.len > 0 && impd::dropping() { impd::file(a.srv[a.at], drops[0][..]) } else if live { for i drops.len { stage(a.srv[a.at], drops[i][..], panel) } }
 	rv
 tail(a App&, g Art&):
 	live := signed(a)

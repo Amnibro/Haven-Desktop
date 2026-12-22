@@ -11,21 +11,27 @@ use vfmt
 use hv_dom
 use hv_input
 use pickers
+use pers
+use fry
+use usr
 KIND ~= 0
 AT ~= 0
 CUR ~= 0
 SEND ~= false
 QUERY byte[>..] ~= []
 OFF int[>..] ~= []
-composer() int: page::el("message-input")
-id(kind int) const byte[:]: if kind == 1 { "mention-dropdown" } else if kind == 2 { "channel-dropdown" } else if kind == 3 { "emoji-dropdown" } else { "slash-dropdown" }
+BOX ~= 0
+composer() int: if BOX != 0 && dom::valid(BOX) && dom::NODES[BOX].tag != 0 { BOX } else { page::el("message-input") }
+id(kind int) const byte[:]: if kind == 1 { "mention-dropdown" } else if kind == 2 { "channel-dropdown" } else if kind == 3 { "emoji-dropdown" } else if kind == 5 { "persona-dropdown" } else if kind == 7 { "ferry-dropdown" } else { "slash-dropdown" }
 close():
 	if KIND == 0: return
-	for k 4: page::hide(page::el(id(k + 1)))
+	for k [1, 2, 3, 4, 5, 7]: page::hide(page::el(id(k)))
+	home(KIND, page::el("message-input"))
 	KIND = 0
 	dom::DIRTY = 1
 reset():
-	KIND = 0; AT = 0; CUR = 0; SEND = false
+	close()
+	KIND = 0; AT = 0; CUR = 0; SEND = false; BOX = 0
 	OFF.clear(); QUERY.clear()
 items(box int) int[>..]:
 	o int[>..] ~= []
@@ -37,10 +43,21 @@ items(box int) int[>..]:
 mark(box int, k int):
 	it := items(box)
 	for i it.len: page::cls(it[i], "active", i == k)
+home(kind int, field int):
+	box := page::el(id(kind))
+	host := if field != 0 { dom::NODES[field].up as int } else { 0 }
+	if kind > 4 || box == 0 || host == 0 || dom::NODES[box].up as int == host: return
+	dom::detach(box)
+	dom::before(host, box, 0)
 show(kind int, html const byte[:]):
+	if page::el(id(kind)) == 0:
+		fresh := dom::element("div")
+		page::attr(fresh, "id", id(kind)); page::attr(fresh, "class", id(kind))
+		dom::before(dom::NODES[page::el("message-input")].up as int, fresh, 0)
 	box := page::el(id(kind))
 	if box == 0: return
-	for k 4: if k + 1 != kind: page::hide(page::el(id(k + 1)))
+	for k [1, 2, 3, 4, 5, 7]: if k != kind: page::hide(page::el(id(k)))
+	home(kind, composer())
 	page::fill(box, html)
 	page::show(box, "block")
 	KIND = kind
@@ -64,30 +81,22 @@ nrank(name const byte[:], q const byte[:]) int:
 	p := n[at - 1]
 	if p == ' ' || p == '\t' || p == '\n' || p == '.' || p == '_' || p == '-' { 2 } else { 3 }
 best(a int, b int) int: if a < 0 { b } else if b < 0 { a } else { min(a, b) }
-pack(rank int, group int, i int, g int) i64: ((rank as i64) << 40) | ((group as i64) << 32) | ((i as i64) << 16) | (g as i64)
-merge(rows byte[>..][>..]&, order i64[>..]&) byte[>..]:
-	o byte[>..] ~= []
-	for k order.len:
-		g := (order[k] & 65535) as int
-		o.append(rows[g * 2][..])
-		o.append(if k == 0 { " active" } else { "" })
-		o.append(rows[g * 2 + 1][..])
-	o
+ASKED ~= 0.0
 people(s core::Srv&) bool:
 	q := QUERY[..]
 	me := vmsg::me(s)
 	can := vmsg::has(me, "mention_everyone")
-	rows byte[>..][>..] ~= []
-	order i64[>..] ~= []
+	o byte[>..] ~= []; kin byte[>..] ~= []
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(s.mem[..], d)
 	ck i64[>..] ~= []
 	mn int[>..] ~= []
 	m ~= if root >= 0 { core::kids(d, root) } else { -1 }
+	if m < 0 && clock() - ASKED > 3.0: ASKED = clock(); core::fire(s, "get-channel-members", core::arg(s.cur[..], "")[..])
 	while m >= 0:
 		a := core::gs(d, m, "username")
 		b := core::gs(d, m, "loginName")
-		r := best(nrank(a[..], q), nrank(b[..], q))
+		r := best(best(nrank(a[..], q), nrank(b[..], q)), nrank(usr::nick(s, core::gi(d, m, "id"), "")[..], q))
 		if r >= 0: ck.push(((r as i64) << 32) | (mn.len as i64)); mn.push(m)
 		m = d.nodes[m].next
 	sort(ck[..])
@@ -95,8 +104,7 @@ people(s core::Srv&) bool:
 		k ~= 0
 		for opt ["everyone", "here"]:
 			if starts_with(opt, q):
-				rows.push(str("<div class=\"mention-item")); rows.push(str("\" data-username=\"", opt, "\" data-everyone=\"1\"><strong>@", opt, "</strong> <span class=\"mention-item-handle\">", vmsg::tr(str("settings.admin.mention_", opt, "_desc")[..])[..], "</span></div>"))
-				order.push(pack(nrank(opt, q), 1, k, rows.len / 2 - 1))
+				o.append(str("<div class=\"mention-item", if ck.len == 0 && k == 0 { " active" } else { "" }, "\" data-username=\"", opt, "\" data-everyone=\"1\"><strong>@", opt, "</strong> <span class=\"mention-item-handle\">", vmsg::tr(str("settings.admin.mention_", opt, "_desc")[..])[..], "</span></div>")[..])
 				k += 1
 		rd json::Doc ~= json::Doc{}
 		rr, re := json::parse(s.roles[..], rd)
@@ -108,23 +116,22 @@ people(s core::Srv&) bool:
 			if name.len > 0 && !off && find(pick::low(name[..])[..], q) >= 0:
 				color := core::gs(rd, x, "color")
 				dot := if color.len > 0 { str("<span class=\"mention-role-dot\" style=\"background:", vfmt::e(color[..])[..], "\"></span>") } else { str("") }
-				rows.push(str("<div class=\"mention-item")); rows.push(str("\" data-username=\"", vfmt::e(name[..])[..], "\" data-role=\"1\">", dot[..], "<strong>@", vfmt::e(name[..])[..], "</strong> <span class=\"mention-item-handle\">", vmsg::tr("settings.admin.mention_role_desc")[..], "</span></div>"))
-				order.push(pack(nrank(name[..], q), 2, shown, rows.len / 2 - 1))
+				o.append(str("<div class=\"mention-item", if ck.len == 0 && k == 0 && shown == 0 { " active" } else { "" }, "\" data-username=\"", vfmt::e(name[..])[..], "\" data-role=\"1\">", dot[..], "<strong>@", vfmt::e(name[..])[..], "</strong> <span class=\"mention-item-handle\">", vmsg::tr("settings.admin.mention_role_desc")[..], "</span></div>")[..])
 				shown += 1
 			x = rd.nodes[x].next
 	taken ~= 0
 	while taken < ck.len && taken < 8:
 		u := mn[(ck[taken] & 4294967295) as int]
-		name := core::gs(d, u, "username")
+		user := core::gs(d, u, "username")
 		login := core::gs(d, u, "loginName")
-		who := if login.len > 0 { str(login[..]) } else { str(name[..]) }
+		who := if login.len > 0 { str(login[..]) } else { str(user[..]) }
+		name := usr::nick(s, core::gi(d, u, "id"), if user.len > 0 { user[..] } else { who[..] })
 		suffix := if who.len > 0 && pick::low(name[..])[..] != pick::low(who[..])[..] { str(" <span class=\"mention-item-handle\">@", vfmt::e(who[..])[..], "</span>") } else { str("") }
-		rows.push(str("<div class=\"mention-item")); rows.push(str("\" data-username=\"", vfmt::e(who[..])[..], "\">", vfmt::e(name[..])[..], suffix[..], "</div>"))
-		order.push(pack((ck[taken] >> 32) as int, 0, taken, rows.len / 2 - 1))
+		kin.append(str("<div class=\"mention-item", if o.len == 0 && taken == 0 { " active" } else { "" }, "\" data-username=\"", vfmt::e(who[..])[..], "\">", vfmt::e(name[..])[..], suffix[..], "</div>")[..])
 		taken += 1
-	if order.len == 0: return false
-	sort(order[..])
-	show(1, merge(rows, order)[..])
+	o.append(kin[..])
+	if o.len == 0: return false
+	show(1, o[..])
 	true
 mention(s core::Srv&, v const byte[:], cur int) bool:
 	i := last(v, cur, '@')
@@ -290,7 +297,10 @@ input(s core::Srv&, n int):
 	v := hin::value(n)
 	cur := clamp(hin::CARET, 0, v.len)
 	CUR = cur
-	if mention(s, v, cur) || channel(s, v, cur) || emoji(s, v, cur, n) || slash(s, v): return
+	if KIND != 0 && BOX != n: close()
+	BOX = n
+	main := n == page::el("message-input")
+	if mention(s, v, cur) || channel(s, v, cur) || emoji(s, v, cur, n) || (!dom::iscls(n, "edit-textarea") && slash(s, v)) || (main && (pers::offer(s, v) || fry::offer(s, v))): return
 	close()
 splice(at int, ins const byte[:], tail int):
 	box := composer()
@@ -303,6 +313,8 @@ splice(at int, ins const byte[:], tail int):
 	dom::DIRTY = 1
 	close()
 accept(it int):
+	if KIND == 5: pers::accept(it); return
+	if KIND == 7: fry::accept(it); return
 	box := composer()
 	tail := if hin::FOCUSED == box { hin::CARET } else { CUR }
 	if KIND == 1: splice(AT, str("@", dom::attrv(it, "data-username"), " ")[..], tail)

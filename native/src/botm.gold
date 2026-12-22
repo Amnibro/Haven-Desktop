@@ -1,0 +1,308 @@
+into botm.he
+lang he
+namespace botm
+use std, json, os, gfx, net.http
+
+```he
+use core
+use page
+use vmsg
+use vfmt
+use abk
+use cty
+use shell
+use hv_dom
+use hv_input
+use modals
+use panels
+use mem
+use lprev
+use rac
+LIST byte[>..] ~= []
+SEL ~= 0
+BOTS byte[>..] ~= []
+BSEL ~= 0
+TOK byte[>..] ~= []
+TOKID ~= 0
+AQ int[>..] ~= []
+AK int[>..] ~= []
+AV int[>..] ~= []
+HQ net::Http[>..] ~= []
+HK int[>..] ~= []
+HV int[>..] ~= []
+TICK ~= 0.0
+bm(k const byte[:]) byte[>..]: vmsg::tr(str("modals.bot_mgmt.", k)[..])
+mr(k const byte[:]) byte[>..]: vmsg::tr(str("media_runtime.bot.", k)[..])
+ba(k const byte[:]) byte[>..]: vmsg::tr(str("bot_accounts.", k)[..])
+reset(): LIST.clear(); SEL = 0; BOTS.clear(); BSEL = 0; TOK.clear(); TOKID = 0; AQ.clear(); AK.clear(); AV.clear(); HQ.clear(); HK.clear(); HV.clear(); TICK = 0.0
+pic(s core::Srv&, url const byte[:]) byte[>..]: if starts_with(url, "/uploads/") { str(url) } else if starts_with(url, "http://") || starts_with(url, "https://") { lprev::src(s, url) } else { str("") }
+face(s core::Srv&, url const byte[:], px int) byte[>..]:
+	src := pic(s, url); box := str("width:", px, "px;height:", px, "px;border-radius:50%")
+	if src.len > 0: return str("<img src=\"", vfmt::e(src[..])[..], "\" style=\"", box[..], ";object-fit:cover;flex-shrink:0\">")
+	str("<span style=\"", box[..], ";background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:", if px == 20 { "0.625rem" } else { "24px" }, ";flex-shrink:0;color:#fff\">🤖</span>")
+blank(id const byte[:], html const byte[:]): page::fill(page::el(id), str("<p class=\"muted-text\" style=\"padding:20px;text-align:center\">", html, "</p>")[..]); dom::DIRTY = 1
+up(id const byte[:]) bool: n := page::el(id); n != 0 && page::visible(n)
+pickrow(d json::Doc&, raw const byte[:], id int) int:
+	if raw.len == 0 || id == 0: return -1
+	r, e := json::parse(raw, d)
+	c ~= if r >= 0 { core::kids(d, r) } else { -1 }
+	while c >= 0 && core::gi(d, c, "id") != id: c = d.nodes[c].next
+	c
+bots(s core::Srv&):
+	w := vmsg::me(s)
+	if up("bot-account-modal") || (!w.admin && !vmsg::has(w, "manage_bots")): load(s)
+event(s core::Srv&, nm const byte[:], d json::Doc&, r int) bool:
+	if nm != "webhooks-list" || core::gs(d, r, "channelCode").len > 0: return false
+	list := json::member(d, r, "webhooks")
+	LIST = core::node(d, list)
+	o byte[>..] ~= []
+	c ~= core::kids(d, list)
+	while c >= 0:
+		src := pic(s, core::gs(d, c, "avatar_url")[..])
+		o.append(str("<div class=\"role-preview-item\">", (if src.len > 0 { str("<img src=\"", vfmt::e(src[..])[..], "\" style=\"width:20px;height:20px;border-radius:50%;object-fit:cover\">") } else { str("<span class=\"webhook-avatar-icon\" aria-hidden=\"true\">🤖</span>") })[..], " <span style=\"font-weight:600\">", vfmt::e(core::gs(d, c, "name")[..])[..], "</span> <span style=\"opacity:0.5;font-size:0.6875rem\">#", vfmt::e(core::gs(d, c, "channel_name")[..])[..], "</span> <span class=\"webhook-status-icon\" aria-hidden=\"true\">", if core::gb(d, c, "is_active") { "🟢" } else { "🔴" }, "</span></div>")[..])
+		c = d.nodes[c].next
+	box := page::el("webhooks-list")
+	if box != 0: page::fill(box, (if o.len > 0 { o } else { str("<p class=\"muted-text\">", vmsg::tr("settings.admin.no_bots")[..], "</p>") })[..])
+	if up("bot-modal"):
+		side(s)
+		if SEL > 0: detail(s)
+	dom::DIRTY = 1
+	true
+side(s core::Srv&):
+	box := page::el("bot-list-sidebar")
+	if box == 0: return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(LIST[..], d)
+	o byte[>..] ~= []
+	c ~= if r >= 0 { core::kids(d, r) } else { -1 }
+	while c >= 0:
+		id := core::gi(d, c, "id")
+		o.append(str("<div class=\"role-sidebar-item", if id == SEL { " active" } else { "" }, "\" data-bot-id=\"", id, "\">", face(s, core::gs(d, c, "avatar_url")[..], 20)[..], "<span style=\"overflow:hidden;text-overflow:ellipsis;white-space:nowrap\">", vfmt::e(core::gs(d, c, "name")[..])[..], "</span></div>")[..])
+		c = d.nodes[c].next
+	page::fill(box, o[..])
+	dom::DIRTY = 1
+rooms(s core::Srv&, cur int) byte[>..]:
+	o byte[>..] ~= []
+	for i s.chans.len:
+		if s.chans[i].dm || s.chans[i].parent > 0: continue
+		o.append(str("<option value=\"", s.chans[i].id, "\"", if s.chans[i].id == cur { " selected" } else { "" }, "># ", vfmt::e(s.chans[i].name[..])[..], "</option>")[..])
+		for k s.chans.len: if !s.chans[k].dm && s.chans[k].parent > 0 && s.chans[k].parent == s.chans[i].id: o.append(str("<option value=\"", s.chans[k].id, "\"", if s.chans[k].id == cur { " selected" } else { "" }, ">\xc2\xa0\xc2\xa0\xc2\xa0\xc2\xa0↳ ", vfmt::e(s.chans[k].name[..])[..], "</option>")[..])
+	o
+label(text const byte[:], hint const byte[:] = "") byte[>..]: str("<label class=\"settings-label\">", text, (if hint.len > 0 { str(" <span style=\"font-size:0.625rem;color:var(--text-muted)\">", hint, "</span>") } else { str("") })[..], "</label>")
+detail(s core::Srv&):
+	d json::Doc ~= json::Doc{}
+	c := pickrow(d, LIST[..], SEL)
+	if c < 0: SEL = 0; blank("bot-detail-panel", vmsg::tr("settings.admin.bots_select_hint")[..]); return
+	adm := if vmsg::me(s).admin { "" } else { " disabled" }
+	av := core::gs(d, c, "avatar_url"); tok := core::gs(d, c, "token"); on := core::gb(d, c, "is_active"); src := pic(s, av[..])
+	o ~= str("<div class=\"role-detail-scroll\"><div class=\"role-detail-form\">", label(bm("avatar_label")[..])[..], "<div class=\"bot-avatar-row\" style=\"display:flex;align-items:center;gap:10px;margin-bottom:8px\"><div class=\"bot-avatar-preview\" style=\"width:48px;height:48px;border-radius:50%;overflow:hidden;border:2px solid var(--border);background:var(--bg-tertiary);flex-shrink:0;display:flex;align-items:center;justify-content:center\">", (if src.len > 0 { str("<img src=\"", vfmt::e(src[..])[..], "\" style=\"width:100%;height:100%;object-fit:cover\">") } else { str("<span style=\"font-size:1.5rem\">🤖</span>") })[..], "</div>")
+	o.append(str("<div style=\"display:flex;flex-direction:column;gap:4px\"><button class=\"btn-xs btn-accent\" id=\"bot-upload-avatar-btn\">📷 ", bm("upload_avatar_btn")[..], "</button><button class=\"btn-xs\" id=\"bot-remove-avatar-btn\"", if av.len > 0 { "" } else { " disabled" }, ">", bm("remove_avatar_btn")[..], "</button></div></div>")[..])
+	o.append(str(label(bm("name_label")[..])[..], "<input type=\"text\" id=\"bot-detail-name\" value=\"", vfmt::e(core::gs(d, c, "name")[..])[..], "\" maxlength=\"32\" class=\"settings-text-input\" style=\"width:100%;margin-bottom:8px\">", label(bm("channel_label")[..])[..], "<select id=\"bot-detail-channel\" class=\"settings-select\" style=\"width:100%;margin-bottom:8px\">", rooms(s, core::gi(d, c, "channel_id"))[..], "</select>")[..])
+	o.append(str(label(bm("status_label")[..])[..], "<label class=\"toggle-row\" style=\"margin-bottom:8px\"><span>", if on { "🟢 " } else { "🔴 " }, bm(if on { "status_active" } else { "status_disabled" })[..], "</span><button class=\"btn-xs\" id=\"bot-detail-toggle\">", bm(if on { "disable_btn" } else { "enable_btn" })[..], "</button></label>")[..])
+	o.append(str(label(bm("webhook_url_label")[..])[..], "<div style=\"display:flex;gap:4px;align-items:center;margin-bottom:8px\"><code style=\"flex:1;font-size:0.6875rem;padding:6px 8px;background:var(--bg-input);border-radius:4px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap\">", (if tok.len > 0 { vfmt::e(str(s.base[..], "/api/webhooks/", tok[..])[..]) } else { mr("hidden") })[..], "</code><button class=\"btn-xs\" id=\"bot-detail-copy-url\" title=\"", bm("copy_url_title")[..], "\"", if tok.len > 0 { "" } else { " disabled" }, ">📋</button></div>")[..])
+	o.append(str(label(bm("token_label")[..])[..], "<div style=\"font-size:0.6875rem;font-family:monospace;padding:4px 8px;background:var(--bg-input);border-radius:4px;color:var(--text-muted);margin-bottom:12px\">", (if tok.len > 0 { str(vfmt::e(tok[0..min(12, tok.len)])[..], "••••••••••••") } else { mr("hidden") })[..], "</div>")[..])
+	o.append(str(label(str("📡 ", mr("callback_url")[..])[..], mr("callback_url_hint")[..])[..], "<input type=\"url\" id=\"bot-detail-callback-url\" value=\"", vfmt::e(core::gs(d, c, "callback_url")[..])[..], "\" placeholder=\"https://mybot.example.com/haven-events\" class=\"settings-text-input\" style=\"width:100%;margin-bottom:8px\">", label(str("🔑 ", mr("callback_secret")[..])[..], mr("callback_secret_hint")[..])[..], "<input type=\"text\" id=\"bot-detail-callback-secret\" value=\"", vfmt::e(core::gs(d, c, "callback_secret")[..])[..], "\" placeholder=\"my-secret-key\" class=\"settings-text-input\" style=\"width:100%;margin-bottom:12px\">")[..])
+	o.append(str(label(str("🛡️ ", mr("moderation")[..])[..], mr("moderation_hint")[..])[..], "<label class=\"toggle-row\" style=\"margin-bottom:12px\"><input type=\"checkbox\" id=\"bot-detail-can-moderate\"", if core::gb(d, c, "can_moderate") { " checked" } else { "" }, adm, "><span>", mr("allow_moderation")[..], "</span></label>", label(mr("voice_access")[..], mr("voice_access_hint")[..])[..], "<label class=\"toggle-row\" style=\"margin-bottom:12px\"><input type=\"checkbox\" id=\"bot-detail-can-use-voice\"", if core::gb(d, c, "can_use_voice") { " checked" } else { "" }, adm, "><span>", mr("allow_voice")[..], "</span></label></div></div>")[..])
+	o.append(str("<div class=\"role-detail-actions\"><button class=\"btn-sm btn-accent\" id=\"bot-detail-save\" style=\"flex:1\">💾 ", bm("save_btn")[..], "</button><button class=\"btn-sm btn-danger\" id=\"bot-detail-delete\">🗑 ", bm("delete_btn")[..], "</button></div>")[..])
+	page::fill(page::el("bot-detail-panel"), o[..])
+	dom::DIRTY = 1
+ask(s core::Srv&, kind int, ev const byte[:], body const byte[:], v int = 0): if s.ss.len > 0: AQ.push(net::sio_call(s.ss[0], ev, body)); AK.push(kind); AV.push(v)
+load(s core::Srv&): ask(s, 1, "get-bots", "{}")
+hall(s core::Srv&, id int): ask(s, 4, "get-member-channels", str("{\"userId\":", id, "}")[..], id)
+roster(s core::Srv&):
+	box := page::el("bot-account-list")
+	if box == 0: return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(BOTS[..], d)
+	o byte[>..] ~= []
+	c ~= if r >= 0 { core::kids(d, r) } else { -1 }
+	while c >= 0:
+		id := core::gi(d, c, "id")
+		o.append(str("<div class=\"role-sidebar-item", if id == BSEL { " active" } else { "" }, "\" data-bot-account=\"", id, "\">", face(s, core::gs(d, c, "avatar")[..], 20)[..], " <span style=\"overflow:hidden;text-overflow:ellipsis;white-space:nowrap\">", vfmt::e(core::gs(d, c, "name")[..])[..], "</span>", (if core::gb(d, c, "disabled") { str(" <span class=\"muted-text\" style=\"margin-left:auto\">", ba("disabled")[..], "</span>") } else { str("") })[..], "</div>")[..])
+		c = d.nodes[c].next
+	page::fill(box, (if o.len > 0 { o } else { str("<p class=\"muted-text\" style=\"padding:8px\">", ba("none")[..], "</p>") })[..])
+	dom::DIRTY = 1
+account(s core::Srv&):
+	d json::Doc ~= json::Doc{}
+	c := pickrow(d, BOTS[..], BSEL)
+	if c < 0: return
+	w := vmsg::me(s); off := core::gb(d, c, "disabled"); av := core::gs(d, c, "avatar"); edit := core::gb(d, c, "editCreators"); by := core::gs(d, json::member(d, c, "madeBy"), "name")
+	o ~= str("<div class=\"role-detail-form\">", label(ba("picture")[..])[..], "<div style=\"display:flex;align-items:center;gap:10px;margin-bottom:8px\">", face(s, av[..], 48)[..], "<div style=\"display:flex;flex-direction:column;gap:4px\"><button class=\"btn-xs btn-accent\" id=\"ba-upload\">📷 ", ba("upload")[..], "</button><button class=\"btn-xs\" id=\"ba-remove-pic\"", if av.len > 0 { "" } else { " disabled" }, ">", ba("remove")[..], "</button></div></div>")
+	o.append(str(label(ba("name")[..])[..], "<div style=\"display:flex;gap:6px;margin-bottom:4px\"><input type=\"text\" id=\"ba-name\" value=\"", vfmt::e(core::gs(d, c, "name")[..])[..], "\" maxlength=\"20\" class=\"settings-text-input\" style=\"flex:1\"><button class=\"btn-xs\" id=\"ba-rename\">", ba("rename")[..], "</button></div>", (if by.len > 0 { str("<small class=\"settings-hint\">", vfmt::e(page::t1("bot_accounts.made_by", "name", by[..])[..])[..], "</small>") } else { str("") })[..])[..])
+	o.append(str("<label class=\"settings-label\" style=\"margin-top:8px\">", ba("status")[..], "</label><label class=\"toggle-row\" style=\"margin-bottom:8px\"><span>", if off { "🔴 " } else { "🟢 " }, ba(if off { "disabled" } else { "enabled" })[..], "</span><button class=\"btn-xs\" id=\"ba-toggle\">", ba(if off { "enable" } else { "disable" })[..], "</button></label>")[..])
+	if core::gb(d, c, "canAuditStream"): o.append(str("<label class=\"toggle-row\"><span>", ba("audit_stream")[..], "</span><input type=\"checkbox\" id=\"ba-audit-stream\"", if core::gb(d, c, "auditStream") { " checked" } else { "" }, "></label><small class=\"settings-hint\" style=\"display:block\">", ba("audit_stream_hint")[..], "</small><small class=\"settings-hint\" style=\"display:block;margin-bottom:8px\">", ba("audit_stream_text_hint")[..], "</small>")[..])
+	o.append(str(label(ba("token")[..])[..], (if TOKID == BSEL && TOK.len > 0 { str("<small class=\"settings-hint\" style=\"color:var(--warning)\">", ba("token_once")[..], "</small><div style=\"display:flex;gap:4px;align-items:center;margin:4px 0 8px\"><code id=\"ba-token\" style=\"flex:1;font-size:0.6875rem;padding:6px 8px;background:var(--bg-input);border-radius:4px;overflow-wrap:anywhere\">", vfmt::e(TOK[..])[..], "</code><button class=\"btn-xs\" id=\"ba-copy\">📋</button></div>") } else { str("<small class=\"settings-hint\">", ba("token_hidden")[..], "</small>") })[..], " <button class=\"btn-xs\" id=\"ba-regenerate\" style=\"margin:4px 0 12px\">", ba("regenerate")[..], "</button>")[..])
+	o.append(str(label(ba("creators")[..])[..], "<small class=\"settings-hint\">", ba("creators_hint")[..], "</small><small class=\"settings-hint\" style=\"display:block\">", ba("creators_roles_hint")[..], "</small><div style=\"margin:6px 0\">")[..])
+	k ~= core::kids(d, json::member(d, c, "creators"))
+	if k < 0: o.append(str("<p class=\"muted-text\">", ba("no_creators")[..], "</p>")[..])
+	while k >= 0:
+		o.append(str("<div class=\"bot-account-row\"><span>", vfmt::e(core::gs(d, k, "name")[..])[..], "</span>", (if edit { str("<button class=\"btn-xs\" data-remove-creator=\"", core::gi(d, k, "id"), "\">", ba("remove")[..], "</button>") } else { str("") })[..], "</div>")[..])
+		k = d.nodes[k].next
+	o.append(str("</div>", (if edit { str("<div style=\"display:flex;gap:6px;margin-bottom:12px\"><input type=\"text\" id=\"ba-creator-name\" placeholder=\"", ba("username")[..], "\" class=\"settings-text-input\" style=\"flex:1\"><button class=\"btn-xs\" id=\"ba-add-creator\">", ba("add")[..], "</button></div>") } else { str("") })[..], label(ba("channels")[..])[..], "<div id=\"ba-channels\" style=\"margin:6px 0 12px\"><p class=\"muted-text\">", vmsg::tr("modals.common.loading")[..], "</p></div><div style=\"display:flex;gap:8px;flex-wrap:wrap;margin-top:8px\">")[..])
+	if w.admin || vmsg::has(w, "promote_user"): o.append(str("<button class=\"btn-sm\" id=\"ba-roles\">👑 ", ba("roles_btn")[..], "</button>")[..])
+	if core::gb(d, c, "canDelete"): o.append(str("<button class=\"btn-sm btn-danger\" id=\"ba-delete\">🗑 ", ba("delete")[..], "</button>")[..])
+	o.append("</div></div>")
+	page::fill(page::el("bot-account-detail"), o[..])
+	dom::DIRTY = 1
+	hall(s, BSEL)
+halls(d json::Doc&, r int):
+	box := page::el("ba-channels")
+	if box == 0: return
+	o byte[>..] ~= []; more byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, r, "channels"))
+	while c >= 0:
+		code := vfmt::e(core::gs(d, c, "code")[..]); name := str(if core::gb(d, c, "sub") { "↳ " } else { "# " }, vfmt::e(core::gs(d, c, "name")[..])[..])
+		if core::gb(d, c, "inChannel"): o.append(str("<div class=\"bot-account-row\"><span>", name[..], "</span>", (if core::gb(d, c, "canRemove") { str("<button class=\"btn-xs\" data-remove-channel=\"", code[..], "\">", ba("remove")[..], "</button>") } else { str("") })[..], "</div>")[..])
+		if core::gb(d, c, "canAdd"): more.append(str("<option value=\"", code[..], "\">", name[..], "</option>")[..])
+		c = d.nodes[c].next
+	if o.len == 0: o = str("<p class=\"muted-text\">", ba("no_channels")[..], "</p>")
+	if more.len > 0: o.append(str("<select class=\"settings-select\" id=\"ba-add-channel\" style=\"width:100%;margin-top:6px\"><option value=\"\">", ba("add_channel")[..], "</option>", more[..], "</select>")[..])
+	page::fill(box, o[..])
+	dom::DIRTY = 1
+copied(id const byte[:], text const byte[:]): gfx::set_clipboard(text); page::text(page::el(id), "✅"); panels::toast(page::tr("common.copied")[..], "success"); dom::DIRTY = 1
+sure(code const byte[:], text const byte[:]): mem::askfor(code, page::tr("modals.common.confirm")[..], text, page::tr("modals.common.confirm")[..], true, false, "")
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "open-bot-editor-btn"): modal::open("bot-modal"); blank("bot-detail-panel", bm("select_or_create")[..]); core::fire(s, "get-webhooks", ""); return true
+	if modal::named(n, "open-bot-accounts-btn"): BSEL = 0; TOK.clear(); TOKID = 0; modal::open("bot-account-modal"); blank("bot-account-detail", ba("select_or_create")[..]); load(s); return true
+	if modal::named(n, "close-bot-modal-btn") || (n != 0 && n == page::el("bot-modal")): modal::close("bot-modal"); dom::DIRTY = 1; return true
+	if modal::named(n, "close-bot-account-modal-btn") || (n != 0 && n == page::el("bot-account-modal")): modal::close("bot-account-modal"); dom::DIRTY = 1; return true
+	if modal::named(n, "create-bot-btn"): mem::askfor("whnew|", page::tr("modals.bot_mgmt.create_title")[..], page::tr("modals.bot_mgmt.create_name_prompt")[..], page::tr("modals.common.confirm")[..], false, true, ""); return true
+	if modal::named(n, "create-bot-account-btn"): mem::askfor("banew|", page::tr("bot_accounts.create_title")[..], page::tr("bot_accounts.create_prompt")[..], page::tr("modals.common.confirm")[..], false, true, ""); return true
+	row := modal::owner(n, "data-bot-id")
+	if row != 0 && modal::inside(page::el("bot-list-sidebar"), n): SEL = cfn_num(dom::attrv(row, "data-bot-id")); side(s); detail(s); return true
+	acc := modal::owner(n, "data-bot-account")
+	if acc != 0: BSEL = cfn_num(dom::attrv(acc, "data-bot-account")); TOK.clear(); TOKID = 0; roster(s); account(s); return true
+	if SEL > 0 && modal::inside(page::el("bot-detail-panel"), n): return hook(s, n)
+	if BSEL > 0 && modal::inside(page::el("bot-account-detail"), n): return bot(s, n)
+	false
+cfn_num(t const byte[:]) int: v, ok := parse_int(t); if ok { v as int } else { 0 }
+hook(s core::Srv&, n int) bool:
+	d json::Doc ~= json::Doc{}
+	c := pickrow(d, LIST[..], SEL)
+	if c < 0: return false
+	if modal::named(n, "bot-remove-avatar-btn"): core::fire(s, "update-webhook", str("{\"id\":", SEL, ",\"avatar_url\":\"\"}")[..]); return true
+	if modal::named(n, "bot-detail-toggle"): core::fire(s, "toggle-webhook", str("{\"id\":", SEL, "}")[..]); return true
+	if modal::named(n, "bot-detail-copy-url"):
+		tok := core::gs(d, c, "token")
+		if tok.len > 0: copied("bot-detail-copy-url", str(s.base[..], "/api/webhooks/", tok[..])[..]); TICK = clock() + 1.5
+		return true
+	if modal::named(n, "bot-detail-delete"): sure(str("whdel|", SEL)[..], page::t1("media_runtime.bot.delete_confirm", "name", core::gs(d, c, "name")[..])[..]); return true
+	if modal::named(n, "bot-detail-save"):
+		typed := hin::value(page::el("bot-detail-name")); name := vfmt::trim(typed[..]); cu := hin::value(page::el("bot-detail-callback-url")); cs := hin::value(page::el("bot-detail-callback-secret"))
+		if name.len == 0: panels::toast(page::tr("media_runtime.bot.name_required")[..], "error"); return true
+		m := page::el("bot-detail-can-moderate"); v := page::el("bot-detail-can-use-voice")
+		core::fire(s, "update-webhook", str("{\"id\":", SEL, ",\"name\":", core::jq(name)[..], ",\"channel_id\":", cfn_num(hin::value(page::el("bot-detail-channel"))[..]), ",\"callback_url\":", core::jq(vfmt::trim(cu[..]))[..], ",\"callback_secret\":", core::jq(vfmt::trim(cs[..]))[..], if dom::hasattr(m, "disabled") { "" } else if dom::hasattr(m, "checked") { ",\"can_moderate\":1" } else { ",\"can_moderate\":0" }, if dom::hasattr(v, "disabled") { "" } else if dom::hasattr(v, "checked") { ",\"can_use_voice\":1" } else { ",\"can_use_voice\":0" }, "}")[..])
+		return true
+	false
+send(s core::Srv&, kind int, ev const byte[:], more const byte[:] = ""): ask(s, kind, ev, str("{\"botId\":", BSEL, more, "}")[..], BSEL)
+bot(s core::Srv&, n int) bool:
+	d json::Doc ~= json::Doc{}
+	c := pickrow(d, BOTS[..], BSEL)
+	if c < 0: return false
+	name := core::gs(d, c, "name")
+	if modal::named(n, "ba-remove-pic"): HQ.push(net::http_start("POST", str(s.base[..], "/api/remove-avatar")[..], abk::hdr(s, true)[..], str("{\"botId\":", BSEL, "}")[..])); HK.push(2); HV.push(BSEL); return true
+	if modal::named(n, "ba-rename"):
+		typed := hin::value(page::el("ba-name"))
+		send(s, 0, "rename-bot", str(",\"name\":", core::jq(vfmt::trim(typed[..]))[..])[..])
+		return true
+	if modal::named(n, "ba-toggle"): send(s, 0, "set-bot-disabled", if core::gb(d, c, "disabled") { ",\"disabled\":false" } else { ",\"disabled\":true" }); return true
+	if modal::named(n, "ba-copy"): copied("ba-copy", TOK[..]); return true
+	if modal::named(n, "ba-regenerate"): sure(str("bareg|", BSEL)[..], page::t1("bot_accounts.regenerate_confirm", "name", name[..])[..]); return true
+	if modal::named(n, "ba-delete"): sure(str("badel|", BSEL)[..], page::t1(if core::gb(d, c, "hasMessages") { "bot_accounts.delete_confirm_posts" } else { "bot_accounts.delete_confirm" }, "name", name[..])[..]); return true
+	if modal::named(n, "ba-roles"): rac::open(s, BSEL); return true
+	if modal::named(n, "ba-add-creator"): creator(s); return true
+	cut := modal::owner(n, "data-remove-creator")
+	if cut != 0: send(s, 0, "remove-bot-creator", str(",\"userId\":", dom::attrv(cut, "data-remove-creator"))[..]); return true
+	room := modal::owner(n, "data-remove-channel")
+	if room != 0: member(s, dom::attrv(room, "data-remove-channel"), false); return true
+	false
+creator(s core::Srv&):
+	typed := hin::value(page::el("ba-creator-name")); who := vfmt::trim(typed[..])
+	if who.len > 0: send(s, 0, "add-bot-creator", str(",\"username\":", core::jq(who)[..])[..])
+member(s core::Srv&, code const byte[:], on bool): ask(s, 5, "update-channel-members", str("{\"code\":", core::jq(code)[..], ",\"add\":[", (if on { str(BSEL) } else { str("") })[..], "],\"remove\":[", (if on { str("") } else { str(BSEL) })[..], "]}")[..], BSEL)
+changed(s core::Srv&, n int) bool:
+	if n == 0: return false
+	if n == page::el("ba-audit-stream"): send(s, 3, "set-bot-audit-stream", if dom::hasattr(n, "checked") { ",\"on\":true" } else { ",\"on\":false" }); return true
+	if n == page::el("ba-add-channel"):
+		code := hin::value(n)
+		if code.len > 0: member(s, code[..], true)
+		return true
+	false
+confirmed(s core::Srv&, w const byte[:], v const byte[:], typed const byte[:]) bool:
+	name := vfmt::trim(typed)
+	if w == "whdel": SEL = 0; core::fire(s, "delete-webhook", str("{\"id\":", v, "}")[..]); return true
+	if w == "bareg": send(s, 2, "regenerate-bot-token"); return true
+	if w == "badel": send(s, 7, "delete-bot"); return true
+	if w == "whnew":
+		k ~= 0
+		while k < s.chans.len && s.chans[k].dm: k += 1
+		if name.len == 0: return true
+		if k >= s.chans.len: panels::toast(page::tr("modals.bot_mgmt.no_channels")[..], "error"); return true
+		core::fire(s, "create-webhook", str("{\"name\":", core::jq(name)[..], ",\"channel_id\":", s.chans[k].id, ",\"avatar_url\":null}")[..])
+		return true
+	if w == "banew":
+		if name.len > 0: ask(s, 8, "create-bot", str("{\"name\":", core::jq(name)[..], "}")[..])
+		return true
+	false
+acked(s core::Srv&, kind int, v int, raw const byte[:]):
+	d json::Doc ~= json::Doc{}
+	body := str(raw); r := cty::parse(body, d); err := core::gs(d, r, "error")
+	if err.len > 0:
+		if kind == 4:
+			box := page::el("ba-channels")
+			if box != 0 && BSEL == v: page::fill(box, str("<p class=\"muted-text\">", vfmt::e(err[..])[..], "</p>")[..]); dom::DIRTY = 1
+			return
+		if kind == 3:
+			box := page::el("ba-audit-stream")
+			if box != 0 { if dom::hasattr(box, "checked") { page::noattr(box, "checked") } else { page::attr(box, "checked", "") } }
+		panels::toast(err[..], "error")
+		if kind == 5: hall(s, v)
+		return
+	if kind == 1:
+		BOTS = core::node(d, json::member(d, r, "bots"))
+		can := core::gb(d, r, "canCreate")
+		if !can: core::patch(s, "botCreator", if core::kids(d, json::member(d, r, "bots")) >= 0 { "true" } else { "false" })
+		if !up("bot-account-modal"): return
+		page::setstyle(page::el("create-bot-account-btn"), "display", if can { "" } else { "none" })
+		roster(s)
+		account(s)
+	if kind == 2: TOKID = v; TOK = core::gs(d, r, "token"); if BSEL == v: account(s)
+	if kind == 4 && BSEL == v: halls(d, r)
+	if kind == 5: hall(s, v)
+	if kind == 7: BSEL = 0
+	if kind == 8: BSEL = core::gi(d, json::member(d, r, "bot"), "id"); TOKID = BSEL; TOK = core::gs(d, r, "token"); load(s)
+submit(s core::Srv&, n int) bool:
+	if n == 0 || n != page::el("ba-creator-name"): return false
+	creator(s)
+	true
+step(s core::Srv&):
+	if s.ss.len == 0: return
+	if TICK > 0.0 && clock() >= TICK:
+		TICK = 0.0
+		if page::el("bot-detail-copy-url") != 0: page::text(page::el("bot-detail-copy-url"), "📋"); dom::DIRTY = 1
+	for i s.fpick.len:
+		k := find(s.fpick[i][..], "|")
+		if k <= 0 || (s.fpick[i][0..k] != "19" && s.fpick[i][0..k] != "20"): continue
+		web := s.fpick[i][0..k] == "19"
+		p := vfmt::cp(s.fpick[i][k + 1..s.fpick[i].len]); s.fpick[i].clear()
+		HQ.push(abk::form(s, if web { "/api/upload-webhook-avatar" } else { "/api/upload-avatar" }, "avatar", p[..], (if web { str("webhookId=", SEL) } else { str("botId=", BSEL) })[..])); HK.push(if web { 1 } else { 2 }); HV.push(if web { SEL } else { BSEL })
+	b byte[>..] ~= []
+	i ~= 0
+	while i < AQ.len:
+		b.clear()
+		if AQ[i] >= 0 && !net::sio_ack(s.ss[0], AQ[i], b): i += 1; continue
+		kind := AK[i]; v := AV[i]; ok := AQ[i] >= 0
+		remove_at(AQ, i); remove_at(AK, i); remove_at(AV, i)
+		if ok: acked(s, kind, v, b[..])
+	i = 0
+	while i < HQ.len:
+		if net::http_pump(HQ[i]) == net::HTTP_PENDING: i += 1; continue
+		kind := HK[i]; v := HV[i]; code := HQ[i].status; body := copy(HQ[i].body)
+		remove_at(HQ, i); remove_at(HK, i); remove_at(HV, i)
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(body[..], d)
+		url := if r >= 0 { core::gs(d, r, "url") } else { str("") }; err := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+		if (kind == 1 && url.len == 0) || (kind == 2 && (code < 200 || code >= 300)): panels::toast((if err.len > 0 { str(err[..]) } else { page::tr("toasts.upload_failed") })[..], "error"); continue
+		if kind == 1: core::fire(s, "update-webhook", str("{\"id\":", v, ",\"avatar_url\":", core::jq(url[..])[..], "}")[..]); panels::toast(page::tr("media_runtime.bot.avatar_updated")[..], "success")
+		if kind == 2: core::fire(s, "bot-avatar-changed", str("{\"botId\":", v, "}")[..])
+```

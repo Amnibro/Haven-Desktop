@@ -28,12 +28,8 @@ PORT_H net::Http[>..] ~= []
 EXT_H net::Http[>..] ~= []
 TPL_H net::Http[>..] ~= []
 UPD_H net::Http[>..] ~= []
-BOTQ ~= -1
-BOTAQ ~= -1
-FERQ ~= -1
 RMEMQ ~= -1
 PERSQ ~= -1
-GRPQ ~= -1
 DONR net::Http[>..] ~= []
 DONS byte[>..] ~= []
 WSTEP ~= 1
@@ -95,20 +91,6 @@ restore_backup(s core::Srv&):
 	if path.len == 0: panels::toast(page::tr("settings.admin.select_file_first")[..], "error"); return
 	core::upload_as(s, path[..], "/api/admin/restore")
 	panels::toast(page::tr("settings.admin.backup_restoring")[..], "info")
-open_bots(s core::Srv&):
-	modal::open("bot-modal")
-	BOTQ = net::sio_call(s.ss[0], "get-bots", "{}")
-open_bot_accounts(s core::Srv&):
-	modal::open("bot-account-modal")
-	BOTAQ = net::sio_call(s.ss[0], "get-bot-accounts", "{}")
-open_ferry(s core::Srv&):
-	modal::open("ferry-modal")
-	FERQ = net::sio_call(s.ss[0], "ferry:get-config", "{}")
-open_import(s core::Srv&):
-	modal::open("import-modal")
-	show("import-step-upload", true, "block")
-	show("import-step-preview", false)
-	show("import-step-done", false)
 open_role_members(s core::Srv&, rid int, title const byte[:]):
 	t := page::el("role-members-modal-title")
 	if t != 0: page::text(t, title)
@@ -134,9 +116,6 @@ render_role_members(b const byte[:], q const byte[:]):
 	page::fill(list, o[..])
 	dom::DIRTY = 1
 RMEM_DATA byte[>..] ~= []
-open_manage_groups(s core::Srv&):
-	modal::open("manage-groups-modal")
-	GRPQ = net::sio_call(s.ss[0], "get-self-roles", "{}")
 ask(q net::Http[>..]&, s core::Srv&, how const byte[:], path const byte[:]):
 	q.clear()
 	q.push(net::http_start(how, str(s.base[..], path)[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
@@ -260,7 +239,7 @@ click(a app::App&, n int) bool:
 	if modal::named(n, "border-file-input"):
 		if !a.pick: a.pickfor = 12; app::pick_file(a)
 		return true
-	if modal::named(n, "import-file-input") || modal::named(n, "backup-restore-file") || modal::named(n, "template-file"):
+	if modal::named(n, "backup-restore-file") || modal::named(n, "template-file"):
 		if !a.pick: a.pickfor = 0; app::pick_file(a)
 		return true
 	click_s(a.srv[a.at], n)
@@ -297,15 +276,6 @@ click_s(s core::Srv&, n int) bool:
 			cur := dom::attrv(el, "style")
 			show("animate-learn-more-body", find(cur, "none") >= 0, "block")
 		return true
-	if modal::named(n, "manage-groups-btn"): open_manage_groups(s); return true
-	if modal::named(n, "save-groups-btn"):
-		modal::close("manage-groups-modal")
-		panels::toast(page::tr("modals.edit_profile.groups_saved")[..], "success")
-		return true
-	if modal::named(n, "add-persona-btn"):
-		net::sio_emit(s.ss[0], "create-persona", "{\"name\":\"Persona\"}")
-		panels::toast(page::tr("modals.edit_profile.persona_added")[..], "success")
-		return true
 	if modal::named(n, "post-role-menu-btn"): rtool::open(s); return true
 	if modal::named(n, "role-members-close-btn"): modal::close("role-members-modal"); return true
 	if modal::named(n, "cancel-assign-role-btn"): modal::close("assign-role-modal"); return true
@@ -331,32 +301,6 @@ click_s(s core::Srv&, n int) bool:
 		set_srv(s, "giphy_api_key", "")
 		panels::toast(page::tr("settings.admin.giphy_removed")[..], "success")
 		return true
-	if modal::named(n, "open-bot-editor-btn"): open_bots(s); return true
-	if modal::named(n, "close-bot-modal-btn"): modal::close("bot-modal"); return true
-	if modal::named(n, "create-bot-btn"):
-		net::sio_emit(s.ss[0], "create-bot", "{\"name\":\"New Bot\"}")
-		open_bots(s)
-		return true
-	if modal::named(n, "open-bot-accounts-btn"): open_bot_accounts(s); return true
-	if modal::named(n, "close-bot-account-modal-btn"): modal::close("bot-account-modal"); return true
-	if modal::named(n, "create-bot-account-btn"):
-		net::sio_emit(s.ss[0], "create-bot-account", "{\"username\":\"bot\"}")
-		open_bot_accounts(s)
-		return true
-	if modal::named(n, "open-ferry-btn"): open_ferry(s); return true
-	if modal::named(n, "ferry-refresh-btn"):
-		net::sio_emit(s.ss[0], "ferry:reconnect", "{}")
-		open_ferry(s)
-		return true
-	if modal::named(n, "ferry-close-btn"): modal::close("ferry-modal"); return true
-	if modal::named(n, "open-import-btn"): open_import(s); return true
-	if modal::named(n, "close-import-btn"): modal::close("import-modal"); return true
-	if modal::named(n, "import-ferry-connect-btn") || modal::named(n, "import-connect-btn") || modal::named(n, "import-fetch-btn") || modal::named(n, "import-execute-btn"):
-		app::open_url(s, "/app#import")
-		modal::close("import-modal")
-		return true
-	if modal::named(n, "import-back-btn"):
-		show("import-step-preview", false); show("import-step-upload", true, "block"); return true
 	if modal::named(n, "backup-restore-btn"): restore_backup(s); return true
 	if modal::named(n, "template-export-btn"): export_template(s); return true
 	if modal::named(n, "template-apply-btn"): apply_template(s); return true
@@ -463,9 +407,7 @@ changed(s core::Srv&, n int) bool:
 		el := page::el("game-volume-pct")
 		if el != 0: page::text(el, str(v, "%")[..])
 		return true
-	if id == "import-token-risk-ack":
-		show("import-connect-gated", checked("import-token-risk-ack"), "block"); return true
-	if id == "import-discord-token" || id == "import-copy-files" || id == "template-export-posts" || id == "template-export-assets" || id == "template-mode" || id == "template-opt-posts" || id == "template-opt-webhooks" || id == "template-opt-join": return true
+	if id == "template-export-posts" || id == "template-export-assets" || id == "template-mode" || id == "template-opt-posts" || id == "template-opt-webhooks" || id == "template-opt-join": return true
 	if id == "oidc-enabled" || id == "oidc-issuer-url" || id == "oidc-client-id" || id == "oidc-scopes" || id == "oidc-button-label" || id == "oidc-create-users":
 		save_oidc(s); return true
 	if id == "auto-accept-streams" || id == "sidebar-voice-controls" || id == "push-notif-enabled" || id == "desktop-app-activity" || id == "blur-nsfw-topics" || id == "effect-speed-slider" || starts_with(id, "pref-debug-"):
@@ -508,24 +450,6 @@ step(s core::Srv&):
 			write_file_atomic(str(dir[..], "/haven-template.json")[..], bd[..])
 			panels::toast("Saved haven-template.json to Downloads", "success")
 		else: panels::toast(if ok { "Template applied" } else { "Template operation failed" }, if ok { "success" } else { "error" })
-	if BOTQ >= 0:
-		b byte[>..] ~= []
-		if net::sio_ack(s.ss[0], BOTQ, b):
-			BOTQ = -1
-			el := page::el("bot-list")
-			if el != 0: page::fill(el, str("<pre style=\"white-space:pre-wrap;font-size:0.75rem\">", vfmt::e(b[0..min(b.len, 2000)])[..], "</pre>")[..])
-	if BOTAQ >= 0:
-		b byte[>..] ~= []
-		if net::sio_ack(s.ss[0], BOTAQ, b):
-			BOTAQ = -1
-			el := page::el("bot-account-list")
-			if el != 0: page::fill(el, str("<pre style=\"white-space:pre-wrap;font-size:0.75rem\">", vfmt::e(b[0..min(b.len, 2000)])[..], "</pre>")[..])
-	if FERQ >= 0:
-		b byte[>..] ~= []
-		if net::sio_ack(s.ss[0], FERQ, b):
-			FERQ = -1
-			el := page::el("ferry-modal-body")
-			if el != 0: page::fill(el, str("<pre style=\"white-space:pre-wrap;font-size:0.75rem\">", vfmt::e(b[0..min(b.len, 2000)])[..], "</pre>")[..])
 	if RMEMQ >= 0:
 		b byte[>..] ~= []
 		if net::sio_ack(s.ss[0], RMEMQ, b):

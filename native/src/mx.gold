@@ -80,6 +80,9 @@ named(l Look&, text const byte[:]) byte[>..]:
 	if l.b.len == 0: return vfmt::e(text)
 	str("<span class=\"role-gradient", if l.shine { " role-shimmer" } else { "" }, "\" style=\"--role-c1:", l.a[..], ";--role-c2:", l.b[..], "\">", runs(text)[..], "</span>")
 fill(l Look&, fallback const byte[:]) byte[>..]: if l.b.len > 0 { str("linear-gradient(90deg, ", l.a[..], ", ", l.b[..], ")") } else if l.a.len > 0 { str(l.a[..]) } else { str(fallback) }
+pill(d json::Doc&, c int) byte[>..]:
+	icon := core::gs(d, c, "icon"); tone := core::gs(d, c, "color"); l := looks(d, c, false)
+	str("<span class=\"profile-popup-role", (if core::gb(d, c, "hiddenOnProfile") { str(" profile-popup-role-hidden\" title=\"", vmsg::tr("settings.admin.role_form.hidden_on_profile_title")[..]) } else { str("") })[..], "\" style=\"border-color:", vmsg::safecolor(tone[..], "var(--border-light)")[..], "; color:", vmsg::safecolor(tone[..], "var(--text-secondary)")[..], "\">", (if icon.len > 0 { str("<img class=\"role-icon\" src=\"", vfmt::e(icon[..])[..], "\" alt=\"\">") } else { str("<span class=\"profile-role-dot\" style=\"background:", fill(l, "var(--text-muted)")[..], "\"></span>") })[..], named(l, core::gs(d, c, "name")[..])[..], "</span>")
 tinted(s core::Srv&) bool: prefs::get(s, "ctl.role-display-picker", "colored-name")[..] == "colored-name"
 chatlook(s core::Srv&, uid int) Look:
 	k := vmsg::member(s, uid)

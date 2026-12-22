@@ -1,0 +1,179 @@
+namespace ugrp
+use core
+use page
+use vfmt
+use vmsg
+use mx
+use cfn
+use pickers
+use hv_dom
+use hv_input
+use modals
+use panels
+use json
+use net.sio
+WAIT ~= false
+OPEN ~= false
+AQ ~= -1
+SQ ~= -1
+ACC byte[>..] ~= []
+TIP ~= 0
+FROM ~= 0
+PIN ~= false
+SEAT ~= false
+drop():
+	if TIP != 0 && dom::valid(TIP) && dom::NODES[TIP].tag != 0 && dom::iscls(TIP, "group-channel-info-popup"): dom::drop(TIP); dom::DIRTY = 1
+	TIP = 0; FROM = 0; PIN = false; SEAT = false
+reset(): WAIT = false; OPEN = false; AQ = -1; SQ = -1; ACC.clear(); drop()
+load(s core::Srv&): cfn::wantroles(s); WAIT = true
+view_of(id const byte[:], on bool): page::setstyle(page::el(id), "display", if on { "" } else { "none" })
+groups(d json::Doc&, arr int) int[>..]:
+	o int[>..] ~= []
+	c ~= core::kids(d, arr)
+	while c >= 0:
+		if core::gi(d, c, "level") == 0:
+			nm := core::gs(d, c, "name")
+			at ~= 0
+			while at < o.len && !pick::before(nm[..], core::gs(d, o[at], "name")[..]): at += 1
+			insert_at(o, at, c)
+		c = d.nodes[c].next
+	o
+render(s core::Srv&):
+	if page::el("rename-modal-groups-section") == 0: return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.roles[..], d)
+	have := if r >= 0 { groups(d, r).len > 0 } else { false }
+	OPEN = false; drop()
+	view_of("rename-modal-groups-section", have); view_of("user-profile-groups-manager", false); view_of("save-groups-btn", false)
+	page::fill(page::el("user-profile-groups-manager"), "")
+	dom::DIRTY = 1
+	if !have: return
+	view_of("manage-groups-btn", true); view_of("user-profile-groups-list", true)
+	u json::Doc ~= json::Doc{}
+	ur, ue := json::parse(s.info[..], u)
+	o byte[>..] ~= []
+	for c groups(u, json::member(u, ur, "roles")): o.append(mx::pill(u, c)[..])
+	if o.len == 0: o = str("<p class=\"muted-text\" style=\"font-size:.78rem;margin:6px 0\">", vmsg::tr("modals.edit_profile.no_groups")[..], "</p>")
+	page::fill(page::el("user-profile-groups-list"), o[..])
+manage(s core::Srv&):
+	d json::Doc ~= json::Doc{}; u json::Doc ~= json::Doc{}
+	r, e := json::parse(s.roles[..], d)
+	ur, ue := json::parse(s.info[..], u)
+	held int[>..] ~= []
+	for c groups(u, json::member(u, ur, "roles")): held.push(core::gi(u, c, "id"))
+	view_of("user-profile-groups-list", false); view_of("manage-groups-btn", false); view_of("user-profile-groups-manager", true); view_of("save-groups-btn", true)
+	OPEN = true
+	o byte[>..] ~= []; ids byte[>..] ~= []
+	for c groups(d, r):
+		id := core::gi(d, c, "id")
+		o.append(str("<label class=\"toggle-row user-group-toggle-row\"><span class=\"user-group-name\"><button class=\"user-group-channel-info\" data-group=\"", id, "\" style=\"visibility:hidden\" title=\"\">#i</button>", mx::pill(d, c)[..], "</span><input type=\"checkbox\" class=\"user-group-checkbox\" data-group=\"", id, "\"", if mx::among(held[..], id) { " checked" } else { "" }, "></label>")[..])
+		ids.append(str(if ids.len > 0 { "," } else { "" }, id)[..])
+	page::fill(page::el("user-profile-groups-manager"), o[..])
+	AQ = net::sio_call(s.ss[0], "get-role-channel-access", str("{\"roleIds\":[", ids[..], "]}")[..])
+	dom::DIRTY = 1
+save(s core::Srv&):
+	if !OPEN || s.ss.len == 0: return
+	l int[>..] ~= []
+	modal::all(page::el("user-profile-groups-manager"), "user-group-checkbox", l)
+	o byte[>..] ~= []
+	for n l: if dom::hasattr(n, "checked"): o.append(str(if o.len > 0 { "," } else { "" }, dom::attrv(n, "data-group"))[..])
+	SQ = net::sio_call(s.ss[0], "update-groups", str("{\"groupIds\":[", o[..], "]}")[..])
+granted(d json::Doc&, root int, role int) int[>..]:
+	o int[>..] ~= []
+	a ~= core::kids(d, json::member(d, root, "access"))
+	while a >= 0:
+		if core::gi(d, a, "role_id") == role && core::gb(d, a, "grant_on_promote"):
+			c ~= core::kids(d, json::member(d, root, "channels"))
+			while c >= 0 && core::gi(d, c, "id") != core::gi(d, a, "channel_id"): c = d.nodes[c].next
+			if c >= 0:
+				at ~= 0
+				while at < o.len && (core::gi(d, o[at], "position") < core::gi(d, c, "position") || core::gi(d, o[at], "position") == core::gi(d, c, "position") && !pick::before(core::gs(d, c, "name")[..], core::gs(d, o[at], "name")[..])): at += 1
+				insert_at(o, at, c)
+		a = d.nodes[a].next
+	o
+recursive rows(d json::Doc&, l const int[:], up int, sub bool, o byte[>..]&):
+	for c l:
+		if core::gi(d, c, "parent_channel_id") == up:
+			o.append(str("<div class=\"group-channel-info-row", if sub { " sub" } else { "" }, "\">", if sub { "↳ " } else { "# " }, vfmt::e(core::gs(d, c, "name")[..])[..], if core::gb(d, c, "is_private") { " 🔒" } else { "" }, "</div>")[..])
+			if core::gi(d, c, "id") > 0: rows(d, l, core::gi(d, c, "id"), true, o)
+tip(btn int, pin bool):
+	drop()
+	FROM = btn
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(ACC[..], d)
+	if r < 0: return
+	l := granted(d, r, cfn::num(dom::attrv(btn, "data-group")))
+	if l.len == 0: return
+	o ~= str("<div class=\"group-channel-info-title\"><span>", vmsg::tr("modals.edit_profile.group_channels_granted")[..], "</span>", if pin { "<button type=\"button\" class=\"group-channel-info-close\" title=\"Close\">&times;</button>" } else { "" }, "</div><div class=\"group-channel-info-list\">")
+	rows(d, l[..], 0, false, o)
+	o.append("</div>")
+	TIP = dom::element("div")
+	page::attr(TIP, "class", if pin { "group-channel-info-popup persistent" } else { "group-channel-info-popup" })
+	page::attr(TIP, "style", "visibility:hidden")
+	dom::before(page::ROOT, TIP, 0)
+	page::fill(TIP, o[..])
+	FROM = btn; PIN = pin; SEAT = true; dom::DIRTY = 1
+place():
+	SEAT = false
+	a := modal::rectof(FROM); b := modal::rectof(TIP)
+	w := b[2] - b[0]; h := b[3] - b[1]
+	if w <= 0.0: SEAT = true; return
+	left := max(8.0, if a[0] + w > page::WIDE - 8.0 { page::WIDE - w - 8.0 } else { a[0] })
+	over := a[1] - h - 7.0
+	top := max(8.0, if a[3] + 6.0 + h > page::TALL - 8.0 { if over >= 8.0 { over } else { 8.0 } } else { a[3] + 6.0 })
+	list := dom::firstcls(TIP, "group-channel-info-list")
+	if list != 0: page::setstyle(list, "max-height", str(max(64.0, page::TALL - top - 63.0), "px")[..])
+	page::setstyle(TIP, "left", str(left, "px")[..]); page::setstyle(TIP, "top", str(top, "px")[..]); page::setstyle(TIP, "visibility", "")
+	dom::DIRTY = 1
+click(s core::Srv&, n int) bool:
+	if PIN && TIP != 0:
+		if modal::inside(TIP, n):
+			if dom::up_cls(n, "group-channel-info-close") != 0: drop()
+			return true
+		if n != FROM: drop()
+	info := dom::up_cls(n, "user-group-channel-info")
+	if info != 0: tip(info, true); return true
+	if modal::named(n, "manage-groups-btn"): manage(s); return true
+	if modal::named(n, "save-groups-btn"): save(s); return true
+	false
+step(s core::Srv&):
+	if s.ss.len == 0: return
+	if WAIT && s.rla < 0: WAIT = false; render(s)
+	b byte[>..] ~= []
+	if AQ >= 0 && net::sio_ack(s.ss[0], AQ, b):
+		AQ = -1
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(b[..], d)
+		root := json::element(d, r, 0)
+		ACC = core::node(d, root)
+		l int[>..] ~= []
+		modal::all(page::el("user-profile-groups-manager"), "user-group-channel-info", l)
+		for n l: if granted(d, root, cfn::num(dom::attrv(n, "data-group"))).len > 0: page::setstyle(n, "visibility", "visible")
+		dom::DIRTY = 1
+	if SQ >= 0 && net::sio_ack(s.ss[0], SQ, b):
+		SQ = -1
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(b[..], d)
+		root := json::element(d, r, 0)
+		bad := core::gs(d, root, "error")
+		if bad.len > 0: panels::toast(bad[..], "error")
+		else:
+			if json::member(d, root, "groups") >= 0:
+				u json::Doc ~= json::Doc{}
+				ur, ue := json::parse(s.info[..], u)
+				o byte[>..] ~= []
+				c ~= core::kids(u, json::member(u, ur, "roles"))
+				while c >= 0:
+					if core::gi(u, c, "level") != 0: o.append(str(if o.len > 0 { "," } else { "" }, core::node(u, c)[..])[..])
+					c = u.nodes[c].next
+				c = core::kids(d, json::member(d, root, "groups"))
+				while c >= 0:
+					o.append(str(if o.len > 0 { "," } else { "" }, core::node(d, c)[..])[..])
+					c = d.nodes[c].next
+				core::patch(s, "roles", str("[", o[..], "]")[..])
+			panels::toast(page::tr("modals.edit_profile.groups_saved")[..], "success")
+			render(s)
+	if TIP != 0 && !modal::isopen("rename-modal"): drop()
+	hot := if OPEN && hin::HOT != 0 { dom::up_cls(hin::HOT, "user-group-channel-info") } else { 0 }
+	if OPEN && !PIN && hot != FROM: if hot != 0 { tip(hot, false) } else { drop() }
+	if TIP != 0 && SEAT: place()

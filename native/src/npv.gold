@@ -1,0 +1,185 @@
+into npv.he
+lang he
+namespace npv
+use std
+
+```he
+use vfmt
+MASK := "▒▒▒▒▒"
+ticks(s const byte[:], at int, c int = 96) int:
+	n ~= at
+	while n < s.len && s[n] as int == c: n += 1
+	n - at
+closes(s const byte[:], from int, run int) bool:
+	i ~= from
+	while i < s.len:
+		n := ticks(s, i)
+		if n == run: return true
+		i += max(n, 1)
+	false
+cells(line const byte[:], o byte[>..][>..]&) bool:
+	o.clear()
+	s := vfmt::trim(line)
+	if s.len == 0 || s == "|": return false
+	cur byte[>..] ~= []
+	i ~= 0; code ~= 0; pipes ~= 0; tail ~= false
+	while i < s.len:
+		tail = false
+		if s[i] == '\\' && i + 1 < s.len:
+			if s[i + 1] != '|': cur.push(s[i])
+			cur.push(s[i + 1]); i += 2
+		else if s[i] == '`':
+			n := ticks(s, i)
+			code = if code == 0 { if closes(s, i + n, n) { n } else { 0 } } else if n == code { 0 } else { code }
+			cur.append(s[i..i + n]); i += n
+		else if s[i] == '|' && code == 0: o.push(str(vfmt::trim(cur[..]))); cur.clear(); pipes += 1; i += 1; tail = true
+		else: cur.push(s[i]); i += 1
+	if pipes == 0: return false
+	if !tail: o.push(str(vfmt::trim(cur[..])))
+	if s[0] == '|': remove_at(o, 0)
+	o.len > 0
+delims(line const byte[:]) int:
+	o byte[>..][>..] ~= []
+	if !cells(line, o): return 0
+	for i o.len:
+		a := if o[i].len > 0 && o[i][0] == ':' { 1 } else { 0 }
+		n := ticks(o[i][..], a, 45)
+		if n == 0 || !(a + n == o[i].len || a + n + 1 == o[i].len && o[i][a + n] == ':'): return 0
+	o.len
+fences(line const byte[:]) bool:
+	i ~= 0; n ~= 0
+	while i + 2 < line.len: hit := line[i..i + 3] == "```" || line[i..i + 3] == "~~~"; n += if hit { 1 } else { 0 }; i += if hit { 3 } else { 1 }
+	n % 2 == 1
+tableat(l const byte[:][:], i int) int:
+	c byte[>..][>..] ~= []
+	if i + 1 >= l.len || !cells(l[i], c) || c.len > 20 || delims(l[i + 1]) != c.len: return 0
+	j ~= i + 2
+	while j < l.len && vfmt::trim(l[j]).len > 0 && !fences(l[j]) && cells(l[j], c): j += 1
+	if j - i - 2 > 200 { 0 } else { j }
+links(s const byte[:], pic bool) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		at := if !pic { if s[i] == '[' { i + 1 } else { 0 } } else if s[i] == '!' && i + 1 < s.len && s[i + 1] == '[' { i + 2 } else { 0 }
+		c := if at > 0 { find(s[at..s.len], "]") } else { -1 }
+		e := if c >= (if pic { 0 } else { 1 }) && at + c + 1 < s.len && s[at + c + 1] == '(' { find(s[at + c + 2..s.len], ")") } else { -1 }
+		if e > 0: o.append(s[at..at + c]); i = at + c + e + 3
+		else: o.push(s[i]); i += 1
+	o
+hexed(s const byte[:]) bool:
+	for c s: if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'): return false
+	s.len > 0
+triple(s const byte[:]) bool:
+	n ~= 0
+	for p split(s, ','): t := vfmt::trim(p); v, ok := parse_int(t); if !ok || t.len > 3 || v < 0 { return false } n += 1
+	n == 3
+tones(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		b ~= 0
+		if i + 2 < s.len && s[i] == 'c' && s[i + 1] == '#':
+			if i + 8 <= s.len && hexed(s[i + 2..i + 8]): b = i + 8
+			else if s[i + 2] == '(': e := find(s[i + 3..s.len], ")"); if e > 0 && triple(s[i + 3..i + 3 + e]) { b = i + 4 + e }
+		z := if b > 0 && b + 1 < s.len { find(s[b + 1..s.len], "#c") } else { -1 }
+		if z >= 0: o.append(s[b..b + 1 + z]); i = b + z + 3
+		else: o.push(s[i]); i += 1
+	o
+unwrap(s const byte[:], marks const byte[:], fix const byte[:] = "") byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		hit ~= false
+		for m split(marks, ' '):
+			z := if starts_with(s[i..s.len], m) && i + m.len < s.len { find(s[i + m.len + 1..s.len], m) } else { -1 }
+			if z >= 0: o.append(if fix.len > 0 { fix } else { s[i + m.len..i + m.len + 1 + z] }); i += m.len * 2 + 1 + z; hit = true; break
+		if !hit: o.push(s[i]); i += 1
+	o
+wordy(c byte) bool: c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+blank(c byte) bool: c == ' ' || c == '\t' || c == '\n' || c == '\r'
+leans(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		j ~= if s[i] == '*' && (i == 0 || s[i - 1] != '*' && !wordy(s[i - 1])) && i + 2 < s.len && !blank(s[i + 1]) { i + 2 } else { s.len }
+		while j < s.len && !(s[j] == '*' && !blank(s[j - 1]) && (j + 1 >= s.len || s[j + 1] != '*')): j += 1
+		if j < s.len: o.append(s[i + 1..j]); i = j + 1
+		else: o.push(s[i]); i += 1
+	o
+emotes(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		a := if s[i] != '<' { 0 } else if i + 1 < s.len && s[i + 1] == ':' { i + 2 } else if i + 2 < s.len && s[i + 1] == 'a' && s[i + 2] == ':' { i + 3 } else { 0 }
+		b ~= a
+		while a > 0 && b < s.len && wordy(s[b]): b += 1
+		c ~= b + 1
+		while a > 0 && c < s.len && s[c] >= '0' && s[c] <= '9': c += 1
+		if a > 0 && b - a >= 2 && b - a <= 32 && s[min(b, s.len - 1)] == ':' && c - b - 1 >= 15 && c - b - 1 <= 25 && c < s.len && s[c] == '>': o.append(str(":", s[a..b], ":")[..]); i = c + 1
+		else: o.push(s[i]); i += 1
+	o
+flat(s const byte[:]) byte[>..]:
+	a := unwrap(s, "||", MASK); b := links(a[..], true); c := tones(b[..]); d := links(c[..], false); e := unwrap(d[..], "** __ ~~ == || `"); f := leans(e[..]); g := emotes(f[..])
+	str(vfmt::trim(g[..]))
+blocks(s const byte[:]) const byte[:]:
+	i ~= 0
+	while i < s.len && blank(s[i]): i += 1
+	h := ticks(s, i, 35)
+	at ~= if h > 0 && h < 7 && i + h < s.len && blank(s[i + h]) { i + h } else if i + 2 < s.len && s[i] == '-' && s[i + 1] == '#' && blank(s[i + 2]) { i + 2 } else { 0 }
+	if at > 0:
+		while at < s.len && blank(s[at]): at += 1
+		return s[at..s.len]
+	while i < s.len && s[i] == '>':
+		i += 1
+		at = i
+		if i < s.len && blank(s[i]): i += 1; at = i
+	s[at..s.len]
+oneline(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		e ~= if i + 3 < s.len && s[i..i + 3] == "```" { i + 3 } else { s.len }
+		from := e
+		while e < s.len && s[e] != '`' && s[e] != '\n': e += 1
+		if e > from && e + 3 <= s.len && s[e..e + 3] == "```": o.append(s[from..e]); i = e + 3
+		else if s[i] == '\r' && i + 1 < s.len && s[i + 1] == '\n': i += 1
+		else: o.push(s[i]); i += 1
+	o
+hide(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		z ~= -1
+		if i + 3 <= s.len && s[i..i + 3] == "```": z = find(s[i + 3..s.len], "```"); z = if z >= 0 { z + 6 } else { -1 }
+		if z < 0 && s[i] == '`': e := find(s[i + 1..s.len], "`"); z = if e > 0 && find(s[i + 1..i + 1 + e], "\n") < 0 { e + 2 } else { -1 }
+		if z > 0: o.append(s[i..i + z]); i += z; continue
+		e := if i + 3 < s.len && s[i..i + 2] == "||" { find(s[i + 3..s.len], "||") } else { -1 }
+		if e >= 0 && find(s[i + 2..i + 3 + e], "\n") < 0: o.append("▒▒▒"); i += e + 5
+		else: o.push(s[i]); i += 1
+	o
+preview(text const byte[:], more const byte[:] = "+{{count}} more rows", rows int = 3) byte[>..]:
+	src := oneline(text)
+	l const byte[:][>..] ~= []
+	for p split(src[..], '\n'): l.push(p)
+	o byte[>..][>..] ~= []; c byte[>..][>..] ~= []
+	i ~= 0; outer ~= false; inner ~= false
+	while i < l.len:
+		j := if outer { 0 } else { tableat(l[..], i) }
+		if j > 0:
+			want := delims(l[i + 1])
+			for r min(j - i - 1, rows + 1):
+				ok := cells(l[if r == 0 { i } else { i + 1 + r }], c)
+				row byte[>..] ~= []
+				for k want: row.append(str(if k > 0 { " · " } else { "" }, (if ok && k < c.len { flat(c[k][..]) } else { str("") })[..])[..])
+				o.push(row)
+			if j - i - 2 > rows: at := find(more, "{{count}}"); o.push(if at >= 0 { str(more[0..at], j - i - 2 - rows, more[at + 9..more.len]) } else { str(more) })
+			i = j; continue
+		if fences(l[i]): outer = !outer
+		t := vfmt::trim(l[i])
+		if t.len >= 3 && (t[0..3] == "```" || t[0..3] == "~~~"): inner = !inner
+		else:
+			e ~= l[i].len
+			while e > 0 && blank(l[i][e - 1]): e -= 1
+			o.push(if inner { str(l[i][0..e]) } else { flat(blocks(l[i])) })
+		i += 1
+	out byte[>..] ~= []
+	for k o.len: if vfmt::trim(o[k][..]).len > 0: out.append(str(if out.len > 0 { "\n" } else { "" }, o[k][..])[..])
+	str(vfmt::trim(out[..]))
+clip(s const byte[:], most int = 120, keep int = 117) byte[>..]:
+	i ~= 0; n ~= 0; cut ~= 0
+	while i < s.len: w := if vfmt::codepoint(s, i) > 65535 { 2 } else { 1 }; n += w; cut = if n <= keep { i } else { cut }
+	if n > most { str(s[0..cut], "...") } else { str(s) }
+```

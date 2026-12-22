@@ -1,6 +1,7 @@
 namespace shell
 use gate
 use emo
+use proc
 use os
 use ffi
 use gfx
@@ -43,6 +44,11 @@ filesize(p const byte[:]) int:
 MENU ~= 0
 HIT ~= -1
 NOTES ~= 0
+struct Toast { base byte[>..] = [], code byte[>..] = [], title byte[>..] = [], body byte[>..] = [], pid int = 0, fd int = -1, id int = 0, out byte[>..] = [] }
+TOASTS Toast[>..] ~= []
+LEFT int[>..] ~= []
+CALM ~= false
+WTOAST := "[void][Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime];$a='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';$h=[Windows.UI.Notifications.ToastNotificationManager]::History;"
 ACTS byte[>..][>..] ~= []
 TOPS int[>..] ~= []
 SIG byte[>..] ~= []
@@ -107,6 +113,51 @@ badge(dot int, tip const byte[:]):
 	z := cz(tip); f := face(dot)
 	t_icon(TR as uint, f); t_tip(TR as uint, ffi::ptr(z[..])); s_free(f)
 minimize(): w_min(gfx::WIN)
+windows(ps const byte[:]): LEFT.push(proc::spawn(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", str(WTOAST, ps)[..]], ""))
+unpost(base const byte[:], code const byte[:], calm bool = true):
+	i ~= TOASTS.len; had ~= false
+	while i > 0:
+		i -= 1
+		if TOASTS[i].base[..] != base || TOASTS[i].code[..] != code: continue
+		had = true
+		if os_kind() == 2 && proc::set_env("HAVEN_TAG", code, true): windows("$h.Remove($env:HAVEN_TAG,'haven',$a)")
+		else if os_kind() == 0 && TOASTS[i].id > 0: LEFT.push(proc::spawn(["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications", "--method", "org.freedesktop.Notifications.CloseNotification", str(TOASTS[i].id)[..]], ""))
+		else if TOASTS[i].fd >= 0: proc::kill(TOASTS[i].pid, 2)
+		if TOASTS[i].fd >= 0: proc::close_fd(TOASTS[i].fd); LEFT.push(TOASTS[i].pid)
+		remove_at(TOASTS, i)
+	CALM = CALM || calm && had && TOASTS.len == 0
+post(base const byte[:], code const byte[:], title const byte[:], body const byte[:]):
+	unpost(base, code, false)
+	NOTES += 1
+	t ~= Toast{base: str(base), code: str(code), title: str(title), body: str(body)}
+	if os_kind() == 1: LEFT.push(proc::spawn(["osascript", "-e", "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run", title, body], ""))
+	else if os_kind() == 2:
+		if proc::set_env("HAVEN_TITLE", title, true) && proc::set_env("HAVEN_BODY", body, true) && proc::set_env("HAVEN_TAG", code, true): windows("$x=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);$t=$x.GetElementsByTagName('text');[void]$t.Item(0).AppendChild($x.CreateTextNode($env:HAVEN_TITLE));[void]$t.Item(1).AppendChild($x.CreateTextNode($env:HAVEN_BODY));$s=$x.CreateElement('audio');$s.SetAttribute('silent','true');[void]$x.DocumentElement.AppendChild($s);$n=[Windows.UI.Notifications.ToastNotification]::new($x);if($env:HAVEN_TAG){$n.Tag=$env:HAVEN_TAG};$n.Group='haven';[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($a).Show($n)")
+	else:
+		p, o, e := proc::spawn_pipes(["notify-send", "-p", "-A", "default=Open", "-a", "Haven Desktop", "-i", str(gate::root(), "/icon.png")[..], "-h", "boolean:suppress-sound:true", "--", title, body], "", [])
+		proc::close_fd(e)
+		t.pid = p; t.fd = o
+	TOASTS.push(t)
+	if TOASTS.len > 77: b := copy(TOASTS[0].base); c := copy(TOASTS[0].code); unpost(b[..], c[..], false)
+clicked() byte[>..]:
+	hit byte[>..] ~= []; i ~= TOASTS.len
+	while i > 0:
+		i -= 1
+		if TOASTS[i].fd < 0: continue
+		n := proc::read_fd(TOASTS[i].fd, TOASTS[i].out); nl := find(TOASTS[i].out[..], "\n")
+		if TOASTS[i].id == 0 && nl > 0: v, ok := parse_int(TOASTS[i].out[0..nl]); TOASTS[i].id = if ok { v } else { 0 }
+		if find(TOASTS[i].out[..], "default\n") >= 0:
+			hit = str(TOASTS[i].base, "\t", TOASTS[i].code); proc::close_fd(TOASTS[i].fd); LEFT.push(TOASTS[i].pid); remove_at(TOASTS, i)
+			CALM = CALM || TOASTS.len == 0
+		else if n == 0 || n == -2:
+			proc::close_fd(TOASTS[i].fd); LEFT.push(TOASTS[i].pid); TOASTS[i].fd = -1
+			if TOASTS[i].id == 0: LEFT.push(proc::spawn(["notify-send", "-a", "Haven Desktop", "--", TOASTS[i].title[..], TOASTS[i].body[..]], ""))
+	i = LEFT.len
+	while i > 0:
+		i -= 1
+		rc, done := proc::wait(LEFT[i], false)
+		if done || !proc::alive(LEFT[i]): remove_at(LEFT, i)
+	hit
 home():
 	if gfx::is_fullscreen(): gfx::set_fullscreen(false)
 	at := (0x2FFF0000 | d_main() as int) as i32

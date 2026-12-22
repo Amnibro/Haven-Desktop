@@ -192,7 +192,50 @@ post(a app::App&, url const byte[:]) bool:
 		return false
 	core::say(a.srv[a.at], url, a.reply)
 	a.reply > 0
+SQ net::Http[>..] ~= []
+SARG byte[>..] ~= []
+noslash():
+	n := page::el("gif-slash-picker")
+	SQ.clear()
+	if n != 0: dom::drop(n); dom::DIRTY = 1
+stray(n int): if page::el("gif-slash-picker") != 0 && !modal::inside(page::el("gif-slash-picker"), n): noslash()
+slashsay(text const byte[:]): page::fill(page::el("gif-slash-picker"), str("<div class=\"gif-slash-loading\">", vfmt::e(text)[..], "</div>")[..]); dom::DIRTY = 1
+slash(s core::Srv&, q const byte[:]):
+	noslash()
+	area := dom::up_cls(page::el("message-input"), "message-input-area")
+	if area == 0: return
+	p := dom::element("div")
+	page::attr(p, "id", "gif-slash-picker"); page::attr(p, "class", "gif-slash-picker")
+	dom::before(dom::NODES[area].up as int, p, area)
+	slashsay(page::tr("gifs.searching")[..])
+	SARG = str(q)
+	SQ.push(net::http_start("GET", str(s.base[..], "/api/gif/search?q=", enc(q)[..], "&limit=12")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+slashed():
+	if SQ.len == 0 || net::http_pump(SQ[0]) == net::HTTP_PENDING: return
+	body := copy(SQ[0].body); SQ.clear()
+	if page::el("gif-slash-picker") == 0: return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body[..], d)
+	err := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+	if r < 0: slashsay(page::tr("gifs.search_failed")[..]); return
+	if err.len > 0: slashsay((if err[..] == "gif_not_configured" { page::tr("gifs.setup.unavailable_desc") } else { str(err[..]) })[..]); return
+	c ~= core::kids(d, json::member(d, r, "results"))
+	if c < 0: slashsay(page::tr("gifs.no_results")[..]); return
+	o ~= str("<div class=\"gif-slash-header\"><span>/gif ", vfmt::e(SARG[..])[..], "</span><button class=\"icon-btn small gif-slash-close\">×</button></div><div class=\"gif-slash-grid\">")
+	while c >= 0:
+		tiny := core::gs(d, c, "tiny"); full := core::gs(d, c, "full"); title := core::gs(d, c, "title")
+		if tiny.len > 0: o.append(str("<img src=\"", vfmt::e(tiny[..])[..], "\" alt=\"", (if title.len > 0 { vfmt::e(title[..]) } else { str("GIF") })[..], "\" data-full=\"", vfmt::e(if full.len > 0 { full[..] } else { tiny[..] })[..], "\">")[..])
+		c = d.nodes[c].next
+	o.append("</div>")
+	page::fill(page::el("gif-slash-picker"), o[..])
+	dom::DIRTY = 1
 click(a app::App&, n int) int:
+	sp := page::el("gif-slash-picker")
+	if sp != 0 && modal::inside(sp, n):
+		url := if dom::tagname(n) == "img" { str(dom::attrv(n, "data-full")) } else { str("") }
+		if url.len > 0 || dom::up_cls(n, "gif-slash-close") != 0: noslash()
+		if url.len > 0: TARGET = 0; DEST = core::destination(a.srv[a.at])
+		return if url.len > 0 && post(a, url[..]) { 2 } else { 1 }
 	which ~= -1
 	if modal::named(n, "gif-btn"): which = 0
 	if modal::named(n, "thread-gif-btn"): which = 1
@@ -238,12 +281,14 @@ click(a app::App&, n int) int:
 		return if post(a, dom::attrv(n, "data-full")) { 2 } else { 1 }
 	1
 key(a app::App&, name const byte[:]) bool:
+	if name == "Escape": noslash()
 	if !OPEN: return false
 	if name == "Escape": shut(); return true
 	if (name == "Return" || name == "Keypad Enter") && hin::FOCUSED != 0 && hin::FOCUSED == page::el("gif-provider-key-input"): return click(a, page::el("gif-provider-key-save")) > 0
 	false
 step(s core::Srv&):
 	w ~= vmsg::me(s)
+	slashed()
 	if OPEN && DEST[..] != core::destination(s)[..]: shut()
 	none := w.nogif
 	top := view::body()

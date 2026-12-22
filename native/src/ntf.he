@@ -4,14 +4,25 @@ use page
 use hv_dom
 use hv_input
 use look
+use modals
 use usr
 use snd
 use rtc
+use npv
+use app
+use prefs
+use proc
+use sec_vault
 use json
-ST ~= 0 as uint
+use net.http
+struct Fx { url byte[>..] = [], h net::Http[>..] = [], pcm f32[>..] = [], vol f32 = 0.0 }
+FX Fx[>..] ~= []
+OUT uint[>..] ~= []
+SAYER ~= 0
 N ~= 0
 LS ~= 0
 LAST byte[>..] ~= []
+SAID byte[>..] ~= []
 cfg() const byte[:]: "message|notif-msg-sound|notif-volume|ping|50\nsent|notif-sent-sound|notif-volume|swoosh|50\nmention|notif-mention-sound|notif-mention-volume|bell|80\nreply|notif-reply-sound|notif-reply-volume|chime|80\njoin|notif-join-sound|notif-join-volume|chime|80\nleave|notif-leave-sound|notif-leave-volume|drop|80\nannouncement||notif-volume|announcement|50"
 ival(id const byte[:], d int) int:
 	n := page::el(id)
@@ -30,10 +41,11 @@ dnd(s core::Srv&) bool:
 lvl(vid const byte[:], dv int) f32:
 	r := (ival(vid, dv) as f32) / 100.0 * (ival("notif-master-volume", 100) as f32) / 100.0
 	if r > 1.0 { 1.0 } else if r < 0.0 { 0.0 } else { r }
-open():
-	if ST == 0 as uint:
-		rtc::a_init(0x10 as! u32)
-		ST = rtc::speaker()
+cuelvl(s core::Srv&) f32: if prefs::has(s, "ctl.notif-cue-volume") { lvl("notif-cue-volume", 50) } else { lvl("notif-volume", 50) }
+voice() uint:
+	for i OUT.len: if rtc::a_queued(OUT[i]) <= 0: return OUT[i]
+	if OUT.len >= 7: return OUT[0]
+	rtc::a_init(0x10 as! u32); OUT.push(rtc::speaker()); OUT[OUT.len - 1]
 smode(s core::Srv&) byte[>..]:
 	d json::Doc ~= json::Doc{}
 	if s.pref.len == 0: return str("off")
@@ -44,62 +56,105 @@ chmode(s core::Srv&, k int, code const byte[:]) int:
 	if core::coded(s, 0, code): return 2
 	dn := core::chprop(s, k, "default_notify")
 	if s.chans[k].dm { 0 } else if dn[..] == "muted" && !core::coded(s, 2, code) { 2 } else if dn[..] == "mentions" && !core::coded(s, 2, code) { 1 } else { 0 }
+link(name const byte[:]) byte[>..]:
+	for id split("notif-msg-sound notif-sent-sound notif-mention-sound notif-reply-sound notif-join-sound notif-leave-sound notif-mute-sound notif-unmute-sound", ' '):
+		sel := page::el(id); n ~= if sel != 0 { dom::step(sel, sel) } else { 0 }
+		while n != 0:
+			if dom::NODES[n].tag != 0 && dom::hasattr(n, "data-url") && hin::optval(n)[..] == name: return str(dom::attrv(n, "data-url"))
+			n = dom::step(n, sel)
+	str("")
+burst(i int):
+	o := copy(FX[i].pcm); v := FX[i].vol * FX[i].vol
+	for k o.len: o[k] = o[k] * v
+	rtc::a_put(voice(), bytes_of(o[..]))
+custom(s core::Srv&, name const byte[:], lv f32):
+	u := link(name)
+	if u.len == 0: return
+	mine := !starts_with(u[..], "http"); full := if mine { str(s.base, u) } else { copy(u) }
+	for i FX.len:
+		if FX[i].url[..] != full[..]: continue
+		FX[i].vol = lv
+		if FX[i].h.len == 0: burst(i)
+		return
+	if FX.len >= 27: remove_at(FX, 0)
+	FX.push(Fx{url: copy(full), vol: lv}); FX[FX.len - 1].h.push(sec_vault::http_open("GET", full[..], (if mine { str("Authorization: Bearer ", s.token, "\r\n") } else { str("") })[..], ""))
+fire(s core::Srv&, so const byte[:], lv f32):
+	if so.len == 0 || so == "none" || lv <= 0.0: return
+	N += 1; LAST = str(so)
+	if starts_with(so, "custom:"): custom(s, so, lv) else: snd::play(voice(), so, lv)
+wanted(ev const byte[:], mn bool, rp bool, dm bool) bool: mn && on("notif-mentions-enabled", true) || rp && on("notif-replies-enabled", true) || dm && on("notif-dm-enabled", true) || ev != "message" && ev != "announcement" || on("notif-enabled", false)
 play(s core::Srv&, ev const byte[:], mn bool, rp bool, dm bool, pv bool):
-	if ev != "sent" && dnd(s) && !pv: return
-	ok := (mn && on("notif-mentions-enabled", true)) || (rp && on("notif-replies-enabled", true)) || (dm && on("notif-dm-enabled", true))
-	if !ok && (ev == "message" || ev == "announcement") && !on("notif-enabled", false) && !pv: return
+	if !pv && (ev != "sent" && dnd(s) || !wanted(ev, mn, rp, dm)): return
 	for r split(cfg(), '\n'):
 		if look::fld(r, 0) != ev: continue
-		dn, dok := parse_int(look::fld(r, 4))
-		sd := look::fld(r, 1)
+		dn, dok := parse_int(look::fld(r, 4)); sd := look::fld(r, 1)
 		so := if sd.len > 0 { sval(sd, look::fld(r, 3)) } else { str(look::fld(r, 3)) }
-		if so[..] == "none" || so.len == 0 || starts_with(so[..], "custom:"): return
-		lv := lvl(look::fld(r, 2), dn)
-		if lv <= 0.0: return
-		open()
-		snd::play(ST, so[..], lv)
-		N += 1
-		LAST.clear(); LAST.append(so[..])
-		return
-tone(nm const byte[:]):
-	if (nm == "mute_on" || nm == "mute_off" || nm == "deafen_on" || nm == "deafen_off") && !on("notif-voice-action-cues-enabled", true): return
-	lv := lvl("notif-volume", 50)
-	if lv <= 0.0: return
-	open()
-	snd::play(ST, nm, lv)
-	N += 1
-	LAST.clear(); LAST.append(nm)
+		fire(s, so[..], lvl(look::fld(r, 2), dn)); return
+tone(s core::Srv&, nm const byte[:], pv bool = false):
+	act := nm == "mute_on" || nm == "mute_off" || nm == "deafen_on" || nm == "deafen_off"
+	if act && !pv && !on("notif-voice-action-cues-enabled", true): return
+	so := if nm == "mute_on" { sval("notif-mute-sound", nm) } else if nm == "mute_off" { sval("notif-unmute-sound", nm) } else { str(nm) }
+	fire(s, so[..], if act { cuelvl(s) } else { lvl("notif-volume", 50) })
 quiet(s core::Srv&, uid int, dm bool, mn bool, rp bool, k int, code const byte[:]) bool:
 	if usr::muted(s, uid) || usr::blocked(s, uid): return true
 	m := smode(s)
 	if m[..] == "all": return !dm
 	if m[..] == "mentions" && !dm && !mn: return true
 	!dm && !mn && !rp && chmode(s, k, code) == 1
+popup(s core::Srv&, k int, uid int, name const byte[:], text const byte[:], burn bool, mode const byte[:]):
+	room := if s.chans[k].dm { str("DM") } else { str("#", s.chans[k].name) }
+	title := page::sub(page::t1("notifications_runtime.title", "sender", usr::nick(s, uid, name)[..])[..], "channel", room[..])
+	body := if burn { str(page::tr("notifications_runtime.burn_message")) } else { npv::clip(npv::preview(npv::hide(text)[..], page::tr("notifications_runtime.more_rows")[..])[..]) }
+	code := copy(s.chans[k].code)
+	core::popup(s, title[..], (if body.len > 0 { body } else { str(page::tr("notifications_runtime.sent_message")) })[..], code[..], mode)
+runs(name const byte[:]) bool:
+	path := proc::get_env("PATH")
+	for p split(path[..], ':'): if file_exists(str(p, "/", name)[..]): return true
+	false
+hush():
+	if SAYER > 0: proc::kill(SAYER); rc, done := proc::wait(SAYER, true)
+	SAYER = 0
+speak(text const byte[:]):
+	hush()
+	lv := lvl("notif-volume", 50); t := npv::clip(text, 500, 500); o byte[>..] ~= []
+	for i t.len: if t[i] != '@' || i + 1 >= t.len || !npv::wordy(t[i + 1]): o.push(t[i])
+	if t.len > 503 && ends_with(t[..], "...") && t.len < text.len + 3: o.append(" message truncated")
+	if lv <= 0.0 || vfmt::trim(o[..]).len == 0: return
+	SAID = copy(o)
+	SAYER = if os_kind() == 1 { proc::spawn(["say", str("[[volm ", lv, "]] ", o)[..]], "") } else if os_kind() == 2 { if proc::set_env("HAVEN_SAY", o[..], true) { proc::spawn(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", str("$v=New-Object -ComObject SAPI.SpVoice;$v.Volume=", (lv * 100.0) as int, ";[void]$v.Speak($env:HAVEN_SAY,16)")[..]], "") } else { 0 } } else if runs("espeak-ng") { proc::spawn(["espeak-ng", "-a", str((lv * 100.0) as int)[..], "--", o[..]], "") } else { proc::spawn(["spd-say", "-w", "-N", "Haven", "-i", str((lv * 200.0) as int - 100)[..], "--", o[..]], "") }
 cue(s core::Srv&, c const byte[:]):
 	b := find(c, "|")
 	if b < 0:
 		if c == "sent" || c == "join" || c == "leave": play(s, c, false, false, false, false)
-		else: tone(c)
+		else: tone(s, c)
 		return
-	rest := c[b + 1..c.len]
-	b2 := find(rest, "|")
-	if b2 < 0: return
-	kind := c[0..b]
-	code := rest[0..b2]
-	uid, uok := parse_int(rest[b2 + 1..rest.len])
-	k := core::find_chan(s, code)
+	nl := find(c, "\n"); hd := if nl > 0 { c[0..nl] } else { c }; text := if nl > 0 { c[nl + 1..c.len] } else { "" }
+	kind := c[0..b]; code := look::fld(hd, 1); name := look::fld(hd, 4); burn := look::fld(hd, 3) == "1"
+	uid, uok := parse_int(look::fld(hd, 2)); k := core::find_chan(s, code)
+	if k >= 0 && kind == "tts": speak(str(usr::nick(s, uid, name), " says: ", text)[..]); return
 	if k < 0 || chmode(s, k, code) == 2: return
-	dm := kind == "dm"
-	mn := kind == "mention"
-	rp := kind == "reply"
-	if quiet(s, uid, dm, mn, rp, k, code): return
+	side := kind == "tmention" || kind == "treply" || kind == "tmessage"; dm := kind == "dm"; mn := kind == "mention" || kind == "tmention"; rp := kind == "reply" || kind == "treply"
+	if quiet(s, uid, dm, mn, rp || side, k, code): return
 	ev := if kind == "announce" { "announcement" } else if mn { "mention" } else if rp { "reply" } else { "message" }
 	play(s, ev, mn, rp, dm, false)
+	if !dnd(s) && wanted("message", mn, rp, dm): popup(s, k, uid, name, text, burn, if side { "hidden" } else { "message" })
 preview(s core::Srv&):
 	if LS == look::CHN: return
 	LS = look::CHN
+	if look::CHG[..] == "notif-cue-volume" || look::CHG[..] == "notif-mute-sound": tone(s, "mute_on", true)
+	if look::CHG[..] == "notif-unmute-sound": tone(s, "mute_off", true)
 	for r split(cfg(), '\n'): if look::fld(r, 1)[..] == look::CHG[..] && look::fld(r, 1).len > 0: play(s, look::fld(r, 0), false, false, false, true)
 step(s core::Srv&):
-	for i s.cues.len: cue(s, s.cues[i][..])
+	for i s.cues.len: c := copy(s.cues[i]); cue(s, c[..])
 	s.cues.clear()
+	i ~= FX.len
+	while i > 0:
+		i -= 1
+		if FX[i].h.len == 0 || net::http_pump(FX[i].h[0]) == net::HTTP_PENDING: continue
+		raw := if FX[i].h[0].status == 200 { copy(FX[i].h[0].body) } else { str("") }
+		FX[i].h.clear()
+		if raw.len > 0: app::sb_decode(raw[..], if s.kdir.len > 0 { s.kdir[..] } else { "/tmp" }, FX[i].pcm)
+		if FX[i].pcm.len > 0: burst(i) else: remove_at(FX, i)
+	slot := if modal::top() != 0 && modal::top() == page::el("settings-modal") && !prefs::has(s, "ctl.notif-cue-volume") { page::el("notif-cue-volume") } else { 0 }
+	if slot != 0 && ival("notif-cue-volume", 50) != ival("notif-volume", 50): look::seed(slot, str(ival("notif-volume", 50))[..])
 	preview(s)

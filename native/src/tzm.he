@@ -215,6 +215,14 @@ tz_when(raw const byte[:]) int:
 		return if back.y == y && back.m == m && back.d == d { w } else { -1 }
 	np := tstamp::civil(tstamp::localsecs(now)); w := tz_wall(np.y, np.m, np.d + (if shift > 0 { shift } else { 0 }), if hh < 0 { 0 } else { hh }, mi)
 	if shift < 0 && w <= now { w + 86400 } else { w }
+token(arg const byte[:]) byte[>..]:
+	t ~= vfmt::trim(arg); st byte[>..] ~= []
+	if t.len > 2 && (t[t.len - 2] == ' ' || t[t.len - 2] == '\t') && find("tTdDfFR", t[t.len - 1..t.len]) >= 0: st.push(t[t.len - 1]); t = vfmt::trim(t[0..t.len - 1])
+	secs := tz_when(t)
+	if secs < 0: return str("")
+	low := vfmt::lower(t)
+	if st.len == 0: st.push(if low[..] == "today" || low[..] == "tomorrow" || (t.len >= 10 && t[t.len - 3] == '-') { 'D' } else { 'f' })
+	str("<t:", secs, ":", st[..], ">")
 slash(arg const byte[:], dir const byte[:]) byte[>..]:
 	empty byte[>..] ~= []; parts byte[>..][>..] ~= []
 	for p split(arg, ','):

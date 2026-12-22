@@ -455,13 +455,13 @@ sounds(b const byte[:]):
 	while c >= 0:
 		nm := core::gs(d, c, "name")
 		en := vfmt::e(nm[..])
-		op := str("<option value=\"custom:", en[..], "\" data-custom=\"1\">", en[..], "</option>")
+		op := str("<option value=\"custom:", en[..], "\" data-custom=\"1\" data-url=\"", vfmt::e(core::gs(d, c, "url")[..]), "\">", en[..], "</option>")
 		if core::gb(d, c, "builtin"): bi.append(op[..])
 		else: cu.append(op[..])
 		c = d.nodes[c].next
 	gb1 := page::tr("modals.sound_manager.group_builtin")
 	gc1 := page::tr("modals.sound_manager.group_custom")
-	for id split("notif-msg-sound notif-sent-sound notif-mention-sound notif-join-sound notif-leave-sound", ' '):
+	for id split("notif-msg-sound notif-sent-sound notif-mention-sound notif-reply-sound notif-join-sound notif-leave-sound notif-mute-sound notif-unmute-sound", ' '):
 		sel := page::el(id)
 		if sel == 0: continue
 		cur := hin::value(sel)
@@ -469,7 +469,7 @@ sounds(b const byte[:]):
 		nn byte[>..] ~= []
 		oc ~= dom::NODES[sel].first as int
 		while oc != 0:
-			if dom::NODES[oc].tag != 0 && dom::tagname(oc) == "option":
+			if dom::NODES[oc].tag != 0 && dom::tagname(oc) == "option" && !dom::hasattr(oc, "data-custom"):
 				v := hin::optval(oc)
 				t byte[>..] ~= []
 				dom::content(oc, t)

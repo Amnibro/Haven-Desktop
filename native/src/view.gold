@@ -6,6 +6,7 @@ use std, json, os
 ```he
 use core
 use usr
+use pers
 use vfmt
 use evt
 use vmsg
@@ -27,6 +28,7 @@ use dmm
 use frm
 use org
 use safe
+use thn
 PROBE ~= 0
 MIX byte[>..] ~= []
 FOLD byte[>..][>..] ~= []
@@ -148,7 +150,7 @@ item(s core::Srv&, k int, sub bool, parent int, w vmsg::Me&, kids bool, hide boo
 	if c.vc > 0: o.append(str("<span class=\"channel-voice-indicator\"><span class=\"voice-icon\">🔊</span>", c.vc, "</span>")[..])
 	o.append(str("<button class=\"channel-more-btn\" title=\"", tr("channels.channel_options")[..], "\">⋯</button>")[..])
 	if c.unread > 0 && c.code[..] != s.cur[..]: o.append(str("<span class=\"channel-badge", if ann { " announcement-badge" } else { "" }, "\">", if c.unread > 99 { str("99+") } else { str(c.unread) }, "</span>")[..])
-	o.append(str("</div>", invoice(s, k))[..])
+	o.append(str(thn::marks(s, c.code[..], c.forum), "</div>", invoice(s, k))[..])
 	o
 invoice(s core::Srv&, k int) byte[>..]:
 	let c .= s.chans[k]
@@ -472,10 +474,19 @@ names(s core::Srv&):
 	m ~= if mr >= 0 { core::kids(md, mr) } else { -1 }
 	while m >= 0:
 		login := core::gs(md, m, "loginName"); shown := core::gs(md, m, "username"); id := core::gi(md, m, "id")
-		if login.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: vfmt::cp(login[..]), to: if shown.len > 0 { vfmt::cp(shown[..]) } else { vfmt::cp(login[..]) }, id: id})
-		if shown.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: vfmt::cp(shown[..]), to: vfmt::cp(""), id: id})
+		alias := usr::nick(s, id, "")
+		if login.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: vfmt::cp(login[..]), to: core::first(alias[..], shown[..], login[..]), id: id})
+		if shown.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: vfmt::cp(shown[..]), to: copy(alias), id: id})
+		if alias.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: copy(alias), to: copy(alias), id: id})
 		m = md.nodes[m].next
 	if vfmt::SELF.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: vfmt::cp(vfmt::SELF[..]), to: vfmt::cp(""), id: 0})
+	for i pers::NAMES.len: vfmt::PEOPLE.push(vfmt::Names{name: copy(pers::NAMES[i]), to: vfmt::cp(""), id: 0})
+	for i s.msgs.len:
+		if find(s.msgs[i].js[..], "\"persona_username\":\"") < 0: continue
+		pd json::Doc ~= json::Doc{}
+		pr, pe := json::parse(s.msgs[i].js[..], pd)
+		mask := if pr >= 0 { core::gs(pd, pr, "persona_username") } else { str("") }
+		if mask.len > 0 && vfmt::person(mask[..]) < 0: vfmt::PEOPLE.push(vfmt::Names{name: copy(mask), to: usr::nick(s, core::gi(pd, pr, "user_id"), ""), id: 0})
 	rd json::Doc ~= json::Doc{}
 	rr, re := json::parse(s.roles[..], rd)
 	r ~= if rr >= 0 { core::kids(rd, rr) } else { -1 }
@@ -1822,6 +1833,24 @@ chat(s core::Srv&):
 	if m == 1: put(3, "messages", frm::html(s)[..])
 	else if own: put(3, "messages", cview::html(s)[..])
 	else: put(3, "messages", vmsg::list(s)[..],same)
+LIT int[>..] ~= []
+LITEND real[>..] ~= []
+center(box int, m int, top bool = false) bool:
+	if m == 0 || box == 0 || layout::boxof(m) == 0: return false
+	pos real[>..] ~= []; seen int[>..] ~= []
+	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
+	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	mx, my := layout::reach(layout::boxof(box)); x, y := layout::scrolled(layout::boxof(box))
+	layout::scroll(box, x, clamp(if top { y + pos[m * 4 + 1] - pos[box * 4 + 1] } else { y + (pos[m * 4 + 1] + pos[m * 4 + 3]) / 2.0 - (pos[box * 4 + 1] + pos[box * 4 + 3]) / 2.0 }, 0.0, my))
+	dom::DIRTY = 1; true
+flash(m int, secs real = 2.0): dom::cls(m, "highlight-flash", true); LIT.push(m); LITEND.push(clock() + secs); dom::DIRTY = 1
+fade():
+	i ~= LIT.len
+	while i > 0:
+		i -= 1
+		if clock() < LITEND[i]: continue
+		if dom::valid(LIT[i]) && dom::NODES[LIT[i]].tag != 0: dom::cls(LIT[i], "highlight-flash", false); dom::DIRTY = 1
+		remove_at(LIT, i); remove_at(LITEND, i)
 sync(s core::Srv&):
 	w ~= vmsg::me(s)
 	names(s)

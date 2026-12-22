@@ -1,5 +1,7 @@
 namespace modal
 use core
+use pers
+use ugrp
 use page
 use hv_dom
 use hv_input
@@ -164,6 +166,8 @@ rename_open(s core::Srv&):
 	mark("edit-profile-birthday-hidden", infob(s, "birthdayHidden"))
 	mark("edit-profile-birthday-hide-year", info(s, "birthdayHideYear")[..] != "false")
 	open("rename-modal")
+	pers::load(s)
+	ugrp::load(s)
 	box := page::el("rename-input")
 	LOOK = box
 	LOOKIN = 3
@@ -179,6 +183,7 @@ rename_save(s core::Srv&):
 	chg := bd.len > 0 || hid != infob(s, "birthdayHidden") || hy != (info(s, "birthdayHideYear")[..] != "false")
 	pre := if bd.len > 0 { str("\"birthday\":", core::jq(bd[..]), ",") } else { str("") }
 	if chg: net::sio_emit(s.ss[0], "set-birthday", str("{", pre[..], "\"hidden\":", if hid { "true" } else { "false" }, ",\"hideYear\":", if hy { "true" } else { "false" }, "}")[..])
+	ugrp::save(s)
 	close("rename-modal")
 inside(t int, n int) bool:
 	m ~= n
@@ -390,7 +395,7 @@ menu_click(s core::Srv&, n int) bool:
 		XU = uid
 	true
 recursive all(n int, cls const byte[:], out int[>..]&):
-	if dom::NODES[n].tag == 0: return
+	if n >= dom::NODES.len || dom::NODES[n].tag == 0: return
 	if dom::iscls(n, cls): out.push(n)
 	c ~= dom::NODES[n].first as int
 	while c != 0:

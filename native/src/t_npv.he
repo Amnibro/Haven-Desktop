@@ -1,0 +1,35 @@
+use npv
+BAD ~= 0
+same(name const byte[:], a const byte[:], b const byte[:]):
+	BAD += if a == b { 0 } else { 1 }
+	print(if a == b { "PASS " } else { "FAIL " }, name, if a == b { "" } else { str(" got [", a, "] want [", b, "]")[..] })
+case(name const byte[:], a const byte[:], b const byte[:]): same(name, npv::preview(a)[..], b)
+main() int:
+	case("plain text", "hello there", "hello there")
+	case("table header and rows", "| a | b |\n|---|---|\n| 1 | 2 |", "a · b\n1 · 2")
+	case("text around a table", "Scores:\n| a | b |\n|---|---|\n| 1 | 2 |\nThat's all", "Scores:\na · b\n1 · 2\nThat's all")
+	case("first rows then the rest counted", "| n | v |\n|---|---|\n| 1 | a |\n| 2 | b |\n| 3 | c |\n| 4 | d |\n| 5 | e |", "n · v\n1 · a\n2 · b\n3 · c\n+2 more rows")
+	case("markdown inside cells", "| **Name** | `Link` |\n|:--|--:|\n| *Ann* | [site](https://x.y) |", "Name · Link\nAnn · site")
+	case("markers", "**bold** *it* ~~gone~~ ==mark== __under__ `x = 1`", "bold it gone mark under x = 1")
+	case("spoilers stay hidden", "the killer is ||the butler||", "the killer is ▒▒▒▒▒")
+	case("spoiler after a table", "| who | why |\n|---|---|\n| Bob | money |\n\nreally ||Bob||", "who · why\nBob · money\nreally ▒▒▒▒▒")
+	case("code fence", "look:\n```js\nconst a = 1;\n**not bold**\n```\ndone", "look:\nconst a = 1;\n**not bold**\ndone")
+	case("no table inside a code fence", "```\n| a | b |\n|---|---|\n```", "| a | b |\n|---|---|")
+	case("one line fence", "run ```npm test``` now", "run npm test now")
+	case("headings quotes subtext", "# Title\n> quoted **line**\n-# small print", "Title\nquoted line\nsmall print")
+	case("links images emotes colors", "see [docs](https://a.b/c) ![cat](https://a.b/cat.png) <a:wave:123456789012345678> c#ff0000red#c", "see docs cat :wave: red")
+	case("blank lines dropped", "one\n\n\ntwo\r\nthree", "one\ntwo\nthree")
+	case("pipes that are not a table", "a | b and - c", "a | b and - c")
+	case("channel mention is not a heading", "#general is open", "#general is open")
+	same("row count and label", npv::preview("| a |\n|---|\n| 1 |\n| 2 |\n| 3 |", "+{{count}} weitere", 1)[..], "a\n1\n+2 weitere")
+	once := npv::preview("**hi** | a | b |\n| a | b |\n|---|---|\n| 1 | 2 |\n\n||x|| *y*")
+	same("stable on its own output", npv::preview(once[..])[..], once[..])
+	same("mask", npv::preview("||a much longer secret||")[..], "▒▒▒▒▒")
+	long byte[>..] ~= []
+	for i 200: long.push('x')
+	cut := npv::clip(npv::preview(str("**", long[..], "**")[..])[..])
+	same("cut at 120", str(cut.len, ends_with(cut[..], "..."))[..], str(120, true)[..])
+	same("only a fence", npv::preview("```\n```")[..], "")
+	same("hide outside code", npv::hide("a ||b|| `||c||`")[..], "a ▒▒▒ `||c||`")
+	print(if BAD == 0 { "ALL PASS" } else { "FAILED" })
+	BAD

@@ -1,0 +1,351 @@
+into fry.he
+lang he
+namespace fry
+use std, json
+
+```he
+use core
+use page
+use vmsg
+use vfmt
+use cty
+use hv_dom
+use hv_input
+use modals
+use panels
+use mem
+use pickers
+use suggest
+use lprev
+use impd
+CFG byte[>..] ~= []
+INV byte[>..] ~= []
+CODES byte[>..][>..] ~= []
+DATA byte[>..][>..] ~= []
+CHOSEN byte[>..] ~= []
+DMID byte[>..] ~= []
+DMLABEL byte[>..] ~= []
+TRIG byte[>..] ~= []
+QUERY byte[>..] ~= []
+UQ byte[>..] ~= []
+URES byte[>..] ~= []
+PAIR byte[>..] ~= []
+DM ~= false
+UHAVE ~= false
+UDUE ~= 0.0
+OFFS ~= 0
+fr(k const byte[:]) byte[>..]: page::tr(str("modals.ferry.", k)[..])
+fe(k const byte[:]) byte[>..]: vfmt::e(fr(k)[..])
+reset():
+	CFG.clear(); INV.clear(); CODES.clear(); DATA.clear(); CHOSEN.clear(); DMID.clear(); DMLABEL.clear(); UQ.clear(); UHAVE = false; UDUE = 0.0
+kept(code const byte[:]) int:
+	for i CODES.len: if CODES[i][..] == code: return i
+	-1
+event(s core::Srv&, nm const byte[:], d json::Doc&, r int) bool:
+	if !starts_with(nm, "ferry:"): return false
+	if nm == "ferry:config": CFG = core::node(d, r); draw(s); summary(); impd::ferry(); return true
+	if nm == "ferry:token-ok":
+		INV = core::gs(d, r, "inviteUrl")
+		bot := core::gs(d, json::member(d, r, "bot"), "username")
+		panels::toast(page::t1("modals.ferry.connected_toast", "bot", (if bot.len > 0 { str(bot[..]) } else { fr("the_bot") })[..])[..], "success")
+		return true
+	if nm == "ferry:targets":
+		code := core::gs(d, r, "code"); at := kept(code[..])
+		if at >= 0: DATA[at] = core::node(d, r) else: CODES.push(code); DATA.push(core::node(d, r))
+		if suggest::KIND == 7: suggest::show(7, rows(s)[..])
+		return true
+	if nm == "ferry:search-users":
+		if core::gs(d, r, "query")[..] != UQ[..]: return true
+		URES = core::node(d, json::member(d, r, "results")); UHAVE = true
+		if suggest::KIND == 7: suggest::show(7, rows(s)[..])
+		return true
+	false
+summary():
+	n := page::el("ferry-summary")
+	if n == 0: return
+	d json::Doc ~= json::Doc{}
+	r := if CFG.len > 0 { cty::parse(CFG, d) } else { -1 }
+	st := if r >= 0 { json::member(d, r, "state") } else { -1 }
+	if st < 0 || !core::gb(d, st, "hasToken"): page::text(n, fr("not_configured")[..]); return
+	if !core::gb(d, st, "enabled"): page::text(n, fr("configured_off")[..]); return
+	err := core::gs(d, st, "lastError")
+	page::text(n, (if core::gb(d, st, "connected") { page::sub(page::t1("modals.ferry.summary_connected", "guilds", str(core::gi(d, st, "guildCount"))[..])[..], "pairings", str(json::count(d, json::member(d, r, "links")))[..]) } else if err.len > 0 { str(err[..]) } else { fr("connecting") })[..])
+fmark(on bool) byte[>..]: if on { str(" (", fe("kind_forum")[..], ")") } else { str("") }
+pairs(kind int, cur const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for v split(if kind == 0 { "both,to_discord,to_haven" } else { "command,all" }, ','): o.append(str("<option value=\"", v, "\"", if v == cur { " selected" } else { "" }, ">", fe(str(if kind == 0 { "direction_" } else { "mode_" }, v)[..])[..], "</option>")[..])
+	o
+guild(d json::Doc&, r int, id const byte[:]) int:
+	g ~= core::kids(d, json::member(d, r, "guilds"))
+	while g >= 0 && core::gs(d, g, "id")[..] != id: g = d.nodes[g].next
+	g
+sealed(d json::Doc&, g int, id const byte[:]) bool:
+	if g < 0: return false
+	c ~= core::kids(d, json::member(d, g, "channels"))
+	while c >= 0 && core::gs(d, c, "id")[..] != id: c = d.nodes[c].next
+	c >= 0 && core::gb(d, c, "hidden")
+byname(s core::Srv&, h int[>..]&):
+	for i 1..h.len:
+		j ~= i
+		while j > 0 && suggest::less(pick::low(s.chans[h[j]].name[..])[..], pick::low(s.chans[h[j - 1]].name[..])[..]):
+			t := h[j]; h[j] = h[j - 1]; h[j - 1] = t
+			j -= 1
+haven(s core::Srv&, k int, lead const byte[:]) byte[>..]: str("<option value=\"", vfmt::e(s.chans[k].code[..])[..], "\">", lead, vfmt::e(s.chans[k].name[..])[..], fmark(s.chans[k].mode == 1)[..], "</option>")
+rooms(s core::Srv&) byte[>..]:
+	tops int[>..] ~= []; lost int[>..] ~= []; o byte[>..] ~= []
+	for k s.chans.len: if !s.chans[k].dm && s.chans[k].parent <= 0: tops.push(k)
+	for k s.chans.len:
+		if s.chans[k].dm || s.chans[k].parent <= 0: continue
+		have ~= false
+		for t tops: if s.chans[t].id == s.chans[k].parent: have = true
+		if !have: lost.push(k)
+	byname(s, tops)
+	for t tops:
+		subs int[>..] ~= []
+		for k s.chans.len: if !s.chans[k].dm && s.chans[k].parent > 0 && s.chans[k].parent == s.chans[t].id: subs.push(k)
+		byname(s, subs)
+		if subs.len > 0: o.append(str("<optgroup label=\"#", vfmt::e(s.chans[t].name[..])[..], "\">")[..])
+		o.append(haven(s, t, "#")[..])
+		for k subs: o.append(haven(s, k, "\xc2\xa0\xc2\xa0↳ ")[..])
+		if subs.len > 0: o.append("</optgroup>")
+	if lost.len > 0:
+		o.append(str("<optgroup label=\"", fe("other")[..], "\">")[..])
+		for k lost: o.append(haven(s, k, "#")[..])
+		o.append("</optgroup>")
+	o
+discord(d json::Doc&, g int, forum int) byte[>..]:
+	cats byte[>..][>..] ~= []; html byte[>..][>..] ~= []
+	c ~= core::kids(d, json::member(d, g, "channels"))
+	while c >= 0:
+		isf := core::gb(d, c, "forum")
+		if forum < 0 || isf == (forum == 1):
+			cat ~= core::gs(d, c, "category")
+			if cat.len == 0: cat = fr("no_category")
+			at ~= -1
+			for i cats.len: if cats[i][..] == cat[..]: at = i
+			if at < 0: at = cats.len as int; cats.push(cat); html.push(str(""))
+			html[at].append(str("<option value=\"", vfmt::e(core::gs(d, c, "id")[..])[..], "\">#", vfmt::e(core::gs(d, c, "name")[..])[..], fmark(isf)[..], (if core::gb(d, c, "hidden") { str(" 🔒 ", fe("hidden_mark")[..]) } else { str("") })[..], "</option>")[..])
+		c = d.nodes[c].next
+	if cats.len == 0 && forum >= 0: return str("<option value=\"\">", fe(if forum == 1 { "no_matching_forum" } else { "no_matching_chat" })[..], "</option>")
+	o ~= str("<option value=\"\">", fe("pick_one")[..], "</option>")
+	for i cats.len: o.append(str("<optgroup label=\"", vfmt::e(cats[i][..])[..], "\">", html[i][..], "</optgroup>")[..])
+	o
+togl(k const byte[:], on bool, off bool = false) byte[>..]: str("<label class=\"toggle-row\" style=\"margin-top:10px\"><span>", fr(k)[..], "</span><input type=\"checkbox\" data-ferry-toggle=\"ferry_", k, "\"", if on { " checked" } else { "" }, if off { " disabled" } else { "" }, "></label><small class=\"settings-hint\">", fr(str(k, "_hint")[..])[..], "</small>")
+links(d json::Doc&, r int) byte[>..]:
+	o byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, r, "links"))
+	while c >= 0:
+		id := core::gi(d, c, "id"); on := core::gb(d, c, "is_active"); kind := core::gi(d, c, "discord_channel_type"); forum := kind == 15 || kind == 16
+		way := core::gs(d, c, "direction"); err := core::gs(d, c, "last_error")
+		o.append(str("<tr data-ferry-link=\"", id, "\"", if on { "" } else { " class=\"ferry-row-off\"" }, "><td><strong>#", vfmt::e(core::gs(d, c, "channel_name")[..])[..], "</strong>", (if core::gb(d, c, "is_forum") { str("<br><span class=\"muted-text\">", fe("kind_forum")[..], "</span>") } else { str("") })[..], "</td><td>", vfmt::e(core::gs(d, c, "guild_name")[..])[..], "<br><span class=\"muted-text\">#", vfmt::e(core::gs(d, c, "discord_channel_name")[..])[..], fmark(forum)[..], "</span></td>")[..])
+		o.append(str("<td><select class=\"form-select ferry-mini\" data-ferry-field=\"direction\">", pairs(0, way[..])[..], "</select></td><td>")[..])
+		o.append((if forum { str("<span class=\"muted-text\">", fe("forum_mirrors")[..], "</span>") } else { str("<select class=\"form-select ferry-mini\" data-ferry-field=\"outMode\"", if way[..] == "to_haven" { " disabled" } else { "" }, ">", pairs(1, core::gs(d, c, "out_mode")[..])[..], "</select>") })[..])
+		o.append(str("</td><td class=\"ferry-actions-cell\"><div class=\"ferry-actions-inner\"><label class=\"toggle-row\"><span>", fe("on")[..], "</span><input type=\"checkbox\" data-ferry-field=\"isActive\"", if on { " checked" } else { "" }, "></label> <button class=\"btn-sm btn-danger\" data-ferry-delete=\"", id, "\">", fe("remove")[..], "</button>")[..])
+		if err.len > 0: o.append(str("<div class=\"ferry-link-error\">", vfmt::e(err[..])[..], "</div>")[..])
+		if sealed(d, guild(d, r, core::gs(d, c, "guild_id")[..]), core::gs(d, c, "discord_channel_id")[..]): o.append(str("<div class=\"ferry-link-error\">", fe("hidden_warning")[..], "</div>")[..])
+		o.append("</div></td></tr>")
+		c = d.nodes[c].next
+	if o.len > 0 { str("<table class=\"ferry-table\"><thead><tr><th>Haven</th><th>Discord</th><th>", fe("direction")[..], "</th><th>", fe("outgoing")[..], "</th><th></th></tr></thead><tbody>", o[..], "</tbody></table>") } else { str("<p class=\"muted-text\" style=\"margin-top:10px\">", fe("no_pairings")[..], "</p>") }
+roster(d json::Doc&, r int) byte[>..]:
+	o byte[>..] ~= []
+	c ~= core::kids(d, json::member(d, r, "roles"))
+	while c >= 0:
+		tint := core::gs(d, c, "color")
+		o.append(str("<label class=\"toggle-row\" style=\"margin-top:8px\"><span><span class=\"ferry-role-dot\" style=\"background:", vfmt::e(if tint.len > 0 { tint[..] } else { "#888" })[..], "\"></span>", vfmt::e(core::gs(d, c, "name")[..])[..], "</span><input type=\"checkbox\" data-ferry-role=\"", core::gi(d, c, "id"), "\"", if core::gb(d, c, "can_ferry") { " checked" } else { "" }, "></label>")[..])
+		c = d.nodes[c].next
+	if o.len > 0 { o } else { str("<p class=\"muted-text\">", fe("no_roles")[..], "</p>") }
+hint(html const byte[:], more const byte[:] = "") byte[>..]: str("<small class=\"settings-hint", more, "\">", html, "</small>")
+head(n int, k const byte[:], cls const byte[:]) byte[>..]: str("<div class=\"ferry-step", cls, "\"><h5 class=\"ferry-step-title\"><span class=\"ferry-step-num\">", n, "</span> ", fe(k)[..], "</h5>")
+draw(s core::Srv&):
+	box := page::el("ferry-modal-body")
+	if box == 0: return
+	dom::DIRTY = 1
+	if CFG.len == 0: page::fill(box, str("<p class=\"muted-text\">", vmsg::tr("modals.common.loading")[..], "</p>")[..]); return
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(CFG, d); st := json::member(d, r, "state")
+	tok := core::gb(d, st, "hasToken"); live := core::gb(d, st, "connected"); n := core::gi(d, st, "guildCount"); err := core::gs(d, st, "lastError")
+	a := if tok { "" } else { " ferry-step-locked" }; b := if live { "" } else { " ferry-step-locked" }
+	o ~= head(1, "step_connect", if tok { " ferry-step-done" } else { "" })
+	o.append(str(hint(fr("step_connect_hint")[..])[..], "<div class=\"ferry-token-row\"><input type=\"password\" id=\"ferry-token-input\" class=\"settings-input\" placeholder=\"", (if tok { vfmt::e(core::gs(d, r, "tokenHint")[..]) } else { fe("token_placeholder") })[..], "\" autocomplete=\"off\"> <button class=\"btn-sm btn-accent\" id=\"ferry-token-save\">", fe(if tok { "replace" } else { "save" })[..], "</button> ", (if tok { str("<button class=\"btn-sm btn-danger\" id=\"ferry-token-clear\">", fe("remove")[..], "</button>") } else { str("") })[..], "</div>")[..])
+	o.append((if !tok { str("<p class=\"muted-text\">", fe("no_token")[..], "</p></div>") } else if live { str("<p class=\"ferry-status-ok\">", page::sub(page::t1("modals.ferry.connected_status", "bot", str("<strong>", vfmt::e(core::gs(d, json::member(d, st, "bot"), "username")[..])[..], "</strong>")[..])[..], "guilds", str(n)[..])[..], "</p></div>") } else { str("<p class=\"ferry-status-bad\">", (if err.len > 0 { vfmt::e(err[..]) } else { fe("connecting") })[..], "</p></div>") })[..])
+	o.append(head(2, "step_invite", a)[..])
+	o.append((if INV.len > 0 { str(hint(fe("invite_ready_hint")[..])[..], "<div class=\"ferry-invite\"><a href=\"", vfmt::e(INV[..])[..], "\" target=\"_blank\" rel=\"noopener noreferrer\">", vfmt::e(INV[..])[..], "</a></div>") } else if live { hint(vfmt::e(page::t1("modals.ferry.invite_existing", "guilds", str(n)[..])[..])[..]) } else { hint(fe("invite_pending")[..]) })[..])
+	o.append(str("</div>", head(3, "step_enable", a)[..], togl("enabled", core::gb(d, st, "enabled"), !tok)[..], "</div>", head(4, "step_pair", b)[..], hint(fr("step_pair_hint")[..])[..])[..])
+	if live:
+		gl byte[>..] ~= []
+		g ~= core::kids(d, json::member(d, r, "guilds"))
+		while g >= 0: gl.append(str("<option value=\"", vfmt::e(core::gs(d, g, "id")[..])[..], "\">", vfmt::e(core::gs(d, g, "name")[..])[..], "</option>")[..]); g = d.nodes[g].next
+		one := str("<option value=\"\">", fe("pick_one")[..], "</option>")
+		o.append(str("<div class=\"ferry-add-grid\"><label><span>", fe("haven_channel")[..], "</span> <select id=\"ferry-add-channel\" class=\"form-select\">", one[..], rooms(s)[..], "</select></label><label><span>", fe("discord_server")[..], "</span> <select id=\"ferry-add-guild\" class=\"form-select\">", one[..], gl[..], "</select></label><label><span>", fe("discord_channel")[..], "</span> <select id=\"ferry-add-dchannel\" class=\"form-select\"><option value=\"\">", fe("pick_server_first")[..], "</option></select></label>")[..])
+		o.append(str("<label><span>", fe("direction")[..], "</span> <select id=\"ferry-add-direction\" class=\"form-select\">", pairs(0, "")[..], "</select></label><label class=\"ferry-add-wide\"><span>", fe("outgoing_messages")[..], "</span> <select id=\"ferry-add-mode\" class=\"form-select\">", pairs(1, "")[..], "</select></label><button class=\"btn-sm btn-accent ferry-add-btn\" id=\"ferry-add-btn\">", fe("add_pairing")[..], "</button></div><small class=\"settings-hint\" id=\"ferry-add-kind-hint\">", fe("kind_rule_hint")[..], "</small> <small class=\"settings-hint ferry-hidden-hint\" id=\"ferry-add-hidden-hint\" style=\"display:none\">🔒 ", fe("hidden_warning")[..], "</small>")[..])
+	else: o.append(str("<p class=\"muted-text\">", fe("connect_first")[..], "</p>")[..])
+	o.append(str(links(d, r)[..], "</div>", head(5, "step_roles", b)[..], hint(fr("step_roles_hint")[..])[..], roster(d, r)[..], "</div><details class=\"ferry-step ferry-options\"><summary class=\"ferry-step-title\">", fe("options")[..], "</summary>")[..])
+	o.append(str(togl("allow_personas", core::gb(d, st, "allowPersonas"))[..], togl("allow_dms", core::gb(d, st, "allowDms"))[..], togl("allow_mentions", core::gb(d, st, "allowMentions"))[..], togl("relay_bots", core::gb(d, st, "relayBots"))[..], togl("copy_files", core::gb(d, st, "copyFiles"))[..], (if core::gb(d, st, "publicUrlSet") { str("") } else { hint(fe("public_url_warning")[..], " ferry-warn") })[..], "</details>")[..])
+	page::fill(box, o[..])
+seal_hint() bool:
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(CFG, d)
+	on := sealed(d, guild(d, r, hin::value(page::el("ferry-add-guild"))[..]), hin::value(page::el("ferry-add-dchannel"))[..])
+	page::setstyle(page::el("ferry-add-hidden-hint"), "display", if on { "" } else { "none" })
+	dom::DIRTY = 1
+	on
+refresh(s core::Srv&):
+	box := page::el("ferry-add-dchannel"); mode := page::el("ferry-add-mode")
+	if box == 0: return
+	k := core::find_chan(s, hin::value(page::el("ferry-add-channel"))[..])
+	forum := if k < 0 { -1 } else if s.chans[k].mode == 1 { 1 } else { 0 }
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(CFG, d); g := guild(d, r, hin::value(page::el("ferry-add-guild"))[..])
+	page::fill(box, (if g >= 0 { discord(d, g, forum) } else { str("<option value=\"\">", fe("pick_server_first")[..], "</option>") })[..])
+	if forum == 1: page::attr(mode, "disabled", ""); hin::setvalue(mode, "all") else: page::noattr(mode, "disabled")
+	page::text(page::el("ferry-add-kind-hint"), fr(if forum == 1 { "forum_pair_hint" } else { "kind_rule_hint" })[..])
+	seal_hint()
+open(s core::Srv&):
+	modal::open("ferry-modal")
+	core::fire(s, "ferry:get-config", "")
+	draw(s)
+shut(): modal::close("ferry-modal"); dom::DIRTY = 1
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "open-ferry-btn"): open(s); return true
+	if modal::named(n, "ferry-close-btn") || (n != 0 && n == page::el("ferry-modal")): shut(); return true
+	if modal::named(n, "ferry-refresh-btn"): core::fire(s, "ferry:reconnect", ""); panels::toast(page::tr("media_runtime.ferry_reconnecting")[..], "info"); return true
+	if modal::named(n, "ferry-token-save"):
+		box := page::el("ferry-token-input"); typed := hin::value(box); tok := vfmt::trim(typed[..])
+		if tok.len == 0: panels::toast(fr("token_required")[..], "warning"); return true
+		core::fire(s, "ferry:set-token", str("{\"token\":", core::jq(tok)[..], "}")[..])
+		hin::setvalue(box, "")
+		return true
+	if modal::named(n, "ferry-token-clear"): mem::askfor("fry|token", page::tr("modals.common.confirm")[..], fr("remove_token_confirm")[..], page::tr("modals.common.remove")[..], true, false, ""); return true
+	cut := modal::owner(n, "data-ferry-delete")
+	if cut != 0: mem::askfor(str("fry|link", dom::attrv(cut, "data-ferry-delete"))[..], page::tr("modals.common.confirm")[..], fr("remove_pairing_confirm")[..], page::tr("modals.common.remove")[..], true, false, ""); return true
+	if modal::named(n, "ferry-add-btn"):
+		code := hin::value(page::el("ferry-add-channel")); g := hin::value(page::el("ferry-add-guild")); c := hin::value(page::el("ferry-add-dchannel"))
+		if code.len == 0 || g.len == 0 || c.len == 0: panels::toast(fr("pairing_required")[..], "warning"); return true
+		PAIR = str("{\"channelCode\":", core::jq(code[..])[..], ",\"guildId\":", core::jq(g[..])[..], ",\"discordChannelId\":", core::jq(c[..])[..], ",\"direction\":", core::jq(hin::value(page::el("ferry-add-direction"))[..])[..], ",\"outMode\":", core::jq(hin::value(page::el("ferry-add-mode"))[..])[..], "}")
+		if seal_hint(): mem::askfor("fry|pair", page::tr("modals.common.confirm")[..], fr("hidden_confirm")[..], page::tr("modals.common.confirm")[..], false, false, "") else: core::fire(s, "ferry:create-link", PAIR[..])
+		return true
+	false
+confirmed(s core::Srv&, v const byte[:]):
+	if v == "token": core::fire(s, "ferry:clear-token", "")
+	else if v == "pair": core::fire(s, "ferry:create-link", PAIR[..])
+	else if starts_with(v, "link"): core::fire(s, "ferry:delete-link", str("{\"id\":", v[4..v.len], "}")[..])
+changed(s core::Srv&, n int) bool:
+	on := if dom::hasattr(n, "checked") { "true" } else { "false" }
+	if dom::hasattr(n, "data-ferry-role"): core::fire(s, "ferry:set-role-permission", str("{\"roleId\":", dom::attrv(n, "data-ferry-role"), ",\"allowed\":", on, "}")[..]); return true
+	if dom::hasattr(n, "data-ferry-toggle"): core::fire(s, "ferry:set-option", str("{\"key\":", core::jq(dom::attrv(n, "data-ferry-toggle"))[..], ",\"value\":", on, "}")[..]); return true
+	if dom::hasattr(n, "data-ferry-field"):
+		key := dom::attrv(n, "data-ferry-field")
+		core::fire(s, "ferry:update-link", str("{\"id\":", dom::attrv(modal::owner(n, "data-ferry-link"), "data-ferry-link"), ",\"", key, "\":", (if key == "isActive" { str(on) } else { core::jq(hin::value(n)[..]) })[..], "}")[..])
+		return true
+	if n != 0 && (n == page::el("ferry-add-guild") || n == page::el("ferry-add-channel")): refresh(s); return true
+	if n != 0 && n == page::el("ferry-add-dchannel"): seal_hint(); return true
+	false
+lead(v const byte[:]) int:
+	if !starts_with(v, "::"): return 0
+	i ~= 2
+	while i < v.len && !suggest::space(v[i] as int) && v[i] != ':': i += 1
+	if i == 2 || i >= v.len || (v[i] != ':' && v[i] != ' '): return 0
+	i += 1
+	while i < v.len && suggest::space(v[i] as int): i += 1
+	i
+trigger(s core::Srv&) byte[>..]:
+	at := kept(s.cur[..])
+	if at < 0: return str("=>")
+	d json::Doc ~= json::Doc{}
+	t := core::gs(d, cty::parse(DATA[at], d), "trigger")
+	if t.len > 0 { t } else { str("=>") }
+offer(s core::Srv&, v const byte[:]) bool:
+	k := core::find_chan(s, s.cur[..])
+	if k < 0 || s.chans[k].dm: return false
+	TRIG = trigger(s); OFFS = lead(v)
+	body := v[OFFS..v.len]
+	if !starts_with(body, TRIG[..]): return false
+	rest := body[TRIG.len..body.len]
+	if CHOSEN.len > 0 && starts_with(rest, CHOSEN[..]): return false
+	CHOSEN.clear()
+	if kept(s.cur[..]) < 0: core::fire(s, "ferry:targets", core::arg(s.cur[..], "")[..])
+	at := starts_with(rest, "@")
+	if !at && find(rest, " ") >= 0: return false
+	DM = at
+	QUERY = str(if at { rest[1..rest.len] } else { rest })
+	if at && pick::chars(vfmt::trim(QUERY[..])) >= 2 && QUERY[..] != UQ[..]: UDUE = clock() + 0.25
+	suggest::show(7, rows(s)[..])
+	true
+info(text const byte[:]) byte[>..]: str("<div class=\"mention-item\"><span class=\"mention-item-handle\">", vfmt::e(text)[..], "</span></div>")
+rows(s core::Srv&) byte[>..]:
+	at := kept(s.cur[..])
+	if at < 0: return info(fr("dropdown_loading")[..])
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(DATA[at], d); list := json::member(d, r, "targets")
+	if !core::gb(d, r, "enabled") || core::kids(d, list) < 0: return str("<div class=\"mention-item\"><strong>", fe("no_destinations")[..], "</strong> <span class=\"mention-item-handle\">", fe("pair_hint")[..], "</span></div>")
+	o byte[>..] ~= []; n ~= 0; dms := core::gb(d, r, "allowDms")
+	if DM:
+		if !dms: return info(fr("dms_disabled")[..])
+		q := vfmt::trim(QUERY[..])
+		if pick::chars(q) < 2: return info(fr("type_name")[..])
+		if !UHAVE: return info(fr("searching")[..])
+		ud json::Doc ~= json::Doc{}
+		root, e := json::parse(URES[..], ud)
+		c ~= if root >= 0 { core::kids(ud, root) } else { -1 }
+		if c < 0: return info(page::t1("modals.ferry.no_members", "query", q)[..])
+		while c >= 0 && n < 8:
+			name := core::gs(ud, c, "name"); pic := lprev::src(s, core::gs(ud, c, "avatar")[..])
+			o.append(str("<div class=\"mention-item", if n == 0 { " active" } else { "" }, "\" data-ferry-dm-id=\"", vfmt::e(core::gs(ud, c, "id")[..])[..], "\" data-ferry-dm-name=\"", vfmt::e(name[..])[..], "\"><img ", (if pic.len > 0 { str("src=\"", vfmt::e(pic[..])[..], "\" ") } else { str("") })[..], "class=\"persona-dd-avatar\" alt=\"\"> <strong>", vfmt::e(name[..])[..], "</strong> <span class=\"mention-item-handle\">", fe("dm_on_discord")[..], "</span></div>")[..])
+			n += 1
+			c = ud.nodes[c].next
+		return o
+	q := pick::low(QUERY[..])
+	c ~= core::kids(d, list)
+	while c >= 0 && n < 8:
+		g := core::gs(d, c, "guild_name"); ch := core::gs(d, c, "discord_channel_name")
+		if q.len == 0 || starts_with(pick::low(str(g[..], "#", ch[..])[..])[..], q[..]) || starts_with(pick::low(str("#", ch[..])[..])[..], q[..]):
+			o.append(str("<div class=\"mention-item", if n == 0 { " active" } else { "" }, "\" data-ferry-label=\"", vfmt::e(g[..])[..], "#", vfmt::e(ch[..])[..], "\"><strong>#", vfmt::e(ch[..])[..], "</strong> <span class=\"mention-item-handle\">", vfmt::e(g[..])[..], (if core::gs(d, c, "out_mode")[..] == "all" { str(" · ", fe("mirrored")[..]) } else { str("") })[..], "</span></div>")[..])
+			n += 1
+		c = d.nodes[c].next
+	if dms && (q.len == 0 || q[..] == "@"): o.append(str("<div class=\"mention-item", if n == 0 { " active" } else { "" }, "\" data-ferry-dm-start=\"1\"><strong>@ ", fe("direct_message")[..], "</strong> <span class=\"mention-item-handle\">", fe("direct_message_hint")[..], "</span></div>")[..])
+	if o.len > 0 { o } else { info(page::t1("modals.ferry.no_destination", "query", QUERY[..])[..]) }
+insert(label const byte[:], keep bool):
+	box := suggest::composer(); v := hin::value(box); o := clamp(OFFS, 0, v.len); rest := v[o..v.len]; sp := find(rest, " ")
+	head := str(v[0..o], TRIG[..], label, if keep { "" } else { " " })
+	hin::setvalue(box, str(head[..], if sp >= 0 { rest[sp + 1..rest.len] } else { rest[0..0] })[..])
+	hin::focus(box, false)
+	hin::CARET = head.len; hin::ANCHOR = head.len
+	CHOSEN.clear()
+	if keep: UHAVE = false; UQ.clear()
+	else: CHOSEN = str(label); suggest::close()
+	dom::DIRTY = 1
+	hin::emit(hin::CHANGE, box)
+accept(it int):
+	if dom::hasattr(it, "data-ferry-label"): insert(str(dom::attrv(it, "data-ferry-label"))[..], false)
+	else if dom::hasattr(it, "data-ferry-dm-start"): insert("@", true)
+	else if dom::hasattr(it, "data-ferry-dm-id"):
+		DMID = str(dom::attrv(it, "data-ferry-dm-id")); DMLABEL = str("@", dom::attrv(it, "data-ferry-dm-name"))
+		insert(DMLABEL[..], false)
+direct(s core::Srv&, text const byte[:]) byte[>..]:
+	body := text[lead(text)..text.len]; t := trigger(s)
+	if DMID.len == 0 || !starts_with(body, str(t[..], DMLABEL[..])[..]): return str("")
+	rest := body[t.len + DMLABEL.len..body.len]
+	if rest.len == 0 || rest[0] == ' ' { str(DMID[..]) } else { str("") }
+prefix(s core::Srv&, text const byte[:]) byte[>..]:
+	k := core::find_chan(s, s.cur[..]); t := trigger(s); body := text[lead(text)..text.len]
+	if k < 0 || s.chans[k].dm || !starts_with(body, t[..]): return str("")
+	rest := body[t.len..body.len]; low := pick::low(rest); best ~= 0; at := kept(s.cur[..])
+	if direct(s, text).len > 0: return str(t[..], rest[0..DMLABEL.len], " ")
+	if at < 0: return str("")
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(DATA[at], d)
+	c ~= if core::gb(d, r, "enabled") { core::kids(d, json::member(d, r, "targets")) } else { -1 }
+	while c >= 0:
+		g := core::gs(d, c, "guild_name"); ch := core::gs(d, c, "discord_channel_name")
+		for i 2:
+			l := pick::low((if i == 0 { str(g[..], "#", ch[..]) } else { str("#", ch[..]) })[..])
+			if ch.len > 0 && (i == 1 || g.len > 0) && l.len > best && starts_with(low[..], l[..]) && (low.len == l.len || low[l.len] == ' '): best = l.len as int
+		c = d.nodes[c].next
+	if best > 0 { str(t[..], rest[0..best], " ") } else { str("") }
+step(s core::Srv&):
+	if UDUE <= 0.0 || clock() < UDUE: return
+	UDUE = 0.0
+	UQ = copy(QUERY); UHAVE = false
+	core::fire(s, "ferry:search-users", core::arg(s.cur[..], str(",\"query\":", core::jq(QUERY[..])[..])[..])[..])
+	if suggest::KIND == 7: suggest::show(7, rows(s)[..])
+```

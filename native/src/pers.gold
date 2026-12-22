@@ -1,0 +1,192 @@
+into pers.he
+lang he
+namespace pers
+use std, json, os, net.http
+
+```he
+use core
+use page
+use vmsg
+use vfmt
+use abk
+use shell
+use hv_dom
+use hv_input
+use modals
+use panels
+use mem
+use pickers
+use suggest
+use cfn
+IDS int[>..] ~= []
+NAMES byte[>..][>..] ~= []
+PICS byte[>..][>..] ~= []
+READY ~= false
+HQ net::Http[>..] ~= []
+HK int[>..] ~= []
+EDIT ~= 0
+PIC byte[>..] ~= []
+reset(): IDS.clear(); NAMES.clear(); PICS.clear(); HQ.clear(); HK.clear(); READY = false; EDIT = 0
+ask(s core::Srv&, kind int, method const byte[:], path const byte[:], body const byte[:]):
+	HQ.push(net::http_start(method, str(s.base[..], path)[..], abk::hdr(s, body.len > 0)[..], body)); HK.push(kind)
+load(s core::Srv&): if s.token.len > 0: ask(s, 1, "GET", "/api/personas", "")
+cap(name const byte[:]) byte[>..]:
+	if name.len == 0: return str("?")
+	i ~= 0; c := vfmt::codepoint(name, i); l byte[>..] ~= []; push_utf8(l, c)
+	for gap [32, 1, 80]:
+		o byte[>..] ~= []
+		if c > gap: push_utf8(o, c - gap)
+		if o.len > 0 && pick::low(o[..])[..] == l[..] && o[..] != l[..]: return o
+	l
+draw():
+	box := page::el("personas-list")
+	if box == 0: return
+	o byte[>..] ~= []
+	for i IDS.len: o.append(str("<div class=\"persona-item\" data-persona-id=\"", IDS[i], "\"><div class=\"persona-item-avatar\">", (if PICS[i].len > 0 { str("<img src=\"", vfmt::e(PICS[i][..])[..], "\" alt=\"\">") } else { vfmt::e(cap(NAMES[i][..])[..]) })[..], "</div><div class=\"persona-item-info\"><div class=\"persona-item-name\">", vfmt::e(NAMES[i][..])[..], "</div><div class=\"persona-item-trigger\">", vfmt::e(page::t1("personas.trigger_preview", "name", NAMES[i][..])[..])[..], "</div></div><div class=\"persona-item-actions\"><button type=\"button\" class=\"persona-edit-btn\" data-id=\"", IDS[i], "\" title=\"", vmsg::tr("msg_toolbar.edit")[..], "\">✎</button><button type=\"button\" class=\"persona-delete-btn\" data-id=\"", IDS[i], "\" title=\"", vmsg::tr("msg_toolbar.delete")[..], "\">🗑</button></div></div>")[..])
+	if IDS.len == 0: o = str("<p class=\"muted-text\" style=\"font-size:.78rem;margin:6px 0\">", vmsg::tr("personas.none")[..], "</p>")
+	page::fill(box, o[..])
+	dom::DIRTY = 1
+at(id int) int:
+	for i IDS.len: if IDS[i] == id: return i
+	-1
+order():
+	for i 1..IDS.len:
+		j ~= i
+		while j > 0 && suggest::less(pick::low(NAMES[j][..])[..], pick::low(NAMES[j - 1][..])[..]):
+			a := IDS[j]; IDS[j] = IDS[j - 1]; IDS[j - 1] = a
+			b := copy(NAMES[j]); NAMES[j] = copy(NAMES[j - 1]); NAMES[j - 1] = b
+			c := copy(PICS[j]); PICS[j] = copy(PICS[j - 1]); PICS[j - 1] = c
+			j -= 1
+gone():
+	list := page::el("personas-list")
+	old := if list != 0 { dom::firstcls(list, "persona-edit-row") } else { 0 }
+	if old != 0: dom::drop(old)
+	dom::DIRTY = 1
+editor(id int):
+	list := page::el("personas-list")
+	if list == 0: return
+	gone()
+	k := at(id); EDIT = if k >= 0 { id } else { 0 }; PIC = if k >= 0 { copy(PICS[k]) } else { str("") }
+	ed := dom::element("div")
+	page::attr(ed, "class", "persona-edit-row")
+	ref ~= dom::NODES[list].first as int
+	if k >= 0:
+		it := view_item(list, id)
+		if it != 0: ref = dom::NODES[it].next as int
+	dom::before(list, ed, ref)
+	page::fill(ed, str("<div class=\"persona-edit-controls\"><div class=\"persona-item-avatar\" id=\"persona-edit-avatar-preview\">", (if PIC.len > 0 { str("<img src=\"", vfmt::e(PIC[..])[..], "\" alt=\"\">") } else { str("?") })[..], "</div><input type=\"text\" id=\"persona-edit-name\" maxlength=\"32\" placeholder=\"", vmsg::tr("personas.name_placeholder")[..], "\" value=\"", (if k >= 0 { vfmt::e(NAMES[k][..]) } else { str("") })[..], "\"><button type=\"button\" class=\"btn-sm\" id=\"persona-edit-upload\">", vmsg::tr("personas.upload_avatar")[..], "</button></div><div class=\"persona-edit-controls\" style=\"justify-content:flex-end\"><button type=\"button\" class=\"btn-sm\" id=\"persona-edit-cancel\">", vmsg::tr("modals.common.cancel")[..], "</button><button type=\"button\" class=\"btn-sm btn-accent\" id=\"persona-edit-save\">", vmsg::tr(if k >= 0 { "modals.common.save" } else { "personas.create" })[..], "</button></div>")[..])
+	hin::focus(page::el("persona-edit-name"), false)
+	dom::DIRTY = 1
+view_item(list int, id int) int:
+	c ~= dom::NODES[list].first as int
+	while c != 0:
+		if dom::NODES[c].tag != 0 && dom::attrv(c, "data-persona-id") == str(id)[..]: return c
+		c = dom::NODES[c].next as int
+	0
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "add-persona-btn"): editor(0); return true
+	if modal::named(n, "persona-edit-cancel"): gone(); return true
+	ed := dom::up_cls(n, "persona-edit-btn")
+	if ed != 0: editor(cfn::num(dom::attrv(ed, "data-id"))); return true
+	del := dom::up_cls(n, "persona-delete-btn")
+	if del != 0:
+		k := at(cfn::num(dom::attrv(del, "data-id")))
+		if k >= 0: mem::askfor(str("persdel|", IDS[k])[..], page::tr("modals.common.confirm")[..], page::t1("personas.delete_confirm", "name", NAMES[k][..])[..], page::tr("modals.common.confirm")[..], true, false, "")
+		return true
+	if modal::named(n, "persona-edit-save"): save(s); return true
+	false
+save(s core::Srv&):
+	typed := hin::value(page::el("persona-edit-name")); name := vfmt::trim(typed[..])
+	if name.len == 0: panels::toast(page::tr("personas.name_required")[..], "error"); return
+	ask(s, if EDIT > 0 { 3 } else { 2 }, if EDIT > 0 { "PATCH" } else { "POST" }, (if EDIT > 0 { str("/api/personas/", EDIT) } else { str("/api/personas") })[..], str("{\"name\":", core::jq(name)[..], ",\"avatar\":", (if PIC.len > 0 { core::jq(PIC[..]) } else { str("null") })[..], "}")[..])
+submit(s core::Srv&, n int) bool:
+	if n == 0 || n != page::el("persona-edit-name"): return false
+	save(s)
+	true
+confirmed(s core::Srv&, id int): ask(s, 4, "DELETE", str("/api/personas/", id)[..], "")
+step(s core::Srv&):
+	refetch(s)
+	for i s.fpick.len:
+		k := find(s.fpick[i][..], "|")
+		if k <= 0 || s.fpick[i][0..k] != "17": continue
+		p := vfmt::cp(s.fpick[i][k + 1..s.fpick[i].len]); s.fpick[i].clear()
+		mb := abk::avatar_mb(s)
+		if shell::filesize(p[..]) > mb * 1048576: panels::toast(page::t1("toasts.image_too_large", "max", str(mb)[..])[..], "error"); continue
+		HQ.push(abk::form(s, "/api/upload-persona-avatar", "avatar", p[..])); HK.push(5)
+	i ~= 0
+	while i < HQ.len:
+		if net::http_pump(HQ[i]) == net::HTTP_PENDING: i += 1; continue
+		kind := HK[i]; code := HQ[i].status; body := copy(HQ[i].body)
+		remove_at(HQ, i); remove_at(HK, i)
+		arrived(kind, code >= 200 && code < 300, body[..])
+arrived(kind int, ok bool, body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	err := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+	if !ok:
+		if kind == 1: return
+		panels::toast((if err.len > 0 { str(err[..]) } else { page::tr(if kind == 4 { "personas.delete_failed" } else if kind == 5 { "toasts.upload_failed" } else { "personas.save_failed" }) })[..], "error")
+		return
+	if kind == 1:
+		IDS.clear(); NAMES.clear(); PICS.clear()
+		c ~= core::kids(d, json::member(d, r, "personas"))
+		while c >= 0: IDS.push(core::gi(d, c, "id")); NAMES.push(core::gs(d, c, "name")); PICS.push(core::gs(d, c, "avatar")); c = d.nodes[c].next
+		READY = true
+		if page::el("persona-edit-name") == 0: draw()
+		box := page::el("message-input")
+		if box != 0 && hin::FOCUSED == box && starts_with(hin::value(box)[..], "::"): hin::emit(hin::CHANGE, box)
+	if kind == 2 || kind == 3:
+		p := json::member(d, r, "persona"); k := at(core::gi(d, p, "id"))
+		if k >= 0: NAMES[k] = core::gs(d, p, "name"); PICS[k] = core::gs(d, p, "avatar")
+		else: IDS.push(core::gi(d, p, "id")); NAMES.push(core::gs(d, p, "name")); PICS.push(core::gs(d, p, "avatar"))
+		if kind == 2: order()
+		draw()
+	if kind == 4: DROPPED = true
+	if kind == 5:
+		PIC = core::gs(d, r, "url")
+		page::fill(page::el("persona-edit-avatar-preview"), str("<img src=\"", vfmt::e(PIC[..])[..], "\" alt=\"\">")[..])
+		dom::DIRTY = 1
+DROPPED ~= false
+refetch(s core::Srv&): if DROPPED: DROPPED = false; load(s)
+offer(s core::Srv&, v const byte[:]) bool:
+	k := core::find_chan(s, s.cur[..])
+	if k < 0 || s.chans[k].dm || !starts_with(v, "::"): return false
+	i ~= 2
+	while i < v.len && suggest::space(v[i] as int): i += 1
+	q := v[i..v.len]
+	for c q: if suggest::space(c as int) || c == ':': return false
+	if pick::chars(q) > 32: return false
+	if !READY && HQ.len == 0: load(s)
+	low := pick::low(q); o byte[>..] ~= []; n ~= 0
+	for p NAMES.len:
+		if n >= 8 || !starts_with(pick::low(NAMES[p][..])[..], low[..]): continue
+		o.append(str("<div class=\"mention-item", if n == 0 { " active" } else { "" }, "\" data-persona-name=\"", vfmt::e(NAMES[p][..])[..], "\">", (if PICS[p].len > 0 { str("<img src=\"", vfmt::e(PICS[p][..])[..], "\" class=\"persona-dd-avatar\" alt=\"\">") } else { str("<span class=\"persona-dd-avatar persona-dd-avatar-fallback\">", vfmt::e(cap(NAMES[p][..])[..])[..], "</span>") })[..], "<strong>", vfmt::e(NAMES[p][..])[..], "</strong> <span class=\"mention-item-handle\">", vfmt::e(page::t1("personas.dropdown_preview", "name", NAMES[p][..])[..])[..], "</span></div>")[..])
+		n += 1
+	if n == 0 && (q.len > 0 || NAMES.len > 0): return false
+	if n == 0: o = str("<div class=\"mention-item\" data-persona-empty=\"1\"><strong>", vmsg::tr("personas.dropdown_none")[..], "</strong> <span class=\"mention-item-handle\">", vmsg::tr("personas.dropdown_create")[..], "</span></div>")
+	suggest::show(5, o[..])
+	true
+accept(it int):
+	if !dom::hasattr(it, "data-persona-name"):
+		suggest::close()
+		go := page::el("rename-btn")
+		if go != 0: hin::emit(hin::CLICK, go)
+		return
+	box := suggest::composer(); v := hin::value(box); i ~= if starts_with(v[..], "::") { 2 } else { 0 }
+	while i < v.len && suggest::space(v[i] as int): i += 1
+	while i < v.len && !suggest::space(v[i] as int) && v[i] != ':': i += 1
+	head := str("::", dom::attrv(it, "data-persona-name"), " ")
+	hin::setvalue(box, str(head[..], vfmt::trim(v[i..v.len]))[..])
+	hin::focus(box, false)
+	hin::CARET = head.len; hin::ANCHOR = head.len
+	suggest::close()
+	dom::DIRTY = 1
+	hin::emit(hin::CHANGE, box)
+prefix(text const byte[:]) byte[>..]:
+	if !starts_with(text, "::"): return str("")
+	low := pick::low(text); best ~= -1
+	for i NAMES.len:
+		b := str("::", pick::low(NAMES[i][..])[..])
+		if starts_with(low[..], b[..]) && low.len > b.len && (low[b.len] == ' ' || (low[b.len] == ':' && text.len > b.len + 1)) && (best < 0 || NAMES[i].len > NAMES[best].len): best = i
+	if best >= 0 { str("::", NAMES[best][..], " ") } else { str("") }
+```

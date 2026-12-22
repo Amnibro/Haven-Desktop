@@ -1,5 +1,6 @@
 namespace mem
 use core
+use cfn
 use chm
 use xlat
 use rpts
@@ -30,6 +31,10 @@ use ivl
 use amx
 use frm
 use evt
+use fry
+use pers
+use impd
+use botm
 use json
 AK ~= 0
 AC byte[>..] ~= []
@@ -338,9 +343,11 @@ step(s core::Srv&):
 		if safe::event(s, nm[..], dt[..]) || mx::event(s, nm[..], dt[..]) || rcpt::event(nm[..], dt[..]): continue
 		d json::Doc ~= json::Doc{}
 		r0, e := json::parse(dt[..], d)
+		if nm[..] == "bots-changed": botm::bots(s); continue
 		if r0 < 0: continue
 		a := if json::kind(d, r0) == json::K_ARR { d.nodes[r0].first } else { r0 }
 		if evt::event(s, nm[..], d, a): dom::DIRTY = 1; continue
+		if fry::event(s, nm[..], d, a) || botm::event(s, nm[..], d, a): dom::DIRTY = 1; continue
 		if chm::event(s, nm[..], d, a): continue
 		if nm[..] == "ban-list": bans(d, a)
 		else if nm[..] == "ip-ban-list": ipbans(d, a)
@@ -454,4 +461,8 @@ confirmed(s core::Srv&, code const byte[:], typed const byte[:]):
 	else if w == "usrev": usr::revoke(s, parse_int(v[..]))
 	else if w == "ussess": usr::dosess(s, parse_int(v[..]))
 	else if w == "bkheavy": abk::reauth("backup", "", v[..])
+	else if w == "fry": fry::confirmed(s, v)
+	else if w == "persdel": pers::confirmed(s, cfn::num(v[..]))
+	else if w == "impd": impd::confirmed(s)
+	else if botm::confirmed(s, w, v, typed): dom::DIRTY = 1
 	else if w == "ctdel": cty::DQ = net::sio_call(s.ss[0], "delete-channel-type", str("{\"id\":", v, "}")[..])

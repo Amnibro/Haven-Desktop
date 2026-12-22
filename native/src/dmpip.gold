@@ -145,6 +145,7 @@ quote(s core::Srv&, id int):
 	q byte[>..] ~= []
 	q.append(page::t1("thread_runtime.wrote", "author", who(s, k)[..])[..]); q.append("\n> ")
 	t byte[>..] ~= []; t.append(s.pipm[k].text[..])
+	s.pquote = id; s.pquotec = copy(s.pip)
 	for i t.len:
 		q.push(t[i])
 		if (t[i] as int) == 10: q.append("> ")
@@ -165,8 +166,9 @@ send(s core::Srv&):
 	evt::sent(s, "dm-pip-input", at[..], v[..]); hin::setvalue(input(), ""); unreply()
 quick(s core::Srv&, t const byte[:]) bool:
 	if s.pip.len == 0: return false
+	tail := core::quoted(s, t, true)
 	core::swap_pip(s)
-	ok := core::say_to(s, t, REPLY, false, 0)
+	ok := core::say_to(s, t, REPLY, false, 0, tail[..])
 	core::swap_pip(s)
 	ok
 hide():
