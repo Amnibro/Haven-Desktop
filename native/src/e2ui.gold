@@ -2,6 +2,7 @@ into e2ui.he
 lang he
 namespace e2ui
 use std, json, crypto.hash, net.http, gfx
+
 ```he
 use core
 use e2e
@@ -15,83 +16,157 @@ use panels
 use vfmt
 use vmsg
 use cty
+use mem
 DROP ~= false
 LASTREV ~= -1
 LASTCUR byte[>..] ~= []
 VH net::Http[>..] ~= []
 VPASS byte[>..] ~= []
+UH net::Http[>..] ~= []
+OLDW byte[>..] ~= []
+TRIES real[>..] ~= []
+THEN ~= 0
+KIND ~= 0
+PHASE ~= 0
 show(id const byte[:], on bool, d const byte[:] = ""):
 	n := page::el(id)
 	if n != 0: page::setstyle(n, "display", if on { d } else { "none" })
+flat(pub const byte[:]) byte[>..]: str("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"", e2e::b64u(pub[1..33]), "\",\"y\":\"", e2e::b64u(pub[33..65]), "\"}")
 safety_code(s core::Srv&, pk int) byte[>..]:
-	a := e2e::b64(s.keys.pub[..])
-	b := e2e::b64(s.peers[pk].pub[..])
-	pair := if a[..] < b[..] { str(a[..], "|", b[..]) } else { str(b[..], "|", a[..]) }
-	if s.keys.pq && s.peers[pk].ek.len > 0:
-		pa := e2e::b64(s.keys.ek[..])
-		pb := e2e::b64(s.peers[pk].ek[..])
-		pqp := if pa[..] < pb[..] { str("|", pa[..], "|", pb[..]) } else { str("|", pb[..], "|", pa[..]) }
-		pair.append(pqp[..])
-	h := crypto::sha256(pair[..])
-	o byte[>..] ~= []
-	i ~= 0
-	while i + 2 <= h.len && o.len < 72:
-		v := (((h[i] as int) << 8) | (h[i + 1] as int)) % 100000
-		if o.len > 0: o.push(if (i / 2) % 4 == 0 { '\n' } else { ' ' })
+	ax := e2e::b64u(s.keys.pub[1..33]); bx := e2e::b64u(s.peers[pk].pub[1..33]); first := ax[..] < bx[..]; o byte[>..] ~= []
+	a := flat(s.keys.pub[..]); b := flat(s.peers[pk].pub[..]); pq := s.keys.pq && s.peers[pk].ek.len > 0
+	pa := str(if pq { "|" } else { "" }, if pq { e2e::b64(s.keys.ek[..]) } else { str("") }, if pq { "|" } else { "" }, if pq { e2e::b64(s.dk.pub[..]) } else { str("") })
+	pb := str(if pq { "|" } else { "" }, if pq { e2e::b64(s.peers[pk].ek[..]) } else { str("") }, if pq { "|" } else { "" }, if pq { copy(s.peers[pk].sk) } else { str("") })
+	pair := str(if pq { "haven-pq-safety-v1|" } else { "" }, if first { copy(a) } else { copy(b) }, if first { copy(pa) } else { copy(pb) }, if pq { "|" } else { "" }, if first { copy(b) } else { copy(a) }, if first { copy(pb) } else { copy(pa) })
+	h := crypto::sha512(pair[..])
+	for g 12:
+		v := (((h[g * 4] as int) << 24) | ((h[g * 4 + 1] as int) << 16) | ((h[g * 4 + 2] as int) << 8) | (h[g * 4 + 3] as int)) % 100000
+		if g > 0: o.push(' ')
 		for d [10000, 1000, 100, 10, 1]: o.push((48 + (v / d) % 10) as! byte)
-		i += 2
 	o
 sync_indicator(s core::Srv&):
-	k := core::find_chan(s, s.cur[..])
-	is_dm := k >= 0 && s.chans[k].dm
-	is_enc := k >= 0 && (s.chans[k].enc || (is_dm && s.chans[k].group))
+	k := core::find_chan(s, s.cur[..]); is_dm := k >= 0 && s.chans[k].dm; is_enc := k >= 0 && (s.chans[k].enc || (is_dm && s.chans[k].group)); btn := page::el("e2e-menu-btn")
 	show("e2e-menu-wrapper", is_dm || is_enc, "inline-flex")
-	if !is_dm && !is_enc: return
-	btn := page::el("e2e-menu-btn")
-	if btn == 0: return
-	pq := s.keys.on && s.keys.pq
-	p := core::dm_peer(s)
-	hasp := is_enc || (p >= 0 && s.peers[p].pub.len > 0)
-	icon := if !s.keys.on || !hasp { "🔓" } else if pq && (is_enc || (p >= 0 && s.peers[p].ek.len > 0)) { "🛡️" } else { "🔐" }
-	page::text(btn, icon)
-	page::cls(btn, "e2e-off", !s.keys.on || !hasp)
+	if (!is_dm && !is_enc) || btn == 0: return
 	sync_pp(s)
+	p := if is_enc { -1 } else { core::dm_peer(s) }; bare := p >= 0 && s.peers[p].pub.len == 0; odd := s.keys.on && p >= 0 && s.chans[k].peer != s.uid && core::pinned(s, s.chans[k].peer, s.peers[p].pub[..]) == 2; off := !s.keys.on || bare; pq := s.keys.pq && (is_enc || (p >= 0 && s.peers[p].ek.len > 0)); nm := copy(s.chans[k].name)
+	page::text(btn, if off { "🔓" } else if odd { "⚠️" } else if pq { "🛡️" } else { "🔐" })
+	page::cls(btn, "e2e-off", off)
+	page::cls(btn, "e2e-changed", odd && !off)
+	say := if !s.keys.on { page::tr("platform.e2e.status_off_locked") } else if bare { page::t1("platform.e2e.status_off_no_key", "name", nm[..]) } else if odd { page::t1("platform.e2e.status_changed", "name", nm[..]) } else { page::tr("platform.e2e.status_on") }
+	page::attr(btn, "title", say[..])
+	if odd && !off: core::keynote(s, s.chans[k].peer)
+flagged(s core::Srv&, key const byte[:]) bool:
+	d json::Doc ~= json::Doc{}; r, e := json::parse(s.info[..], d)
+	r >= 0 && core::gb(d, r, key)
 sync_pp(s core::Srv&):
-	d json::Doc ~= json::Doc{}
-	r, e := json::parse(s.info[..], d)
-	sso := r >= 0 && core::gb(d, r, "isSso")
-	gst := r >= 0 && core::gb(d, r, "isGuest")
-	own := r >= 0 && core::gb(d, r, "e2ePassphrase")
-	show("section-e2e-passphrase", !sso && !gst, "")
+	own := flagged(s, "e2ePassphrase")
+	show("section-e2e-passphrase", !flagged(s, "isSso") && !flagged(s, "isGuest"), "")
 	page::text(page::el("e2e-pp-state"), page::tr(if own { "settings.e2e_passphrase.state_own" } else { "settings.e2e_passphrase.state_password" })[..])
 	page::text(page::el("e2e-pp-save-btn"), page::tr(if own { "settings.e2e_passphrase.change_btn" } else { "settings.e2e_passphrase.save_btn" })[..])
 	show("e2e-pp-revert-area", own, "")
-open_verify(s core::Srv&):
-	p := core::dm_peer(s)
-	if !s.keys.on || p < 0 || s.peers[p].pub.len == 0: panels::toast(page::tr("platform.e2e.no_partner_key")[..], "error"); return
-	pq := s.keys.pq && s.peers[p].ek.len > 0
-	code := safety_code(s, p)
-	k := core::find_chan(s, s.cur[..])
-	nm := if k >= 0 { s.chans[k].name[..] } else { "Partner" }
-	badge := if pq { "<div style=\"font-size:0.75rem;color:var(--accent,#4ade80);margin-bottom:8px;font-weight:600\">🛡️ Post-Quantum Hybrid (P-256 + ML-KEM-1024 + ML-DSA-87)</div>" } else { "" }
-	h := str("<div class=\"modal\" style=\"max-width:420px;text-align:center\"><h3>", if pq { "🛡️ " } else { "🔐 " }, vfmt::e(page::tr("header.verify_encryption")[..])[..], "</h3>", badge, "<p class=\"muted-text\" style=\"margin:8px 0 12px\">", vfmt::e(page::t1("modals.e2e_verify.desc", "name", nm)[..])[..], "</p><div class=\"e2e-safety-number\" id=\"e2e-safety-num\" style=\"font-family:monospace;font-size:1.1rem;letter-spacing:2px;line-height:1.9;padding:14px;background:var(--bg-secondary);border-radius:8px;border:1px solid var(--border);white-space:pre-line\">", vfmt::e(code[..])[..], "</div><div class=\"modal-actions\" style=\"margin-top:14px;justify-content:center\"><button type=\"button\" class=\"btn-sm btn-accent\" id=\"e2e-copy-code-btn\">", vfmt::e(page::tr("modals.e2e_verify.copy_btn")[..])[..], "</button><button type=\"button\" class=\"btn-sm\" id=\"e2e-close-verify-btn\">", vfmt::e(page::tr("modals.common.close")[..])[..], "</button></div></div>")
+open_verify(s core::Srv&, code const byte[:]):
+	p := core::peer_of(s, code); k := core::find_chan(s, code)
+	if !s.keys.on || p < 0 || k < 0 || s.peers[p].pub.len != 65: panels::toast(page::tr("platform.e2e.no_partner_key")[..], "error"); return
+	pq := s.keys.pq && s.peers[p].ek.len > 0; num := safety_code(s, p); nm := if s.chans[k].name.len > 0 { copy(s.chans[k].name) } else { page::tr("platform.e2e.partner") }
+	badge := if pq { "<div style=\"font-size:0.75rem;color:var(--accent,#4ade80);margin-bottom:8px;font-weight:600\">Post-Quantum Hybrid (P-256 + ML-KEM-1024 + ML-DSA-87)</div>" } else { "" }
+	h := str("<div class=\"modal\" style=\"max-width:420px;text-align:center\"><h3 style=\"margin-bottom:8px\">", if pq { "🛡️ " } else { "🔐 " }, vmsg::tr("header.verify_encryption"), "</h3>", badge, "<p style=\"font-size:0.8125rem;color:var(--text-muted);margin-bottom:16px\">", page::t1("modals.e2e_verify.desc", "name", vfmt::e(nm[..])[..]), "</p><div class=\"e2e-safety-number\" style=\"font-family:monospace;font-size:1.125rem;letter-spacing:2px;line-height:2;padding:16px;background:var(--bg-secondary);border-radius:var(--radius-md);border:1px solid var(--border);user-select:all;word-break:break-all\">", num, "</div><div style=\"margin-top:16px;display:flex;gap:8px;justify-content:center\"><button class=\"btn-sm btn-accent\" id=\"e2e-copy-code-btn\">", vmsg::tr("modals.e2e_verify.copy_btn"), "</button><button class=\"btn-sm\" id=\"e2e-close-verify-btn\">", vmsg::tr("modals.common.close"), "</button></div></div>")
 	cty::pop("e2e-verify-overlay", h[..])
-open_unlock():
-	hin::setvalue(page::el("e2e-pw-input"), "")
+open_reset():
+	h := str("<div class=\"modal e2e-reset-modal\"><h3>⚠️ ", vmsg::tr("header.reset_encryption"), "</h3><div class=\"e2e-reset-warning\">", page::tr("modals.e2e_reset.warning_irreversible"), "<ul><li>", vmsg::tr("modals.e2e_reset.li_new_keys"), "</li><li>", page::tr("modals.e2e_reset.li_unreadable"), "</li><li>", vmsg::tr("modals.e2e_reset.li_reverify"), "</li></ul><br>", page::tr("modals.e2e_reset.warning_permanent"), "</div><div class=\"e2e-confirm-type\"><p style=\"font-size:0.8125rem;color:var(--text-muted);margin-bottom:8px\">", page::tr("modals.e2e_reset.type_confirm"), "</p><input type=\"text\" id=\"e2e-reset-confirm-input\" placeholder=\"", vmsg::tr("modals.e2e_reset.confirm_placeholder"), "\" autocomplete=\"off\" spellcheck=\"false\"></div><div class=\"e2e-reset-actions\"><button class=\"btn-danger\" id=\"e2e-reset-confirm-btn\">", vmsg::tr("modals.e2e_reset.confirm_btn"), "</button><button class=\"btn-sm\" id=\"e2e-reset-cancel-btn\">", vmsg::tr("modals.common.cancel"), "</button></div></div>")
+	cty::pop("e2e-reset-overlay", h[..])
+	hin::focus(page::el("e2e-reset-confirm-input"), false)
+typed_reset() bool:
+	v := hin::value(page::el("e2e-reset-confirm-input")); t := vfmt::lower(vfmt::trim(v[..]))
+	t[..] == "reset"
+own_phrase(s core::Srv&) bool: flagged(s, "isSso") || flagged(s, "e2ePassphrase")
+held() int:
+	while TRIES.len > 0 && clock() - TRIES[0] >= 60.0: remove_at(TRIES, 0)
+	if TRIES.len < 5 { 0 } else { max(1, (61.0 - (clock() - TRIES[0])) as! int) }
+pwfail(text const byte[:]):
+	page::text(page::el("e2e-pw-error"), text)
+	show("e2e-pw-error", true, "block")
+pwbtn(key const byte[:], on bool):
+	b := page::el("e2e-pw-submit-btn")
+	page::text(b, page::tr(key)[..])
+	if on { page::noattr(b, "disabled") } else { page::attr(b, "disabled", "") }
+open_unlock(s core::Srv&, after int = 0):
+	m := page::el("e2e-password-modal"); inp := page::el("e2e-pw-input"); wait := held()
+	THEN = after; PHASE = 0
+	hin::setvalue(inp, "")
 	show("e2e-pw-error", false)
+	pwbtn("platform.e2e.unlock", wait == 0)
+	if own_phrase(s):
+		h ~= m
+		while h != 0 && dom::tagname(h) != "h3": h = dom::step(h, m)
+		sp ~= h
+		while sp != 0 && dom::tagname(sp) != "span": sp = dom::step(sp, m)
+		if sp != 0: page::text(sp, page::tr("platform.e2e.passphrase_required")[..])
+		de := dom::firstcls(m, "e2e-pw-desc")
+		if de != 0: page::text(de, page::tr(if flagged(s, "isSso") { "platform.e2e.passphrase_desc" } else { "platform.e2e.passphrase_desc_own" })[..])
+		page::attr(inp, "placeholder", page::tr("platform.e2e.passphrase_placeholder")[..])
+	if wait > 0: pwfail(page::t1("platform.e2e.too_many_attempts", "seconds", str(wait)[..])[..])
 	modal::open("e2e-password-modal")
-	hin::focus(page::el("e2e-pw-input"), false)
-submit_unlock(s core::Srv&):
-	pw := hin::value(page::el("e2e-pw-input"))
-	if pw.len == 0:
-		page::text(page::el("e2e-pw-error"), page::tr("modals.e2e_password.required")[..])
-		show("e2e-pw-error", true, "block")
-		return
-	s.secret = e2e::secret(pw[..])
-	hin::setvalue(page::el("e2e-pw-input"), "")
-	net::sio_emit(s.ss[0], "get-encrypted-key", "{}")
+	hin::focus(inp, false)
+close_unlock():
 	modal::close("e2e-password-modal")
+	hin::setvalue(page::el("e2e-pw-input"), "")
+	THEN = 0; PHASE = 0; wipe(VPASS); UH.clear()
+wipe(b byte[>..]&):
+	for i b.len: b[i] = 0
+	b.clear()
+submit_unlock(s core::Srv&):
+	pw := hin::value(page::el("e2e-pw-input")); own := own_phrase(s); wait := held()
+	if PHASE > 0 || dom::hasattr(page::el("e2e-pw-submit-btn"), "disabled"): return
+	if pw.len == 0: pwfail(page::tr(if own { "platform.e2e.enter_passphrase" } else { "platform.e2e.enter_password" })[..]); return
+	if wait > 0: pwfail(page::t1("platform.e2e.too_many_attempts", "seconds", str(wait)[..])[..]); pwbtn("platform.e2e.unlock", false); return
+	TRIES.push(clock()); show("e2e-pw-error", false); pwbtn(if own { "platform.e2e.unlocking" } else { "platform.e2e.verifying" }, false)
+	VPASS = copy(pw); PHASE = if own { 2 } else { 1 }
+	if !own: UH.clear(); UH.push(asked(s, pw[..]))
+asked(s core::Srv&, pw const byte[:]) net::Http: net::http_start("POST", str(s.base[..], "/api/auth/verify-password")[..], str("Authorization: Bearer ", s.token[..], "\r\nContent-Type: application/json\r\n")[..], str("{\"password\":", core::jq(pw)[..], "}")[..])
+verified(h net::Http&) bool:
+	d json::Doc ~= json::Doc{}; r, e := json::parse(h.body[..], d)
+	h.status == 200 && r >= 0 && core::gb(d, r, "valid")
+unlocking(s core::Srv&):
+	if PHASE == 1 && UH.len > 0 && net::http_pump(UH[0]) != net::HTTP_PENDING:
+		good := verified(UH[0]); lost := UH[0].status <= 0; left := 5 - TRIES.len as int
+		UH.clear(); PHASE = if good { 2 } else { 0 }
+		if good: pwbtn("platform.e2e.unlocking", false); return
+		wipe(VPASS)
+		if lost: pwfail(page::tr("platform.e2e.unexpected_error")[..]); pwbtn("platform.e2e.unlock", true); return
+		said := if left > 0 { page::t1(if left == 1 { "platform.e2e.incorrect_one" } else { "platform.e2e.incorrect_other" }, "count", str(left)[..]) } else { page::tr("platform.e2e.locked_out") }
+		pwfail(said[..]); pwbtn("platform.e2e.unlock", left > 0); hin::setvalue(page::el("e2e-pw-input"), ""); hin::focus(page::el("e2e-pw-input"), false)
+	else if PHASE == 2:
+		OLDW = copy(s.wrap); s.wrap = e2e::secret(VPASS[..]); wipe(VPASS); again := THEN == 3
+		if again { close_unlock(); reset_keys(s) } else { PHASE = 3; KIND = 1; core::keyfetch(s, 1) }
+why(r const byte[:]) byte[>..]: page::tr(if r == "no_backup" { "platform.e2e.errors.no_backup" } else if r == "bad_password" { "platform.e2e.errors.bad_password" } else if r == "network" { "platform.e2e.errors.network" } else if r == "no_password" { "platform.e2e.errors.no_password" } else { "platform.e2e.errors.recovery_failed" })
+recovered(s core::Srv&):
+	core::line(s, page::t1("platform.e2e.keys_recovered_notice", "date", vmsg::fulltext(time() as int)[..])[..], "e2e-notice")
+	panels::toast(page::tr("platform.e2e.keys_recovered")[..], "success")
+recover(s core::Srv&):
+	if s.wrap.len == 0: open_unlock(s, 2); return
 	panels::toast(page::tr("platform.e2e.recovering")[..], "info")
+	KIND = 2; core::keyfetch(s, 2)
+fetched(s core::Srv&):
+	r := copy(s.kres); ok := r[..] == "ok"; kind := KIND; nx := THEN
+	s.kres.clear(); KIND = 0; LASTREV = -1
+	if kind == 1 && !ok: s.wrap = copy(OLDW); PHASE = 0; pwfail(page::tr("platform.e2e.init_failed")[..]); pwbtn("platform.e2e.unlock", true); return
+	if kind == 1:
+		close_unlock(); panels::toast(page::tr("platform.e2e.unlocked")[..], "success")
+		if nx == 2: recovered(s)
+		if nx == 4: open_verify(s, s.cur[..])
+	else if kind == 2: if ok { recovered(s) } else { panels::toast(why(r[..])[..], "error", "", "", 10.0) }
+	else if kind == 3: panels::toast((if ok { page::tr("platform.e2e.keys_synced_device") } else { why(r[..]) })[..], if ok { "success" } else { "error" }, "", "", if ok { 4.0 } else { 8.0 })
+	else if kind == 4 && ok: panels::toast(page::tr("platform.e2e.keys_synced")[..], "success")
+	else if kind == 4: stale(s)
+stale(s core::Srv&):
+	panels::toast(page::tr("platform.e2e.keys_changed")[..], "error")
+	open_unlock(s, 1)
+review(s core::Srv&, code const byte[:]):
+	g := core::gfind(s, code); o byte[>..] ~= []
+	if g < 0 || s.gr[g].odd.len == 0: return
+	for i s.gr[g].odd.len: o.append(str(if i > 0 { ", " } else { "" }, core::gname(s, g, s.gr[g].odd[i]))[..])
+	mem::askfor(str("gtrust|", code)[..], page::tr("groups.keys_changed_title")[..], page::t1("groups.keys_changed_body", "names", o[..])[..], page::tr("groups.trust_keys")[..], true, false, "")
 rewrap_backup(s core::Srv&, sec const byte[:], separate bool) bool:
 	if !s.keys.on: return false
 	wk, ws, ok := e2e::wrap(sec, e2e::jwk(s.keys, true)[..], "")
@@ -100,27 +175,23 @@ rewrap_backup(s core::Srv&, sec const byte[:], separate bool) bool:
 	if s.keys.pq && s.keys.seed.len == 64:
 		pqj := str("{\"kemSeed\":\"", e2e::b64(s.keys.seed[..])[..], "\"", if s.keys.dseed.len == 32 { str(",\"dsaSeed\":\"", e2e::b64(s.keys.dseed[..])[..], "\"") } else { str("") }, "}")
 		pk, ps, ok2 := e2e::wrap(sec, pqj[..], "haven-pq-key-backup-v1")
-		if ok2: body.append(str(",\"pqEncryptedKey\":", core::jq(pk[..])[..], ",\"pqSalt\":", core::jq(ps[..])[..])[..])
+		if ok2: body.append(str(",\"pqEncryptedKey\":", core::jq(pk[..])[..], ",\"pqKeySalt\":", core::jq(ps[..])[..])[..])
 	body.append("}")
-	s.secret = vfmt::cp(sec)
+	s.wrap = str(sec); core::kcache(s); core::patch(s, "e2ePassphrase", if separate { "true" } else { "false" })
 	net::sio_emit(s.ss[0], "store-encrypted-key", body[..])
+	LASTREV = -1
 	true
 reset_keys(s core::Srv&):
-	e2e::drop(s.keys)
-	if !e2e::fresh(s.keys): panels::toast(page::tr("platform.e2e.reset_failed")[..], "error"); return
-	net::sio_emit(s.ss[0], "publish-public-key", str("{\"jwk\":", e2e::jwk(s.keys, false)[..], ",\"force\":true}")[..])
-	if s.secret.len > 0:
-		sc := vfmt::cp(s.secret[..])
-		rewrap_backup(s, sc[..], false)
-		for i sc.len: sc[i] = 0
-	panels::toast(page::tr("platform.e2e.reset_done")[..], "success")
-	s.rev += 1
+	if s.wrap.len == 0: open_unlock(s, 3); return
+	if !core::rekey(s): panels::toast(page::tr("platform.e2e.reset_failed")[..], "error"); return
+	core::line(s, page::t1("platform.e2e.keys_reset_notice", "date", vmsg::fulltext(time() as int)[..])[..], "e2e-notice")
+	panels::toast(page::tr("platform.e2e.keys_reset")[..], "success")
 save_pp(s core::Srv&):
 	n1 := hin::value(page::el("e2e-pp-new"))
 	n2 := hin::value(page::el("e2e-pp-confirm"))
 	if n1.len < 8: page::text(page::el("e2e-pp-status"), page::tr("settings.e2e_passphrase.too_short")[..]); return
 	if n1[..] != n2[..]: page::text(page::el("e2e-pp-status"), page::tr("settings.e2e_passphrase.mismatch")[..]); return
-	if !s.keys.on: page::text(page::el("e2e-pp-status"), page::tr("settings.e2e_passphrase.unlock_first")[..]); open_unlock(); return
+	if !s.keys.on: page::text(page::el("e2e-pp-status"), page::tr("settings.e2e_passphrase.unlock_first")[..]); open_unlock(s); return
 	sec := e2e::secret(n1[..])
 	if rewrap_backup(s, sec[..], true):
 		hin::setvalue(page::el("e2e-pp-new"), "")
@@ -130,10 +201,10 @@ save_pp(s core::Srv&):
 revert_pp(s core::Srv&):
 	pw := hin::value(page::el("e2e-pp-password"))
 	if pw.len == 0: page::text(page::el("e2e-pp-status"), page::tr("settings.e2e_passphrase.enter_password")[..]); return
-	if !s.keys.on: page::text(page::el("e2e-pp-status"), page::tr("settings.e2e_passphrase.unlock_first")[..]); open_unlock(); return
-	VPASS = vfmt::cp(pw[..])
+	if !s.keys.on: page::text(page::el("e2e-pp-status"), page::tr("settings.e2e_passphrase.unlock_first")[..]); open_unlock(s); return
+	VPASS = copy(pw)
 	VH.clear()
-	VH.push(net::http_start("POST", str(s.base[..], "/api/auth/verify-password")[..], str("Authorization: Bearer ", s.token[..], "\r\nContent-Type: application/json\r\n")[..], str("{\"password\":", core::jq(pw[..])[..], "}")[..]))
+	VH.push(asked(s, pw[..]))
 click(s core::Srv&, n int) bool:
 	if DROP && !modal::named(n, "e2e-menu-wrapper"):
 		DROP = false
@@ -143,59 +214,57 @@ click(s core::Srv&, n int) bool:
 		show("e2e-dropdown", DROP, "block")
 		dom::DIRTY = 1
 		return true
-	if modal::named(n, "e2e-verify-btn"):
+	if modal::named(n, "e2e-verify-btn") || modal::named(n, "e2e-recover-btn") || modal::named(n, "e2e-reset-btn"):
 		DROP = false; show("e2e-dropdown", false)
-		open_verify(s)
+		if modal::named(n, "e2e-reset-btn") { open_reset() } else if modal::named(n, "e2e-recover-btn") { recover(s) } else if s.keys.on { open_verify(s, s.cur[..]) } else { open_unlock(s, 4) }
 		return true
-	if modal::named(n, "e2e-recover-btn"):
-		DROP = false; show("e2e-dropdown", false)
-		open_unlock()
-		return true
-	if modal::named(n, "e2e-reset-btn"):
-		DROP = false; show("e2e-dropdown", false)
-		h := str("<div class=\"modal modal-confirm\" style=\"max-width:400px\"><h3>⚠️ ", vfmt::e(page::tr("header.reset_encryption")[..])[..], "</h3><p class=\"muted-text\" style=\"margin:8px 0 12px\">", vfmt::e(page::tr("platform.e2e.reset_confirm")[..])[..], "</p><div class=\"modal-actions\"><button type=\"button\" class=\"btn-sm\" id=\"e2e-reset-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button type=\"button\" class=\"btn-sm btn-danger-fill\" id=\"e2e-reset-confirm\">", vfmt::e(page::tr("header.reset_encryption")[..])[..], "</button></div></div>")
-		cty::pop("e2e-reset-modal", h[..])
-		return true
-	if modal::named(n, "e2e-reset-modal"):
-		if modal::named(n, "e2e-reset-cancel"): modal::close("e2e-reset-modal"); return true
-		if modal::named(n, "e2e-reset-confirm"): modal::close("e2e-reset-modal"); reset_keys(s); return true
+	if modal::named(n, "e2e-reset-overlay"):
+		sure := modal::named(n, "e2e-reset-confirm-btn") && typed_reset()
+		if sure || n == page::el("e2e-reset-overlay") || modal::named(n, "e2e-reset-cancel-btn"): modal::close("e2e-reset-overlay")
+		if sure: reset_keys(s)
 		return true
 	if modal::named(n, "e2e-verify-overlay"):
-		if modal::named(n, "e2e-close-verify-btn"): modal::close("e2e-verify-overlay"); return true
+		if n == page::el("e2e-verify-overlay") || modal::named(n, "e2e-close-verify-btn"): modal::close("e2e-verify-overlay"); return true
 		if modal::named(n, "e2e-copy-code-btn"):
 			t byte[>..] ~= []
-			dom::content(page::el("e2e-safety-num"), t)
+			dom::content(dom::firstcls(page::el("e2e-verify-overlay"), "e2e-safety-number"), t)
 			gfx::set_clipboard(t[..])
 			page::text(page::el("e2e-copy-code-btn"), page::tr("common.copied")[..])
 			return true
-		return true
+		return modal::named(n, "e2e-safety-number")
 	if modal::named(n, "e2e-password-modal"):
-		if modal::named(n, "e2e-pw-cancel-btn"): modal::close("e2e-password-modal"); return true
+		if n == page::el("e2e-password-modal") || modal::named(n, "e2e-pw-cancel-btn"): close_unlock(); return true
 		if modal::named(n, "e2e-pw-submit-btn"): submit_unlock(s); return true
-		return true
+		return false
 	if modal::named(n, "e2e-pp-save-btn"): save_pp(s); return true
 	if modal::named(n, "e2e-pp-revert-btn"): revert_pp(s); return true
 	false
 submit(s core::Srv&, n int) bool:
 	if n == page::el("e2e-pw-input"): submit_unlock(s); return true
-	false
+	n != 0 && n == page::el("e2e-reset-confirm-input")
 step(s core::Srv&):
 	if VH.len > 0 && net::http_pump(VH[0]) != net::HTTP_PENDING:
-		d json::Doc ~= json::Doc{}
-		r, e := json::parse(VH[0].body[..], d)
-		valid := VH[0].status == 200 && r >= 0 && core::gb(d, r, "valid")
+		valid := verified(VH[0])
 		VH.clear()
 		if !valid: page::text(page::el("e2e-pp-status"), page::tr("settings.e2e_passphrase.wrong_password")[..])
 		else:
-			sec := e2e::secret(VPASS[..])
-			if rewrap_backup(s, sec[..], false):
-				hin::setvalue(page::el("e2e-pp-password"), "")
-				page::text(page::el("e2e-pp-status"), str("✅ ", page::tr("settings.e2e_passphrase.reverted")[..])[..])
-			else: page::text(page::el("e2e-pp-status"), page::tr("settings.e2e_passphrase.failed")[..])
-		for i VPASS.len: VPASS[i] = 0
-		VPASS.clear()
+			sec := e2e::secret(VPASS[..]); done := rewrap_backup(s, sec[..], false)
+			if done: hin::setvalue(page::el("e2e-pp-password"), "")
+			page::text(page::el("e2e-pp-status"), str(if done { "✅ " } else { "" }, page::tr(if done { "settings.e2e_passphrase.reverted" } else { "settings.e2e_passphrase.failed" })[..])[..])
+		wipe(VPASS)
+	if PHASE > 0: unlocking(s)
+	if s.kwant > 0 && clock() - s.kwt > 15.0: s.kwant = 0; s.kres = str("network")
+	if s.kres.len > 0: fetched(s)
+	while s.kev.len > 0:
+		ev := copy(s.kev[0]); remove_at(s.kev, 0)
+		if starts_with(ev[..], "review\t"): review(s, ev[7..ev.len])
+		else if s.wrap.len == 0: stale(s)
+		else: KIND = if ev[..] == "sync" { 4 } else { 3 }; core::keyfetch(s, KIND)
+	if modal::isopen("e2e-reset-overlay"): page::cls(page::el("e2e-reset-confirm-btn"), "enabled", typed_reset())
 	if s.rev != LASTREV || s.cur[..] != LASTCUR[..]:
+		g := if s.cur[..] != LASTCUR[..] { core::gfind(s, s.cur[..]) } else { -1 }
+		if g >= 0 && s.gr[g].odd.len > 0: s.kev.push(str("review\t", s.cur))
 		LASTREV = s.rev
-		LASTCUR = vfmt::cp(s.cur[..])
+		LASTCUR = copy(s.cur)
 		sync_indicator(s)
 ```

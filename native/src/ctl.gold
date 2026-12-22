@@ -255,7 +255,7 @@ ask(kind int, id int, title const byte[:], text const byte[:], ok const byte[:],
 	if edit: note.append(str("<input type=\"", if pw { "password" } else { "text" }, "\" class=\"modal-input\" id=\"prompt-modal-input\" value=\"", vfmt::e(def)[..], "\" style=\"width:100%;box-sizing:border-box\">")[..])
 	dom::before(view::body(), OVER, 0)
 	cid := if edit { "prompt-modal" } else { "confirm-modal" }
-	page::fill(OVER, str("<div class=\"modal", if edit { "\" style=\"max-width:380px" } else { " modal-confirm" }, "\"><h3 style=\"margin-top:0\">", vfmt::e(title)[..], "</h3>", note[..], "<div class=\"modal-actions\" style=\"margin-top:12px\"><button class=\"btn-sm\" id=\"", cid, "-cancel\">", view::tr("modals.common.cancel")[..], "</button>", if unlock { str("<button class=\"btn-sm btn-accent\" id=\"dm-encryption-unlock\">",vfmt::e(page::tr("platform.e2e.plain_unlock")[..])[..],"</button>") } else { str("") }, "<button class=\"", if danger { "btn-sm btn-danger-fill" } else { "btn-sm btn-accent" }, "\" id=\"", cid, "-ok\">", vfmt::e(ok)[..], "</button></div></div>")[..])
+	page::fill(OVER, str("<div class=\"modal", if edit { "\" style=\"max-width:380px" } else { " modal-confirm" }, "\"><h3 style=\"margin-top:0\">", vfmt::e(title)[..], "</h3>", note[..], "<div class=\"modal-actions\" style=\"margin-top:12px", if unlock { ";flex-wrap:wrap" } else { "" }, "\"><button class=\"btn-sm\" id=\"", cid, "-cancel\">", view::tr("modals.common.cancel")[..], "</button>", if unlock { str("<button class=\"btn-sm", if kind == 72 { "" } else { " btn-accent" }, "\" id=\"dm-encryption-unlock\">",vfmt::e(page::tr(if kind == 72 { "platform.e2e.key_changed_verify" } else { "platform.e2e.plain_unlock" })[..])[..],"</button>") } else { str("") }, "<button class=\"", if danger { "btn-sm btn-danger-fill" } else { "btn-sm btn-accent" }, "\" id=\"", cid, "-ok\">", vfmt::e(ok)[..], "</button></div></div>")[..])
 	OVERKIND = kind; OVERID = id
 	if !edit && page::el("confirm-modal-ok") != 0: hin::focus(page::el("confirm-modal-ok"), true)
 	if edit && page::el("prompt-modal-input") != 0:
@@ -486,27 +486,29 @@ check_dm(s core::Srv&, panel int, rid int) bool:
 	if k < 0: return false
 	if !s.chans[k].dm || core::is_grp(s,k): return true
 	mode := core::media_scope(s,k)
-	if mode == 2 && !s.keys.on: e2ui::open_unlock(); return false
-	if mode >= 0: return true
+	p := core::find_peer(s, s.chans[k].peer); changed := mode == 2 && s.keys.on && s.chans[k].peer != s.uid && core::pinned(s, s.chans[k].peer, s.peers[p].pub[..]) == 2
+	if mode >= 0 && !changed && (mode != 2 || s.keys.on): return true
 	if s.chans[k].peer <= 0: panels::toast(page::tr("platform.e2e.plain_title")[..],"error"); return false
 	box := if panel == 2 { dmpip::input() } else { composer() }
 	count,last := core::staged(s,panel)
 	if box == 0 || (count == 0 && hin::value(box).len == 0): return false
-	desc := if !s.keys.on { page::tr("platform.e2e.plain_locked") } else { page::t1("platform.e2e.plain_no_key","name",s.chans[k].name[..]) }
-	ask(71,panel,page::tr("platform.e2e.plain_title")[..],desc[..],page::tr("platform.e2e.plain_send")[..],true,false,"",false,!s.keys.on)
+	desc := if changed { page::t1("platform.e2e.key_changed_body","name",s.chans[k].name[..]) } else if !s.keys.on { page::tr("platform.e2e.plain_locked") } else { page::t1("platform.e2e.plain_no_key","name",s.chans[k].name[..]) }
+	title := if changed { page::t1("platform.e2e.key_changed_title","name",s.chans[k].name[..]) } else { page::tr("platform.e2e.plain_title") }
+	ask(if changed { 72 } else { 71 },panel,title[..],desc[..],page::tr(if changed { "platform.e2e.key_changed_trust" } else { "platform.e2e.plain_send" })[..],true,false,"",false,changed || !s.keys.on)
 	PLAIN = plain_stamp(s,k,panel); PLAIN_BOX = hin::value(box); PLAIN_REPLY = rid
 	hin::focus(page::el("confirm-modal-cancel"),true)
 	false
 pip_send(s core::Srv&):
 	if check_dm(s,2,dmpip::REPLY): dmpip::send(s)
 plain_approved(a app::App&):
-	panel := OVERID
+	panel := OVERID; trust := OVERKIND == 72
 	box := if panel == 2 { dmpip::input() } else { composer() }
 	k := core::find_chan(a.srv[a.at],if panel == 2 { a.srv[a.at].pip[..] } else { a.srv[a.at].cur[..] })
 	valid := k >= 0 && box != 0 && PLAIN[..] == plain_stamp(a.srv[a.at],k,panel)[..] && PLAIN_BOX[..] == hin::value(box)[..] && PLAIN_REPLY == (if panel == 2 { dmpip::REPLY } else { a.reply })
 	close()
 	if !valid: return
-	if core::media_scope(a.srv[a.at],k) < 0:
+	if trust: core::repin(a.srv[a.at], a.srv[a.at].chans[k].peer)
+	else if core::media_scope(a.srv[a.at],k) != 1:
 		id := core::permit_key(a.srv[a.at],k)
 		a.srv[a.at].plain.push(id)
 	if panel == 2: pip_send(a.srv[a.at])
@@ -858,8 +860,9 @@ recursive click(a app::App&, n int):
 	gifpick::stray(n)
 	if suggest::click(n): return
 	if OVER != 0:
-		if named(n,"dm-encryption-unlock") && OVERKIND == 71: close(); e2ui::open_unlock()
-		else if named(n,"confirm-modal-ok") && OVERKIND == 71: plain_approved(a)
+		if named(n,"dm-encryption-unlock") && OVERKIND == 71: close(); e2ui::open_unlock(a.srv[a.at])
+		else if named(n,"dm-encryption-unlock") && OVERKIND == 72: vc := if OVERID == 2 { copy(a.srv[a.at].pip) } else { copy(a.srv[a.at].cur) }; close(); e2ui::open_verify(a.srv[a.at], vc[..])
+		else if named(n,"confirm-modal-ok") && (OVERKIND == 71 || OVERKIND == 72): plain_approved(a)
 		else if named(n, "confirm-modal-ok") && OVERKIND == 77: close(); vcui::confirmed(a)
 		else if named(n, "confirm-modal-ok") && OVERKIND == 9: gate::forget(a, OVERID); rail::drop(a, OVERID); close()
 		else if named(n, "confirm-modal-ok") || named(n, "prompt-modal-ok"): answer(a.srv[a.at])
@@ -1360,7 +1363,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		frm::step(a.srv[a.at])
 		org::step(a.srv[a.at])
 		vcui::step(a)
-		e2ui::step(a.srv[a.at])
+		e2ui::step(a.srv[a.at]); pend()
 		mtools::step(a.srv[a.at])
 		pics::step(a)
 		tagp::step(a.srv[a.at])

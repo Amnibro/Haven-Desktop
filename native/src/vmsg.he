@@ -53,6 +53,9 @@ timetext(t int) byte[>..]:
 datetext(t int, named bool = false) byte[>..]:
 	c := tstamp::civil(tstamp::localsecs(t))
 	if named { str(tstamp::month(c.m, false)[..], " ", c.d, ", ", c.y) } else { str(c.m, "/", c.d, "/", c.y) }
+fulltext(t int) byte[>..]:
+	m := ((tstamp::localsecs(t) % 86400) + 86400) % 86400; h := m / 3600
+	str(datetext(t), ", ", if tstamp::H24 { tstamp::two(h) } else if h % 12 == 0 { str("12") } else { str(h % 12) }, ":", tstamp::two(m / 60 % 60), ":", tstamp::two(m % 60), if tstamp::H24 { "" } else if h < 12 { " AM" } else { " PM" })
 stamp(t int) byte[>..]:
 	dt := tstamp::floordiv(tstamp::localsecs(t), 86400)
 	dn := tstamp::floordiv(tstamp::localsecs(time() as int), 86400)
@@ -343,7 +346,7 @@ body(m core::Msg&, copylabel const byte[:], spoiler const byte[:], mode int = 1)
 	vfmt::format(m.text[..], copylabel, spoiler, mode)
 system(s core::Srv&, kind const byte[:], d json::Doc&, n int, m core::Msg&, w Me&) byte[>..]:
 	id := if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }
-	if kind == "line": return str("<div class=\"system-message\">", vfmt::e(m.text[..])[..], "</div>")
+	if kind == "line": return str("<div class=\"system-message ", core::gs(d, n, "cls"), "\">", vfmt::e(m.text[..])[..], "</div>")
 	if kind == "welcome":
 		name := core::gs(d, n, "welcomeName"); face := core::gs(d, n, "persona_avatar"); cut := core::gs(d, n, "avatar_shape")
 		pic := if face.len == 0 { str("") } else { str("<img class=\"welcome-avatar avatar-", if cut[..] == "rounded" || cut[..] == "squircle" || cut[..] == "hex" || cut[..] == "diamond" { cut[..] } else { "circle" }, "\" data-animate=\"", if core::gs(d, n, "animateProfile")[..] == "disabled" { "disabled" } else { "trigger" }, "\" src=\"", vfmt::e(face[..])[..], "\" alt=\"\">") }
