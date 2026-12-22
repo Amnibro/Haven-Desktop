@@ -1046,7 +1046,7 @@ recursive flow(b int, x real, y real, ctx int):
 		c = C.next
 	scrollbar(b, x, y, ctx)
 	sidebar(b, x, y, ctx)
-	if layout::st(b).rsz > 0: grip(x + B.w - B.br, y + B.h - B.bb, ctx)
+	if layout::st(b).rsz > 0: grip(x + B.w - B.br, y + B.h - B.bb, ctx); hit(B.node, 11, x + B.w - B.br - 15.0, y + B.h - B.bb - 15.0, 15.0, 15.0, ctx)
 marker(b int, x real, y real, ctx int):
 	let B .= layout::BOXES[b]
 	if B.node == 0 || B.kind == layout::INLINE || B.kind == layout::TEXT: return
@@ -1195,20 +1195,28 @@ lighten(c u32) u32:
 	g := ((c >> 8) & 255) as int
 	bl := (c & 255) as int
 	(0xff000000 as u32) | (((r + (255 - r) / 4) as u32) << 16) | (((g + (255 - g) / 4) as u32) << 8) | ((bl + (255 - bl) / 4) as u32)
+lum(c u32) real:
+	l real[3] ~= [0.0; 3]
+	for q 3: v := value::chan(c, q) as real / 255.0; l[q] = if v <= 0.03928 { v / 12.92 } else { pow((v + 0.055) / 1.055, 2.4) }
+	0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+contrast(a u32, b u32) real: (max(lum(a), lum(b)) + 0.05) / (min(lum(a), lum(b)) + 0.05)
+dusky(s style::Style) bool: if s.accent == 0 { s.scheme == 1 } else if s.scheme == 1 { contrast(s.accent, 0xff3b3b3b) >= 3.0 } else { contrast(s.accent, 0xffffffff) < 3.0 }
 slider(b int, x real, y real, ctx int):
 	let B .= layout::BOXES[b]
 	let s .= layout::st(b)
 	lo := attrnumber(B.node, "min", 0.0); hi := attrnumber(B.node, "max", 100.0)
 	v := attrnumber(B.node, "value", (lo + hi) / 2.0)
 	f := if hi > lo { clamp((v - lo) / (hi - lo), 0.0, 1.0) } else { 0.0 }
-	accent := (if s.accent != 0 { s.accent } else { 0xffd86900 as u32 }) as u32
+	accent := (if s.accent != 0 { s.accent } else if s.appear != 1 && s.scheme == 1 { 0xffffc899 as u32 } else { 0xffd86900 as u32 }) as u32
 	if s.appear != 1:
-		dark := s.scheme == 1
-		ty := y + B.h / 2.0
-		cc := x + 8.0 + f * (B.w - 16.0)
-		fill(x, ty - 3.0, B.w, 6.0, round4(3.0), (if dark { 0xfff3f3f3 } else { 0xffb2b2b2 }) as u32, ctx)
-		fill(x, ty - 3.0, cc - x, 6.0, round4(3.0), (if dark { lighten(accent) } else { accent }) as u32, ctx)
-		fill(cc - 7.0, ty - 7.0, 14.0, 14.0, round4(7.0), accent, ctx)
+		dark := dusky(s); off := dom::hasattr(B.node, "disabled"); th := min(8.0, B.h as real); ty := y + B.h / 2.0; cc := x + 8.0 + f * (B.w - 16.0)
+		for part 2:
+			core_ := (if off { if part == 1 { 0xffd8d8d8 } else { 0xff837c79 } } else if part == 1 { lighten(accent) } else if dark { 0xff6c6c6c } else { 0xfff3f3f3 }) as u32
+			rim := (if off { if part == 1 { 0xffcdcdcd } else { 0xff9a9695 } } else if dark { if th < 8.0 { 0xffb1b1b1 } else { 0xff858585 } } else if th < 8.0 { blend(core_, 0xffb2b2b2, 0.57) } else { 0xffb2b2b2 }) as u32
+			long := if part == 1 { cc - x } else { B.w as real }
+			fill(x, ty - th / 2.0, long, th, round4(th / 2.0), rim, ctx)
+			fill(x + 1.0, ty - th / 2.0 + 1.0, max(0.0, long - 2.0), th - 2.0, round4(th / 2.0 - 1.0), core_, ctx)
+		fill(cc - 7.5, ty - 6.5, 15.0, 15.0, round4(7.5), (if off { 0xffcbcbcb } else { accent }) as u32, ctx)
 		return
 	th ~= 4.0
 	if s.track > 0:
@@ -1271,7 +1279,7 @@ control(b int, x real, y real, ctx int):
 	dark := s.scheme == 1
 	off_ := dom::hasattr(B.node, "disabled")
 	accent := (if off_ { if dark { 0xff6e6e6e as u32 } else { 0xffcbcbcb as u32 } } else if s.accent != 0 { s.accent } else if dark { 0xffffc899 as u32 } else { 0xffd86900 as u32 }) as u32
-	mark := (if off_ && dark { 0xffbfbfbf } else if s.accent == 0 && dark { 0xff3b3b3b } else { 0xffffffff }) as u32
+	mark := (if off_ && dark { 0xffbfbfbf } else if dusky(s) { 0xff3b3b3b } else { 0xffffffff }) as u32
 	r := if t == "radio" { (d / 2.0 * S) as f32 } else { (2.5 * S) as f32 }
 	rr := float4{r, r, r, r}
 	off := (if dark { 0xff3b3b3b } else { 0xffffffff }) as u32
@@ -1279,8 +1287,8 @@ control(b int, x real, y real, ctx int):
 	fill(cx, cy, d, d, rr, (if on { accent } else { off }) as u32, ctx)
 	if !on: border(cx, cy, d, d, rr, 1.0, 1.0, 1.0, 1.0, edge, edge, edge, edge, 0, ctx)
 	else if t == "radio":
-		ri := if s.accent == 0 && dark { 0.092 } else { 0.22 }
-		di := if s.accent == 0 && dark { 0.17 } else { 0.3 }
+		ri := 0.092
+		di := 0.17
 		rrr := (d * (0.5 - ri) * S) as f32
 		drr := (d * (0.5 - di) * S) as f32
 		fill(cx + d * ri, cy + d * ri, d * (1.0 - 2.0 * ri), d * (1.0 - 2.0 * ri), float4{rrr, rrr, rrr, rrr}, mark, ctx)

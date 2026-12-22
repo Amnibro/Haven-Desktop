@@ -20,156 +20,10 @@ use gifs
 use thm
 use lbox
 use lprev
-SEL int[>..] ~= []
-SELON ~= false
-PIPPIN ~= false
-PIPFULL ~= false
-SFP_MODE byte[>..] ~= []
 LAST_BURNDM ~= -1
-PIPCNT ~= -1
 show(id const byte[:], on bool, d const byte[:] = ""):
 	n := page::el(id)
 	if n != 0: page::setstyle(n, "display", if on { d } else { "none" })
-has_sel(id int) bool:
-	for x SEL: if x == id: return true
-	false
-sync_sel_bar(s core::Srv&):
-	show("move-msg-toolbar", SELON, "flex")
-	if !SELON: return
-	ct := page::el("move-msg-count")
-	if ct != 0: page::text(ct, page::t1("modals.move_messages.selected", "n", str(SEL.len)[..])[..])
-	show("move-msg-all-btn", s.msgs.len > 0, "")
-	mb := page::el("move-msg-move-btn")
-	db := page::el("move-msg-delete-btn")
-	if mb != 0:
-		if SEL.len == 0: dom::setattr(mb, "disabled", "")
-		else: dom::unset(mb, "disabled")
-	if db != 0:
-		if SEL.len == 0: dom::setattr(db, "disabled", "")
-		else: dom::unset(db, "disabled")
-	dom::DIRTY = 1
-start_select(s core::Srv&, first int = 0):
-	SELON = true
-	SEL.clear()
-	if first > 0: SEL.push(first)
-	box := page::el("messages")
-	if box != 0: dom::cls(box, "move-select-mode", true)
-	sync_sel_bar(s)
-stop_select(s core::Srv&):
-	SELON = false
-	SEL.clear()
-	box := page::el("messages")
-	if box != 0: dom::cls(box, "move-select-mode", false)
-	modal::close("move-msg-modal")
-	sync_sel_bar(s)
-toggle_sel(s core::Srv&, id int):
-	if id <= 0: return
-	for i SEL.len:
-		if SEL[i] == id:
-			remove_at(SEL, i)
-			sync_sel_bar(s)
-			return
-	SEL.push(id)
-	sync_sel_bar(s)
-open_move_modal(s core::Srv&):
-	list := page::el("move-msg-channel-list")
-	if list == 0 || SEL.len == 0: return
-	o byte[>..] ~= []
-	for i s.chans.len:
-		if s.chans[i].dm || s.chans[i].code[..] == s.cur[..]: continue
-		o.append(str("<button type=\"button\" class=\"move-msg-chan-btn\" data-move-code=\"", vfmt::e(s.chans[i].code[..])[..], "\"># ", vfmt::e(s.chans[i].name[..])[..], "</button>")[..])
-	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("modals.move_messages.no_channels")[..])[..], "</p>")[..])
-	page::fill(list, o[..])
-	modal::open("move-msg-modal")
-do_move(s core::Srv&, dest const byte[:]):
-	if SEL.len == 0 || dest.len == 0: return
-	ids byte[>..] ~= []
-	for i SEL.len:
-		if i > 0: ids.push(',')
-		ids.append(str(SEL[i])[..])
-	net::sio_emit(s.ss[0], "move-messages", str("{\"messageIds\":[", ids[..], "],\"fromChannel\":", core::jq(s.cur[..])[..], ",\"toChannel\":", core::jq(dest)[..], "}")[..])
-	stop_select(s)
-	panels::toast(page::tr("modals.move_messages.moved")[..], "success")
-do_bulk_delete(s core::Srv&):
-	if SEL.len == 0: return
-	ids byte[>..] ~= []
-	for i SEL.len:
-		if i > 0: ids.push(',')
-		ids.append(str(SEL[i])[..])
-	net::sio_emit(s.ss[0], "bulk-delete-messages", str("{\"messageIds\":[", ids[..], "],\"channelCode\":", core::jq(s.cur[..])[..], "}")[..])
-	stop_select(s)
-	panels::toast(page::tr("modals.move_messages.deleted")[..], "success")
-sync_pins_pip(s core::Srv&):
-	p := page::el("pins-pip-panel")
-	if p == 0: return
-	PIPCNT = s.rev
-	show("pins-pip-panel", PIPPIN, "flex")
-	dom::cls(p, "pins-pip-maximized", PIPFULL)
-	if !PIPPIN: return
-	page::setstyle(p, "right", if PIPFULL { "5%" } else { "24px" })
-	page::setstyle(p, "left", if PIPFULL { "5%" } else { "" })
-	page::setstyle(p, "top", if PIPFULL { "7%" } else { "72px" })
-	page::setstyle(p, "width", if PIPFULL { "90%" } else { "340px" })
-	page::setstyle(p, "height", if PIPFULL { "85%" } else { "420px" })
-	src := page::el("pinned-list")
-	dst := page::el("pins-pip-list")
-	if src == 0 || dst == 0: return
-	o byte[>..] ~= []
-	for i s.msgs.len:
-		if !s.msgs[i].pinned: continue
-		o.append(str("<div class=\"pinned-item\" data-msg-id=\"", s.msgs[i].id, "\"><div class=\"pinned-item-header\"><strong>", vfmt::e(s.msgs[i].user[..])[..], "</strong></div><div class=\"pinned-item-content\">", vfmt::e(vmsg::cut(s.msgs[i].text[..], 220)[..])[..], "</div></div>")[..])
-	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("header.no_pins")[..])[..], "</p>")[..])
-	page::fill(dst, o[..])
-	dom::DIRTY = 1
-sfp_toggle(s core::Srv&):
-	pop := page::el("search-filter-popover")
-	if pop == 0: return
-	vis := dom::attrv(pop, "style")
-	on := find(vis, "display:none") >= 0 || find(vis, "display: none") >= 0 || vis.len == 0
-	show("search-filter-popover", on, "block")
-	show("sfp-root", true, "block")
-	show("sfp-picker", false)
-	SFP_MODE.clear()
-	dom::DIRTY = 1
-sfp_open_picker(s core::Srv&, mode const byte[:]):
-	if mode == "pinned": sfp_apply(s, "pinned:true"); return
-	SFP_MODE = vfmt::cp(mode)
-	show("sfp-root", false)
-	show("sfp-picker", true, "block")
-	isd := mode == "before" || mode == "after" || mode == "during"
-	show("sfp-date-wrap", isd, "flex")
-	show("sfp-filter-input", !isd, "")
-	if !isd:
-		hin::setvalue(page::el("sfp-filter-input"), "")
-		sfp_render_list(s, "")
-	dom::DIRTY = 1
-sfp_render_list(s core::Srv&, q const byte[:]):
-	lst := page::el("sfp-list")
-	if lst == 0: return
-	lq := vfmt::lower(q)
-	o byte[>..] ~= []
-	if SFP_MODE[..] == "from":
-		for i s.users.len:
-			if lq.len > 0 && find(vfmt::lower(s.users[i].name[..])[..], lq[..]) < 0: continue
-			o.append(str("<button type=\"button\" class=\"sfp-item\" data-sfp-val=\"from:", vfmt::e(s.users[i].name[..])[..], "\">@", vfmt::e(s.users[i].name[..])[..], "</button>")[..])
-	else if SFP_MODE[..] == "in":
-		for i s.chans.len:
-			if s.chans[i].dm: continue
-			if lq.len > 0 && find(vfmt::lower(s.chans[i].name[..])[..], lq[..]) < 0: continue
-			o.append(str("<button type=\"button\" class=\"sfp-item\" data-sfp-val=\"in:", vfmt::e(s.chans[i].name[..])[..], "\">#", vfmt::e(s.chans[i].name[..])[..], "</button>")[..])
-	else:
-		for tok ["has:image", "has:file", "has:link", "has:video", "pinned:true"]:
-			if lq.len == 0 || find(tok, lq[..]) >= 0: o.append(str("<button type=\"button\" class=\"sfp-item\" data-sfp-val=\"", tok, "\">", tok, "</button>")[..])
-	page::fill(lst, o[..])
-	dom::DIRTY = 1
-sfp_apply(s core::Srv&, token const byte[:]):
-	box := page::el("search-input")
-	if box == 0 || token.len == 0: return
-	cur := hin::value(box)
-	nxt := if cur.len > 0 { str(cur[..], " ", token) } else { str(token) }
-	hin::setvalue(box, nxt[..])
-	show("search-filter-popover", false)
-	panels::run(s, 1)
 close_pop(id const byte[:]):
 	m := page::el(id)
 	if m != 0: dom::detach(m); dom::release(m); dom::DIRTY = 1
@@ -209,28 +63,6 @@ click(a app::App&, n int) bool:
 click_s(s core::Srv&, n int) bool:
 	pc := modal::owner(n, "data-pop-close")
 	if pc != 0: close_pop(dom::attrv(pc, "data-pop-close")); return true
-	if modal::named(n, "move-select-btn"):
-		if SELON: stop_select(s)
-		else: start_select(s, 0)
-		return true
-	if modal::named(n, "move-msg-all-btn"):
-		if SEL.len >= s.msgs.len: SEL.clear()
-		else:
-			SEL.clear()
-			for i s.msgs.len: SEL.push(s.msgs[i].id)
-		sync_sel_bar(s)
-		return true
-	if modal::named(n, "move-msg-move-btn"): open_move_modal(s); return true
-	if modal::named(n, "move-msg-delete-btn"): do_bulk_delete(s); return true
-	if modal::named(n, "move-msg-cancel-btn"): stop_select(s); return true
-	if modal::named(n, "move-msg-modal-cancel"): modal::close("move-msg-modal"); return true
-	mc := modal::owner(n, "data-move-code")
-	if mc != 0: do_move(s, dom::attrv(mc, "data-move-code")); return true
-	if SELON && page::el("messages") != 0 && modal::inside(page::el("messages"), n):
-		mm := modal::owner(n, "data-msg-id")
-		if mm != 0:
-			id, ok := parse_int(dom::attrv(mm, "data-msg-id"))
-			if ok && id > 0: toggle_sel(s, id); return true
 	if modal::named(n, "burn-btn"):
 		if s.fuse:
 			s.fuse = false; s.fuses = 0
@@ -245,34 +77,6 @@ click_s(s core::Srv&, n int) bool:
 		page::show(page::el("upload-progress-bar"), "none")
 		panels::toast(page::tr("common.upload_cancelled")[..], "info")
 		return true
-	if modal::named(n, "search-filter-btn"): sfp_toggle(s); return true
-	if modal::named(n, "search-rerun-btn"): panels::run(s, 1); return true
-	if modal::named(n, "sfp-back"):
-		show("sfp-picker", false); show("sfp-root", true, "block"); SFP_MODE.clear(); dom::DIRTY = 1; return true
-	if modal::named(n, "sfp-date-apply"):
-		dv := hin::value(page::el("sfp-date-input"))
-		if dv.len > 0 && SFP_MODE.len > 0: sfp_apply(s, str(SFP_MODE[..], ":", dv[..])[..])
-		return true
-	si := modal::owner(n, "data-sfp-val")
-	if si != 0: sfp_apply(s, dom::attrv(si, "data-sfp-val")); return true
-	sk := modal::owner(n, "data-sfp-filter")
-	if sk != 0: sfp_open_picker(s, dom::attrv(sk, "data-sfp-filter")); return true
-	ss := modal::owner(n, "data-sort")
-	if ss != 0 && modal::inside(page::el("search-filter-popover"), ss):
-		prefs::set(s, "search.sort", dom::attrv(ss, "data-sort"))
-		show("search-filter-popover", false)
-		panels::run(s, 1)
-		return true
-	if modal::named(n, "pinned-popup-btn"):
-		PIPPIN = true; PIPFULL = false; panels::close_pins(); sync_pins_pip(s); return true
-	if modal::named(n, "pinned-fullscreen-btn"):
-		PIPPIN = true; PIPFULL = true; panels::close_pins(); sync_pins_pip(s); return true
-	if modal::named(n, "pins-pip-fullscreen"):
-		PIPFULL = !PIPFULL; sync_pins_pip(s); return true
-	if modal::named(n, "pins-pip-popin"):
-		PIPPIN = false; PIPFULL = false; sync_pins_pip(s); panels::toggle_pins(s); return true
-	if modal::named(n, "pins-pip-close"):
-		PIPPIN = false; PIPFULL = false; sync_pins_pip(s); return true
 	if modal::named(n, "poll-cancel-btn"): modal::close("poll-modal"); return true
 	if modal::named(n, "schedule-cancel"): modal::close("schedule-modal"); return true
 	if modal::named(n, "sch-cal-btn"):
@@ -295,8 +99,6 @@ click_s(s core::Srv&, n int) bool:
 		show("android-beta-banner", false); modal::close("android-beta-modal"); thm::save(s, "android_banner_seen", "true"); return true
 	false
 changed(s core::Srv&, n int) bool:
-	if modal::named(n, "sfp-filter-input"):
-		v := hin::value(n); sfp_render_list(s, v[..]); return true
 	if modal::named(n, "sch-cal-input"): sync_sch_date(); return true
 	if modal::named(n, "tsm-cal-input"): sync_tsm_date(); return true
 	if modal::named(n, "poll-columns") || modal::named(n, "sch-year") || modal::named(n, "sch-month") || modal::named(n, "sch-day") || modal::named(n, "sch-hour") || modal::named(n, "sch-minute") || modal::named(n, "sch-second") || modal::named(n, "android-beta-dismiss-check") || modal::named(n, "desktop-promo-dismiss-check"): return true
@@ -307,5 +109,4 @@ step(s core::Srv&):
 	if bd != LAST_BURNDM:
 		LAST_BURNDM = bd
 		show("burn-btn", bd == 1, "")
-	if PIPPIN && s.rev != PIPCNT: sync_pins_pip(s)
 ```

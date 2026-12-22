@@ -1113,7 +1113,7 @@ paste(a App&, panel int = 0):
 	if a.pick || a.at < 0 || a.at >= a.srv.len: return
 	PASTING = true; PASTEGEN += 1; PASTEEND = clock() + 5.0
 	PICKDEST = core::destination(a.srv[a.at])
-	p := pickpath(); delete_file(str(p,".png")[..]); a.pickfor = if panel == 2 { 3 } else if panel == 1 { -1 } else { 0 }; a.pick = true; delete_file(p[..]); delete_file(str(p, ".ok")[..])
+	p := pickpath(); delete_file(str(p,".png")[..]); a.pickfor = if panel == 3 { 21 } else if panel == 2 { 3 } else if panel == 1 { -1 } else { 0 }; a.pick = true; delete_file(p[..]); delete_file(str(p, ".ok")[..])
 	if os_kind() == 1:
 		proc::spawn(["sh", "-c", "HV_P=\"$1.png\" osascript -e 'try' -e 'set d to the clipboard as «class PNGf»' -e 'set f to open for access POSIX file (system attribute \"HV_P\") with write permission' -e 'set eof f to 0' -e 'write d to f' -e 'close access f' -e 'return \"ok\"' -e 'end try' >/dev/null 2>&1; [ -s \"$1.png\" ] && printf '%s.png\n' \"$1\" > \"$1\"; touch \"$1.ok\"", "_", p[..]], ""); return
 	if os_kind() == 2:
@@ -1147,7 +1147,8 @@ picked(a App&):
 		core::note(a.srv[a.at], "Selection canceled after switching chats"); return
 	if clip:
 		img := str(p,".png")
-		if trim(b[..]) == img[..]: stage(a.srv[a.at],img[..],if a.pickfor == 3 { 2 } else if a.pickfor < 0 { 1 } else { 0 },true)
+		if trim(b[..]) == img[..] && a.pickfor == 21: ATK += 1; spot := str(dir(), "/att"); make_dir(spot[..]); kept := str(spot, "/paste-", ATK, ".png"); rename_file(img[..], kept[..]); a.srv[a.at].fpick.push(str("21|", kept))
+		else if trim(b[..]) == img[..]: stage(a.srv[a.at],img[..],if a.pickfor == 3 { 2 } else if a.pickfor < 0 { 1 } else { 0 },true)
 		else: PASTEGEN += 1
 		delete_file(img[..]); return
 	while n < b.len && b[n] != '\n': n += 1
@@ -1400,7 +1401,7 @@ step(a App&, g Art&, n int, panel int = 0) int:
 	notify(a)
 	if live && sheet::step(g.sh, a.srv[a.at]): a.idle = 3
 	if live && a.pick: picked(a)
-	if live && drops.len > 0 && impd::dropping() { impd::file(a.srv[a.at], drops[0][..]) } else if live { for i drops.len { stage(a.srv[a.at], drops[i][..], panel) } }
+	if live && drops.len > 0 && impd::dropping() { impd::file(a.srv[a.at], drops[0][..]) } else if live && panel == 3 { for i drops.len { a.srv[a.at].fpick.push(str("21|", drops[i][..])) } } else if live { for i drops.len { stage(a.srv[a.at], drops[i][..], panel) } }
 	rv
 tail(a App&, g Art&):
 	live := signed(a)

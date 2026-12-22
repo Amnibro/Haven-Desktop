@@ -1,0 +1,31 @@
+into pipbox.he
+lang he
+namespace pipbox
+use std
+
+```he
+use core
+use hv_layout
+use prefs
+four(text const byte[:]) real[>..]:
+	o real[>..] ~= []
+	i ~= 0
+	while i < text.len:
+		b := i
+		while i < text.len && (text[i] == '-' || text[i] == '.' || text[i] >= '0' && text[i] <= '9'): i += 1
+		v, ok := parse_flt(text[b..i])
+		if i > b && ok: o.push(v)
+		if i == b: i += 1
+	if o.len != 4: o.clear()
+	o
+fit(saved const byte[:], w real, h real, minw real, maxw real, minh real, gapx real, gapy real, foot real = 0.0) real[>..]:
+	p := four(saved); vw := layout::VW as real; vh := layout::VH as real - foot; known := p.len == 4
+	wide := round(max(minw, min(min(maxw, vw - 28.0), if known { p[2] } else { w }))); tall := round(max(minh, min(max(minh, vh - 28.0), if known { p[3] } else { h })))
+	left := round(max(0.0, min(max(0.0, vw - wide), if known { p[0] } else { vw - wide - gapx }))); top := round(max(0.0, min(max(0.0, vh - tall), if known { p[1] } else { vh - tall - gapy })))
+	return [left, top, wide, tall]
+keep(s core::Srv&, key const byte[:], l real, t real, w real, h real, moved bool):
+	p := four(prefs::get(s, key, "")[..]); known := p.len == 4
+	x := if moved || !known { l } else { p[0] }; y := if moved || !known { t } else { p[1] }
+	wide := if !moved || !known { w } else { p[2] }; tall := if !moved || !known { h } else { p[3] }
+	prefs::set(s, key, str(round(x) as int, ",", round(y) as int, ",", round(wide) as int, ",", round(tall) as int)[..])
+```

@@ -1,0 +1,39 @@
+into t_lines.he
+lang he
+use std, os
+
+```he
+use hv_dom
+use hv_css
+use hv_value
+use hv_style
+use hv_font
+use hv_layout
+use hv_ua
+lines(text const byte[:]) byte[>..]:
+	root := dom::document(str("<body><div style=\"position:absolute;width:1px;font-size:16px\">", text, "</div></body>")[..])
+	style::restyle(root)
+	layout::run(root, 1280.0, 800.0)
+	o byte[>..] ~= []
+	last ~= -1.0
+	for k layout::FR.len:
+		f := layout::FR[k]
+		if f.kind != 1 || f.b <= f.a: continue
+		if last >= 0.0 && f.y > last + 8.0: o.append(" | ")
+		last = f.y; o.append(layout::TXT[f.a..f.b])
+	o
+main() int:
+	ua::load()
+	css::viewport(1280.0, 800.0)
+	bad ~= 0
+	cases := ["abc😀def=>abc | 😀 | def", "😀😀😀=>😀 | 😀 | 😀", "(😀)=>(😀)", "😀!=>😀!", "😀,x=>😀,x", "$😀=>$😀", "👍🏽👍🏽=>👍🏽 | 👍🏽", "👨‍👩‍👧👨‍👩‍👧=>👨‍👩‍👧 | 👨‍👩‍👧", "🇮🇹🇮🇹=>🇮🇹 | 🇮🇹", "❤️a=>❤️ | a", "a❤️=>a | ❤️", "☕☕=>☕ | ☕", "✨✨x=>✨✨x", "a—b=>a | — | b", "a–b=>a– | b", "a…b=>a… | b", "a•b=>a•b", "日本。語=>日 | 本。 | 語", "é?é=>é? | é", "é-é=>é- | é", "a🔒:b=>a | 🔒:b", "a👍/b=>a | 👍/b", "🎉@amber=>🎉 | @amber", "#😀=># | 😀", "a_😀=>a_ | 😀", "😀-😀=>😀- | 😀", "😀?a=>😀? | a", "https://a.b/watch?v=x-1&t=2=>https://a.b/watch? | v=x- | 1&t=2", "f(x)=>f(x)", "a)(b=>a) | (b", "x-$y=>x-$y"]
+	for c cases:
+		at ~= c.len
+		for j c.len: if j + 2 < c.len && c[j] == '=' && c[j + 1] == '>' && at > j: at = j
+		got := lines(c[..at])
+		ok := got[..] == c[at + 2..]
+		bad += if ok { 0 } else { 1 }
+		if !ok: print(str("FAIL ", c[..at], " got [", got, "] want [", c[at + 2..], "]"))
+	print(str("lines ", cases.len, " bad ", bad))
+	if bad == 0 { 0 } else { 1 }
+```

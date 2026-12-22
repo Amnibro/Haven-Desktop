@@ -36,6 +36,9 @@ use thm
 use fx
 use thc
 use qsw
+use pinp
+use srch
+use wfill
 use mgr
 use look
 use ntf
@@ -80,6 +83,7 @@ use org
 use vcui
 use e2ui
 use mtools
+use mvm
 use dsk
 use pics
 use tagp
@@ -434,13 +438,14 @@ quote(s core::Srv&, id int):
 	dom::DIRTY = 1
 unedit():
 	if EDITID == 0: return
+	if thr::row(EDITID) != 0: thr::BODY.clear(); thr::REDRAW = true
 	dmpip::SHOWN = -1
 	EDITID = 0
 	view::redo(3)
 	REV = -1
 editor(s core::Srv&, id int, text const byte[:]) int:
-	m := if view::message(id) != 0 { view::message(id) } else { dmpip::message(id) }
-	content := view::classed(m, "message-content")
+	m := editrow(id)
+	wide := view::classed(m, "message-content"); content := if wide != 0 { wide } else { view::classed(m, "thread-msg-content") }
 	if content == 0: return 0
 	dom::cls(m, "editing", true)
 	page::fill(content, str("<textarea class=\"edit-textarea\" rows=\"1\" data-submit=\"1\">", vfmt::e(text)[..], "</textarea><div class=\"pip-input-resizer edit-resizer\" aria-hidden=\"true\"></div><div class=\"edit-actions\"><button class=\"edit-emoji-btn\" title=\"", view::tr("app.input_bar.emoji_btn")[..], "\">😀</button><button class=\"edit-save-btn\">", view::tr("modals.common.save")[..], "</button><button class=\"edit-cancel-btn\">", view::tr("modals.common.cancel")[..], "</button></div>")[..])
@@ -451,13 +456,14 @@ editor(s core::Srv&, id int, text const byte[:]) int:
 edit(a app::App&, id int):
 	k := core::find_msg(a.srv[a.at], id)
 	m := dmpip::index(a.srv[a.at], id)
-	if m < 0 && (k < 0 || view::message(id) == 0 || a.srv[a.at].msgs[k].uid != a.srv[a.at].uid): return
-	if m >= 0 && a.srv[a.at].pipm[m].uid != a.srv[a.at].uid: return
+	q := if m < 0 && k < 0 { thr::slot(a.srv[a.at], id) } else { -1 }
+	if m < 0 && q < 0 && (k < 0 || view::message(id) == 0): return
+	uid := if m >= 0 { a.srv[a.at].pipm[m].uid } else if q >= 0 { a.srv[a.at].side[q].uid } else { a.srv[a.at].msgs[k].uid }
+	if uid != a.srv[a.at].uid: return
 	unedit()
-	if m < 0: unreply(a)
+	if m < 0 && q < 0: unreply(a)
 	EDITID = id
-	text byte[>..] ~= []
-	text.append(if m >= 0 { a.srv[a.at].pipm[m].text[..] } else { a.srv[a.at].msgs[k].text[..] })
+	text := if m >= 0 { copy(a.srv[a.at].pipm[m].text) } else if q >= 0 { copy(a.srv[a.at].side[q].text) } else { copy(a.srv[a.at].msgs[k].text) }
 	editor(a.srv[a.at], id, text[..])
 save_edit(s core::Srv&, box int):
 	v := hin::value(box)
@@ -558,14 +564,14 @@ tool(a app::App&, what const byte[:], id int, at int):
 	else if what == "edit": edit(a, id)
 	else if what == "thread": thr::open(a.srv[a.at], id)
 	else if what == "nsfw" || what == "unnsfw": core::act(a.srv[a.at], "set-message-nsfw", id, "nsfw", if what == "nsfw" { "@true" } else { "@false" })
-	else if what == "select-messages": mtools::start_select(a.srv[a.at], id)
+	else if what == "select-messages": mvm::start(a.srv[a.at], id)
 	else if what == "highlight-on" || what == "highlight-off": core::act(a.srv[a.at], "set-message-highlight", id, "on", if what == "highlight-on" { "@true" } else { "@false" })
 	else if what == "edit-role-menu": rtool::open(a.srv[a.at], id)
 	else if what == "copy-href": gfx::set_clipboard(modal::MHREF[..]); panels::toast(page::tr("toasts.link_address_copied")[..], "success")
 	else if what == "seen-by": rcpt::readers(a.srv[a.at], id, modal::MX, modal::MY)
 	else if what == "report": rpts::open_report(a.srv[a.at], id)
 	else if what == "tags" || what == "edit-tags": tagp::edit(a.srv[a.at], id, at)
-	else if what == "copy-link": gfx::set_clipboard(str(a.srv[a.at].base, "/app#channel=", a.srv[a.at].cur[..], "&message=", id)[..])
+	else if what == "copy-link": home := core::home(a.srv[a.at], id); srch::share(a.srv[a.at], home[..], id)
 ontop() bool:
 	if modal::top() != 0: return true
 	for id ["search-container", "search-panel", "image-lightbox", "emoji-picker", "gif-picker", "theme-popup"]:
@@ -660,19 +666,11 @@ membermenu(s core::Srv&, n int, uid int):
 	r := modal::rectof(n)
 	modal::user_menu(s,uid,float2{r[0] as f32,(r[3]+4.0) as f32},if upto(n,"profile-popup") != 0 { 0 } else { n })
 panel(a app::App&, n int) bool:
-	if named(n, "pinned-toggle-btn"): panels::toggle_pins(a.srv[a.at])
-	else if named(n, "pinned-close"): panels::close_pins()
-	else if upto(n, "pinned-unpin-btn") != 0: ask(3, num(dom::attrv(upto(n, "pinned-unpin-btn"), "data-msg-id")), page::tr("confirm.unpin_message")[..], "", page::tr("modals.common.confirm")[..], false)
-	else if upto(n, "pinned-item") != 0:
-		id := num(dom::attrv(upto(n, "pinned-item"), "data-msg-id"))
-		panels::close_pins()
-		core::jump(a.srv[a.at], id)
-	else if named(n, "search-toggle-btn"): panels::toggle_search()
-	else if named(n, "search-close-btn") || named(n, "search-panel-close"): panels::close_search()
-	else if named(n, "search-page-prev"): panels::run(a.srv[a.at], max(a.srv[a.at].spage - 1, 1))
-	else if named(n, "search-page-next"): panels::run(a.srv[a.at], a.srv[a.at].spage + 1)
-	else if upto(n, "search-result-item") != 0: core::jump(a.srv[a.at], num(dom::attrv(upto(n, "search-result-item"), "data-msg-id")))
-	else if named(n, "sidebar-toggle-btn"): panels::sidebar()
+	if upto(n, "pinned-unpin-btn") != 0: ask(3, num(dom::attrv(upto(n, "pinned-unpin-btn"), "data-msg-id")), page::tr("confirm.unpin_message")[..], "", page::tr("modals.common.confirm")[..], false)
+	else if pinp::click(a, n) || srch::click(a, n): return true
+	else if named(n, "sidebar-toggle-btn"):
+		shut := !dom::iscls(page::el("right-sidebar"), "collapsed")
+		panels::sidebar(shut); prefs::set(a.srv[a.at], "haven-sidebar-collapsed", if shut { "1" } else { "0" })
 	else if named(n, "mobile-menu-btn"):
 		ab := page::el("app-body"); ov := page::el("mobile-overlay")
 		if ab != 0:
@@ -775,6 +773,12 @@ pend():
 		mem::AK = 0
 		OVERCODE.clear(); OVERCODE.append(mem::AC[..])
 		ask(40, 0, mem::AT[..], mem::AX[..], mem::AO[..], mem::AD, mem::AE, mem::AF[..], mem::AP); mem::AP = false
+topic(a app::App&):
+	w := frm::take()
+	if w[..] == "thread" && !(a.srv[a.at].smode == 3 && a.srv[a.at].sparent == frm::WID): thr::open(a.srv[a.at], frm::WID)
+	else if w[..] == "select": mvm::start(a.srv[a.at])
+	else if w[..] == "attach": a.pickfor = 21; app::pick_file(a, true)
+	else if w[..] == "delete": tool(a, "delete", frm::WID, 0)
 submit(a app::App&, n int):
 	if dom::attrv(n, "type") == "range" || dom::iscls(n, "custom-sound-name-input"): adc::instant(a.srv[a.at], n); return
 	if named(n, "cm-tag"): org::click(a.srv[a.at], page::el("cm-tag-apply")); return
@@ -784,7 +788,7 @@ submit(a app::App&, n int):
 	else if dom::attrv(n, "id") == "prompt-modal-input": answer(a.srv[a.at])
 	else if n == dmpip::input(): pip_send(a.srv[a.at])
 	else if n == page::el("thread-input"): thr::send(a.srv[a.at])
-	else if n == page::el("search-input"): panels::run(a.srv[a.at], 1)
+	else if srch::submit(a.srv[a.at], n): FIX = 3
 	else if n == page::el("channel-code-input"): join(a)
 	else if adl::submit(a.srv[a.at], n): return
 	else if abk::submit(a.srv[a.at], n): return
@@ -842,6 +846,7 @@ dm_open(a app::App&, row int, twice bool):
 	if composer() != 0: hin::focus(composer(), false)
 recursive click(a app::App&, n int):
 	if rcpt::BOX != 0 && !modal::inside(rcpt::BOX, n): rcpt::shut()
+	srch::outside(n)
 	if rpick::click(a.srv[a.at], n) || rtool::click(a.srv[a.at], n): FIX = 3; return
 	if safe::click(a.srv[a.at], n) || mx::click(a.srv[a.at], n): FIX = 3; return
 	if bpart::click(a.srv[a.at], n) || bpart::role_click(a.srv[a.at], n): FIX = 3; return
@@ -902,11 +907,11 @@ recursive click(a app::App&, n int):
 		if named(n, str(which, "-section-toggle")[..]):
 			view::section(a.srv[a.at], which, true)
 			return
-	if frm::click(a.srv[a.at], n):
-		fw := frm::take()
-		if fw[..] == "thread": thr::open(a.srv[a.at], frm::WID)
-		else if fw[..] == "select": mtools::start_select(a.srv[a.at])
+	if mvm::click(a.srv[a.at], n):
+		aim := mvm::went()
+		if aim.len > 0: enter(a, aim[..]); mvm::sync(a.srv[a.at])
 		return
+	if frm::click(a.srv[a.at], n): topic(a); return
 	if org::click(a.srv[a.at], n): return
 	if vcui::click(a, n): return
 	if e2ui::click(a.srv[a.at], n): return
@@ -971,6 +976,7 @@ recursive click(a app::App&, n int):
 	if dtop::click(a, n): return
 	if modal::named(n, "jump-to-bottom"): tobottom(a.srv[a.at]); return
 	if modal::named(n, "user-search-clear"): hin::setvalue(page::el("user-search"), ""); return
+	if dom::up_cls(n, "reply-ping-btn") != 0: a.rping = !a.rping; a.vdirty = true; pinged(a); return
 	if modal::named(n, "status-bar-toggle"):
 		prefs::set(a.srv[a.at], "show-status-bar", "1")
 		look::apply(a.srv[a.at], "show-status-bar", page::el("show-status-bar"), "1")
@@ -1010,6 +1016,9 @@ recursive click(a app::App&, n int):
 		if modal::PICKA.len > 0:
 			pk := str(modal::PICKA[..])
 			modal::PICKA.clear()
+			if mvm::act(a.srv[a.at], pk[..], modal::PICKI, modal::PICKN): return
+			if frm::act(a.srv[a.at], pk[..], modal::PICKI): topic(a); return
+			if srch::act(a.srv[a.at], pk[..], modal::PICKI): return
 			tool(a, pk[..], modal::PICKI, modal::PICKN)
 		return
 	if rail::click(a, n):
@@ -1025,7 +1034,7 @@ recursive click(a app::App&, n int):
 		core::react(a.srv[a.at], id, emoji, !reacted(a.srv[a.at], id, emoji)); return
 	sp := upto(n, "spoiler")
 	if sp != 0: dom::cls(sp, "revealed", !dom::iscls(sp, "revealed")); dom::DIRTY = 1; return
-	if upto(n, "edit-save-btn") != 0: save_edit(a.srv[a.at], view::classed(view::message(EDITID), "edit-textarea")); return
+	if upto(n, "edit-save-btn") != 0: save_edit(a.srv[a.at], view::classed(editrow(EDITID), "edit-textarea")); return
 	if upto(n, "edit-cancel-btn") != 0: unedit(); return
 	if named(n, "reply-close-btn"): unreply(a); return
 	if named(n, "send-btn"): send(a); return
@@ -1033,8 +1042,6 @@ recursive click(a app::App&, n int):
 	if named(n, "create-channel-btn"): create(a); return
 	if emojis(a, n): return
 	if named(n, "logout-btn"): core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1; return
-	if named(n, "mentions-btn"): panels::mentions(a.srv[a.at], "mentions"); return
-	if named(n, "reactions-btn"): panels::mentions(a.srv[a.at], "reactions"); return
 	if panel(a, n): return
 	if upto(n, "channel-topic-toggle") != 0: fold("topic"); return
 	if upto(n, "channel-topic-bar") != 0:
@@ -1087,7 +1094,8 @@ escape(a app::App&):
 	if pick::close(): return
 	if panels::rclose(): return
 	if panels::close_profile(): return
-	if hin::FOCUSED != 0 && hin::FOCUSED == page::el("search-input"): panels::close_search(); return
+	if hin::FOCUSED != 0 && hin::FOCUSED == page::el("search-input"): srch::close(a.srv[a.at]); return
+	if srch::hide(a.srv[a.at]): return
 	if EDITID != 0: unedit(); return
 	if dmpip::escape(a.srv[a.at]): return
 	if a.reply != 0: unreply(a)
@@ -1126,12 +1134,17 @@ keys(a app::App&, e gfx::Event) bool:
 	if kn[..] == "Escape": escape(a); return true
 	if chm::key(a.srv[a.at], kn[..]): return true
 	focused := hin::FOCUSED
+	if kn[..] == "Up" && focused != 0 && focused == page::el("thread-input") && hin::value(focused).len == 0 && prefs::get(a.srv[a.at], "ctl.up-arrow-edit", "1")[..] != "0":
+		id := thr::last_own(a.srv[a.at])
+		if id > 0: edit(a, id); thr::NEAR = id
+		return true
 	if kn[..] == "Up" && focused != 0 && focused == composer() && hin::value(focused).len == 0 && prefs::get(a.srv[a.at], "ctl.up-arrow-edit", "1")[..] != "0":
 		id := core::last_own(a.srv[a.at])
 		if id > 0: edit(a, id); return true
 	if ctrl && kn[..] == "V" && !a.pick:
 		if focused != 0 && focused == dmpip::input(): app::paste(a, 2)
 		else if focused != 0 && focused == page::el("thread-input"): app::paste(a, 1)
+		else if focused != 0 && focused == page::el("forum-post-body"): app::paste(a, 3)
 		else if focused == 0 || focused == composer(): app::paste(a)
 	if (ctrl && kn[..] == "R") || kn[..] == "F5": reload(a); return true
 	false
@@ -1157,7 +1170,7 @@ events(a app::App&):
 		else if o.kind == hin::SUBMIT && cfn::submit(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::SUBMIT: submit(a, n)
 		else if o.kind == hin::BLUR && cfn::blur(a.srv[a.at], n): FIX = 3
-		else if o.kind == hin::CHANGE && frm::changed(a.srv[a.at], n): FIX = 3
+		else if o.kind == hin::CHANGE && (mvm::changed(a.srv[a.at], n) || frm::changed(a.srv[a.at], n)): FIX = 3
 		else if o.kind == hin::CHANGE && org::changed(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::CHANGE && vcui::changed(a, n): FIX = 3
 		else if o.kind == hin::CHANGE && mtools::changed(a.srv[a.at], n): FIX = 3
@@ -1174,14 +1187,18 @@ events(a app::App&):
 			if hin::value(n).len > 0: core::typing(a.srv[a.at])
 			save_draft(a.srv[a.at]); suggest::input(a.srv[a.at], n)
 			FIX = 3
-		else if o.kind == hin::CHANGE && n == page::el("search-input"): panels::typed(a.srv[a.at])
+		else if o.kind == hin::CHANGE && srch::changed(a.srv[a.at], n): FIX = 3
+		else if o.kind == hin::BLUR && srch::blur(a.srv[a.at], n): FIX = 3
 		else if (o.kind == hin::CHANGE && (dom::attrv(n, "type") == "checkbox" || dom::attrv(n, "type") == "range" || dom::tagname(n) == "select")) || (o.kind == hin::BLUR && dom::attrv(n, "type") != "range"): adc::instant(a.srv[a.at], n)
 		else if o.kind == hin::CHANGE && dom::iscls(n, "emoji-search-input"): pick::search(n)
 		else if o.kind == hin::CONTEXT && dom::up_cls(n, "soundboard-btn") != 0: mgr::record(a.srv[a.at], dom::attrv(dom::up_cls(n, "soundboard-btn"), "data-name"))
 		else if o.kind == hin::CONTEXT && upto(n, "category-label") != 0: cat_ask(a.srv[a.at], upto(n, "category-label"))
 		else if o.kind == hin::CONTEXT && upto(n, "emoji-item") != 0: pick::fav(a.srv[a.at], upto(n, "emoji-item"))
 		else if o.kind == hin::CONTEXT && modal::named(n, "send-btn"): modal::sch_open(a.srv[a.at], "")
+		else if o.kind == hin::CONTEXT && srch::context(a.srv[a.at], n, o.x as int, o.y as int): FIX = 3
+		else if o.kind == hin::CONTEXT && mvm::context(a.srv[a.at], n, o.x as int, o.y as int): FIX = 3
 		else if o.kind == hin::CONTEXT && pics::context(a.srv[a.at], n, o.x as int, o.y as int): FIX = 3
+		else if o.kind == hin::CONTEXT && frm::context(a.srv[a.at], n, o.x as int, o.y as int): FIX = 3
 		else if o.kind == hin::CONTEXT && author(n) > 0 && (author(n) != a.srv[a.at].uid || vmsg::me(a.srv[a.at]).admin):
 			cmenu::close()
 			modal::user_menu(a.srv[a.at],author(n),float2{o.x as f32,o.y as f32},n)
@@ -1191,7 +1208,7 @@ events(a app::App&):
 jumpbtn(s core::Srv&):
 	msgs := page::el("messages")
 	if msgs == 0: return
-	page::cls(page::el("jump-to-bottom"), "visible", s.cur.len > 0 && (!s.bottom || !page::STUCK && hin::fromend(msgs) > 400.0))
+	page::cls(page::el("jump-to-bottom"), "visible", s.cur.len > 0 && !core::forumed(s) && (!s.bottom || !page::STUCK && hin::fromend(msgs) > 400.0))
 tobottom(s core::Srv&):
 	if !s.bottom: core::present(s)
 	page::STUCK = true
@@ -1204,7 +1221,7 @@ scrolling(s core::Srv&):
 	b := layout::boxof(msgs)
 	if b == 0: return
 	x, y := layout::scrolled(b)
-	if y < 200.0: core::older(s)
+	if y < 200.0 && !core::forumed(s): core::older(s)
 reload(a app::App&):
 	if a.srv.len == 0 || a.srv[a.at].st != core::S_LIVE: return
 	cur := vfmt::cp(a.srv[a.at].cur[..])
@@ -1215,7 +1232,13 @@ reload(a app::App&):
 	panels::toast("Reloaded", "info")
 clearmenus():
 	GONE = 0; cfn::reset(); cmenu::reset()
+PINGED ~= 0
+pinged(a app::App&):
+	l int[>..] ~= []; modal::all(page::ROOT, "reply-ping-btn", l); word := page::tr(if a.rping { "header.reply_ping_on" } else { "header.reply_ping_off" })
+	for n l: page::cls(n, "active", a.rping); page::attr(n, "aria-pressed", if a.rping { "true" } else { "false" }); page::attr(n, "title", word[..]); page::attr(n, "aria-label", word[..])
+	PINGED = if a.rping { 1 } else { 2 }
 open_page(a app::App&):
+	PINGED = 0
 	clearmenus(); lbox::reset(); pics::shut()
 	AFTERPASTE = -1; PASTETEXT.clear()
 	thr::reset(); dmpip::reset(); adm::reset(); gate::activate(a)
@@ -1230,9 +1253,9 @@ open_page(a app::App&):
 	a.reply = 0; a.edit = 0; a.send = false; a.bl = 0; suggest::SEND = false
 	selpop::close(); colorpop::close(); ETARGET = 0
 	modal::OPEN.clear(); modal::MENU = 0; modal::MNODE = 0; dmm::reset()
-	panels::reset(); qsw::reset(); rpick::reset(); rcpt::reset()
+	panels::reset(); pinp::reset(); srch::reset(); wfill::reset(); qsw::reset(); rpick::reset(); rcpt::reset()
 	pick::reset()
-	suggest::reset(); fry::reset(); pers::reset(); ugrp::reset(); impd::reset(a.srv[a.at]); botm::reset()
+	suggest::reset(); fry::reset(); pers::reset(); ugrp::reset(); impd::reset(a.srv[a.at]); botm::reset(); frm::reset(); mvm::reset()
 	view::reset()
 sync(a app::App&):
 	slot := (time() as int) / 30
@@ -1300,7 +1323,7 @@ drop_panel() int:
 	if gfx::dropped_files().len == 0 || page::STAGE != 3: return 0
 	pt := page::mouse()
 	n, kind := hin::under(pt.x, pt.y)
-	if dmpip::inside(n) { 2 } else if named(n, "thread-panel") { 1 } else { 0 }
+	if dmpip::inside(n) { 2 } else if named(n, "thread-panel") { 1 } else if dom::up_cls(n, "forum-post-modal") != 0 { 3 } else { 0 }
 tick(a app::App&, g app::Art&, n int) bool:
 	core::DESK = true
 	core::LAND = false
@@ -1363,6 +1386,11 @@ tick(a app::App&, g app::Art&, n int) bool:
 		vcui::step(a)
 		e2ui::step(a.srv[a.at]); pend()
 		mtools::step(a.srv[a.at])
+		mvm::step(a.srv[a.at])
+		pinp::step(a.srv[a.at])
+		srch::step(a.srv[a.at])
+		wfill::step()
+		if PINGED != (if a.rping { 1 } else { 2 }): pinged(a)
 		pics::step(a)
 		tagp::step(a.srv[a.at])
 		mx::step(a.srv[a.at])
@@ -1423,3 +1451,4 @@ tick(a app::App&, g app::Art&, n int) bool:
 		view::scheme()
 	if !painted && !moved && ev.len == 0: idle(core::in_call(a.srv[a.at]))
 	painted
+editrow(id int) int: if view::message(id) != 0 { view::message(id) } else if dmpip::message(id) != 0 { dmpip::message(id) } else { thr::row(id) }

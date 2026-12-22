@@ -21,6 +21,8 @@ LG ~= 0
 SEEN ~= -1
 ORIGIN byte[>..] ~= []
 OQ net::Http[>..] ~= []
+OBASE byte[>..] ~= []
+OAT real ~= 0.0
 il(k const byte[:]) byte[>..]: page::tr(str("settings.admin.invite_links.", k)[..])
 cap(s core::Srv&) int:
 	m ~= vmsg::me(s)
@@ -30,6 +32,10 @@ cap(s core::Srv&) int:
 	v, ok := parse_int(t[..])
 	if ok && v > 0 && !m.admin && !vmsg::has(m, "manage_server"): return v
 	0
+ask(s core::Srv&, now bool = false):
+	if !now && OBASE[..] == s.base[..] && clock() < OAT: return
+	if OBASE[..] != s.base[..]: ORIGIN.clear(); OBASE = copy(s.base)
+	OAT = clock() + 60.0; OQ.clear(); OQ.push(net::http_start("GET", str(s.base[..], "/api/connection-address")[..], abk::hdr(s, false)[..], ""))
 origin(s core::Srv&) byte[>..]:
 	o byte[>..] ~= []
 	o.append(if ORIGIN.len > 0 { ORIGIN[..] } else { s.base[..] })
@@ -138,8 +144,7 @@ open(s core::Srv&):
 	fresh(s, false)
 	SEEN = -1
 	net::sio_emit(s.ss[0], "get-invite-codes", "")
-	OQ.clear()
-	OQ.push(net::http_start("GET", str(s.base[..], "/api/connection-address")[..], abk::hdr(s, false)[..], ""))
+	ask(s, true)
 	modal::open("invite-links-modal")
 marks(root int, cls const byte[:], out int[>..]&):
 	list int[>..] ~= []

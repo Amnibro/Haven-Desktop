@@ -6,7 +6,7 @@ use hv_style
 use hv_font
 use math
 use dictionary
-struct Box { node i32, st i32, kind byte, flags byte, first i32, last i32, next i32, up i32, x f32, y f32, w f32, h f32, mt f32, mr f32, mb f32, ml f32, pt f32, pr f32, pb f32, pl f32, bt f32, br f32, bb f32, bl f32, sw f32, sh f32, fa i32, fc i32, text dom::Sp, base f32, fbase f32, minc f32, maxc f32, bar f32, low f32 }
+struct Box { node i32, st i32, kind byte, flags byte, first i32, last i32, next i32, up i32, x f32, y f32, w f32, h f32, mt f32, mr f32, mb f32, ml f32, pt f32, pr f32, pb f32, pl f32, bt f32, br f32, bb f32, bl f32, sw f32, sh f32, fa i32, fc i32, text dom::Sp, base f32, fbase f32, minc f32, maxc f32, bar f32, low f32, over f32 }
 struct Frag { box i32, kind byte, x f32, y f32, w f32, h f32, a i32, b i32, base f32 }
 struct Item { kind byte, brk byte, box i32, a i32, b i32, w f32, above f32, below f32 }
 BLOCK := 1
@@ -658,6 +658,27 @@ measure(s style::Style, a int, b int) real:
 		w += s.ls * chars
 	w
 cjk(cp int) bool: (cp >= 0x2E80 && cp <= 0x9FFF) || (cp >= 0xAC00 && cp <= 0xD7AF) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFF00 && cp <= 0xFF60)
+pictured(cp int) bool: cp >= 0x1F000 || cp == 0x2764 || (cp >= 0x231A && cp <= 0x231B) || (cp >= 0x23F0 && cp <= 0x23F3) || (cp >= 0x2600 && cp <= 0x2603) || (cp >= 0x2614 && cp <= 0x2615) || cp == 0x2618 || (cp >= 0x261A && cp <= 0x261F) || (cp >= 0x2639 && cp <= 0x263B) || cp == 0x2668 || cp == 0x267F || (cp >= 0x26BD && cp <= 0x26C8) || (cp >= 0x26CF && cp <= 0x26D1) || (cp >= 0x26D3 && cp <= 0x26D4) || cp == 0x26EA || (cp >= 0x26F1 && cp <= 0x26FA) || (cp >= 0x26FD && cp <= 0x2704) || (cp >= 0x2708 && cp <= 0x270D)
+oneof(cp int, set const byte[:]) bool:
+	for c set: if cp == c: return true
+	false
+alnum(cp int) bool: (cp >= 'a' && cp <= 'z') || (cp >= '0' && cp <= '9') || (cp >= 'A' && cp <= 'Z')
+sticky(cp int) bool: oneof(cp, "!),.:;?]}/\"'") || cp == 0xBB || cp == 0x2026 || cp == 0x3001 || cp == 0x3002 || cp == 0x300D || cp == 0x300F || cp == 0x3011 || cp == 0xFF01 || cp == 0xFF09 || cp == 0xFF0C || cp == 0xFF0E || cp == 0xFF1A || cp == 0xFF1B || cp == 0xFF1F
+opening(cp int) bool: oneof(cp, "$([{\"'+\\") || cp == 0xAB || cp == 0x300C || cp == 0x300E || cp == 0x3010 || cp == 0xFF08
+breaks(p int, a int, b int) bool:
+	if a == '-': return if b >= '0' && b <= '9' { alnum(p) } else { b != '$' && (b == '"' || b == '\'' || !sticky(b)) }
+	if a == '?' || a == 0x200B || a == 0x2010 || a == 0x2013 || a == 0x2014 || a == 0x2026: return a != b && !sticky(b)
+	oneof(b, "(<[{") && oneof(a, "!\"#%&)*+,.:;=>\\]|}~")
+cluster(i int, end int) int:
+	n ~= 1
+	cp ~= font::utf(TXT[..], i, n)
+	flag := cp >= 0x1F1E6 && cp <= 0x1F1FF
+	e ~= i + n
+	while e < end:
+		nx := font::utf(TXT[..], e, n)
+		if !font::joins(nx) && cp != 0x200D && !(flag && e == i + 4 && nx >= 0x1F1E6 && nx <= 0x1F1FF): break
+		cp = nx; e += n
+	e
 additem(kind int, brk bool, box int, a int, b int, w real):
 	IT.push(Item{kind, if brk { 1 } else { 0 }, box as i32, a as i32, b as i32, w as f32, 0.0, 0.0})
 words(b int, space bool&):
@@ -681,7 +702,7 @@ words(b int, space bool&):
 	at := TXT.len
 	transform(s, tmp[..], TXT, true)
 	end := TXT.len
-	i ~= at; start ~= at
+	i ~= at; start ~= at; was ~= 0
 	nowrap := s.ws == 1 || s.ws == 2
 	while i < end:
 		c := TXT[i]
@@ -698,14 +719,16 @@ words(b int, space bool&):
 			i = j; start = i; continue
 		n ~= 1
 		cp := font::utf(TXT[..], i, n)
-		if cp >= 0x2E80 && cjk(cp) && !nowrap:
-			if i > start: additem(1, true, b, start, i, measure(s, start, i))
-			additem(1, true, b, i, i + n, measure(s, i, i + n))
-			i += n; start = i; continue
-		if c == '-' && !nowrap && i > start && i + 1 < end && TXT[i + 1] != ' ' && !(TXT[i + 1] >= '0' && TXT[i + 1] <= '9'):
-			additem(1, true, b, start, i + 1, measure(s, start, i + 1))
-			i += 1; start = i; continue
-		i += n
+		if !nowrap && !alnum(cp):
+			pict := cp >= 0x231A && (cjk(cp) || pictured(cp))
+			if i > start && (pict || cp == 0x2014): additem(1, !opening(was), b, start, i, measure(s, start, i)); start = i
+			j := if pict { cluster(i, end) } else { i + n }
+			m ~= 1
+			nx := if j < end { font::utf(TXT[..], j, m) } else { 0 }
+			if pict || (nx > ' ' && breaks(was, cp, nx)):
+				additem(1, !pict || nx == 0 || (!sticky(nx) && !oneof(nx, "-%") && nx != 0x2013 && nx != 0x200B && !opening(cp)), b, start, j, measure(s, start, j))
+				i = j; start = i; was = cp; continue
+		i += n; was = cp
 	if end > start: additem(1, false, b, start, end, measure(s, start, end))
 recursive collect(b int, space bool&):
 	let B .= BOXES[b]
@@ -793,6 +816,13 @@ ellipsize(it Item&, s style::Style, room real):
 	for i it.a..e: TXT.push(TXT[i])
 	TXT.append("…")
 	it.a = at; it.b = TXT.len; it.w = measure(s, at, TXT.len) as f32
+shorten(b int, base int, from int, to int, y real, cw real, first bool) real:
+	q ~= to - 1; before ~= 0.0; used ~= 0.0
+	while q > from && IT[q].kind != 1: q -= 1
+	for k from..q: before += if IT[k].kind == 3 { (BOXES[IT[k].box].w + BOXES[IT[k].box].ml + BOXES[IT[k].box].mr) as real } else { IT[k].w as real }
+	if IT[q].kind == 1: ellipsize(IT[q], st(IT[q].box), cw - before)
+	finishline(b, base, from, q + 1, y, cw, first, true, false, used)
+	used
 finishline(owner int, base int, from int, to int, y real, avail real, first bool, last bool, clip bool, used real&):
 	let s .= st(owner)
 	end ~= to
@@ -963,6 +993,7 @@ inlineflow(b int, cw real, ch real) real:
 	used ~= 0.0
 	while i < count:
 		it := IT[i]
+		if it.kind == 7 && st(b).clampn > 0 && lines + 1 >= st(b).clampn as int && has_content(i + 1, count): used = shorten(b, base, from, i, y, cw, first); y += used; lines += 1; from = count; break
 		if it.kind == 7:
 			finishline(b, base, from, i + 1, y, cw, first, true, clip, used)
 			if used == 0.0:
@@ -987,6 +1018,7 @@ inlineflow(b int, cw real, ch real) real:
 		wraps := !nowrap && (it.kind == 3 || it.kind == 8 || st(it.box).ws == 0 || st(it.box).ws == 3 || st(it.box).ws == 4)
 		gap := !nowrap && i > from && IT[i - 1].kind == 2 && (st(IT[i - 1].box).ws == 0 || st(IT[i - 1].box).ws == 3 || st(IT[i - 1].box).ws == 4)
 		if !isspace && x + gw > cw + 0.02 && x > 0.0 && (wraps || gap) && has_content(from, i):
+			if st(b).clampn > 0 && lines + 1 >= st(b).clampn as int: used = shorten(b, base, from, i, y, cw, first); y += used; lines += 1; from = count; break
 			finishline(b, base, from, i, y, cw, first, false, clip, used)
 			y += used; from = i; x = 0.0; first = false; lines += 1
 		if !isspace && gw > cw && wraps && it.kind == 1 && (st(it.box).wbreak != 0):
@@ -1123,6 +1155,7 @@ spill(b int, room real) real:
 	while c != 0:
 		let C .= BOXES[c]
 		if (C.flags & OOF) == 0: right = max(right, (C.x + C.w + C.mr - B.bl) as real + B.pr)
+		if C.over > C.w: right = max(right, (C.x + C.over - B.bl) as real)
 		if (C.flags & ANON) != 0: for k C.fa..C.fa + C.fc: right = max(right, (C.x + FR[k].x + FR[k].w - B.bl + B.pr) as real)
 		c = C.next
 	right
@@ -1223,6 +1256,7 @@ recursive layout(b int, cbw real, cbh real, fw real, fh real, shrink bool):
 		K.y = (B.pt + B.bt + max(h - vpad(b) - K.h, 0.0) / 2.0) as f32
 		if K.base >= 0.0: B.base = K.y + K.base
 		if K.fbase >= 0.0: B.fbase = K.y + K.fbase
+	B.over = if s.ovx == style::OV_VISIBLE && (B.flags & OOF) == 0 { (spill(b, w - B.bl - B.br) + B.bl) as f32 } else { 0.0 as f32 }
 	if scrolls:
 		B.sh = (used + B.pt + B.pb) as f32
 		B.sw = spill(b, w - B.bl - B.br - bar) as f32
@@ -1582,7 +1616,7 @@ recursive gridflow(b int, cw real, ch real) real:
 			t := style::TRACKS[s.rows + j]
 			if !((t.kind == 3 && t.a == 1.0) || (t.kind == 5 && t.a == 0.0 && t.bk == 3 && t.b == 1.0)): uniform = false; break
 	busy int[>..] ~= []
-	if uniform: busy.resize(cols, 0)
+	busy.resize(cols, 0)
 	col ~= 0; row ~= 0
 	for i n:
 		c := ORDER[from + i] as int
@@ -1592,25 +1626,26 @@ recursive gridflow(b int, cw real, ch real) real:
 			want := cs.colstart - 1
 			if want < col: row += 1
 			col = min(want, cols - span)
-		if uniform:
-			if cs.rowstart > 0: row = min(cs.rowstart as int - 1, s.nrows as int)
-			while true:
-				if col + span > cols: row += 1; col = 0
-				next ~= col
-				for j col..col + span: if busy[j] > row: next = j + 1
-				if next == col: break
-				col = next
-			for j col..col + span: busy[j] = row + max(1, min(cs.rowspan as int, s.nrows as int))
-		else if col + span > cols: row += 1; col = 0
+		if cs.rowstart > 0: row = if uniform { min(cs.rowstart as int - 1, s.nrows as int) } else { cs.rowstart as int - 1 }
+		while uniform || cs.rowstart == 0 || cs.colstart == 0:
+			if col + span > cols: row += 1; col = 0
+			next ~= col
+			for j col..col + span: if busy[j] > row: next = j + 1
+			if next == col: break
+			col = next
+		for j col..col + span: busy[j] = max(busy[j], row + max(1, if uniform { min(cs.rowspan as int, s.nrows as int) } else { cs.rowspan as int }))
 		CELLS.push(Cell{c as i32, col as i32, row as i32, span as i32})
 		col += span
 		if col >= cols:
 			col = 0; row += 1
-	last := if n > 0 { CELLS[CELLS.len - 1].row as int + 1 } else { 0 }
+	last ~= 0
+	if uniform && n > 0: last = CELLS[CELLS.len - 1].row as int + 1
+	for j cols: last = if uniform { last } else { max(last, busy[j]) }
 	rows := if uniform { max(last, s.nrows as int) } else { last }
 	unit := if uniform { max(0.0, (ch - rgap * (rows - 1)) / rows) } else { 0.0 }
 	y ~= 0.0
 	P := BOXES[b]
+	tall real[>..] ~= []
 	for r rows:
 		h ~= unit
 		if s.nrows > r:
@@ -1636,8 +1671,19 @@ recursive gridflow(b int, cw real, ch real) real:
 			fwc ~= -1.0
 			if stretch: fwc = limitw(c, w - BOXES[c].ml - BOXES[c].mr, w)
 			layout(c, w, -1.0, fwc, -1.0, !stretch)
-			h = max(h, (BOXES[c].h + BOXES[c].mt + BOXES[c].mb) as real)
-		if rows == 1 && ch >= 0.0: h = max(h, ch)
+			if cs.rowspan <= 1: h = max(h, (BOXES[c].h + BOXES[c].mt + BOXES[c].mb) as real)
+		tall.push(if rows == 1 && ch >= 0.0 { max(h, ch) } else { h })
+	for k cb..CELLS.len:
+		if uniform: break
+		c := CELLS[k].box as int
+		r := CELLS[k].row as int
+		d := min(st(c).rowspan as int, rows - r)
+		if d <= 1: continue
+		need ~= (BOXES[c].h + BOXES[c].mt + BOXES[c].mb) as real - rgap * (d - 1)
+		for q r..r + d: need -= tall[q]
+		for q r..r + d: tall[q] += max(0.0, need) / d
+	for r rows:
+		h := tall[r]
 		for k cb..CELLS.len:
 			cell := CELLS[k]
 			if cell.row != r: continue
@@ -1650,9 +1696,10 @@ recursive gridflow(b int, cw real, ch real) real:
 			let C .= BOXES[c]
 			let cs .= st(c)
 			a := alignof(c, s)
-			if !uniform && a == 0 && cs.h.k == value::AUTO && !rigid(c): layout(c, w, h, C.w, limith(c, h - C.mt - C.mb, -1.0), false)
+			high ~= h
+			for q r + 1..min(r + max(1, cs.rowspan as int), rows): high += tall[q] + rgap
+			if !uniform && a == 0 && cs.h.k == value::AUTO && !rigid(c): layout(c, w, high, C.w, limith(c, high - C.mt - C.mb, -1.0), false)
 			dy ~= 0.0
-			high := h + (if uniform { (min(max(1, cs.rowspan as int), rows - r) - 1) * (unit + rgap) } else { 0.0 })
 			if a == 1: dy = (high - C.h - C.mt - C.mb) / 2.0
 			if a == 2: dy = high - C.h - C.mt - C.mb
 			dx ~= 0.0

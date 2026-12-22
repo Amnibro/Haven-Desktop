@@ -18,11 +18,6 @@ use hv_img
 use hv_input
 use view
 use hv_layout
-GEN ~= -1
-SEARCH ~= false
-PINS ~= false
-WAIT ~= 0.0
-QUERY byte[>..] ~= []
 NOTED ~= 0.0
 PROFILE ~= 0
 HEL ~= 0
@@ -44,106 +39,18 @@ word(js const byte[:], k const byte[:]) byte[>..]:
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(js, d)
 	core::gs(d, root, k)
-count(js const byte[:], k const byte[:]) int:
-	d json::Doc ~= json::Doc{}
-	root, err := json::parse(js, d)
-	core::gi(d, root, k)
 display(id const byte[:], how const byte[:]):
 	n := page::el(id)
 	if n != 0: page::setstyle(n, "display", how)
 reset():
-	GEN = -1; SEARCH = false; PINS = false; WAIT = 0.0; QUERY.clear(); TOASTS.clear(); UNTIL.clear(); PROFILE = 0; HEL = 0; HAT = 0.0; GONE = 0.0; PEEK = false; ANCHOR = 0; CARD = 0; PLACE = false; RCARD = 0; RANCH = 0; RHEL = 0; RHAT = 0.0; RGONE = 0.0; RPLACE = false
+	TOASTS.clear(); UNTIL.clear(); PROFILE = 0; HEL = 0; HAT = 0.0; GONE = 0.0; PEEK = false; ANCHOR = 0; CARD = 0; PLACE = false; RCARD = 0; RANCH = 0; RHEL = 0; RHAT = 0.0; RGONE = 0.0; RPLACE = false
 who(m core::Msg&, name const byte[:], class const byte[:]) byte[>..]: str("<span class=\"", class, "\" style=\"color:", vmsg::tint(m.user[..]), "\">", vfmt::e(name)[..], "</span>")
-called(s core::Srv&, i int) byte[>..]:
-	login := str(s.side[i].user)
-	usr::nick(s, s.side[i].uid, login[..])
-tagof(q const byte[:], key const byte[:]) byte[>..]:
-	i ~= 0
-	while i + key.len < q.len:
-		if (i == 0 || q[i - 1] == ' ') && q[i + key.len] == ':' && vfmt::lower(q[i..i + key.len])[..] == key:
-			quoted := i + key.len + 1 < q.len && q[i + key.len + 1] == '"'
-			a := i + key.len + (if quoted { 2 } else { 1 })
-			e ~= a
-			while e < q.len && q[e] != (if quoted { '"' } else { ' ' }): e += 1
-			return str(q[a..e])
-		i += 1
-	str("")
-pins(s core::Srv&):
-	w ~= vmsg::me(s)
-	n := s.side.len
-	head := page::tr(if n != 1 { "pinned_panel.count_other" } else { "pinned_panel.count_one" })
-	page::text(page::el("pinned-count"), str("📌 ", page::sub(head[..], "count", str(n)[..]))[..])
-	copylabel := page::tr("common.copy")
-	spoiler := page::tr("app.messages.spoiler")
-	o byte[>..] ~= []
-	if n == 0: o.append(str("<p class=\"muted-text\" style=\"padding:12px\">", vfmt::e(page::tr("pinned_panel.no_messages")[..])[..], "</p>")[..])
-	for i n:
-		name := called(s, i)
-		let m .= s.side[i]
-		by := page::tr("pinned_panel.pinned_by")
-		o.append(str("<div class=\"pinned-item\" data-msg-id=\"", m.id, "\"><div class=\"pinned-item-header\">", who(m, name[..], "pinned-item-author")[..], "<span class=\"pinned-item-time\">", vmsg::stamp(m.at)[..], "</span></div><div class=\"pinned-item-content\">", vfmt::format(m.text[..], copylabel[..], spoiler[..])[..], "</div><div class=\"pinned-item-footer\" style=\"display:flex;align-items:center;justify-content:space-between\"><span>", page::sub(by[..], "user", vfmt::e(word(m.js[..], "pinned_by")[..])[..])[..], "</span>")[..])
-		if vmsg::has(w, "pin_message"): o.append(str("<button class=\"pinned-unpin-btn btn-xs\" data-msg-id=\"", m.id, "\" title=\"", vfmt::e(page::tr("msg_toolbar.unpin")[..])[..], "\">", vfmt::e(page::tr("msg_toolbar.unpin")[..])[..], "</button>")[..])
-		o.append("</div></div>")
-	page::fill(page::el("pinned-list"), o[..])
-	display("pinned-panel", "block")
-results(s core::Srv&):
-	total := max(s.stotal, s.side.len)
-	pages := max(1, (total + 24) / 25)
-	label ~= page::tr(if total == 1 { "header.search_results_one" } else { "header.search_results_other" })
-	label = page::sub(label[..], "count", str(total)[..])
-	label = page::sub(label[..], "query", vfmt::e(QUERY[..])[..])
-	tags byte[>..] ~= []
-	for k ["from", "in", "has", "pinned", "after", "before", "during", "tag", "mentions", "reactions"]:
-		v := tagof(QUERY[..], k)
-		if v.len == 0 || k == "pinned" && v[..] != "true": continue
-		tags.append(str(if tags.len > 0 { " " } else { "" }, "<span class=\"search-filter-tag\">", if k == "pinned" { str("pinned") } else if k == "mentions" { str("mentions:me") } else if k == "reactions" { str("reactions:me") } else { str(k, ":", if k == "in" { "#" } else { "" }, vfmt::e(v[if v[0] == '#' && k == "in" || v[0] == '@' && k == "from" { 1 } else { 0 }..v.len])[..]) }, "</span>")[..])
-	page::fill(page::el("search-panel-count"), str(label, if tags.len > 0 { str("<div class=\"search-filter-tags\">", tags, "</div>") } else { str("") })[..])
-	copylabel := page::tr("common.copy")
-	spoiler := page::tr("app.messages.spoiler")
-	o byte[>..] ~= []
-	for i s.side.len:
-		name := called(s, i)
-		let m .= s.side[i]
-		o.append(str("<div class=\"search-result-item\" data-msg-id=\"", m.id, "\" data-user-id=\"", m.uid, "\" data-channel-code=\"", vfmt::e(m.chan[..])[..], "\">")[..])
-		if m.chan.len > 0: o.append(str("<div class=\"search-result-channel\">#", vfmt::e(if m.cname.len > 0 { m.cname[..] } else { m.chan[..] })[..], " <span class=\"search-result-channel-code\">(", vfmt::e(m.chan[..])[..], ")</span></div>")[..])
-		o.append(str(who(m, name[..], "search-result-author")[..], "<span class=\"search-result-time\">", vmsg::stamp(m.at)[..], "</span>")[..])
-		replies := count(m.js[..], "thread_count")
-		if replies > 0:
-			title := page::tr("header.search_thread_replies")
-			o.append(str("<span class=\"search-result-thread\" title=\"", page::sub(title[..], "count", str(replies)[..])[..], "\">🧵 ", replies, "</span>")[..])
-		o.append(str("<div class=\"message-content search-result-content\">", vfmt::format(m.text[..], copylabel[..], spoiler[..])[..], "</div></div>")[..])
-	page::fill(page::el("search-panel-list"), o[..])
-	pager := page::el("search-panel-pager")
-	if pager != 0: page::setstyle(pager, "display", if pages > 1 { "flex" } else { "none" })
-	box := page::el("search-page-input")
-	if box != 0 && hin::FOCUSED != box: hin::setvalue(box, str(s.spage)[..])
-	of := page::tr("header.search_page_of")
-	page::text(page::el("search-page-total"), page::sub(of[..], "pages", str(pages)[..])[..])
-	flag("search-page-prev", s.spage <= 1)
-	flag("search-page-next", s.spage >= pages)
-	display("search-panel-banner", "none")
-	display("search-panel", "flex")
 flag(id const byte[:], off bool):
 	n := page::el(id)
 	if n != 0:
 		if off: page::attr(n, "disabled", "")
 		else: dom::unset(n, "disabled")
 	dom::DIRTY = 1
-run(s core::Srv&, page_no int):
-	box := page::el("search-input")
-	q ~= hin::value(box)
-	while q.len > 0 && q[q.len - 1] == ' ': q.pop()
-	if q.len == 0: return
-	QUERY = copy(q)
-	WAIT = 0.0
-	core::search(s, q[..], page_no)
-typed(s core::Srv&):
-	q := hin::value(page::el("search-input"))
-	if q.len == 0:
-		display("search-panel", "none")
-		WAIT = 0.0
-		return
-	WAIT = clock() + 0.4
 toast(text const byte[:], kind const byte[:], act const byte[:] = "", data const byte[:] = "", dur real = 4.0):
 	holder := page::el("toast-container")
 	if holder == 0 || text.len == 0: return
@@ -157,6 +64,11 @@ toast(text const byte[:], kind const byte[:], act const byte[:] = "", data const
 	else: page::text(n, text)
 	TOASTS.push(n); UNTIL.push(clock() + dur)
 	dom::DIRTY = 1
+sidebar(shut bool):
+	bar := page::el("right-sidebar"); button := page::el("sidebar-toggle-btn")
+	if bar == 0 || button == 0: return
+	dom::cls(bar, "collapsed", shut); dom::cls(button, "is-collapsed", shut)
+	page::text(button, if shut { "❮" } else { "❯" }); dom::DIRTY = 1
 tick(s core::Srv&):
 	for i s.says.len:
 		let y .= s.says[i]
@@ -173,53 +85,6 @@ tick(s core::Srv&):
 		if clock() < UNTIL[k]: continue
 		dom::detach(TOASTS[k]); remove_at(TOASTS, k); remove_at(UNTIL, k)
 		dom::DIRTY = 1
-	if WAIT > 0.0 && clock() >= WAIT:
-		WAIT = 0.0
-		if hin::value(page::el("search-input")).len >= 2: run(s, 1)
-close_search():
-	SEARCH = false; WAIT = 0.0
-	display("search-container", "none")
-	display("search-panel", "none")
-toggle_search():
-	if SEARCH:
-		close_search()
-		return
-	SEARCH = true
-	display("search-container", "flex")
-	box := page::el("search-input")
-	if box != 0:
-		page::attr(box, "data-submit", "1")
-		hin::focus(box, false)
-mentions(s core::Srv&, kind const byte[:] = "mentions"):
-	k := core::find_chan(s, s.cur[..])
-	home ~= -1
-	if k < 0 || s.chans[k].dm:
-		for i s.chans.len { if home < 0 && !s.chans[i].dm && s.chans[i].code.len > 0 { home = i } }
-		if home < 0: return
-		code := copy(s.chans[home].code)
-		core::enter(s, code[..])
-	if !SEARCH: toggle_search()
-	hin::setvalue(page::el("search-input"), if kind == "reactions" { "reactions:me" } else { "mentions:me" })
-	run(s, 1)
-close_pins():
-	PINS = false
-	display("pinned-panel", "none")
-toggle_pins(s core::Srv&):
-	if PINS:
-		close_pins()
-		return
-	PINS = true
-	GEN = s.sidegen
-	core::pins(s)
-sidebar():
-	bar := page::el("right-sidebar")
-	button := page::el("sidebar-toggle-btn")
-	if bar == 0 || button == 0: return
-	shut := !dom::iscls(bar, "collapsed")
-	dom::cls(bar, "collapsed", shut)
-	dom::cls(button, "is-collapsed", shut)
-	page::text(button, if shut { "❮" } else { "❯" })
-	dom::DIRTY = 1
 trigger(hot int) int:
 	if hot == 0 || dom::up_cls(hot, "msg-toolbar") != 0 || dom::up_cls(hot, "user-action-btn") != 0 || dom::up_cls(hot, "user-admin-actions") != 0: return 0
 	if dom::upid(hot, "messages") == 0: return dom::up_cls(hot, "user-item")
@@ -466,8 +331,4 @@ rpeek(hot int):
 	ropen(b)
 sync(s core::Srv&):
 	profile(s)
-	if s.sidegen == GEN: return
-	GEN = s.sidegen
-	if s.smode == 2 && PINS: pins(s)
-	if s.smode == 1 && SEARCH: results(s)
 ```

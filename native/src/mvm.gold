@@ -1,0 +1,360 @@
+into mvm.he
+lang he
+namespace mvm
+use std, json, gfx, net.sio
+
+```he
+use core
+use page
+use hv_dom
+use hv_input
+use modals
+use panels
+use vfmt
+use vmsg
+use view
+use frm
+use thr
+use usr
+use mem
+use mx
+use cty
+ON ~= false
+IDS int[>..] ~= []
+SRC byte[>..] ~= []
+THREAD ~= 0
+LAST ~= 0
+PICK ~= false
+HERE ~= 0
+HERID ~= 0
+AQ ~= -1
+AKIND ~= 0
+ANAME byte[>..] ~= []
+MODE ~= 0
+FIDS int[>..] ~= []
+FTITLE byte[>..] ~= []
+SHUT byte[>..][>..] ~= []
+MARKED ~= false
+CAP := 200
+on() bool: ON
+picked(id int) bool: ON && mx::among(IDS, id)
+say(key const byte[:]) byte[>..]: str("modals.move_messages.", key)
+tr(key const byte[:]) byte[>..]: page::tr(say(key)[..])
+tn(key const byte[:], n int, name const byte[:] = "") byte[>..]:
+	raw := tr(key)
+	page::sub(page::sub(raw[..], "n", str(n)[..])[..], "name", name)
+one(n int, stem const byte[:]) byte[>..]: str(stem, if n == 1 { "_one" } else { "_many" })
+allowed(s core::Srv&) bool: w ~= vmsg::me(s); w.admin || vmsg::has(w, "move_messages")
+chname(s core::Srv&, code const byte[:]) byte[>..]: k := core::find_chan(s, code); if k >= 0 { copy(s.chans[k].name) } else { str("") }
+idlist(ids int[>..]&) byte[>..]:
+	o byte[>..] ~= []
+	for i ids.len: o.append(str(if i > 0 { "," } else { "" }, ids[i])[..])
+	str("[", o, "]")
+isrow(n int) bool: dom::hasattr(n, "data-msg-id") && (dom::iscls(n, "message") || dom::iscls(n, "message-compact") || dom::iscls(n, "forum-topic") || dom::iscls(n, "thread-message"))
+rows(box int) int[>..]:
+	o int[>..] ~= []
+	if box == 0: return o
+	n ~= dom::step(box, box)
+	while n != 0:
+		hit := dom::NODES[n].tag != 0 && isrow(n)
+		if hit: o.push(n)
+		n = dom::step(n, box, !hit)
+	o
+idof(n int) int: v, ok := parse_int(dom::attrv(n, "data-msg-id")); if ok { v } else { 0 }
+rowat(n int) int:
+	a ~= n
+	while a != 0 && !(dom::NODES[a].tag != 0 && isrow(a)): a = dom::NODES[a].up as int
+	if a != 0 && (dom::inside(a, page::el("messages")) || dom::inside(a, page::el("thread-messages"))) { a } else { 0 }
+inthread(row int) bool: dom::inside(row, page::el("thread-messages"))
+sync(s core::Srv&):
+	bar := page::el("move-msg-toolbar"); forum := frm::active(s) && THREAD == 0
+	page::setstyle(bar, "display", if ON { "flex" } else { "none" })
+	page::cls(view::body(), "move-selection-mode", ON); page::cls(view::body(), "move-thread-picking", ON && PICK)
+	MARKED = false; dom::DIRTY = 1; hin::RELAYOUT = true
+	if !ON: return
+	page::text(page::el("move-msg-count"), (if PICK { tn("pick_base", IDS.len as int, chname(s, s.cur[..])[..]) } else { tn("selected", IDS.len as int) })[..])
+	full := forum && frm::CARDS.len > 0
+	every ~= full
+	for i frm::CARDS.len: if full && !mx::among(IDS, frm::CARDS[i].id): every = false
+	all := page::el("move-msg-all-btn")
+	page::setstyle(all, "display", if forum && !PICK { "" } else { "none" })
+	page::text(all, page::tr(if every { "forum.select_none" } else { "forum.select_all" })[..])
+	page::setstyle(page::el("move-msg-move-btn"), "display", if PICK || !allowed(s) { "none" } else { "" })
+	page::setstyle(page::el("move-msg-delete-btn"), "display", if PICK { "none" } else { "" })
+	page::flag(page::el("move-msg-move-btn"), "disabled", IDS.len == 0); page::flag(page::el("move-msg-delete-btn"), "disabled", IDS.len == 0)
+start(s core::Srv&, first int = 0):
+	ON = true; PICK = false; THREAD = 0; LAST = 0
+	IDS.clear(); SRC = copy(s.cur)
+	if first > 0: IDS.push(first); LAST = first; if s.smode == 3 && core::find_msg(s, first) < 0: THREAD = s.sparent
+	sync(s)
+stop(s core::Srv&):
+	if !ON: return
+	ON = false; PICK = false; THREAD = 0; LAST = 0; IDS.clear(); SRC.clear(); drophere()
+	paint()
+	if modal::isopen("move-msg-modal"): modal::close("move-msg-modal")
+	sync(s); MARKED = true
+drophere():
+	if HERE != 0 && dom::valid(HERE) && dom::NODES[HERE].tag != 0 && dom::iscls(HERE, "move-thread-here-btn"): dom::drop(HERE); dom::DIRTY = 1
+	HERE = 0; HERID = 0
+paint():
+	for id ["messages", "thread-messages"]:
+		for n rows(page::el(id)): want := ON && mx::among(IDS, idof(n)); if dom::iscls(n, "move-selected") != want: page::cls(n, "move-selected", want); dom::DIRTY = 1
+scope(s core::Srv&, row int) bool:
+	inside := inthread(row)
+	if IDS.len == 0: THREAD = if inside { s.sparent } else { 0 }; return !inside || THREAD > 0
+	if mx::among(IDS, idof(row)): return true
+	if (THREAD > 0) != inside: panels::toast(tr("unthread_mixed")[..], "info"); return false
+	true
+drop_id(id int): for i IDS.len: if IDS[i] == id: remove_at(IDS, i); return
+toggle(s core::Srv&, row int):
+	id := idof(row)
+	if id <= 0 || !scope(s, row): return
+	if mx::among(IDS, id): drop_id(id)
+	else if IDS.len >= CAP: panels::toast(page::t1(say("max_messages")[..], "max", str(CAP)[..])[..], "error"); return
+	else: IDS.push(id)
+	LAST = id
+	sync(s)
+span(s core::Srv&, row int):
+	list := rows(if inthread(row) { page::el("thread-messages") } else { page::el("messages") })
+	a ~= -1; b ~= -1
+	for i list.len: if idof(list[i]) == LAST: a = i as int
+	for i list.len: if list[i] == row: b = i as int
+	if a < 0 || b < 0 || !scope(s, row): toggle(s, row); return
+	for i min(a, b)..max(a, b) + 1: id := idof(list[i]); if id > 0 && !mx::among(IDS, id) && IDS.len < CAP: IDS.push(id)
+	LAST = idof(row)
+	sync(s)
+keep(s core::Srv&):
+	if !ON || THREAD > 0 || PICK || !frm::active(s): return
+	n := IDS.len; i ~= n as int - 1
+	while i >= 0: if core::find_msg(s, IDS[i]) < 0: remove_at(IDS, i); i -= 1
+	if IDS.len != n: sync(s)
+	MARKED = false
+all(s core::Srv&):
+	every ~= frm::CARDS.len > 0
+	for i frm::CARDS.len: if !mx::among(IDS, frm::CARDS[i].id): every = false
+	IDS.clear()
+	for i frm::CARDS.len: if !every && IDS.len < CAP: IDS.push(frm::CARDS[i].id)
+	sync(s)
+dialog(title const byte[:], desc const byte[:], filter bool, list const byte[:]):
+	box := page::el("move-msg-modal"); n ~= dom::step(box, box)
+	while n != 0 && !(dom::NODES[n].tag != 0 && dom::tagname(n) == "h3"): n = dom::step(n, box)
+	page::text(n, title); page::text(page::el("move-msg-desc"), desc)
+	f := page::el("move-msg-filter")
+	page::setstyle(f, "display", if filter { "" } else { "none" })
+	if filter: hin::setvalue(f, "")
+	page::fill(page::el("move-msg-channel-list"), list)
+	modal::open("move-msg-modal")
+	if filter: hin::focus(f, false)
+open(s core::Srv&):
+	n := IDS.len as int
+	if n == 0: return
+	if THREAD > 0:
+		MODE = 3
+		dialog(tr("title")[..], tn(one(n, "unthread_desc")[..], n)[..], false, str("<button class=\"move-msg-channel-item\" data-mv=\"back\">↩ ", vfmt::e(tn("unthread_back", n, chname(s, s.cur[..])[..])[..]), "</button><p class=\"move-msg-unthread-hint\">", vfmt::e(tr("unthread_hint")[..]), "</p>")[..]); return
+	if frm::active(s): forum(s, IDS, (if n == 1 { frm::topic_title(s, IDS[0]) } else { str("") })[..]); return
+	MODE = 1; SHUT.clear()
+	dialog(tr("title")[..], tn(one(n, "move")[..], n)[..], true, tree(s, "")[..])
+forum(s core::Srv&, ids int[>..]&, title const byte[:]):
+	MODE = 2; FIDS = ids; o byte[>..] ~= []
+	for k frm::targets(s): o.append(str("<button class=\"move-msg-channel-item\" data-mv=\"", vfmt::e(s.chans[k].code[..]), "\">🗂️ ", vfmt::e(s.chans[k].name[..]), "</button>")[..])
+	if o.len == 0: o = str("<div class=\"move-msg-empty\">", vfmt::e(tr("no_channels")[..]), "</div>")
+	dialog(page::tr("forum.move_topic_title")[..], (if ids.len == 1 { page::t1("forum.move_topic_desc", "title", title) } else { page::t1("forum.move_topics_desc", "n", str(ids.len)[..]) })[..], false, o[..])
+ranks(s core::Srv&) int[>..]:
+	r int[>..] ~= []
+	for i s.chans.len: r.push(1000000 + s.chans[i].pos)
+	box := page::el("channel-list"); n ~= if box != 0 { dom::step(box, box) } else { 0 }; at ~= 0
+	while n != 0:
+		if dom::NODES[n].tag != 0 && dom::iscls(n, "channel-item"): k := core::find_chan(s, dom::attrv(n, "data-code")); if k >= 0 && r[k] >= 1000000: r[k] = at; at += 1
+		n = dom::step(n, box)
+	r
+sorted(s core::Srv&, r int[>..]&, parent int) int[>..]:
+	o int[>..] ~= []
+	for i s.chans.len:
+		if s.chans[i].dm: continue
+		up ~= 0
+		for j s.chans.len: if s.chans[i].parent > 0 && !s.chans[j].dm && s.chans[j].id == s.chans[i].parent: up = s.chans[j].id
+		if up != parent: continue
+		at ~= o.len as int
+		o.push(i as int)
+		while at > 0 && (r[o[at]] < r[o[at - 1]] || (r[o[at]] == r[o[at - 1]] && vfmt::lower(s.chans[o[at]].name[..])[..] < vfmt::lower(s.chans[o[at - 1]].name[..])[..])): t := o[at]; o[at] = o[at - 1]; o[at - 1] = t; at -= 1
+	o
+folded(code const byte[:]) bool:
+	for i SHUT.len: if SHUT[i][..] == code: return true
+	false
+row(s core::Srv&, k int, depth int, subs bool, up const byte[:]) byte[>..]:
+	name := vfmt::e(s.chans[k].name[..]); code := vfmt::e(s.chans[k].code[..]); own := s.chans[k].code[..] == SRC[..]; shut := folded(s.chans[k].code[..])
+	str("<div class=\"move-msg-channel-row\" data-name=\"", vfmt::lower(name[..]), "\" ", if up.len > 0 { str("data-parent-code=\"", vfmt::e(up)) } else { str("data-code=\"", code) }, "\"><span class=\"channel-tree-slot\">", if subs { str("<button type=\"button\" class=\"channel-collapse-arrow move-msg-arrow", if shut { " collapsed" } else { "" }, "\" data-mvfold=\"", code, "\" title=\"", vfmt::e(tr("toggle_subs")[..]), "\" aria-expanded=\"", if shut { "false" } else { "true" }, "\">▾</button>") } else { str("") }, "</span><span class=\"channel-tree-indent", if depth > 0 { str(" tree-depth-", depth) } else { str("") }, "\"></span><button class=\"move-msg-channel-item", if own { " is-source\" disabled" } else { "\"" }, " data-mv=\"", code, "\"># ", name, if own { str(" ", vfmt::e(tr("current_channel")[..])) } else { str("") }, "</button><button class=\"move-msg-thread-pick\" data-mvpick=\"", code, "\" title=\"", vfmt::e(page::t1(say("pick_in_channel_title")[..], "name", s.chans[k].name[..])[..]), "\">🧵 ", vfmt::e(tr("pick_in_channel")[..]), "</button></div>")
+tree(s core::Srv&, query const byte[:]) byte[>..]:
+	r ~= ranks(s); tops := sorted(s, r, 0); q := vfmt::lower(vfmt::trim(query)); o byte[>..] ~= []; others ~= 0
+	for i s.chans.len: if !s.chans[i].dm && s.chans[i].code[..] != SRC[..]: others += 1
+	if others == 0: return str("<div class=\"move-msg-empty\">", vfmt::e(tr("no_channels")[..]), "</div>")
+	cats byte[>..][>..] ~= []; tagged ~= false
+	for k tops:
+		key := vfmt::lower(s.chans[k].cat[..]); known ~= false
+		for c cats.len: if cats[c][..] == key[..]: known = true
+		if !known: cats.push(copy(key))
+		tagged = tagged || key.len > 0
+	for c cats.len:
+		label byte[>..] ~= []; body byte[>..] ~= []
+		for k tops:
+			if vfmt::lower(s.chans[k].cat[..])[..] != cats[c][..]: continue
+			if label.len == 0: label = copy(s.chans[k].cat)
+			subs := sorted(s, r, s.chans[k].id); some ~= false; low byte[>..] ~= []; last byte[>..] ~= []; head byte[>..] ~= []; first ~= true
+			for j subs: some = some || s.chans[j].cat.len > 0
+			for j subs:
+				tag := vfmt::lower(s.chans[j].cat[..])
+				if some && (first || tag[..] != last[..]): head = str("<div class=\"move-msg-subtag\" data-parent-code=\"", vfmt::e(s.chans[k].code[..]), "\"><span class=\"channel-tree-slot\"></span><span class=\"channel-tree-indent tree-depth-1\"></span><span>", vfmt::e((if s.chans[j].cat.len > 0 { copy(s.chans[j].cat) } else { page::tr("channels.untagged") })[..]), "</span></div>"); last = tag; first = false
+				seen := if q.len > 0 { find(vfmt::lower(s.chans[j].name[..])[..], q[..]) >= 0 } else { !folded(s.chans[k].code[..]) }
+				if seen: low.append(head[..]); head.clear(); low.append(row(s, j, if some { 2 } else { 1 }, false, s.chans[k].code[..])[..])
+			if q.len == 0 || low.len > 0 || find(vfmt::lower(s.chans[k].name[..])[..], q[..]) >= 0: body.append(row(s, k, 0, subs.len > 0, "")[..]); body.append(low[..])
+		if body.len > 0 && (label.len > 0 || (tagged && c > 0)): o.append(str("<div class=\"move-msg-cat\">", vfmt::e(label[..]), "</div>")[..])
+		o.append(body[..])
+	if o.len > 0 { o } else { str("<div class=\"move-msg-empty move-msg-nomatch\">", vfmt::e(tr("filter_none")[..]), "</div>") }
+uploads(text const byte[:]) byte[>..]:
+	o byte[>..] ~= []; at ~= 0
+	while at < text.len:
+		k := find(text[at..text.len], "/uploads/")
+		if k < 0: break
+		b := at + k; e ~= b
+		while e < text.len && text[e] > ' ' && text[e] != ')' && text[e] != '|' && text[e] != '"' && text[e] != '\'': e += 1
+		o.append(str(if o.len > 0 { "," } else { "" }, core::jq(text[b..e]))[..]); at = e
+	o
+call(s core::Srv&, kind int, ev const byte[:], body const byte[:], name const byte[:]):
+	if AQ >= 0 || s.ss.len == 0: return
+	AKIND = kind; ANAME = vfmt::cp(name)
+	AQ = net::sio_call(s.ss[0], ev, body)
+wipe(s core::Srv&):
+	o byte[>..] ~= []
+	for id IDS:
+		k := core::find_msg(s, id); side ~= -1
+		for i s.side.len: if s.side[i].id == id: side = i as int
+		u := if k >= 0 { uploads(s.msgs[k].text[..]) } else if side >= 0 { uploads(s.side[side].text[..]) } else { str("") }
+		if u.len > 0: o.append(str(if o.len > 0 { "," } else { "" }, "\"", id, "\":[", u, "]")[..])
+	call(s, 2, "delete-messages", str("{\"code\":", core::jq(SRC[..]), ",\"messageIds\":", idlist(IDS), ",\"attachmentsByMessage\":{", o, "}}")[..], "")
+base(s core::Srv&, row int):
+	id := idof(row); n := IDS.len as int
+	if mx::among(IDS, id): panels::toast(tr("thread_base_selected")[..], "error"); return
+	k := core::find_msg(s, id)
+	who := if k >= 0 { usr::nick(s, s.msgs[k].uid, s.msgs[k].user[..]) } else { str(dom::attrv(row, "data-username")) }
+	mem::askfor(str("mvthr|", id)[..], tn(one(n, "thread_confirm")[..], n, (if who.len > 0 { copy(who) } else { page::tr("thread_runtime.starter") })[..])[..], tr("thread_confirm_hint")[..], tr("thread_confirm_btn")[..], false, false, "")
+confirmed(s core::Srv&, w const byte[:], v const byte[:]):
+	if !ON: return
+	if w == "mvdel": wipe(s)
+	if w == "mvthr": call(s, 3, "move-messages-to-thread", str("{\"code\":", core::jq(SRC[..]), ",\"rootId\":", v, ",\"messageIds\":", idlist(IDS), "}")[..], "")
+usable(s core::Srv&, row int) bool: ON && IDS.len > 0 && THREAD == 0 && row != 0 && !inthread(row) && allowed(s) && idof(row) > 0 && !mx::among(IDS, idof(row))
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "move-select-btn") || modal::named(n, "thread-panel-select"):
+		if ON: stop(s)
+		else: start(s)
+		return true
+	if modal::named(n, "move-msg-modal"):
+		fold := modal::owner(n, "data-mvfold")
+		if fold != 0:
+			code := str(dom::attrv(fold, "data-mvfold")); had ~= -1
+			for i SHUT.len: if SHUT[i][..] == code[..]: had = i as int
+			if had >= 0: remove_at(SHUT, had)
+			else: SHUT.push(code)
+			page::fill(page::el("move-msg-channel-list"), tree(s, hin::value(page::el("move-msg-filter"))[..])[..]); return true
+		aim := modal::owner(n, "data-mvpick")
+		if aim != 0:
+			code := str(dom::attrv(aim, "data-mvpick"))
+			PICK = true; GO = copy(code); modal::close("move-msg-modal"); sync(s); return true
+		to := modal::owner(n, "data-mv")
+		if to != 0:
+			code := str(dom::attrv(to, "data-mv"))
+			if code[..] == SRC[..] && MODE == 1: return true
+			modal::close("move-msg-modal")
+			if MODE == 3: call(s, 4, "move-messages-out-of-thread", str("{\"parentId\":", THREAD, ",\"messageIds\":", idlist(IDS), "}")[..], chname(s, s.cur[..])[..])
+			else: call(s, if MODE == 2 { 5 } else { 1 }, "move-messages", str("{\"messageIds\":", if MODE == 2 { idlist(FIDS) } else { idlist(IDS) }, ",\"fromChannel\":", core::jq((if MODE == 2 { copy(s.cur) } else { copy(SRC) })[..]), ",\"toChannel\":", core::jq(code[..]), "}")[..], chname(s, code[..])[..])
+			return true
+		if modal::named(n, "move-msg-modal-cancel"): modal::close("move-msg-modal"); return true
+		return false
+	if !ON: return false
+	if modal::named(n, "move-msg-all-btn"): all(s); return true
+	if modal::named(n, "move-msg-move-btn"): open(s); return true
+	if modal::named(n, "move-msg-delete-btn"):
+		if IDS.len > 0: mem::askfor("mvdel|", tn(one(IDS.len as int, "delete_confirm")[..], IDS.len as int)[..], tr("delete_confirm_warn")[..], page::tr("msg_toolbar.delete")[..], true, false, "")
+		return true
+	if modal::named(n, "move-msg-cancel-btn"): stop(s); return true
+	row0 := rowat(n)
+	if row0 == 0: return false
+	if dom::up_cls(n, "move-thread-here-btn") != 0 || PICK: base(s, row0); return true
+	if (gfx::mods() & 1) != 0 && LAST > 0 && LAST != idof(row0): span(s, row0)
+	else: toggle(s, row0)
+	true
+GO byte[>..] ~= []
+changed(s core::Srv&, n int) bool:
+	if !modal::named(n, "move-msg-filter"): return false
+	page::fill(page::el("move-msg-channel-list"), tree(s, hin::value(n)[..])[..]); dom::DIRTY = 1
+	true
+context(s core::Srv&, n int, x int, y int) bool:
+	if !ON: return false
+	row0 := rowat(n)
+	if row0 == 0: return false
+	o byte[>..] ~= []
+	if !PICK: o.append(modal::ctx_item("☑️", "m-sel", (if picked(idof(row0)) { say("deselect") } else { say("select") })[..])[..])
+	if usable(s, row0): o.append(modal::ctx_item("🧵", "m-here", say("here_as_thread")[..])[..])
+	if o.len > 0: modal::popup(idof(row0), row0, x, y, o[..])
+	true
+act(s core::Srv&, what const byte[:], id int, at int) bool:
+	if !starts_with(what, "m-"): return false
+	row0 := rowat(at)
+	if row0 != 0 && what == "m-sel": toggle(s, row0)
+	if row0 != 0 && what == "m-here": base(s, row0)
+	true
+heard(s core::Srv&, name const byte[:], d json::Doc&, a int):
+	if name != "messages-threaded" && name != "messages-unthreaded": return
+	id := core::gi(d, a, "parentId"); here := core::gs(d, a, "channelCode")[..] == s.cur[..]; from := core::gs(d, a, "fromChannel")[..] == s.cur[..]
+	if name == "messages-threaded":
+		if s.smode == 3 && s.sparent == id: core::fire(s, "get-thread-messages", str("{\"parentId\":", id, "}")[..])
+		c ~= core::kids(d, json::member(d, a, "absorbedRoots"))
+		while c >= 0:
+			v, ok := json::as_i64(d, c)
+			if ok && s.smode == 3 && s.sparent == v as int && id != v as int: thr::open(s, id)
+			c = d.nodes[c].next
+		if (here || from) && frm::active(s): frm::reload(s)
+		return
+	c ~= core::kids(d, json::member(d, a, "messageIds"))
+	while c >= 0:
+		v, ok := json::as_i64(d, c)
+		if ok:
+			drop_id(v as int)
+			for i s.side.len: if s.smode == 3 && s.sparent == id && s.side[i].id == v as int: remove_at(s.side, i); s.sidegen += 1; s.rev += 1; break
+		c = d.nodes[c].next
+	if ON: sync(s)
+	if !here: return
+	if frm::active(s): frm::reload(s); core::askforum(s, copy(s.cur)[..], 0.3)
+	else: core::present(s)
+hover(s core::Srv&):
+	at := if hin::HOT != 0 && dom::valid(hin::HOT) { rowat(hin::HOT) } else { 0 }
+	id := if at != 0 && !PICK && usable(s, at) { idof(at) } else { 0 }
+	live := HERE != 0 && dom::valid(HERE) && dom::NODES[HERE].tag != 0 && dom::iscls(HERE, "move-thread-here-btn")
+	if id == HERID && (id == 0 || live): return
+	drophere()
+	if id == 0: return
+	HERID = id
+	HERE = view::made("button", "", "move-thread-here-btn", str("<span aria-hidden=\"true\">🧵</span><span>", vfmt::e(tr("here_as_thread")[..]), "</span>")[..])
+	page::attr(HERE, "type", "button"); page::attr(HERE, "title", tr("here_as_thread_title")[..])
+	dom::before(at, HERE, 0); hin::dirty(at); dom::DIRTY = 1
+step(s core::Srv&):
+	if AQ >= 0:
+		b byte[>..] ~= []
+		if net::sio_ack(s.ss[0], AQ, b):
+			AQ = -1; d json::Doc ~= json::Doc{}; r := cty::parse(b, d); er := core::gs(d, r, "error"); n := core::gi(d, r, if AKIND == 2 { "deleted" } else { "moved" }); skipped := core::gi(d, r, "skipped")
+			bad := (r < 0 || er.len > 0) && !(AKIND == 2 && n > 0)
+			if bad: panels::toast((if er.len > 0 { copy(er) } else if AKIND == 4 { tr("unthread_failed") } else if AKIND == 3 { tr("thread_failed") } else { page::tr("toasts.generic_error") })[..], "error")
+			else:
+				stem := if AKIND == 1 { "moved" } else if AKIND == 2 { "deleted" } else if AKIND == 3 { "threaded" } else { "unthreaded" }
+				note := if AKIND == 5 { if FIDS.len == 1 { page::t1("forum.move_topic_done", "name", ANAME[..]) } else { page::sub(page::t1("forum.move_topics_done", "n", str(n)[..])[..], "name", ANAME[..]) } } else if AKIND == 2 && skipped > 0 { page::sub(tn("deleted_partial", n)[..], "skipped", str(skipped)[..]) } else { tn(one(n, stem)[..], n, ANAME[..]) }
+				panels::toast(note[..], if AKIND == 2 && skipped > 0 { "warning" } else { "success" })
+			if !bad || AKIND == 2: stop(s)
+	if !ON: return
+	k := core::find_chan(s, s.cur[..])
+	if (!PICK && s.cur[..] != SRC[..]) || (PICK && GO.len == 0 && (k < 0 || s.chans[k].dm)) || (THREAD > 0 && (s.smode != 3 || s.sparent != THREAD)): stop(s); return
+	if LSEEN != s.rev || !MARKED: paint(); LSEEN = s.rev; MARKED = true
+	hover(s)
+LSEEN ~= -1
+went() byte[>..]:
+	o := copy(GO); GO.clear(); o
+reset(): ON = false; PICK = false; THREAD = 0; IDS.clear(); SRC.clear(); GO.clear(); HERE = 0; HERID = 0; AQ = -1
+```

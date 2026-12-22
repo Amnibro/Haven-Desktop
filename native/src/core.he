@@ -14,6 +14,7 @@ use fry
 use page
 use pers
 use delivery
+use fprefs
 use os
 use json
 use net.tcp
@@ -27,7 +28,7 @@ S_LINK := 2
 S_LIVE := 3
 S_AUTH := 4
 PAGE := 80
-struct Chan { vw Voice[>..] = [], js byte[>..] = [], nosb bool = false, id int = 0, name byte[>..] = [], code byte[>..] = [], topic byte[>..] = [], cat byte[>..] = [], dm bool = false, parent int = 0, pos int = 0, unread int = 0, latest int = 0, forum bool = false, peer int = 0, vc int = 0, vn byte[>..] = [], group bool = false, kind byte[>..] = [], priv bool = false, voice bool = true, ro bool = false, notify byte[>..] = [], mode int = 0, draft byte[>..] = [], sub int = 0, ment int = 0, enc bool = false }
+struct Chan { vw Voice[>..] = [], js byte[>..] = [], nosb bool = false, id int = 0, name byte[>..] = [], code byte[>..] = [], topic byte[>..] = [], cat byte[>..] = [], dm bool = false, parent int = 0, pos int = 0, unread int = 0, latest int = 0, forum bool = false, peer int = 0, vc int = 0, vn byte[>..] = [], group bool = false, kind byte[>..] = [], priv bool = false, voice bool = true, ro bool = false, notify byte[>..] = [], mode int = 0, draft byte[>..] = [], sub int = 0, ment int = 0, enc bool = false, fu int = 0 }
 struct React { emoji byte[>..] = [], n int = 0, mine bool = false, who byte[>..] = [] }
 struct Msg { burned bool = false, js byte[>..] = [], thr byte[>..] = [], ptv int = 0, id int = 0, uid int = 0, user byte[>..] = [], text byte[>..] = [], at int = 0, edited bool = false, h f32 = 0.0, hw f32 = 0.0, th f32 = 0.0, reply int = 0, rname byte[>..] = [], rtext byte[>..] = [], re React[>..] = [], fk int = 0, pinned bool = false, tc int = 0, chan byte[>..] = [], cname byte[>..] = [], raw byte[>..] = [], avatar byte[>..] = [], poll byte[>..] = [], hook bool = false, arch bool = false, lp int = -1, pv byte[>..] = [], topic bool = false, parts byte[>..] = [] }
 struct Typer { name byte[>..] = [], until real = 0.0 }
@@ -41,9 +42,9 @@ struct Vst { aud int = 0, id int = 0, cam byte[>..] = [], scr byte[>..] = [], ca
 struct Mq { id byte[>..] = [], url byte[>..] = [], title byte[>..] = [], by byte[>..] = [] }
 struct Mus { gen int = 0, rgen int = 0, roff int = 0, rq byte[>..] = [], from byte[>..] = [], hint byte[>..] = [], hwho byte[>..] = [], on bool = false, url byte[>..] = [], title byte[>..] = [], by byte[>..] = [], tid byte[>..] = [], uid int = 0, play bool = false, pos real = 0.0, dur real = 0.0, at real = 0.0, q Mq[>..] = [], res Mq[>..] = [], sst int = 0 }
 struct Attachment { panel int = 0, parent int = 0, channel byte[>..] = [], path byte[>..] = [], spoiler bool = false, tags byte[>..] = [] }
-struct MediaPost { parent int = 0, files Attachment[>..] = [], text byte[>..] = [], body byte[>..] = [], channel byte[>..] = [], reply int = 0, silent bool = false, next int = 0, panel int = 0, secs int = 0, part int = 0, urls byte[>..] = [], mtags byte[>..] = [], lost Attachment[>..] = [], scope int = 0, peer int = 0, pub byte[>..] = [], ek byte[>..] = [], prefix byte[>..] = [], ferry byte[>..] = [], solo bool = false, base byte[>..] = [] }
+struct MediaPost { parent int = 0, files Attachment[>..] = [], text byte[>..] = [], body byte[>..] = [], channel byte[>..] = [], reply int = 0, silent bool = false, next int = 0, panel int = 0, secs int = 0, part int = 0, urls byte[>..] = [], mtags byte[>..] = [], lost Attachment[>..] = [], scope int = 0, peer int = 0, pub byte[>..] = [], ek byte[>..] = [], prefix byte[>..] = [], ferry byte[>..] = [], solo bool = false, base byte[>..] = [], blog bool = false, whole bool = false, rest byte[>..][>..] = [] }
 DESK ~= false
-struct Srv { kwant int = 0, kwt real = 0.0, kres byte[>..] = [], kev byte[>..][>..] = [], kno byte[>..][>..] = [], tra int = -1, shead byte[>..] = [], away bool = false, readat real = 0.0, readid int = 0, readc byte[>..] = [], pops byte[>..][>..] = [], reads byte[>..][>..] = [], quote int = 0, quotec byte[>..] = [], pquote int = 0, pquotec byte[>..] = [], rings Ring[>..] = [], says Say[>..] = [], vru Voice[>..] = [], vrc byte[>..] = [], hushed int[>..] = [], watch delivery::Watch = delivery::Watch{}, streak int = 0, link_tv int = 0, kick int = 0, list_due real = 0.0, list_tries int = 0, plain byte[>..][>..] = [], posts MediaPost[>..] = [], grouped bool = false, unsent MediaPost[>..] = [], pastefiles byte[>..][>..] = [], friends int[>..] = [], friendready bool = false, cpq net::Http[>..] = [], cpboot net::Http[>..] = [], ptok byte[>..] = [], ptok_at real = 0.0, upt int = 0, hsc byte[>..] = [], mwarn byte[>..][>..] = [], evn byte[>..][>..] = [], evd byte[>..][>..] = [], envs byte[>..] = [], setgen int = 0, conns byte[>..] = [], connsgen int = 0, ctok byte[>..] = [], ctokgen int = 0, lis byte[>..] = [], lisgen int = 0, sess byte[>..] = [], sessgen int = 0, thl byte[>..] = [], thlgen int = 0, media byte[>..] = [], mediagen int = 0, lists byte[>..][>..] = [], hush bool = false, pinc int = 0, fuse bool = false, fuses int = 0, fuseask bool = false, resend bool = false, alias byte[>..] = [], pref byte[>..] = [], info byte[>..] = [], settings byte[>..] = [], rma int = -1, rmb int = -1, rmq byte[>..] = [], rp bool = true, rps int = -1, pgt real = 0.0, pgs real = 0.0, pgm int = -1, rca int = -1, rcc byte[>..] = [], rcr int = 0, rcd int = 0, rcw int = 0, rcoff bool = false, icet real = 0.0, mus Mus = Mus{}, vcap int[>..] = [], vraw byte[>..] = [], vset byte[>..] = [], vpend VPend[>..] = [], sgk SgK[>..] = [], vask int[>..] = [], vst Vst[>..] = [], base byte[>..] = [], token byte[>..] = [], me byte[>..] = [], uid int = 0, ss net::Sio[>..] = [], hs net::Http[>..] = [], st int = 0, err byte[>..] = [], chans Chan[>..] = [], cur byte[>..] = [], msgs Msg[>..] = [], users User[>..] = [], bottom bool = true, retry real = 0.0, more bool = true, older bool = false, pre int = 0, jump int = 0, hunt bool = false, lit int = 0, litat real = 0.0, mid bool = false, newer bool = false, rev int = 0, fresh bool = false, typers Typer[>..] = [], tsent real = 0.0, up net::Http[>..] = [], upq byte[>..][>..] = [], upn byte[>..] = [], upe byte[>..] = [], note byte[>..] = [], noted real = 0.0, side Msg[>..] = [], smode int = 0, sparent int = 0, stitle byte[>..] = [], alerts byte[>..][>..] = [], seen_at int = 0, keys e2e::Keys = e2e::Keys{}, peers e2e::Peer[>..] = [], secret byte[>..] = [], kdir byte[>..] = [], kstate int = 0, call rtc::Call[>..] = [], cup int = 0, want byte[>..] = [], got byte[>..] = [], gotn int = 0, pa int = -1, form byte[>..] = [], ba int = -1, pr byte[>..] = [], upr byte[>..] = [], upc byte[>..] = [], ficon byte[>..][>..] = [], fbanner byte[>..][>..] = [], fpick byte[>..][>..] = [], sbreq byte[>..][>..] = [], pip byte[>..] = [], pipm Msg[>..] = [], pipgen int = 0, pipin bool = false, pw int = 0, pwa byte[>..] = [], pwb byte[>..] = [], pwh byte[>..] = [], pwk byte[>..] = [], pwks byte[>..] = [], pwq byte[>..] = [], pwqs byte[>..] = [], pwx net::Http[>..] = [], pwt real = 0.0, tv int = 0, chal byte[>..] = [], hold byte[>..] = [], mode int = 0, knew int = 0, gr grp::Grp[>..] = [], sg grp::Sign = grp::Sign{}, sgst int = 0, dk dsa::Key = dsa::Key{}, pqst int = 0, rcode byte[>..] = [], rwho byte[>..] = [], vu Voice[>..] = [], vols int[>..] = [], talked bool = false, vact real = 0.0, iced bool = false, cues byte[>..][>..] = [], mem byte[>..] = [], roles byte[>..] = [], rla int = -1, emj byte[>..] = [], emh net::Http[>..] = [], sidegen int = 0, stotal int = 0, spage int = 1, nbad bool = false, wrap byte[>..] = [], att Attachment[>..] = [], taguse byte[>..] = [], upid byte[>..] = [], upat int = -1, remember bool = true, newat int = 0, goline bool = false, loud bool = false, louds bool = false }
+struct Srv { rolled int = 0, pinm Msg[>..] = [], pingen int = 0, pinask bool = false, found Msg[>..] = [], foundgen int = 0, foundrev int = 0, fquery byte[>..] = [], ffil byte[>..] = [], fseq int = 0, fmin int = 2, fslow int = 0, gone int[>..] = [], upre int = 0, uprm bool = false, later byte[>..][>..] = [], laterc byte[>..] = [], latera real = 0.0, kwant int = 0, kwt real = 0.0, kres byte[>..] = [], kev byte[>..][>..] = [], kno byte[>..][>..] = [], tra int = -1, shead byte[>..] = [], fgen int = 0, fcode byte[>..] = [], fold int[>..] = [], flast int = 0, fask byte[>..][>..] = [], faskat real[>..] = [], away bool = false, readat real = 0.0, readid int = 0, readc byte[>..] = [], pops byte[>..][>..] = [], reads byte[>..][>..] = [], quote int = 0, quotec byte[>..] = [], pquote int = 0, pquotec byte[>..] = [], rings Ring[>..] = [], says Say[>..] = [], vru Voice[>..] = [], vrc byte[>..] = [], hushed int[>..] = [], watch delivery::Watch = delivery::Watch{}, streak int = 0, link_tv int = 0, kick int = 0, list_due real = 0.0, list_tries int = 0, plain byte[>..][>..] = [], posts MediaPost[>..] = [], grouped bool = false, unsent MediaPost[>..] = [], pastefiles byte[>..][>..] = [], friends int[>..] = [], friendready bool = false, cpq net::Http[>..] = [], cpboot net::Http[>..] = [], ptok byte[>..] = [], ptok_at real = 0.0, upt int = 0, hsc byte[>..] = [], mwarn byte[>..][>..] = [], evn byte[>..][>..] = [], evd byte[>..][>..] = [], envs byte[>..] = [], setgen int = 0, conns byte[>..] = [], connsgen int = 0, ctok byte[>..] = [], ctokgen int = 0, lis byte[>..] = [], lisgen int = 0, sess byte[>..] = [], sessgen int = 0, thl byte[>..] = [], thlgen int = 0, media byte[>..] = [], mediagen int = 0, lists byte[>..][>..] = [], hush bool = false, pinc int = 0, fuse bool = false, fuses int = 0, fuseask bool = false, resend bool = false, alias byte[>..] = [], pref byte[>..] = [], info byte[>..] = [], settings byte[>..] = [], rma int = -1, rmb int = -1, rmq byte[>..] = [], rp bool = true, rps int = -1, pgt real = 0.0, pgs real = 0.0, pgm int = -1, rca int = -1, rcc byte[>..] = [], rcr int = 0, rcd int = 0, rcw int = 0, rcoff bool = false, icet real = 0.0, mus Mus = Mus{}, vcap int[>..] = [], vraw byte[>..] = [], vset byte[>..] = [], vpend VPend[>..] = [], sgk SgK[>..] = [], vask int[>..] = [], vst Vst[>..] = [], base byte[>..] = [], token byte[>..] = [], me byte[>..] = [], uid int = 0, ss net::Sio[>..] = [], hs net::Http[>..] = [], st int = 0, err byte[>..] = [], chans Chan[>..] = [], cur byte[>..] = [], msgs Msg[>..] = [], users User[>..] = [], bottom bool = true, retry real = 0.0, more bool = true, older bool = false, pre int = 0, jump int = 0, hunt bool = false, lit int = 0, litat real = 0.0, mid bool = false, newer bool = false, rev int = 0, fresh bool = false, typers Typer[>..] = [], tsent real = 0.0, up net::Http[>..] = [], upq byte[>..][>..] = [], upn byte[>..] = [], upe byte[>..] = [], note byte[>..] = [], noted real = 0.0, side Msg[>..] = [], smode int = 0, sparent int = 0, stitle byte[>..] = [], alerts byte[>..][>..] = [], seen_at int = 0, keys e2e::Keys = e2e::Keys{}, peers e2e::Peer[>..] = [], secret byte[>..] = [], kdir byte[>..] = [], kstate int = 0, call rtc::Call[>..] = [], cup int = 0, want byte[>..] = [], got byte[>..] = [], gotn int = 0, pa int = -1, form byte[>..] = [], ba int = -1, pr byte[>..] = [], upr byte[>..] = [], upc byte[>..] = [], ficon byte[>..][>..] = [], fbanner byte[>..][>..] = [], fpick byte[>..][>..] = [], sbreq byte[>..][>..] = [], pip byte[>..] = [], pipm Msg[>..] = [], pipgen int = 0, pipin bool = false, pw int = 0, pwa byte[>..] = [], pwb byte[>..] = [], pwh byte[>..] = [], pwk byte[>..] = [], pwks byte[>..] = [], pwq byte[>..] = [], pwqs byte[>..] = [], pwx net::Http[>..] = [], pwt real = 0.0, tv int = 0, chal byte[>..] = [], hold byte[>..] = [], mode int = 0, knew int = 0, gr grp::Grp[>..] = [], sg grp::Sign = grp::Sign{}, sgst int = 0, dk dsa::Key = dsa::Key{}, pqst int = 0, rcode byte[>..] = [], rwho byte[>..] = [], vu Voice[>..] = [], vols int[>..] = [], talked bool = false, vact real = 0.0, iced bool = false, cues byte[>..][>..] = [], mem byte[>..] = [], roles byte[>..] = [], rla int = -1, emj byte[>..] = [], emh net::Http[>..] = [], sidegen int = 0, stotal int = 0, spage int = 1, nbad bool = false, wrap byte[>..] = [], att Attachment[>..] = [], taguse byte[>..] = [], upid byte[>..] = [], upat int = -1, remember bool = true, newat int = 0, goline bool = false, loud bool = false, louds bool = false }
 obj(d json::Doc&, n int) bool: n >= 0 && json::kind(d, n) == json::K_OBJ
 kids(d json::Doc&, n int) int: if n >= 0 && (json::kind(d, n) == json::K_ARR || json::kind(d, n) == json::K_OBJ) { d.nodes[n].first } else { -1 }
 gs(d json::Doc&, n int, k const byte[:]) byte[>..]:
@@ -106,7 +107,7 @@ bot_click(s Srv&, mid int, cid const byte[:], vals const byte[:]):
 	b.push('}')
 	if s.st == S_LIVE: s.ba = net::sio_call(s.ss[0], "bot-interaction", b[..])
 msg_of(d json::Doc&, n int, uid int) Msg: rc := json::member(d, n, "replyContext"); Msg{js: node(d, n), thr: node(d, json::member(d, n, "thread")), id: gi(d, n, "id"), uid: gi(d, n, "user_id"), user: first(gs(d, n, "username"), gs(d, n, "persona_username"), gs(d, n, "webhook_username")), text: if gs(d, n, "title").len > 0 { str("**", gs(d, n, "title"), "**\n", gs(d, n, "content")) } else { gs(d, n, "content") }, at: iso(gs(d, n, "created_at")[..]), edited: json::kind(d, json::member(d, n, "edited_at")) == json::K_STR, reply: gi(d, n, "reply_to"), rname: gs(d, rc, "username"), rtext: gs(d, rc, "content"), re: reacts(d, json::member(d, n, "reactions"), uid), pinned: gb(d, n, "pinned"), tc: gi(d, json::member(d, n, "thread"), "count"), chan: gs(d, n, "channel_code"), cname: gs(d, n, "channel_name"), avatar: first(gs(d, n, "persona_avatar"), gs(d, n, "webhook_avatar"), gs(d, n, "avatar")), poll: node(d, first_of(d, n, "poll", "poll_data", "pollData")), hook: gi(d, n, "is_webhook") != 0, arch: gb(d, n, "is_archived"), topic: gs(d, n, "title").len > 0, parts: parts_of(d, n)}
-chan_of(d json::Doc&, n int) Chan: t := json::member(d, n, "dm_target"); Chan{js: node(d, n), nosb: json::member(d, n, "soundboard_enabled") >= 0 && gi(d, n, "soundboard_enabled") == 0, id: gi(d, n, "id"), name: if obj(d, t) { gs(d, t, "username") } else { gs(d, n, "name") }, code: gs(d, n, "code"), topic: gs(d, n, "topic"), cat: gs(d, n, "category"), dm: gi(d, n, "is_dm") != 0, parent: gi(d, n, "parent_channel_id"), pos: gi(d, n, "position"), unread: if json::member(d,n,"unreadCount") >= 0 { gi(d,n,"unreadCount") } else { gi(d,n,"unread") }, latest: max(gi(d,n,"latestMessageId"),gi(d,n,"latest_message_id")), forum: gi(d, n, "is_forum") != 0, peer: gi(d, t, "id"), group: gi(d, n, "is_group") != 0, kind: gs(d, n, "channel_type"), priv: gi(d, n, "is_private") != 0, voice: gi(d, n, "voice_enabled") != 0, ro: gi(d, n, "read_only") != 0, notify: gs(d, n, "notification_type"), mode: if gi(d, n, "is_forum") != 0 { 1 } else if gi(d, n, "is_calendar") != 0 { 2 } else if gi(d, n, "is_bracket") != 0 { 3 } else if gi(d, n, "is_docs") != 0 { 4 } else if gi(d, n, "is_overview") != 0 { 5 } else { 0 }, sub: gi(d, n, "subserver_id"), enc: gi(d, n, "encrypted") != 0}
+chan_of(d json::Doc&, n int) Chan: t := json::member(d, n, "dm_target"); Chan{js: node(d, n), nosb: json::member(d, n, "soundboard_enabled") >= 0 && gi(d, n, "soundboard_enabled") == 0, id: gi(d, n, "id"), name: if obj(d, t) { gs(d, t, "username") } else { gs(d, n, "name") }, code: gs(d, n, "code"), topic: gs(d, n, "topic"), cat: gs(d, n, "category"), dm: gi(d, n, "is_dm") != 0, parent: gi(d, n, "parent_channel_id"), pos: gi(d, n, "position"), unread: if json::member(d,n,"unreadCount") >= 0 { gi(d,n,"unreadCount") } else { gi(d,n,"unread") }, latest: max(gi(d,n,"latestMessageId"),gi(d,n,"latest_message_id")), forum: gi(d, n, "is_forum") != 0, peer: gi(d, t, "id"), group: gi(d, n, "is_group") != 0, kind: gs(d, n, "channel_type"), priv: gi(d, n, "is_private") != 0, voice: gi(d, n, "voice_enabled") != 0, ro: gi(d, n, "read_only") != 0, notify: gs(d, n, "notification_type"), mode: if gi(d, n, "is_forum") != 0 { 1 } else if gi(d, n, "is_calendar") != 0 { 2 } else if gi(d, n, "is_bracket") != 0 { 3 } else if gi(d, n, "is_docs") != 0 { 4 } else if gi(d, n, "is_overview") != 0 { 5 } else { 0 }, sub: gi(d, n, "subserver_id"), enc: gi(d, n, "encrypted") != 0, fu: gi(d, n, "forumUnread")}
 arg(code const byte[:], more const byte[:]) byte[>..]: o byte[>..] ~= []; o.append("{\"code\":"); json::format_string(o, code); o.append(more); o.push('}'); o
 user_of(d json::Doc&, c int) User: r := json::member(d, c, "role"); ac := json::member(d, c, "activity"); User{js: node(d, c), id: gi(d, c, "id"), name: gs(d, c, "username"), on: gb(d, c, "online"), status: gs(d, c, "status"), avatar: gs(d, c, "avatar"), text: gs(d, c, "statusText"), color: hexc(gs(d, r, "color")[..]), bot: gb(d, c, "bot"), role: gs(d, r, "name"), act: first(gs(d, ac, "name"), gs(d, ac, "title"), gs(d, ac, "game"))}
 first_of(d json::Doc&, n int, a const byte[:], b const byte[:], c const byte[:]) int: if json::member(d, n, a) >= 0 { json::member(d, n, a) } else if json::member(d, n, b) >= 0 { json::member(d, n, b) } else { json::member(d, n, c) }
@@ -169,22 +170,49 @@ room(s Srv&, code const byte[:], k const byte[:]) bool:
 enter(s Srv&, code const byte[:]):
 	if s.ss.len == 0 || s.st != S_LIVE || code.len == 0: return
 	s.fuse = false; s.hush = false; s.fuses = 0; s.pinc = 0
-	a := arg(code, ""); k := find_chan(s, code)
+	a := arg(code, ""); k := find_chan(s, code); want := arg(code, fprefs::query(s, code)[..])
 	if k >= 0: s.chans[k].unread = 0; s.chans[k].ment = 0
-	s.cur.clear(); s.cur.append(a[9..a.len - 2]); s.side.clear(); s.smode = 0; s.sparent = 0; s.msgs.clear(); s.users.clear(); s.mem.clear(); s.typers.clear(); s.bottom = true; s.more = true; s.older = false; s.pre = 0; s.jump = 0; s.hunt = false; s.mid = false; s.newer = false; s.rev += 1
-	net::sio_emit(s.ss[0], "enter-channel", a[..]); net::sio_emit(s.ss[0], "get-messages", a[..]); net::sio_emit(s.ss[0], "request-online-users", a[..]); net::sio_emit(s.ss[0], "get-channel-members", a[..])
+	s.cur.clear(); s.cur.append(a[9..a.len - 2]); s.side.clear(); s.pinm.clear(); s.pinask = false; s.smode = 0; s.sparent = 0; s.msgs.clear(); s.users.clear(); s.mem.clear(); s.typers.clear(); s.bottom = true; s.more = true; s.older = false; s.pre = 0; s.jump = 0; s.hunt = false; s.mid = false; s.newer = false; s.rev += 1
+	s.fcode.clear(); s.fold.clear(); s.flast = 0
+	net::sio_emit(s.ss[0], "enter-channel", a[..]); net::sio_emit(s.ss[0], "get-messages", want[..]); net::sio_emit(s.ss[0], "request-online-users", a[..]); net::sio_emit(s.ss[0], "get-channel-members", a[..])
 	s.vru.clear(); s.vrc.clear()
 	if k >= 0 && (s.chans[k].voice || in_call(s)): net::sio_emit(s.ss[0], "request-voice-users", a[..])
-	if k >= 0 && s.chans[k].forum: net::sio_emit(s.ss[0], "mark-forum-read", a[..])
 	if k >= 0 && s.chans[k].dm && s.chans[k].peer > 0 && find_peer(s, s.chans[k].peer) < 0: net::sio_emit(s.ss[0], "get-public-key", str("{\"userId\":", s.chans[k].peer, "}")[..])
 	cc byte[>..] ~= []; cc.append(s.cur[..])
 	if is_grp(s, k): gask(s, cc[..])
 present(s Srv&):
 	s.msgs.clear(); s.more = true; s.older = false; s.newer = false; s.jump = 0; s.rev += 1
-	net::sio_emit(s.ss[0], "get-messages", arg(s.cur[..], "")[..])
+	net::sio_emit(s.ss[0], "get-messages", arg(s.cur[..], fprefs::query(s, s.cur[..])[..])[..])
+forumed(s Srv&) bool:
+	k := find_chan(s, s.cur[..])
+	DESK && k >= 0 && s.chans[k].forum && !s.chans[k].dm
+askforum(s Srv&, code const byte[:], secs real):
+	k := find_chan(s, code)
+	if !DESK || k < 0 || !s.chans[k].forum: return
+	for i s.fask.len: if s.fask[i][..] == code: s.faskat[i] = clock() + secs; return
+	s.fask.push(str(code)); s.faskat.push(clock() + secs)
+forumnews(s Srv&, nm const byte[:], d json::Doc&, n int):
+	if nm == "forum-read" || nm == "thread-read": askforum(s, gs(d, n, "channelCode")[..], 0.3); return
+	if nm == "thread-messages": for i s.chans.len { if s.chans[i].forum { askforum(s, copy(s.chans[i].code)[..], 0.3) } } return
+	if nm != "thread-updated" && nm != "new-message": return
+	k := find_chan(s, gs(d, n, "channelCode")[..])
+	if k < 0 || !s.chans[k].forum || s.chans[k].fu > 0: return
+	who := if nm == "new-message" { gi(d, json::member(d, n, "message"), "user_id") } else { gi(d, json::member(d, n, "thread"), "senderId") }
+	if who > 0 && who != s.uid: askforum(s, copy(s.chans[k].code)[..], 0.8 + (((clock() * 1000.0) as int % 2000) as real) / 1000.0)
+jput(js const byte[:], key const byte[:], raw const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}; r, e := json::parse(js, d)
+	if r < 0: return str(js)
+	o byte[>..] ~= []; o.push('{')
+	if raw.len > 0: o.append(str(jq(key)[..], ":", raw)[..])
+	c ~= kids(d, r)
+	while c >= 0:
+		if json::name_of(d, c) != key:
+			o.append(str(if o.len > 1 { "," } else { "" }, jq(json::name_of(d, c))[..], ":")[..]); json::format_node(o, d, c)
+		c = d.nodes[c].next
+	o.push('}'); o
 older(s Srv&):
 	if s.older || !s.more || s.msgs.len == 0 || s.st != S_LIVE: return
-	s.older = true; net::sio_emit(s.ss[0], "get-messages", arg(s.cur[..], str(",\"before\":", s.msgs[0].id)[..])[..])
+	s.older = true; net::sio_emit(s.ss[0], "get-messages", arg(s.cur[..], str(fprefs::query(s, s.cur[..]), ",\"before\":", if s.flast > 0 && forumed(s) { s.flast } else { s.msgs[0].id })[..])[..])
 newer(s Srv&):
 	if s.newer || s.older || !s.mid || s.msgs.len == 0 || s.st != S_LIVE: return
 	s.newer = true; net::sio_emit(s.ss[0], "get-messages", arg(s.cur[..], str(",\"after\":", last_id(s))[..])[..])
@@ -464,9 +492,9 @@ keys_in(s Srv&, d json::Doc&, n int):
 	if s.keys.on && obj(d, pk) && (s.keys.pub.len != 65 || x[..] != s.keys.pub[1..33]): e2e::drop(s.keys); s.kev.push(str("changed"))
 	s.kstate = if s.keys.on { 1 } else { 3 }; s.secret.clear(); sign_init(s, d, n); unlock(s)
 	if s.pip.len > 0: unseal_pip(s)
-admev() const byte[:]: ",link-policy,member-defaults-applied,avatar-shape-updated,slow-mode-updated,signing-backup-stored,push-subscribed,push-unsubscribed,doc-changed,doc-removed,bracket-removed,calendar-removed,calendar-availability-changed,subservers-changed,ban-list,ip-ban-list,deleted-users-list,whitelist-list,automod-domain-list,automod-log,media-cache-stats,voice-relay-status,voice-relay-install-progress,channel-types,invite-codes-list,idle-online-list,webhooks-list,channel-merged,webhook-created,webhook-deleted,webhook-toggled,forum-layout-updated,forum-read,forum-tags-updated,forum-votes-mode,topic-updated,topic-votes,topic-vote-mine,topic-muted,thread-read,channel-code-settings-updated,channel-role-gate-updated,channel-messages-cleared,channel-read,member-defaults-applied,message-tags-updated,dm-receipt,message-translated,reports-changed,messages-moved,messages-received,messages-purged,messages-threaded,messages-unthreaded,message-burned,message-burning,message-highlight,message-nsfw,mod-warning,bots-changed,bot-updated,ferry:config,ferry:targets,ferry:token-ok,ferry:search-users,blocked-users-updated,data-controls-updated,extensions-updated,profile-links-updated,profile-theme-updated,role-menu-pickers,role-menu-updated,self-role-updated,server-setting-changed,sessions-list,user-deleted,user-joined,user-messages-purged,user-profile,user-roles,voice-bitrate-updated,e2e-key-sync,dm-call-state,listening-state,connections,connect-token,disk-status,ban-appeal-received,member-timed-out,scheduled-message-sent,search-config,search-throttled,welcome-avatar,welcome-message,official-mode-changed,automod-refused,new-account-wait,high-scores,new-high-score,layout-votes,library-updated,link-policy,preference-deleted,preference-saved,play-sound,bot-audio-play,bot-audio-stop,temp-channel-join-voice,upload-processing,unmuted,muted,banned,force-logout,relay:ended,kicked,channel-deleted,channel-created,channel-joined,temp-channel-created,channel-code-rotated,message-pinned,message-unpinned,message-archived,message-unarchived,pinned-messages,error-msg,"
+admev() const byte[:]: ",link-policy,thread-updated,channel-permission-updated,member-defaults-applied,avatar-shape-updated,slow-mode-updated,signing-backup-stored,push-subscribed,push-unsubscribed,doc-changed,doc-removed,bracket-removed,calendar-removed,calendar-availability-changed,subservers-changed,ban-list,ip-ban-list,deleted-users-list,whitelist-list,automod-domain-list,automod-log,media-cache-stats,voice-relay-status,voice-relay-install-progress,channel-types,invite-codes-list,idle-online-list,webhooks-list,channel-merged,webhook-created,webhook-deleted,webhook-toggled,forum-layout-updated,forum-read,forum-tags-updated,forum-votes-mode,topic-updated,topic-votes,topic-vote-mine,topic-muted,thread-read,channel-code-settings-updated,channel-role-gate-updated,channel-messages-cleared,channel-read,member-defaults-applied,message-tags-updated,dm-receipt,message-translated,reports-changed,messages-moved,messages-received,messages-purged,messages-threaded,messages-unthreaded,message-burned,message-burning,message-highlight,message-nsfw,mod-warning,bots-changed,bot-updated,ferry:config,ferry:targets,ferry:token-ok,ferry:search-users,blocked-users-updated,data-controls-updated,extensions-updated,profile-links-updated,profile-theme-updated,role-menu-pickers,role-menu-updated,self-role-updated,server-setting-changed,sessions-list,user-deleted,user-joined,user-messages-purged,user-profile,user-roles,voice-bitrate-updated,e2e-key-sync,dm-call-state,listening-state,connections,connect-token,disk-status,ban-appeal-received,member-timed-out,scheduled-message-sent,search-config,search-throttled,welcome-avatar,welcome-message,official-mode-changed,automod-refused,new-account-wait,high-scores,new-high-score,layout-votes,library-updated,link-policy,preference-deleted,preference-saved,play-sound,bot-audio-play,bot-audio-stop,temp-channel-join-voice,upload-processing,unmuted,muted,banned,force-logout,relay:ended,kicked,channel-deleted,channel-created,channel-joined,temp-channel-created,channel-code-rotated,message-pinned,message-unpinned,message-archived,message-unarchived,pinned-messages,error-msg,"
 LAND ~= true
-nochan(s Srv&): s.cur.clear(); s.side.clear(); s.smode = 0; s.sparent = 0; s.msgs.clear(); s.users.clear(); s.mem.clear(); s.typers.clear(); s.fuse = false; s.hush = false; s.fuses = 0; s.vru.clear(); s.vrc.clear(); s.jump = 0; s.mid = false; s.pinc = 0; s.rev += 1
+nochan(s Srv&): s.cur.clear(); s.side.clear(); s.pinm.clear(); s.pinask = false; s.smode = 0; s.sparent = 0; s.msgs.clear(); s.users.clear(); s.mem.clear(); s.typers.clear(); s.fuse = false; s.hush = false; s.fuses = 0; s.vru.clear(); s.vrc.clear(); s.jump = 0; s.mid = false; s.pinc = 0; s.rev += 1
 chan_drop(s Srv&, code const byte[:]):
 	at := str(code); k := find_chan(s, at[..])
 	if k >= 0: remove_at(s.chans, k)
@@ -474,7 +502,8 @@ chan_drop(s Srv&, code const byte[:]):
 	s.rev += 1
 line(s Srv&, t const byte[:], cls const byte[:] = ""): s.msgs.push(Msg{js: str("{\"type\":\"line\",\"cls\":\"", cls, "\"}"), text: str(t), at: time() as int}); s.rev += 1
 last_id(s Srv&) int:
-	i ~= s.msgs.len - 1
+	i ~= s.msgs.len - 1; top ~= 0
+	if forumed(s): for j s.msgs.len { top = max(top, s.msgs[j].id) } return top
 	while i >= 0 && s.msgs[i].id <= 0: i -= 1
 	if i < 0 { 0 } else { s.msgs[i].id }
 recode(s Srv&, id int, now const byte[:]) int:
@@ -670,7 +699,7 @@ say_to(s Srv&, raw const byte[:], reply int, silent bool, secs int, extra const 
 	tail := str(if silent { ",\"silent\":true" } else { "" }, if secs > 0 { str(",\"destructSeconds\":", secs) } else { str("") }, extra); held := if files.len > 0 { str(",\"files\":[", files, "]") } else { str("") }
 	if is_grp(s, kf): return gsay(s, text, reply, str(tail, held)[..])
 	if kf >= 0 && s.chans[kf].dm && media_scope(s,kf) < 0: note(s, page::tr("toasts.encryption_failed_not_sent")[..], true); return false
-	if kf >= 0 && s.chans[kf].mode == 1 && reply == 0: return topic(s, if nl > 0 { text[0..nl] } else { text[0..min(text.len, 80)] }, if nl > 0 { text[nl + 1..text.len] } else { text })
+	if !DESK && kf >= 0 && s.chans[kf].mode == 1 && reply == 0: return topic(s, if nl > 0 { text[0..nl] } else { text[0..min(text.len, 80)] }, if nl > 0 { text[nl + 1..text.len] } else { text })
 	b byte[>..] ~= []; b.append(",\"content\":"); p := dm_peer(s); none byte[>..] ~= []; want_e2e := p >= 0 && s.peers[p].pub.len > 0 && media_scope(s, kf) != 1
 	if want_e2e && !s.keys.on: note(s, page::tr("toasts.encryption_failed_not_sent")[..], true); return false
 	body, ok := if want_e2e { e2e::seal(s.keys, text, s.peers[p].pub[..], s.peers[p].ek[..]) } else { e2e::seal(s.keys, text, none[..], none[..]) }
@@ -733,17 +762,22 @@ edit(s Srv&, id int, text const byte[:]) bool:
 	act(s, "edit-message", id, "content", if want_e2e { body[..] } else { text })
 erase(s Srv&, id int) bool: act(s, "delete-message", id, "", "")
 panel(s Srv&, mode int, title const byte[:], parent int): s.side.clear(); s.smode = mode; s.sparent = parent; s.stitle.clear(); s.stitle.append(title); s.rev += 1
-search(s Srv&, q const byte[:], page_no int = 1):
+search(s Srv&, q const byte[:], page_no int = 1, sort const byte[:] = "newest"):
 	if s.st != S_LIVE || q.len == 0: return
-	b byte[>..] ~= []; b.append("{\"token\":7,\"code\":"); json::format_string(b, s.cur[..]); b.append(str(",\"sort\":\"newest\",\"page\":", page_no, ",\"query\":")[..]); json::format_string(b, q); b.push('}'); panel(s, 1, str("Results for ", q)[..], 0); net::sio_emit(s.ss[0], "search-messages", b[..])
+	s.fseq += 1
+	b byte[>..] ~= []; b.append(str("{\"token\":", if DESK { s.fseq } else { 7 }, ",\"code\":")[..]); json::format_string(b, s.cur[..]); b.append(str(",\"sort\":\"", sort, "\",\"page\":", page_no, ",\"query\":")[..]); json::format_string(b, q); b.push('}')
+	if !DESK: panel(s, 1, str("Results for ", q)[..], 0)
+	net::sio_emit(s.ss[0], "search-messages", b[..])
 pins(s Srv&):
-	if s.st == S_LIVE && s.cur.len > 0: panel(s, 2, "Pinned messages", 0); net::sio_emit(s.ss[0], "get-pinned-messages", arg(s.cur[..], "")[..])
+	if s.st != S_LIVE || s.cur.len == 0: return
+	if !DESK: panel(s, 2, "Pinned messages", 0)
+	net::sio_emit(s.ss[0], "get-pinned-messages", arg(s.cur[..], "")[..])
 thread(s Srv&, id int, listed const byte[:] = ""):
 	k := find_msg(s, id)
 	if s.st != S_LIVE || id <= 0 || s.ss.len == 0 || (k < 0 && listed.len == 0): return
 	name := if k >= 0 { copy(s.msgs[k].user) } else { str(listed) }
 	panel(s, 3, str("Thread on ", name, "'s message")[..], id); net::sio_emit(s.ss[0], "get-thread-messages", str("{\"parentId\":", id, "}")[..]); net::sio_emit(s.ss[0], "mark-thread-read", str("{\"parentId\":", id, "}")[..])
-thread_say(s Srv&, text const byte[:], parent int = 0, reply int = 0, quiet bool = false) bool:
+thread_say(s Srv&, text const byte[:], parent int = 0, reply int = 0, quiet bool = false, remark bool = false) bool:
 	id := if parent > 0 { parent } else { s.sparent }
 	if s.st != S_LIVE || s.ss.len == 0 || id <= 0 || text.len == 0: return false
 	typed := if parent > 0 { str(text) } else { emote(s,text) }
@@ -751,6 +785,7 @@ thread_say(s Srv&, text const byte[:], parent int = 0, reply int = 0, quiet bool
 	json::format_string(b,typed[..])
 	if reply > 0: b.append(str(",\"replyTo\":",reply)[..])
 	if quiet: b.append(",\"silent\":true")
+	if remark: b.append(",\"asComment\":true")
 	b.push('}'); net::sio_emit(s.ss[0],"send-thread-message",b[..])
 pin(s Srv&, id int, on bool) bool: act(s, if on { "pin-message" } else { "unpin-message" }, id, "", "")
 dm(s Srv&, uid int):
@@ -953,7 +988,7 @@ mime(p const byte[:]) byte[>..]:
 	str("application/octet-stream")
 groupable(s Srv&) bool:
 	k := find_chan(s, s.cur[..])
-	if k < 0 || s.chans[k].mode == 1: return false
+	if k < 0 || !DESK && s.chans[k].mode == 1: return false
 	count, last := staged(s)
 	count > 0
 permit_key(s Srv&, k int) byte[>..]: str(s.base,"\n",s.uid,"\n",s.chans[k].code,"\n",s.chans[k].peer)
@@ -992,6 +1027,7 @@ queue_post(s Srv&, text const byte[:], reply int, panel int = 0) bool:
 		post.solo = lead.len > 0 && vfmt::trim(rest[min(lead.len, rest.len)..rest.len]).len == 0
 		if post.solo: post.body.clear()
 	if panel == 2: post.base = quoted(s, text, true)
+	post.blog = DESK && panel == 0 && chprop(s, kc, "forum_blog")[..] == "1"; post.whole = DESK && panel == 0 && s.chans[kc].forum && vfmt::trim(text).len > 0
 	post.scope = scope; post.peer = s.chans[kc].peer
 	if scope == 2: p := find_peer(s, post.peer); post.pub = copy(s.peers[p].pub); post.ek = copy(s.peers[p].ek)
 	for i post.files.len: upload_as(s, post.files[i].path[..], route[..])
@@ -1005,9 +1041,10 @@ queue_post(s Srv&, text const byte[:], reply int, panel int = 0) bool:
 finish_post(s Srv&, line const byte[:], ok bool, url const byte[:] = ""):
 	s.grouped = false
 	if s.posts.len == 0: return
-	valid := ok && post_valid(s, s.upe.len > 0)
+	valid := ok && post_valid(s, s.upe.len > 0); text := !s.posts[0].solo && s.posts[0].text[hush_at(s.posts[0].text[..])..].len > 0; hold := s.posts[0].blog && (text || s.posts[0].urls.len > 0)
 	at := s.posts[0].next; s.posts[0].next += 1; f := copy(s.posts[0].files[at])
-	if valid:
+	if valid && hold: s.posts[0].rest.push(str(line)); discardpaste(s, f.path[..])
+	else if valid:
 		if s.posts[0].body.len > 0: s.posts[0].body.push('\n')
 		s.posts[0].body.append(line); s.posts[0].urls.append(str(if s.posts[0].urls.len > 0 { "," } else { "" }, jq(url)[..])[..])
 		if f.tags.len > 0 && s.posts[0].scope < 2:
@@ -1016,13 +1053,14 @@ finish_post(s Srv&, line const byte[:], ok bool, url const byte[:] = ""):
 			s.posts[0].mtags.append(str(if s.posts[0].mtags.len > 0 { "," } else { "" }, "{\"url\":", jq(url)[..], ",\"tags\":[", q[..], "]}")[..]); s.taguse.append(str(f.tags[..], "\n")[..])
 		discardpaste(s, f.path[..])
 	else: s.posts[0].lost.push(f)
-	last := s.posts[0].next >= s.posts[0].files.len; text := !s.posts[0].solo && s.posts[0].text[hush_at(s.posts[0].text[..])..].len > 0
-	if !last && s.posts[0].next % min(10, maxatt(s)) != 0: return
-	if s.posts[0].urls.len > 0:
+	last := s.posts[0].next >= s.posts[0].files.len
+	if !last && (s.posts[0].blog || s.posts[0].whole || s.posts[0].next % min(10, maxatt(s)) != 0): return
+	if s.posts[0].urls.len > 0 || s.posts[0].blog && text:
 		part := s.posts[0].part; own := part == 0 && text; raw := str(if own { "" } else { s.posts[0].prefix[..] }, s.posts[0].body[..]); urls := copy(s.posts[0].urls); parent := s.posts[0].parent; quiet := s.posts[0].silent; reply := if part == 0 { s.posts[0].reply } else { 0 }; secs := s.posts[0].secs
 		extra := str(if own { "" } else { ",\"isImage\":true" }, if part > 0 { ",\"bundled\":true" } else { s.posts[0].base[..] }, s.posts[0].ferry[..], if s.posts[0].mtags.len > 0 { str(",\"mediaTags\":[", s.posts[0].mtags[..], "]") } else { str("") })
 		s.posts[0].body.clear(); s.posts[0].urls.clear(); s.posts[0].mtags.clear()
 		if (if parent > 0 { thread_say(s, raw[..], parent, reply, quiet) } else { say_to(s, raw[..], reply, quiet, secs, extra[..], urls[..]) }): s.posts[0].part += 1
+		if s.posts[0].rest.len > 0: s.later = copy(s.posts[0].rest); s.laterc = copy(s.posts[0].channel); s.latera = clock()
 	if !last: return
 	if s.posts[0].lost.len > 0 || s.posts[0].part == 0:
 		p := s.posts[0]; whole := p.part == 0
@@ -1033,12 +1071,13 @@ cancel_uploads(s Srv&):
 	for i s.up.len: if s.up[i].c.fd >= 0: net::tls_close(s.up[i].c)
 	for i s.posts.len: s.unsent.push(copy(s.posts[i]))
 	s.up.clear(); s.upq.clear(); s.posts.clear(); s.grouped = false; s.rev += 1
-flush_att(s Srv&, panel int = 0):
+flush_att(s Srv&, panel int = 0, reply int = 0, remark bool = false):
 	i ~= 0
 	while i < s.att.len:
 		if !attachment_here(s, i, panel): i += 1; continue
 		p := copy(s.att[i].path)
-		route := if panel == 1 { str("@", s.sparent, "#", s.cur) } else { str("#", s.att[i].channel) }
+		tail := if reply > 0 || remark { str("~", reply, if remark { "!" } else { "" }) } else { str("") }
+		route := if panel == 1 { str("@", s.sparent, tail, "#", s.cur) } else { str("#", s.att[i].channel) }
 		upload_as(s, p[..], route[..]); remove_at(s.att, i)
 	s.rev += 1
 upload_as(s Srv&, path const byte[:], route const byte[:]): p byte[>..] ~= []; p.append(route); p.push('\n'); p.append(path); s.upq.push(p); s.rev += 1
@@ -1051,7 +1090,7 @@ up_done(s Srv&):
 	line := str(veil, if s.upe.len > 0 && hasurl { sealed_line(s, u[..]) } else if is_pic(u[..]) || gb(d, root, "isImage") { copy(u) } else { str("[file:", if nm.len > 0 { nm } else { s.upn }, "](", u, "|", size_text(gi(d, root, "fileSize")), ")") })
 	if s.grouped: finish_post(s,line[..],hasurl && er.len == 0 && s.up[0].status >= 200 && s.up[0].status < 300 && vfmt::uploadpath(u[..]),u[..])
 	else if ok && s.upr.len == 0:
-		if s.upt > 0: thread_say(s,line[..],s.upt)
+		if s.upt > 0: thread_say(s, line[..], s.upt, s.upre, false, s.uprm)
 		else: say(s, line[..], 0)
 	s.upt = 0
 	if ok && u.len > 0 && (s.upr[..] == "/api/upload-avatar" || s.upr[..] == "/api/upload-border" || s.upr[..] == "/api/upload-banner"):
@@ -1069,7 +1108,7 @@ up_done(s Srv&):
 up_step(s Srv&):
 	if s.up.len == 0 && (s.upq.len == 0 || s.st != S_LIVE): return
 	if s.up.len == 0:
-		s.upt = 0; s.upc.clear()
+		s.upt = 0; s.upre = 0; s.uprm = false; s.upc.clear()
 		head byte[>..] ~= []; head.append(s.upq[0][..])
 		s.grouped = starts_with(head[..],"+#") || starts_with(head[..],"+@")
 		if s.grouped: remove_at(head,0)
@@ -1078,9 +1117,12 @@ up_step(s Srv&):
 			rest byte[>..] ~= []; rest.append(head[nl..head.len]); s.upq[0] = rest
 		else if find(head[..], "\n") > 0 && head[0] == '@':
 			nl := find(head[..], "\n")
-			sep := find(head[..nl], "#"); v, vok := parse_int(head[1..if sep > 0 { sep } else { nl }])
+			sep := find(head[..nl], "#"); lead := str(head[1..if sep > 0 { sep } else { nl }]); mark := find(lead[..], "~"); v, vok := parse_int(lead[..if mark > 0 { mark } else { lead.len as int }])
 			if sep > 0: s.upc.append(head[sep + 1..nl])
-			s.upt = v as int
+			s.upt = v as int; s.uprm = ends_with(lead[..], "!")
+			if mark > 0:
+				to, tok := parse_int(lead[mark + 1..if s.uprm { lead.len as int - 1 } else { lead.len as int }])
+				s.upre = if tok { to as int } else { 0 }
 			rest byte[>..] ~= []; rest.append(head[nl..head.len]); s.upq[0] = rest
 	if s.upc.len == 0 || s.upc[..] == s.cur[..]: up_run(s); return
 	keep := copy(s.cur); s.cur = copy(s.upc); up_run(s); s.cur = keep
@@ -1145,11 +1187,28 @@ pip_ask(s Srv&):
 	net::sio_emit(s.ss[0], "get-messages", arg(s.pip[..], "")[..])
 	if s.chans[k].dm && s.chans[k].peer > 0 && find_peer(s, s.chans[k].peer) < 0: net::sio_emit(s.ss[0], "get-public-key", str("{\"userId\":", s.chans[k].peer, "}")[..])
 amend(s Srv&, d json::Doc&, n int, nm const byte[:]):
+	id := gi(d, n, "messageId")
+	if DESK:
+		hits ~= 0
+		for i s.found.len: if s.found[i].id == id: hits = i as int + 1
+		if hits > 0 && nm == "message-deleted": remove_at(s.found, hits - 1); s.stotal = max(s.stotal - 1, 0)
+		else if hits > 0: s.found[hits - 1].js = jput(s.found[hits - 1].js[..], "content", jq(gs(d, n, "content")[..])[..]); s.found[hits - 1].js = jput(s.found[hits - 1].js[..], "edited_at", jq(gs(d, n, "editedAt")[..])[..]); s.found[hits - 1].text = gs(d, n, "content"); s.found[hits - 1].edited = true
+		if hits > 0: s.foundrev += 1; s.rev += 1
+		if nm == "message-deleted": s.gone.push(id)
+		if nm == "message-deleted": unpin(s, id)
 	if gs(d, n, "channelCode")[..] != s.cur[..]: return
-	k := find_msg(s, gi(d, n, "messageId"))
+	k := find_msg(s, id)
+	q ~= -1
+	if s.smode == 3: for i s.side.len: if s.side[i].id == id: q = i
+	if q >= 0:
+		s.sidegen += 1; s.rev += 1
+		if nm == "message-deleted": remove_at(s.side, q)
+		else: s.side[q].js = jput(s.side[q].js[..], "content", jq(gs(d, n, "content")[..])[..]); s.side[q].text = gs(d, n, "content"); s.side[q].js = jput(s.side[q].js[..], "edited_at", jq(gs(d, n, "editedAt")[..])[..]); s.side[q].edited = true; s.side[q].hw = 0.0
 	if k < 0: return
 	s.rev += 1
 	if nm == "message-deleted": remove_at(s.msgs, k); return
+	if forumed(s): s.msgs[k].js = jput(s.msgs[k].js[..], "content", jq(gs(d, n, "content")[..])[..])
+	s.msgs[k].js = jput(s.msgs[k].js[..], "edited_at", jq(gs(d, n, "editedAt")[..])[..])
 	s.msgs[k].text = gs(d, n, "content"); s.msgs[k].edited = true; s.msgs[k].hw = 0.0; unlock(s); return
 history(s Srv&, d json::Doc&, n int):
 	if s.pip.len > 0 && gs(d, n, "channelCode")[..] == s.pip[..]:
@@ -1164,6 +1223,11 @@ history(s Srv&, d json::Doc&, n int):
 	if s.newer:
 		for i got.len: s.msgs.push(got[i])
 		s.newer = false; s.mid = got.len >= PAGE; s.rev += 1; unlock(s); return
+	if s.older && forumed(s):
+		s.more = got.len >= PAGE; s.older = false; s.rev += 1
+		for i got.len: if find_msg(s, got[i].id) < 0: s.fold.push(got[i].id); s.msgs.push(got[i])
+		return
+	if forumed(s): s.fgen += 1; s.fcode = copy(s.cur); s.fold.clear()
 	last := gi(d, n, "lastReadMessageId"); fresh := !s.older && !ar
 	if !s.older: s.msgs.clear(); s.bottom = !ar; s.more = ar || got.len >= PAGE; s.mid = ar; s.newat = 0; s.goline = false
 	if s.older: s.more = got.len >= PAGE; s.pre = got.len
@@ -1231,7 +1295,7 @@ check_delivery(s Srv&, now real):
 	if action == 2: connection_end(s,false); return
 	if action == 0: s.watch.due = now+10.0; return
 	a := arg(s.cur[..],"")
-	net::sio_emit(s.ss[0],"enter-channel",a[..]); net::sio_emit(s.ss[0],"get-messages",a[..]); net::sio_emit(s.ss[0],"get-channels","")
+	net::sio_emit(s.ss[0],"enter-channel",a[..]); net::sio_emit(s.ss[0],"get-messages",arg(s.cur[..],fprefs::query(s,s.cur[..])[..])[..]); net::sio_emit(s.ss[0],"get-channels","")
 on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if nm == "new-message" || nm == "calendar-changed" || nm == "calendar-removed" || nm == "bracket-changed" || nm == "bracket-removed": FRESH += 1
 	if find(admev(), str(",", nm, ",")[..]) >= 0: s.evn.push(str(nm)); s.evd.push(str(a))
@@ -1243,6 +1307,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		reason := gs(d,n,"reason")
 		s.kick = if delivery::keep_login(reason[..],s.link_tv,s.tv,s.token.len > 0) { 2 } else { 1 }
 		return
+	if DESK: forumnews(s, nm, d, n)
 	if nm == "channel-read" || nm == "forum-read":
 		code := gs(d,n,"channelCode")
 		read_update(s,code[..],gi(d,n,"messageId"),nm == "forum-read")
@@ -1251,6 +1316,12 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if s.watch.due > 0.0 && (nm == "online-users" || nm == "new-message"):
 		code := gs(d,n,"channelCode")
 		delivery::observe(s.watch,code[..])
+	if DESK && nm == "search-throttled":
+		if json::member(d, n, "token") < 0 || gi(d, n, "token") == s.fseq: s.fslow += 1
+		return
+	if nm == "search-config":
+		if gi(d, n, "minChars") > 0: s.fmin = gi(d, n, "minChars")
+		return
 	if nm == "new-account-wait" || nm == "automod-refused" || nm == "search-throttled":
 		t := gs(d,n,"message")
 		if LAND: note(s,if t.len > 0 { t[..] } else if nm == "search-throttled" { "Please wait before searching again." } else { "The server declined this request." },true)
@@ -1260,6 +1331,8 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		id := gi(d, n, "messageId"); pp := parts_of(d, n)
 		for i s.msgs.len: if s.msgs[i].id == id: s.msgs[i].parts = copy(pp); s.msgs[i].hw = 0.0
 		for i s.side.len: if s.side[i].id == id: s.side[i].parts = copy(pp)
+		for i s.found.len: if s.found[i].id == id: s.found[i].parts = copy(pp); s.foundrev += 1
+		for i s.pinm.len: if s.pinm[i].id == id: s.pinm[i].parts = copy(pp); s.pingen += 1
 		for i s.pipm.len: if s.pipm[i].id == id: s.pipm[i].parts = copy(pp); s.pipgen += 1
 		s.rev += 1; return
 	if nm == "bot-modal": s.form = node(d, n); s.rev += 1; return
@@ -1298,9 +1371,13 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if nm == "group-key-rewrapped":
 		gq2 := gs(d, n, "code"); gx2 := gfind(s, gq2[..])
 		if gx2 >= 0: s.gr[gx2].rask = false; s.gr[gx2].asked = clock(); net::sio_emit(s.ss[0], "get-group-roster", arg(gq2[..], "")[..]); net::sio_emit(s.ss[0], "get-group-keys", arg(gq2[..], ",\"sinceEpoch\":0")[..])
+	if nm == "channel-permission-updated":
+		pk := find_chan(s, gs(d, n, "code")[..])
+		if pk >= 0: s.chans[pk].js = jput(s.chans[pk].js[..], gs(d, n, "permission")[..], if gb(d, n, "enabled") { "1" } else { "0" }); s.rev += 1
 	if nm == "forum-unread":
 		fk := find_chan(s, gs(d, n, "channelCode")[..])
-		if fk >= 0 && s.chans[fk].code[..] != s.cur[..]: s.chans[fk].unread = gi(d, n, "count"); s.rev += 1
+		if fk >= 0 && !DESK && s.chans[fk].code[..] != s.cur[..]: s.chans[fk].unread = gi(d, n, "count"); s.rev += 1
+		if fk >= 0 && s.chans[fk].fu != gi(d, n, "count"): s.chans[fk].fu = gi(d, n, "count"); s.rev += 1
 		return
 	if nm == "pong-check" && s.pgt > 0.0: s.pgm = ((clock() - s.pgt) * 1000.0) as int; s.pgt = 0.0; return
 	if nm == "recovery-notice-state" && gb(d, n, "show"): note(s, lang::t("You have no recovery codes yet. Make some in Settings under Account.")); return
@@ -1370,7 +1447,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		k := find_chan(s, s.cur[..]); s.rev += 1
 		if k < 0 && LAND && s.chans.len > 0: enter(s, s.chans[0].code[..])
 		else if k < 0 && s.cur.len > 0: nochan(s)
-		for fi s.chans.len { if s.chans[fi].forum { net::sio_emit(s.ss[0], "get-forum-unread", arg(s.chans[fi].code[..], "")[..]) } }
+		if !DESK: for fi s.chans.len { if s.chans[fi].forum { net::sio_emit(s.ss[0], "get-forum-unread", arg(s.chans[fi].code[..], "")[..]) } }
 		if s.fresh && in_call(s): call_rejoin(s)
 		if k >= 0 && s.fresh: enter(s, s.chans[k].code[..])
 		if s.fresh: current := copy(s.cur); delivery::arm(s.watch,current[..],clock())
@@ -1387,6 +1464,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		alert(s,k,nw,mention,gb(d,m,"silent"),gi(d,m,"burn_seconds") > 0,DESK && gb(d,m,"tts") && code[..] == s.cur[..])
 		if DESK && code[..] == s.cur[..] && nw.id > 0 && !s.away: s.readat = clock()+0.5; s.readid = nw.id; s.readc = copy(code)
 		if code[..] == s.cur[..] && s.mid && nw.uid == s.uid: present(s); return
+		if DESK && k >= 0 && s.chans[k].forum && nw.uid == s.uid: s.evn.push("own-topic"); s.evd.push(str("{\"code\":", jq(code[..]), ",\"id\":", nw.id, "}"))
 		if s.pip.len > 0 && code[..] == s.pip[..]:
 			if s.ss.len > 0: net::sio_emit(s.ss[0],"mark-read",arg(code[..],str(",\"messageId\":",nw.id)[..])[..])
 			s.pipm.push(nw); unseal_pip(s); return
@@ -1432,17 +1510,19 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		return
 	if nm == "slow-mode-updated": s.rev += 1; return
 	if nm == "messages-purged" || nm == "user-messages-purged":
-		if gs(d, n, "channelCode")[..] != s.cur[..]: return
+		here := gs(d, n, "channelCode")[..] == s.cur[..]; there := s.pip.len > 0 && gs(d, n, "channelCode")[..] == s.pip[..]
+		if !here && !there: return
 		uid := gi(d, n, "userId")
 		cut := if nm == "messages-purged" && json::member(d, n, "before") >= 0 { iso(gs(d, n, "before")[..]) } else { 0 }
 		ph := gs(d, n, "placeholder")
 		phv := if ph.len > 0 { str(ph[..]) } else { str(lang::t("modals.admin_action.purge_message_placeholder")) }
-		i ~= 0
-		while i < s.msgs.len:
-			if s.msgs[i].uid == uid && (cut <= 0 || s.msgs[i].at < cut):
-				if nm == "messages-purged": remove_at(s.msgs, i); continue
-				s.msgs[i].text.clear(); s.msgs[i].text.append(phv[..]); s.msgs[i].hw = 0.0
-			i += 1
+		gone := nm == "messages-purged"; word := if gone { str("") } else { phv }
+		if here: lost := purge(s.msgs, uid, cut, word[..]); s.rev += lost
+		if here && s.smode == 3: lost := purge(s.side, uid, cut, word[..]); s.sidegen += lost
+		if here: lost := purge(s.pinm, uid, cut, word[..]); s.pingen += lost
+		code := gs(d, n, "channelCode"); hits := purge(s.found, uid, cut, word[..], code[..]); s.foundrev += hits
+		if gone: s.stotal -= hits
+		if there: lost := purge(s.pipm, uid, cut, word[..]); s.pipgen += lost
 		s.rev += 1; return
 	if nm == "connections":
 		s.conns.clear(); s.conns.append(node(d, n)); s.connsgen += 1; return
@@ -1460,6 +1540,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		return
 	if nm == "roles-updated": s.rla = net::sio_call(s.ss[0], "get-roles", "{}")
 	if nm == "roles-updated" && json::member(d, n, "permissions") >= 0:
+		s.rolled += 1
 		for k ["roles", "effectiveLevel", "permissions", "globalPermissions"]: if json::member(d, n, k) >= 0: patch(s, k, node(d, json::member(d, n, k))[..])
 		tell(s, "toasts.roles_updated", "info", lang::t("Your roles were updated")); s.rev += 1
 	if nm == "high-scores":
@@ -1545,11 +1626,26 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 				NOTES.push(str("B", gs(d, r, "channel_code")[..], "\t", node(d, r)[..]))
 				r = d.nodes[r].next
 			return
+		if DESK:
+			if json::member(d, n, "token") >= 0 && gi(d, n, "token") != s.fseq: return
+			s.found.clear(); c ~= kids(d, json::member(d, n, "results"))
+			while c >= 0: s.found.push(msg_of(d, c, s.uid)); c = d.nodes[c].next
+			fl := json::member(d, n, "filters")
+			s.stotal = gi(d, n, "total"); s.spage = max(gi(d, n, "page"), 1); s.fquery = gs(d, n, "query"); s.ffil.clear()
+			if fl >= 0: s.ffil.append(node(d, fl)[..])
+			s.foundgen += 1; s.rev += 1; return
 		if s.smode == 1:
 			s.stotal = gi(d, n, "total"); s.spage = max(gi(d, n, "page"), 1)
 			side_fill(s, d, json::member(d, n, "results"))
 		return
 	if nm == "pinned-messages":
+		if DESK && gs(d, n, "channelCode")[..] == s.cur[..]:
+			s.pinm.clear(); at := find_chan(s, s.cur[..]); c ~= kids(d, json::member(d, n, "pins"))
+			while c >= 0:
+				m := msg_of(d, c, s.uid)
+				if at >= 0 && s.chans[at].dm: m.text = plainof(s, at, m)
+				s.pinm.push(m); c = d.nodes[c].next
+			s.pingen += 1; s.rev += 1; return
 		if s.smode == 2 && gs(d, n, "channelCode")[..] == s.cur[..]: side_fill(s, d, json::member(d, n, "pins"))
 		return
 	if nm == "channel-media":
@@ -1559,7 +1655,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		if gs(d, n, "channelCode")[..] != s.cur[..]: return
 		s.thl.clear(); s.thl.append(node(d, json::member(d, n, "threads"))); s.thlgen += 1; s.rev += 1; return
 	if nm == "thread-messages":
-		if s.smode == 3 && gi(d, n, "parentId") == s.sparent: s.shead = str("{\"closed\":", if gb(d, n, "closed") { "true" } else { "false" }, ",\"user\":", jq(gs(d, n, "parentUsername")[..]), ",\"avatar\":", jq(gs(d, n, "parentAvatar")[..]), ",\"shape\":", jq(gs(d, n, "parentAvatarShape")[..]), ",\"text\":", jq(gs(d, n, "parentContent")[..]), "}"); side_fill(s, d, json::member(d, n, "messages"))
+		if s.smode == 3 && gi(d, n, "parentId") == s.sparent: s.shead = str("{\"closed\":", if gb(d, n, "closed") { "true" } else { "false" }, ",\"user\":", jq(gs(d, n, "parentUsername")[..]), ",\"avatar\":", jq(gs(d, n, "parentAvatar")[..]), ",\"shape\":", jq(gs(d, n, "parentAvatarShape")[..]), ",\"text\":", jq(gs(d, n, "parentContent")[..]), ",\"uid\":", gi(d, n, "parentUserId"), ",\"blog\":", if gb(d, n, "blog") { "true" } else { "false" }, ",\"pics\":", if gb(d, n, "blogPicsOnly") { "true" } else { "false" }, ",\"votes\":", if json::member(d, n, "pieceVotes") >= 0 { node(d, json::member(d, n, "pieceVotes")) } else { str("{}") }, "}"); side_fill(s, d, json::member(d, n, "messages"))
 		return
 	if nm == "thread-read": thn::clear(s, gi(d, n, "parentId"))
 	if nm == "new-thread-message":
@@ -1570,7 +1666,10 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		k := if gs(d, n, "channelCode")[..] == s.cur[..] { find_msg(s, gi(d, n, if nm == "thread-updated" { "parentId" } else { "messageId" })) } else { -1 }
 		if k >= 0 && nm == "thread-updated": s.msgs[k].tc = gi(d, json::member(d, n, "thread"), "count"); s.msgs[k].thr = node(d, json::member(d, n, "thread")); s.msgs[k].hw = 0.0
 		if k >= 0 && nm != "thread-updated": s.msgs[k].pinned = nm == "message-pinned"
-		if s.smode == 2 && nm != "thread-updated": net::sio_emit(s.ss[0], "get-pinned-messages", arg(s.cur[..], "")[..])
+		if !DESK && s.smode == 2 && nm != "thread-updated": net::sio_emit(s.ss[0], "get-pinned-messages", arg(s.cur[..], "")[..])
+		if DESK && gs(d, n, "channelCode")[..] == s.cur[..]:
+			if nm == "message-pinned": s.pinask = true
+			if nm == "message-unpinned": unpin(s, gi(d, n, "messageId"))
 		s.rev += 1; return
 	if nm == "dm-opened":
 		c := chan_of(d, n); code := gs(d, n, "code")
@@ -1595,6 +1694,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if nm == "reactions-updated":
 		k := if gs(d, n, "channelCode")[..] == s.cur[..] { find_msg(s, gi(d, n, "messageId")) } else { -1 }
 		if k >= 0: s.msgs[k].re = reacts(d, json::member(d, n, "reactions"), s.uid); s.msgs[k].hw = 0.0; s.rev += 1
+		if s.smode == 3: for i s.side.len: if s.side[i].id == gi(d, n, "messageId"): s.side[i].re = reacts(d, json::member(d, n, "reactions"), s.uid); s.sidegen += 1; s.rev += 1
 		if s.pip.len > 0 && gs(d, n, "channelCode")[..] == s.pip[..]:
 			for i s.pipm.len:
 				if s.pipm[i].id == gi(d, n, "messageId"): s.pipm[i].re = reacts(d, json::member(d, n, "reactions"), s.uid); s.pipm[i].hw = 0.0; s.pipgen += 1; s.rev += 1
@@ -2166,3 +2266,15 @@ role_menu_send(s Srv&, d json::Doc&, roles int):
 	if miss.len > 0: note(s, str(lang::t("No role is named "), miss)[..]); return
 	if n == 0: note(s, lang::t("Write it like this: /rolemenu Title | emoji Role name | emoji Role name")); return
 	s.rmb = net::sio_call(s.ss[0], "create-role-menu", arg(s.cur[..], str(",\"title\":", jq(parts[0][..]), ",\"roles\":[", x, "]")[..])[..])
+purge(l Msg[>..]&, uid int, cut int, ph const byte[:], only const byte[:] = "") int:
+	i ~= 0; n ~= 0
+	while i < l.len:
+		if l[i].uid != uid || (cut > 0 && l[i].at >= cut) || (only.len > 0 && l[i].chan.len > 0 && l[i].chan[..] != only): i += 1; continue
+		n += 1
+		if ph.len == 0: remove_at(l, i); continue
+		l[i].text.clear(); l[i].text.append(ph); l[i].hw = 0.0; i += 1
+	n
+unpin(s Srv&, id int):
+	at ~= -1
+	for i s.pinm.len: if s.pinm[i].id == id: at = i as int
+	if at >= 0: remove_at(s.pinm, at); s.pingen += 1; s.rev += 1

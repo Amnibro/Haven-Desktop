@@ -1,0 +1,106 @@
+namespace pinp
+use app
+use ctl
+use core
+use page
+use panels
+use pipbox
+use usr
+use vfmt
+use vmsg
+use modals
+use hv_dom
+use hv_input
+use hv_layout
+use json
+ASK ~= false
+SIDE ~= false
+POP ~= false
+GEN ~= -1
+CUR byte[>..] ~= []
+GRAB ~= 0
+GX real ~= 0.0
+GY real ~= 0.0
+VW real ~= 0.0
+VH real ~= 0.0
+KEY := "haven_pins_pip_rect"
+rows(s core::Srv&) byte[>..]:
+	if s.pinm.len == 0: return str("<p class=\"muted-text\" style=\"padding:12px\">", vfmt::e(page::tr("pinned_panel.no_messages")[..])[..], "</p>")
+	can := vmsg::has(vmsg::me(s), "pin_message"); copylabel := page::tr("common.copy"); spoiler := page::tr("app.messages.spoiler"); by := page::tr("pinned_panel.pinned_by"); off := vfmt::e(page::tr("msg_toolbar.unpin")[..]); o byte[>..] ~= []
+	for i s.pinm.len:
+		m := copy(s.pinm[i]); name := usr::nick(s, m.uid, m.user[..])
+		o.append(str("<div class=\"pinned-item\" data-msg-id=\"", m.id, "\"><div class=\"pinned-item-header\">", panels::who(m, name[..], "pinned-item-author")[..], "<span class=\"pinned-item-time\">", vmsg::stamp(m.at)[..], "</span></div><div class=\"pinned-item-content\">", vfmt::format(m.text[..], copylabel[..], spoiler[..])[..], "</div><div class=\"pinned-item-footer\" style=\"display:flex;align-items:center;justify-content:space-between\"><span>", page::sub(by[..], "user", vfmt::e(panels::word(m.js[..], "pinned_by")[..])[..])[..], "</span>")[..])
+		if can: o.append(str("<button class=\"pinned-unpin-btn btn-xs\" data-msg-id=\"", m.id, "\" title=\"", off, "\">", off, "</button>")[..])
+		o.append("</div></div>")
+	o
+paint(s core::Srv&):
+	if !SIDE && !POP: return
+	html := rows(s)
+	if SIDE: page::text(page::el("pinned-count"), str("📌 ", page::t1(if s.pinm.len != 1 { "pinned_panel.count_other" } else { "pinned_panel.count_one" }, "count", str(s.pinm.len)[..]))[..]); page::fill(page::el("pinned-list"), html[..])
+	if POP: page::fill(page::el("pins-pip-list"), html[..])
+	dom::DIRTY = 1
+side(on bool):
+	SIDE = on; panels::display("pinned-panel", if on { "block" } else { "none" })
+toggle(s core::Srv&):
+	if SIDE: side(false); return
+	ASK = true; core::pins(s)
+place(s core::Srv&):
+	p := page::el("pins-pip-panel"); VW = layout::VW as real; VH = layout::VH as real
+	if p == 0: return
+	r := pipbox::fit(prefs::get(s, KEY, "")[..], 360.0, 440.0, 280.0, min(600.0, VW - 28.0), 220.0, 20.0, 80.0)
+	for k 4: page::setstyle(p, (if k == 0 { "left" } else if k == 1 { "top" } else if k == 2 { "width" } else { "height" }), str(r[k] as int, "px")[..])
+popout(s core::Srv&, on bool):
+	POP = on; GRAB = 0; panels::display("pins-pip-panel", if on { "flex" } else { "none" })
+	if !on: return
+	k := core::find_chan(s, s.cur[..])
+	page::text(page::el("pins-pip-title"), (if k >= 0 { str("# ", s.chans[k].name) } else if s.cur.len > 0 { copy(s.cur) } else { page::tr("status_bar.channel") })[..])
+	place(s); paint(s)
+click(a app::App&, n int) bool:
+	if modal::named(n, "pinned-toggle-btn"): toggle(a.srv[a.at]); return true
+	if modal::named(n, "pinned-close"): side(false); return true
+	p := page::el("pins-pip-panel")
+	if modal::named(n, "pinned-popup-btn") || modal::named(n, "pinned-fullscreen-btn"):
+		side(false)
+		if modal::named(n, "pinned-fullscreen-btn"): page::cls(p, "pins-pip-maximized", true)
+		popout(a.srv[a.at], true); return true
+	if modal::named(n, "pins-pip-fullscreen"): page::cls(p, "pins-pip-maximized", !dom::iscls(p, "pins-pip-maximized")); return true
+	if modal::named(n, "pins-pip-popin"): popout(a.srv[a.at], false); ASK = true; core::pins(a.srv[a.at]); return true
+	if modal::named(n, "pins-pip-close"): popout(a.srv[a.at], false); return true
+	item := dom::up_cls(n, "pinned-item")
+	if item == 0 || dom::up_cls(n, "pinned-unpin-btn") != 0: return false
+	id := ctl::num(dom::attrv(item, "data-msg-id"))
+	if dom::upid(item, "pinned-panel") != 0: side(false)
+	core::jump(a.srv[a.at], id); true
+drag(s core::Srv&):
+	p := page::el("pins-pip-panel"); n := hin::DOWN
+	if hin::SIZED == p && p != 0: r := modal::rectof(p); hin::SIZED = 0; pipbox::keep(s, KEY, r[0], r[1], r[2] - r[0], r[3] - r[1], false)
+	if n == 0 || dom::upid(n, "pins-pip-panel") == 0:
+		if GRAB == 2: r := modal::rectof(p); pipbox::keep(s, KEY, r[0], r[1], r[2] - r[0], r[3] - r[1], true)
+		GRAB = 0; return
+	cx := hin::MX / hin::SC; cy := hin::MY / hin::SC
+	if GRAB == 0:
+		head := dom::up_cls(n, "pins-pip-header"); free := head != 0 && !dom::iscls(p, "pins-pip-maximized") && !pressed(n, head); r := modal::rectof(p)
+		GRAB = if free { 1 } else { -1 }; GX = cx - r[0]; GY = cy - r[1]; return
+	if GRAB < 0: return
+	r := modal::rectof(p); x := max(0.0, min(max(0.0, VW - (r[2] - r[0])), cx - GX)); y := max(0.0, min(max(0.0, VH - (r[3] - r[1])), cy - GY))
+	if abs(x - r[0]) + abs(y - r[1]) < 1.0: return
+	GRAB = 2; page::setstyle(p, "left", str(round(x) as int, "px")[..]); page::setstyle(p, "top", str(round(y) as int, "px")[..])
+pressed(n int, head int) bool:
+	m ~= n
+	while m != 0 && m != head:
+		if dom::tagname(m) == "button" || dom::tagname(m) == "a": return true
+		m = dom::NODES[m].up as int
+	false
+step(s core::Srv&):
+	if CUR[..] != s.cur[..]:
+		CUR = copy(s.cur); ASK = false; s.pinm.clear(); GEN = s.pingen; s.pinask = false
+		if SIDE: side(false)
+		if POP: popout(s, false)
+	if s.pinask: s.pinask = false; if POP: core::pins(s)
+	if s.pingen != GEN:
+		GEN = s.pingen
+		if ASK: ASK = false; side(true)
+		paint(s)
+	if POP && (VW != layout::VW as real || VH != layout::VH as real): place(s)
+	if POP: drag(s)
+reset(): ASK = false; SIDE = false; POP = false; GEN = -1; CUR.clear(); GRAB = 0

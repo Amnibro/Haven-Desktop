@@ -1,0 +1,49 @@
+namespace fprefs
+use core
+use prefs
+use json
+struct Prefs { sort byte[>..] = [], view byte[>..] = [], shape byte[>..] = [], tile real = -1.0, tags byte[>..][>..] = [], every bool = false, kind byte[>..] = [], stat byte[>..] = [], at int = 0 }
+num(d json::Doc&, n int, key const byte[:]) real:
+	m := json::member(d, n, key)
+	if m < 0: return -1.0
+	v, ok := json::as_f64(d, m)
+	if ok { v } else { -1.0 }
+half(v real) byte[>..]:
+	t := round(v * 2.0) as int
+	str(t / 2, if t % 2 != 0 { ".5" } else { "" })
+load(s core::Srv&, code const byte[:]) Prefs:
+	p Prefs ~= Prefs{}
+	raw := prefs::get(s, str("haven_forum_prefs:", code)[..], "")
+	if raw.len == 0: return p
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(raw[..], d)
+	if r < 0: return p
+	p.sort = core::gs(d, r, "sort")
+	p.view = core::gs(d, r, "view")
+	p.shape = core::gs(d, r, "shape")
+	p.tile = num(d, r, "tile")
+	p.every = core::gs(d, r, "tagMode")[..] == "all"
+	p.kind = core::gs(d, r, "topicKind")
+	p.stat = core::gs(d, r, "requestStatus")
+	p.at = core::gi(d, r, "at")
+	c ~= core::kids(d, json::member(d, r, "tags"))
+	while c >= 0:
+		v, ok := json::as_string(d, c)
+		if ok: p.tags.push(str(v))
+		c = d.nodes[c].next
+	p
+tagjson(p Prefs&) byte[>..]:
+	o byte[>..] ~= []
+	for i p.tags.len: o.append(str(if i > 0 { "," } else { "" }, core::jq(p.tags[i][..]))[..])
+	str("[", o[..], "]")
+save(s core::Srv&, code const byte[:], p Prefs&):
+	p.at = (time() as int) * 1000
+	prefs::set(s, str("haven_forum_prefs:", code)[..], str("{\"sort\":", core::jq(p.sort[..]), ",\"view\":", core::jq(p.view[..]), ",\"tile\":", half(p.tile), ",\"shape\":", core::jq(p.shape[..]), ",\"tags\":", tagjson(p), ",\"tagMode\":\"", if p.every { "all" } else { "some" }, "\"", if p.kind.len > 0 { str(",\"topicKind\":", core::jq(p.kind[..])) } else { str("") }, if p.stat.len > 0 { str(",\"requestStatus\":", core::jq(p.stat[..])) } else { str("") }, ",\"at\":", p.at, "}")[..])
+query(s core::Srv&, code const byte[:]) byte[>..]:
+	k := core::find_chan(s, code)
+	if k < 0 || !s.chans[k].forum || s.chans[k].dm: return str("")
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	p ~= load(s, code)
+	top := r >= 0 && core::gi(d, r, "forum_votes") > 0
+	str(",\"sort\":\"", if p.sort[..] == "created" { "created" } else if p.sort[..] == "top" && top { "top" } else { "active" }, "\",\"tags\":", tagjson(p), ",\"tagMode\":\"", if p.every { "all" } else { "some" }, "\"", if p.kind.len > 0 { str(",\"topicKind\":", core::jq(p.kind[..])) } else { str("") }, if p.stat.len > 0 { str(",\"requestStatus\":", core::jq(p.stat[..])) } else { str("") })

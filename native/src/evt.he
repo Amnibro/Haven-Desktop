@@ -9,6 +9,7 @@ use vfmt
 use usr
 use mx
 use thr
+use frm
 use dmm
 use dmpip
 use prefs
@@ -128,7 +129,7 @@ disk(d json::Doc&, a int):
 	panels::toast(text[..], "error")
 waiting(s core::Srv&, n int):
 	m := if n == 0 { page::tr("automod.new_account_check_failed") } else if n == 1 { page::tr("automod.new_account_wait_one") } else if n >= 120 { page::t1("automod.new_account_wait_hours", "n", str((n + 30) / 60)[..]) } else { page::t1("automod.new_account_wait_minutes", "n", str(n)[..]) }
-	restore(s, "", true); notice(m[..]); panels::toast(m[..], "error")
+	restore(s, "", true); frm::restore(s); frm::reopen(s); notice(m[..]); panels::toast(m[..], "error")
 event(s core::Srv&, nm const byte[:], d json::Doc&, a int) bool:
 	here := core::gs(d, a, "channelCode")[..] == s.cur[..] && s.cur.len > 0
 	if nm == "kicked": removed(s, d, a); return true
@@ -216,10 +217,11 @@ event(s core::Srv&, nm const byte[:], d json::Doc&, a int) bool:
 	if nm == "error-msg":
 		m, ok := json::as_string(d, a)
 		if ok: restore(s, m[..], false); timeout(m[..]); notice(m[..])
+		if ok && refused(m[..]): frm::restore(s); frm::reopen(s)
 		return true
 	if nm == "automod-refused":
 		kind := core::gs(d, a, "surface")
-		if kind[..] == "message" || kind[..] == "dm": restore(s, "", true)
+		if kind[..] == "message" || kind[..] == "dm": restore(s, "", true); frm::restore(s); frm::reopen(s)
 		return true
 	if nm == "new-account-wait": waiting(s, core::gi(d, a, "minutes")); return true
 	false

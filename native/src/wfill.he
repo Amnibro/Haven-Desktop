@@ -1,0 +1,89 @@
+namespace wfill
+use page
+use hv_dom
+use hv_input
+use hv_layout
+use hv_style
+use hv_value
+WINS int[>..] ~= []
+WIDE real[>..] ~= []
+TALL real[>..] ~= []
+GEO ~= -1
+SEEN ~= 0
+SPENT real ~= 0.0
+frame(n int) int:
+	m ~= n
+	while m != 0:
+		for c ["modal", "pins-pip-panel", "dm-pip-panel", "mod-float", "role-assign-center-box", "music-pip-overlay", "sb-pip-overlay"]: if dom::iscls(m, c): return m
+		if dom::iscls(m, "thread-panel") && dom::iscls(m, "pip"): return m
+		m = dom::NODES[m].up as int
+	0
+watch(n int):
+	w := frame(n)
+	if w == 0: return
+	for x WINS: if x == w: return
+	WINS.push(w); WIDE.push(-1.0); TALL.push(-1.0); GEO = -1
+pull():
+	n := hin::SIZING; b := if n != 0 && dom::valid(n) { layout::boxof(n) } else { 0 }
+	if b == 0: return
+	x, y := layout::origin(b); w := layout::BOXES[b].w as real; h := layout::BOXES[b].h as real; k := layout::st(b).rsz as int
+	dx := hin::MX / hin::SC - hin::SIZEX - x - w; dy := hin::MY / hin::SC - hin::SIZEY - y - h; inner := if layout::st(b).boxs == 1 { 0.0 } else { 1.0 }
+	px := inner * (layout::BOXES[b].bl + layout::BOXES[b].br + layout::BOXES[b].pl + layout::BOXES[b].pr) as real; py := inner * (layout::BOXES[b].bt + layout::BOXES[b].bb + layout::BOXES[b].pt + layout::BOXES[b].pb) as real
+	if k != 2 && abs(dx) >= 0.7: page::setstyle(n, "width", str(round(max(17.0, w + dx - px)) as int, "px")[..])
+	if k != 3 && abs(dy) >= 0.7: page::setstyle(n, "height", str(round(max(17.0, h + dy - py)) as int, "px")[..])
+areas(w int, out int[>..]&):
+	n ~= dom::step(w, w)
+	while n != 0:
+		b := layout::boxof(n); t := dom::tagname(n)
+		hit := b != 0 && layout::st(b).maxh.k != 2 && layout::st(b).ovy >= style::OV_AUTO && (layout::BOXES[b].flags & layout::OOF) == 0 && t != "textarea" && t != "input" && t != "select"
+		if hit: out.push(n)
+		n = dom::step(n, w, b != 0 && !hit)
+size(b int) real:
+	let B .= layout::BOXES[b]
+	return if layout::st(b).boxs == 1 { B.h as real } else { (B.h - B.bt - B.bb - B.pt - B.pb - B.low) as real }
+fill(w int):
+	b := layout::boxof(w); l int[>..] ~= []
+	if b == 0: return
+	areas(w, l)
+	if l.len == 0: return
+	x, y := layout::origin(b); sx, sy := layout::scrolled(b); bottom ~= y + (layout::BOXES[b].bt + layout::BOXES[b].pt) as real; c ~= dom::NODES[w].first as int
+	while c != 0:
+		k := layout::boxof(c)
+		if k != 0 && (layout::BOXES[k].flags & layout::OOF) == 0: ox, oy := layout::origin(k); bottom = max(bottom, oy + (layout::BOXES[k].h + layout::BOXES[k].mb) as real)
+		c = dom::NODES[c].next as int
+	free ~= floor(y + (layout::BOXES[b].h - layout::BOXES[b].bb - layout::BOXES[b].pb - layout::BOXES[b].low) as real - bottom - sy) - 1.0; base real[>..] ~= []; wants real[>..] ~= []; add real[>..] ~= []; filled ~= false
+	for n l:
+		k := layout::boxof(n); now := size(k); v, ok := parse_flt(dom::attrv(n, "data-window-base")); from := if ok { v } else { now }
+		if ok: filled = true
+		free += now - from; base.push(from); add.push(0.0)
+		wants.push(max(0.0, layout::BOXES[k].sh as real - (layout::BOXES[k].h - layout::BOXES[k].bt - layout::BOXES[k].bb - layout::BOXES[k].low) as real + now - from))
+	if free < 4.0 && !filled: return
+	while free >= 4.0:
+		open ~= 0
+		for i l.len: if wants[i] - add[i] > 1.0: open += 1
+		if open == 0 || free < open as real: break
+		share := floor(free / open as real)
+		for i l.len: if wants[i] - add[i] > 1.0: more := min(share, wants[i] - add[i]); add[i] += more; free -= more
+	for i l.len:
+		n := l[i]
+		if add[i] < 1.0:
+			if dom::hasattr(n, "data-window-fill"): old := str(dom::attrv(n, "data-window-fill")); page::setstyle(n, "max-height", if old[..] == "-" { "" } else { old[..] }); page::noattr(n, "data-window-fill"); page::noattr(n, "data-window-base")
+			continue
+		want := str(floor(base[i] + add[i]) as int, "px")
+		if dom::attrv(n, "data-window-cap") == want[..] && dom::hasattr(n, "data-window-fill"): continue
+		if !dom::hasattr(n, "data-window-fill"): page::attr(n, "data-window-fill", "-"); page::attr(n, "data-window-base", str(base[i])[..])
+		page::attr(n, "data-window-cap", want[..]); page::setstyle(n, "max-height", want[..])
+step():
+	if hin::SIZED != 0: if SPENT == 0.0 { SPENT = clock() + 0.3 } else if clock() >= SPENT { hin::SIZED = 0; SPENT = 0.0 }
+	else: SPENT = 0.0
+	n := if hin::SIZING != 0 { hin::SIZING } else { hin::DOWN }
+	if n != SEEN: SEEN = n; if n != 0 && dom::valid(n) { watch(n) }
+	pull()
+	if GEO == page::GEOMETRY: return
+	GEO = page::GEOMETRY; i ~= 0
+	while i < WINS.len:
+		b := if dom::valid(WINS[i]) && frame(WINS[i]) == WINS[i] { layout::boxof(WINS[i]) } else { -1 }
+		if b < 0: remove_at(WINS, i); remove_at(WIDE, i); remove_at(TALL, i); continue
+		if b > 0 && (abs(layout::BOXES[b].w as real - WIDE[i]) > 0.4 || abs(layout::BOXES[b].h as real - TALL[i]) > 0.4): WIDE[i] = layout::BOXES[b].w as real; TALL[i] = layout::BOXES[b].h as real; fill(WINS[i])
+		i += 1
+reset(): WINS.clear(); WIDE.clear(); TALL.clear(); GEO = -1; SEEN = 0; SPENT = 0.0

@@ -283,6 +283,15 @@ owner(n int, attr const byte[:]) int:
 ctx_item(emoji const byte[:], act const byte[:], key const byte[:], danger bool = false) byte[>..]:
 	str("<button class=\"channel-ctx-item", if danger { " danger" } else { "" }, "\" data-action=\"", act, "\">", emoji, " <span>", vfmt::e(page::tr(key)[..])[..], "</span></button>")
 SEP := "<hr class=\"channel-ctx-sep\">"
+column(menu int):
+	box := if menu != 0 { dom::up_cls(menu, "main") } else { 0 }
+	if box == 0 || layout::boxof(menu) == 0: return
+	c := rectof(box); r := rectof(menu); v, ok := parse_flt(dom::attrv(menu, "data-shift")); was := if ok { v } else { 0.0 }; left := r[0] - was; right := r[2] - was; page::setstyle(menu, "max-width", str(max(0.0, c[2] - c[0] - 16.0) as int, "px")[..])
+	move ~= if right > c[2] - 8.0 { c[2] - 8.0 - right } else { 0.0 }
+	if left + move < c[0] + 8.0: move = c[0] + 8.0 - left
+	move = round(move)
+	if abs(move - was) < 1.0: return
+	page::attr(menu, "data-shift", str(move as int)[..]); page::setstyle(menu, "transform", (if move == 0.0 { str("") } else { str("translate(", move as int, "px,0px)") })[..])
 acted(b int) byte[>..]: if dom::hasattr(b, "data-action") { str(dom::attrv(b, "data-action")) } else { str(dom::attrv(b, "data-thread-action")) }
 rank(act const byte[:]) int:
 	order := ["edit", "reply", "quote", "pin", "unpin", "react", "thread", "copy-link", "archive", "unarchive", "nsfw", "unnsfw", "delete"]
@@ -349,13 +358,16 @@ msg_menu(s core::Srv&, n int, x int, y int):
 			cr, ce := json::parse(s.chans[k].js[..], cd)
 			group := cr >= 0 && (core::gb(cd, cr, "is_group") || core::gi(cd, cr, "is_group") != 0)
 			if (s.chans[k].dm && group && core::gs(pd, pr, "read_receipts")[..] == "on") || (!s.chans[k].dm && core::gs(pd, pr, "channel_read_receipts")[..] == "on"): body.append(ctx_item("👁", "seen-by", "dm_receipts.seen_by")[..])
+	popup(id, n, x, y, body[..])
+popup(id int, n int, x int, y int, body const byte[:]):
+	menu_close()
 	MENU = dom::element("div")
 	MMSG = id; MNODE = n; MFIX = true; MX = x; MY = y
 	page::attr(MENU, "id", "message-context-menu")
 	page::attr(MENU, "class", "channel-ctx-menu")
 	page::attr(MENU, "style", str("left:", x, "px;top:", y, "px")[..])
 	dom::before(view::body(), MENU, 0)
-	page::fill(MENU, body[..])
+	page::fill(MENU, body)
 	dom::DIRTY = 1
 menu_fit():
 	if !MFIX || MENU == 0: return

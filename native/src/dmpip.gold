@@ -4,6 +4,7 @@ namespace dmpip
 use std, os, json
 
 ```he
+use modals
 use core
 use page
 use view
@@ -11,6 +12,7 @@ use vmsg
 use safe
 use vfmt
 use prefs
+use pipbox
 use usr
 use hv_dom
 use hv_input
@@ -22,6 +24,8 @@ PIN ~= 0.0
 OWN byte[>..] ~= []
 DRAFT byte[>..] ~= []
 PX ~= 0.0
+SVW ~= 0.0
+SVH ~= 0.0
 PY ~= 0.0
 PW ~= 420.0
 PH ~= 540.0
@@ -54,21 +58,8 @@ open(s core::Srv&, code const byte[:]):
 	dress(s, box)
 	if input() != 0: hin::focus(input(), false)
 load(s core::Srv&) bool:
-	saved := prefs::get(s, "pip.dm", "")
-	vals real[>..] ~= []
-	n ~= 0
-	b ~= 0
-	for i saved.len + 1:
-		if i == saved.len || (saved[i] as int) == 44:
-			v, ok := parse_int(saved[b..i])
-			if ok: vals.push(v as real); n += 1
-			b = i + 1
-	vw := layout::VW as real; vh := layout::VH as real
-	PW = if n == 4 { vals[2] } else { 420.0 }
-	PH = if n == 4 { vals[3] } else { 540.0 }
-	PW = max(320.0, min(PW, min(720.0, vw - 28.0))); PH = max(280.0, min(PH, vh - 28.0))
-	PX = if n == 4 { vals[0] } else { vw - PW - 20.0 }
-	PY = if n == 4 { vals[1] } else { vh - PH - 80.0 }
+	r := pipbox::fit(prefs::get(s, "pip.dm", "")[..], 420.0, 540.0, 320.0, 720.0, 280.0, 20.0, 80.0)
+	PX = r[0]; PY = r[1]; PW = r[2]; PH = r[3]; SVW = layout::VW as real; SVH = layout::VH as real
 	true
 place():
 	vw := layout::VW as real; vh := layout::VH as real
@@ -80,7 +71,6 @@ dress(s core::Srv&, sized bool):
 	hin::binddraft(input(), DRAFT, str(s.base, "\n", s.uid, "\npip/", s.pip)[..])
 	if input() != 0: page::attr(input(), "data-submit", "1")
 	header(s, k)
-	grip()
 	sd json::Doc ~= json::Doc{}
 	sr, se := json::parse(s.settings[..], sd)
 	banner := core::gs(sd, sr, "server_banner")
@@ -196,26 +186,17 @@ click(s core::Srv&, n int) bool:
 	else: return false
 	true
 drag(s core::Srv&):
-	d := hin::DOWN
+	d := hin::DOWN; p := panel()
+	if p != 0 && hin::SIZED == p: r := modal::rectof(p); hin::SIZED = 0; PX = r[0]; PY = r[1]; PW = r[2] - r[0]; PH = r[3] - r[1]; pipbox::keep(s, "pip.dm", PX, PY, PW, PH, false)
 	if d == 0 || !inside(d):
-		if GRAB > 0: prefs::set(s, "pip.dm", str(PX as int, ",", PY as int, ",", PW as int, ",", PH as int)[..])
+		if GRAB > 0: pipbox::keep(s, "pip.dm", PX, PY, PW, PH, true)
 		GRAB = 0
 		return
 	mx := hin::MX / hin::SC; my := hin::MY / hin::SC
 	if GRAB == 0:
-		GRAB = if mx > PX + PW - 14.0 && my > PY + PH - 14.0 { 2 } else if dom::up_cls(d, "dm-pip-header") != 0 && dom::up_cls(d, "icon-btn") == 0 { 1 } else { -1 }
-		GX = if GRAB == 2 { mx - PW } else { mx - PX }
-		GY = if GRAB == 2 { my - PH } else { my - PY }
+		GRAB = if dom::up_cls(d, "dm-pip-header") != 0 && dom::up_cls(d, "icon-btn") == 0 { 1 } else { -1 }
+		GX = mx - PX; GY = my - PY
 	if GRAB == 1 && (mx - GX != PX || my - GY != PY): PX = mx - GX; PY = my - GY; place()
-	if GRAB == 2 && (mx - GX != PW || my - GY != PH):
-		PW = max(320.0, min(mx - GX, min(720.0, layout::VW as real - PX))); PH = max(280.0, min(my - GY, layout::VH as real - PY))
-		place()
-grip():
-	if page::el("dm-pip-grip") != 0 || panel() == 0: return
-	g := dom::element("div")
-	page::attr(g, "id", "dm-pip-grip")
-	page::attr(g, "style", "position:absolute;right:1px;bottom:1px;width:10px;height:10px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 0 45%,var(--text-muted) 45% 55%,transparent 55% 70%,var(--text-muted) 70% 80%,transparent 80%)")
-	dom::before(panel(), g, 0)
 step(s core::Srv&):
 	if OWN[..] != s.base[..]:
 		if OWN.len > 0: hide()
@@ -223,6 +204,7 @@ step(s core::Srv&):
 		if s.pip.len > 0: box := load(s); dress(s, box)
 	if s.pip.len == 0: return
 	if s.pip[..] == s.cur[..]: close(s); return
+	if SVW != layout::VW as real || SVH != layout::VH as real: load(s); place()
 	render(s)
 	list := page::el("dm-pip-messages")
 	if clock() < PIN && list != 0 && hin::fromend(list) > 0.5: hin::scrollend(list, 0.0)

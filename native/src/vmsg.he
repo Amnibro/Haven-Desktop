@@ -381,7 +381,7 @@ message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler co
 	iso := core::gs(d, root, "created_at")
 	e2e := starts_with(core::gs(d, root, "content")[..], "{\"v\":") || m.raw.len > 0
 	nsfw := mx::yes(d, root, "nsfw")
-	edited := if m.edited { str("<span class=\"edited-tag\" title=\"", vfmt::e(page::t1("app.messages.edited_at", "date", datetext(m.at)[..])[..])[..], "\">", tr("app.messages.edited")[..], "</span>") } else { str("") }
+	edited := editmark(m, d, root)
 	pinned := if m.pinned { str("<span class=\"pinned-tag\" title=\"", tr("app.messages.pinned")[..], "\">📌</span>") } else { str("") }
 	archived := if m.arch { str("<span class=\"archived-tag\" title=\"", tr("app.messages.protected")[..], "\">🛡️</span>") } else { str("") }
 	status := mx::slot(d, root, m, e2e); hush := mx::hushed(d, root); ghost := mx::ghost(d, root); mark := mx::badge(d, root)
@@ -456,3 +456,4 @@ list(s core::Srv&) byte[>..]:
 	if r.dm: o.append(safe::notices(s)[..])
 	for i s.msgs.len: o.append(mx::line(s, s.msgs[i].id)[..]); o.append(message(s, i, w, r, copylabel[..], spoiler[..])[..])
 	o
+editmark(m core::Msg&, d json::Doc&, root int) byte[>..]: if m.edited { str("<span class=\"edited-tag\" title=\"", vfmt::e(page::t1("app.messages.edited_at", "date", fulltext(core::iso(core::gs(d, root, "edited_at")[..]))[..])[..]), "\">", tr("app.messages.edited"), "</span>") } else { str("") }

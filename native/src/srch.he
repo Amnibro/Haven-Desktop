@@ -1,0 +1,491 @@
+namespace srch
+use app
+use core
+use ctl
+use ivl
+use lprev
+use mem
+use mlg
+use modals
+use page
+use panels
+use prefs
+use tstamp
+use usr
+use vfmt
+use view
+use vmsg
+use hv_dom
+use hv_input
+use hv_layout
+use json
+use gfx
+use net.sio
+struct State { key byte[>..] = [], open bool = false, query byte[>..] = [], res core::Msg[>..] = [], page int = 1, top real = 0.0, stale bool = false, sort byte[>..] = [], total int = 0, local bool = false }
+struct Hold { node int, url byte[>..] }
+PUBLIC := "__public__"
+SIZE := 25
+ST State[>..] ~= []
+CON ~= false
+PAN ~= false
+POP ~= false
+LOADING ~= false
+FORCED ~= false
+CUR byte[>..] ~= []
+HOME byte[>..] ~= []
+WAIT real ~= 0.0
+FGEN ~= -1
+FREV ~= 0
+SLOW ~= 0
+SIG u64 ~= 0
+RGEN ~= -1
+LREV ~= -1
+BACK ~= 0
+SEEN real ~= 0.0
+DAY ~= 0
+ACTIVE byte[>..] ~= []
+TAGAT real ~= 0.0
+PA ~= -1
+PQ byte[>..] ~= []
+LATE real ~= 0.0
+LATEID ~= 0
+LATEC byte[>..] ~= []
+HOLDS Hold[>..] ~= []
+DCODE byte[>..] ~= []
+MENUED ~= false
+GEO ~= -1
+input() int: page::el("search-input")
+dmkey(k const byte[:]) bool: starts_with(k, "dm:")
+key(s core::Srv&) byte[>..]:
+	k := core::find_chan(s, s.cur[..])
+	return if k >= 0 && s.chans[k].dm { str("dm:", s.cur) } else { str(PUBLIC) }
+have(k const byte[:]) int:
+	for i ST.len: if ST[i].key[..] == k: return i as int
+	-1
+slot(k const byte[:]) int:
+	i := have(k)
+	if i >= 0: return i
+	ST.push(State{key: str(k), sort: str("newest")})
+	ST.len as int - 1
+query() byte[>..]: str(vfmt::trim(hin::value(input())[..]))
+con(on bool):
+	CON = on; panels::display("search-container", if on { "flex" } else { "none" })
+	if on: page::attr(input(), "data-submit", "1"); page::attr(page::el("search-page-input"), "data-submit", "1"); page::attr(page::el("sfp-date-input"), "data-submit", "1")
+pan(s core::Srv&, on bool):
+	PAN = on; panels::display("search-panel", if on { "flex" } else { "none" })
+	bar := page::el("right-sidebar")
+	if on && bar != 0 && dom::iscls(bar, "collapsed"): FORCED = true; panels::sidebar(false)
+	if !on && FORCED: FORCED = false; panels::sidebar(prefs::get(s, "haven-sidebar-collapsed", "0")[..] == "1")
+load(s core::Srv&, on bool):
+	LOADING = on
+	if on: pan(s, true)
+	panels::display("search-panel-loading", if on { "flex" } else { "none" })
+toggle(s core::Srv&):
+	k := key(s); i := have(k[..])
+	if i >= 0 && ST[i].open: close(s); return
+	j := slot(k[..]); ST[j].open = true
+	con(true); hin::setvalue(input(), ST[j].query[..]); hin::focus(input(), false)
+	render(s); popsync(s)
+find(s core::Srv&):
+	con(true); hin::focus(input(), false)
+close(s core::Srv&):
+	k := key(s); i := have(k[..])
+	if i >= 0: remove_at(ST, i)
+	if !dmkey(k[..]): s.found.clear(); s.stotal = 0; s.fseq += 1; s.ffil.clear()
+	WAIT = 0.0; load(s, false); pan(s, false); con(false); hin::setvalue(input(), "")
+	if hin::FOCUSED == input(): hin::focus(0, false)
+	pop(false)
+hide(s core::Srv&) bool:
+	if !CON && !PAN: return false
+	i := have(key(s)[..])
+	if i >= 0: ST[i].open = false
+	WAIT = 0.0; load(s, false); pan(s, false); con(false); pop(false)
+	if hin::FOCUSED == input(): hin::focus(0, false)
+	true
+run(s core::Srv&, q const byte[:]):
+	k := key(s); j := slot(k[..]); WAIT = 0.0
+	ST[j].open = true; ST[j].query = str(q); ST[j].stale = false
+	if !dmkey(k[..]): load(s, true); core::search(s, q, 1, ST[j].sort[..]); return
+	ST[j].local = true; ST[j].res.clear(); ST[j].page = 1; ST[j].top = 0.0; low := vfmt::lower(q); i ~= s.msgs.len as int
+	while i > 0 && ST[j].res.len < 50:
+		i -= 1
+		if ::find(vfmt::lower(s.msgs[i].text[..])[..], low[..]) >= 0: ST[j].res.push(copy(s.msgs[i]))
+	ST[j].total = ST[j].res.len as int
+	render(s)
+typed(s core::Srv&): WAIT = clock() + 0.4
+settle(s core::Srv&):
+	WAIT = 0.0; q := query(); n ~= 0
+	for c q: if (c & 0xC0) != 0x80: n += 1
+	if n == 0: load(s, false); pan(s, false); return
+	if n >= (if dmkey(key(s)[..]) { 2 } else { s.fmin }): run(s, q[..])
+enter(s core::Srv&):
+	q := query()
+	if q.len > 0: remember(s, q[..]); run(s, q[..])
+pages(j int) int: max(1, (ST[j].total + SIZE - 1) / SIZE)
+turn(s core::Srv&, to int):
+	j := have(key(s)[..])
+	if j < 0: return
+	p := clamp(to, 1, pages(j))
+	if p == ST[j].page: hin::setvalue(page::el("search-page-input"), str(p)[..]); return
+	if ST[j].local: ST[j].page = p; ST[j].top = 0.0; render(s); return
+	q := copy(ST[j].query); how := copy(ST[j].sort)
+	load(s, true); core::search(s, q[..], p, how[..])
+here() int:
+	j := have(KEYED[..])
+	if j < 0: return 1
+	ST[j].page
+KEYED byte[>..] ~= []
+typedpage(s core::Srv&):
+	o byte[>..] ~= []
+	for c hin::value(page::el("search-page-input")): if c >= '0' && c <= '9': o.push(c)
+	turn(s, if o.len == 0 { here() } else { ctl::num(o[..]) })
+received(s core::Srv&):
+	j := slot(PUBLIC)
+	ST[j].open = true; ST[j].local = false; ST[j].total = s.stotal; ST[j].page = max(s.spage, 1); ST[j].top = 0.0; ST[j].stale = false
+	if s.fquery.len > 0: ST[j].query = copy(s.fquery)
+	LOADING = false; panels::display("search-panel-loading", "none")
+	if !dmkey(key(s)[..]): render(s)
+chips(s core::Srv&) byte[>..]:
+	o byte[>..] ~= []; d json::Doc ~= json::Doc{}
+	if s.ffil.len == 0: return o
+	root, err := json::parse(s.ffil[..], d)
+	if root < 0: return o
+	for k ["from", "in", "has", "pinned", "after", "before", "during", "tag", "mentions", "reactions"]:
+		v := core::gs(d, root, k)
+		if v.len == 0 || (k == "pinned" && v[..] != "true"): continue
+		o.append(str(if o.len > 0 { " " } else { "" }, "<span class=\"search-filter-tag\">", if k == "pinned" { str("pinned") } else if k == "mentions" || k == "reactions" { str(k, ":me") } else { str(k, ":", if k == "in" { "#" } else { "" }, vfmt::e(v[..])) }, "</span>")[..])
+	o
+wordy(c byte) bool: (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+phrase(q const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < q.len:
+		e ~= 0; tag ~= false
+		if i == 0 || !wordy(q[i - 1]):
+			for k ["from", "in", "has", "pinned", "before", "after", "during", "tag", "mentions"]:
+				if e == 0 && i + k.len + 1 < q.len && q[i + k.len] == ':' && q[i + k.len + 1] != ' ' && vfmt::lower(q[i..i + k.len])[..] == k: e = i as int + k.len as int + 1; tag = k == "tag"
+		if e == 0: o.push(q[i]); i += 1; continue
+		shut := if tag && q[e] == '"' { ::find(q[e + 1..q.len], "\"") } else { -1 }
+		if shut >= 0: e += shut + 2
+		else: while e < q.len && q[e] != ' ': e += 1
+		i = e
+	str(vfmt::trim(o[..]))
+same(h const byte[:], i int, low const byte[:]) bool:
+	if i + low.len as int > h.len as int: return false
+	for k low.len:
+		c := h[i + k]
+		if (if c >= 'A' && c <= 'Z' { (c + 32) as byte } else { c }) != low[k]: return false
+	true
+unit(h const byte[:], i int) int:
+	if h[i] != '&': return 1
+	for k 10: if i + k as int < h.len as int && h[i + k] == ';': return k as int + 1
+	1
+dress(s core::Srv&, h const byte[:], q const byte[:]) byte[>..]:
+	o byte[>..] ~= []; low := vfmt::lower(vfmt::e(phrase(q)[..])[..]); href byte[>..] ~= []; seen byte[>..][>..] ~= []; hush := lprev::opt(s, "hide-embeds-toggle"); more := vfmt::e(page::tr("header.search_load_embed")[..])
+	i ~= 0; deep ~= 0
+	while i < h.len as int:
+		if h[i] != '<':
+			if deep == 0 && low.len > 0 && same(h, i, low[..]): o.append("<mark>"); o.append(h[i..i + low.len as int]); o.append("</mark>"); i += low.len as int; continue
+			u := unit(h, i); o.append(h[i..i + u]); i += u; continue
+		e ~= i + 1
+		while e < h.len as int && h[e] != '>': e += 1
+		e = min(e + 1, h.len as int); tag := h[i..e]; o.append(tag); i = e
+		for w ["a", "code", "pre", "mark"]:
+			if starts_with(tag, str("<", w, " ")[..]) || tag == str("<", w, ">")[..]: deep += 1
+			if tag == str("</", w, ">")[..]: deep = max(deep - 1, 0)
+		if starts_with(tag, "<a ") && ::find(tag, "nofollow") >= 0:
+			at := ::find(tag, "href=\"")
+			if at >= 0: fin := ::find(tag[at + 6..tag.len], "\""); href = str(tag[at + 6..at + 6 + max(fin, 0)])
+		if tag == "</a>" && href.len > 0:
+			link := lprev::unamp(href[..]); old ~= false; href.clear()
+			for x seen: if x[..] == link[..]: old = true
+			if !hush && !old && !lprev::skip(s, link[..]): seen.push(copy(link)); o.append(str("<button type=\"button\" class=\"search-load-embed\" data-url=\"", vfmt::e(link[..]), "\">", more, "</button>")[..])
+	o
+rows(s core::Srv&, l core::Msg[>..]&, from int, to int, q const byte[:]) byte[>..]:
+	o byte[>..] ~= []; copylabel := page::tr("common.copy"); spoiler := page::tr("app.messages.spoiler"); i ~= from
+	while i < to:
+		d json::Doc ~= json::Doc{}; root, err := json::parse(l[i].js[..], d)
+		name := usr::nick(s, l[i].uid, l[i].user[..]); n := if root >= 0 { core::gi(d, root, "thread_count") } else { 0 }
+		o.append(str("<div class=\"search-result-item\" data-msg-id=\"", l[i].id, "\" data-user-id=\"", l[i].uid, "\" data-channel-code=\"", vfmt::e(l[i].chan[..]), "\">")[..])
+		if l[i].chan.len > 0: o.append(str("<div class=\"search-result-channel\">#", vfmt::e((if l[i].cname.len > 0 { copy(l[i].cname) } else { copy(l[i].chan) })[..]), " <span class=\"search-result-channel-code\">(", vfmt::e(l[i].chan[..]), ")</span></div>")[..])
+		o.append(str(panels::who(l[i], name[..], "search-result-author"), "<span class=\"search-result-time\">", vmsg::stamp(l[i].at), "</span>")[..])
+		if n > 0: o.append(str("<span class=\"search-result-thread\" title=\"", vfmt::e(page::t1("header.search_thread_replies", "count", str(n)[..])[..]), "\">🧵 ", n, "</span>")[..])
+		body := vfmt::format(l[i].text[..], copylabel[..], spoiler[..])
+		o.append(str("<div class=\"message-content search-result-content\">", dress(s, body[..], q), "</div>", if root >= 0 { vmsg::tags(d, root) } else { str("") }, "</div>")[..])
+		i += 1
+	o
+render(s core::Srv&):
+	k := key(s); j := have(k[..]); HOLDS.clear(); KEYED = copy(k)
+	if j < 0 || !ST[j].open: pan(s, false); return
+	pan(s, true); old := ST[j].stale; list := page::el("search-panel-list")
+	panels::display("search-panel-banner", if old { "flex" } else { "none" })
+	if old: page::fill(list, ""); page::fill(page::el("search-panel-count"), ""); panels::display("search-panel-pager", "none"); return
+	l := if ST[j].local { copy(ST[j].res) } else { copy(s.found) }
+	total := ST[j].total; all := pages(j); at := ST[j].page; q := copy(ST[j].query)
+	head := page::t1(if total == 1 { "header.search_results_one" } else { "header.search_results_other" }, "count", str(total)[..])
+	tags := if ST[j].local { str("") } else { chips(s) }
+	page::fill(page::el("search-panel-count"), str(page::sub(head[..], "query", vfmt::e(q[..])[..]), if ST[j].local { str(" <span class=\"search-filter-tag\">", vfmt::e(page::tr("header.search_dm_local_tag")[..]), "</span>") } else { str("") }, if tags.len > 0 { str("<div class=\"search-filter-tags\">", tags, "</div>") } else { str("") })[..])
+	from := if ST[j].local { min((at - 1) * SIZE, l.len as int) } else { 0 }; to := if ST[j].local { min(at * SIZE, l.len as int) } else { l.len as int }
+	page::fill(list, (if to <= from { str("<p class=\"muted-text\" style=\"padding:12px\">", vfmt::e(page::tr("header.search_no_results")[..]), "</p>") } else { rows(s, l, from, to, q[..]) })[..])
+	panels::display("search-panel-pager", if all > 1 { "flex" } else { "none" })
+	box := page::el("search-page-input")
+	if box != 0 && hin::FOCUSED != box: hin::setvalue(box, str(at)[..])
+	page::text(page::el("search-page-total"), page::t1("header.search_page_of", "pages", str(all)[..])[..])
+	panels::flag("search-page-prev", at <= 1); panels::flag("search-page-next", at >= all)
+	BACK = 3; dom::DIRTY = 1
+switched(s core::Srv&):
+	CUR = copy(s.cur); WAIT = 0.0; LOADING = false; panels::display("search-panel-loading", "none")
+	k := key(s); j := have(k[..])
+	if !dmkey(k[..]) && s.cur.len > 0: HOME = copy(s.cur)
+	if j >= 0 && ST[j].open: con(true); hin::setvalue(input(), ST[j].query[..]); render(s)
+	else: pan(s, false); con(false); hin::setvalue(input(), "")
+	popsync(s)
+stale(s core::Srv&):
+	j := have(PUBLIC)
+	if j < 0: SIG = 0; RGEN = s.rolled; return
+	if s.rev == LREV && RGEN == s.rolled: return
+	LREV = s.rev; sum u64 ~= 1
+	for i s.chans.len: sum += hash(s.chans[i].code[..]) as u64
+	moved := (SIG != 0 && SIG != sum) || RGEN != s.rolled; SIG = sum; RGEN = s.rolled
+	if !moved || !ST[j].open || (s.found.len == 0 && ST[j].query.len == 0): return
+	ST[j].stale = true; s.found.clear()
+	if !dmkey(key(s)[..]): render(s)
+pop(on bool):
+	POP = on; panels::display("search-filter-popover", if on { "flex" } else { "none" }); GEO = -1
+popsync(s core::Srv&):
+	on := CON && !dmkey(key(s)[..])
+	panels::display("search-filter-btn", if on { "" } else { "none" }); pop(on)
+	if on: root(s)
+sorts(s core::Srv&):
+	j := have(key(s)[..]); how := if j >= 0 { copy(ST[j].sort) } else { str("newest") }
+	l int[>..] ~= []; modal::all(page::el("sfp-sort"), "sfp-sort-btn", l)
+	for n l: page::cls(n, "active", dom::attrv(n, "data-sort") == how[..])
+recents(s core::Srv&) byte[>..][>..]:
+	o byte[>..][>..] ~= []; raw := prefs::get(s, "haven_recent_searches", "[]"); d json::Doc ~= json::Doc{}
+	root, err := json::parse(raw[..], d)
+	if root < 0: return o
+	c ~= core::kids(d, root)
+	while c >= 0:
+		t, ok := json::as_string(d, c)
+		if ok: o.push(str(t))
+		c = d.nodes[c].next
+	o
+remember(s core::Srv&, q const byte[:]):
+	if dmkey(key(s)[..]): return
+	o byte[>..] ~= []; o.push('['); o.append(core::jq(q)[..]); n ~= 1
+	for x recents(s): if x[..] != q && n < 6: o.push(','); o.append(core::jq(x[..])[..]); n += 1
+	o.push(']'); prefs::set(s, "haven_recent_searches", o[..])
+root(s core::Srv&):
+	ACTIVE.clear(); TAGAT = 0.0; panels::display("sfp-root", "flex"); panels::display("sfp-picker", "none"); sorts(s)
+	l := recents(s); o byte[>..] ~= []
+	if query().len > 0 || l.len == 0: panels::display("sfp-recent", "none"); page::fill(page::el("sfp-recent"), ""); return
+	o.append(str("<span class=\"sfp-label\">", vfmt::e(page::tr("header.recent")[..]), "</span>")[..])
+	for x l: o.append(str("<button type=\"button\" class=\"sfp-recent-item\" data-q=\"", vfmt::e(x[..]), "\">", vfmt::e(x[..]), "</button>")[..])
+	panels::display("sfp-recent", "flex"); page::fill(page::el("sfp-recent"), o[..])
+dated(k const byte[:]) bool: k == "before" || k == "after" || k == "during"
+picker(s core::Srv&, kind const byte[:]):
+	if kind == "pinned": append(s, "pinned:true"); return
+	ACTIVE = str(kind); day := dated(kind)
+	panels::display("sfp-root", "none"); panels::display("sfp-picker", "flex"); panels::display("sfp-filter-input", if day { "none" } else { "" }); panels::display("sfp-date-wrap", if day { "flex" } else { "none" })
+	box := page::el(if day { "sfp-date-input" } else { "sfp-filter-input" })
+	hin::setvalue(box, ""); hin::focus(box, false)
+	if day: page::fill(page::el("sfp-list"), "") else: list(s, "")
+item(token const byte[:], label const byte[:], sub const byte[:]) byte[>..]: str("<div class=\"sfp-item\" data-token=\"", vfmt::e(token), "\"><span>", vfmt::e(label), "</span>", if sub.len > 0 { str("<span class=\"sfp-item-sub\">", vfmt::e(sub), "</span>") } else { str("") }, "</div>")
+none() byte[>..]: str("<div class=\"sfp-empty\">", vfmt::e(page::tr("header.filter_no_matches")[..]), "</div>")
+rank(p const byte[:], x const byte[:], y const byte[:], z const byte[:]) int:
+	best ~= 2
+	for w [x, y, z]: at := ::find(vfmt::lower(w)[..], p); if at == 0 { best = 0 } else if at > 0 { best = min(best, 1) }
+	best
+list(s core::Srv&, term const byte[:]):
+	if ACTIVE[..] == "tag": TAGAT = clock() + 0.25; PQ = str(vfmt::trim(term)); return
+	p := vfmt::lower(term); o byte[>..] ~= []; n ~= 0
+	if ACTIVE[..] == "from":
+		names byte[>..][>..] ~= []; ids int[>..] ~= []; logins byte[>..][>..] ~= []; lows byte[>..][>..] ~= []; known byte[>..][>..] ~= []
+		for i s.users.len: d json::Doc ~= json::Doc{}; r, err := json::parse(s.users[i].js[..], d); lows.push(vfmt::lower(s.users[i].name[..])); known.push(if r >= 0 { core::gs(d, r, "loginName") } else { str("") })
+		total := s.msgs.len + s.users.len; got byte[>..][>..] ~= []
+		for i total:
+			chat := i < s.msgs.len; at := if chat { s.msgs.len - 1 - i } else { i - s.msgs.len }
+			nm := if chat { copy(s.msgs[at].user) } else { copy(s.users[at].name) }; id := if chat { s.msgs[at].uid } else { s.users[at].id }
+			if nm.len == 0: continue
+			low := vfmt::lower(nm[..]); log ~= if chat { str("") } else { copy(known[at]) }
+			if log.len == 0: for w lows.len: if lows[w][..] == low[..]: log = copy(known[w])
+			if log.len == 0: log = copy(nm)
+			mark := vfmt::lower(log[..]); dup ~= false
+			for g got: if g[..] == mark[..]: dup = true
+			if dup: continue
+			got.push(mark); names.push(nm); ids.push(id); logins.push(log)
+		for pass 2:
+			for i names.len:
+				label := usr::nick(s, ids[i], names[i][..]); r := if p.len == 0 { 0 } else { rank(p[..], logins[i][..], label[..], names[i][..]) }
+				if r == pass as int && n < 100: n += 1; o.append(item(str("from:", logins[i])[..], label[..], str("@", logins[i])[..])[..])
+	if ACTIVE[..] == "in":
+		for i s.chans.len:
+			if s.chans[i].dm || s.chans[i].code.len == 0 || n >= 100 || !starts_with(vfmt::lower(s.chans[i].name[..])[..], p[..]): continue
+			show := core::chprop(s, i as int, "display_code"); n += 1
+			o.append(item(str("in:#", s.chans[i].code)[..], str("#", s.chans[i].name)[..], str("(", if show.len > 0 { copy(show) } else { copy(s.chans[i].code) }, ")")[..])[..])
+	if ACTIVE[..] == "has":
+		for h ["image", "file", "link", "video", "audio"]:
+			if !starts_with(h, p[..]): continue
+			n += 1; o.append(item(str("has:", h)[..], str([(h[0] - 32) as byte][..], h[1..h.len])[..], str("has:", h)[..])[..])
+	page::fill(page::el("sfp-list"), (if n == 0 { none() } else { copy(o) })[..]); dom::DIRTY = 1
+tagtoken(name const byte[:]) byte[>..]: (if ::find(name, " ") >= 0 || ::find(name, "\t") >= 0 { str("tag:\"", name, "\"") } else { str("tag:", name) })
+tagged(s core::Srv&, raw const byte[:]):
+	if ACTIVE[..] != "tag": return
+	d json::Doc ~= json::Doc{}; r, err := json::parse(raw, d); f := if r >= 0 { json::element(d, r, 0) } else { -1 }
+	if f >= 0 && core::gs(d, f, "error")[..] == "rate_limited": return
+	o byte[>..] ~= []; n ~= 0; c ~= if f >= 0 { core::kids(d, json::member(d, f, "tags")) } else { -1 }
+	while c >= 0:
+		nm := core::gs(d, c, "name")
+		if n < 100: n += 1; o.append(item(tagtoken(nm[..])[..], nm[..], "")[..])
+		c = d.nodes[c].next
+	if n == 0: o = if PQ.len > 0 { str("<button type=\"button\" class=\"sfp-item sfp-search-removed\" data-token=\"", vfmt::e(tagtoken(PQ[..])[..]), "\">", vfmt::e(page::tr("tags.search_removed")[..]), "</button>") } else { none() }
+	page::fill(page::el("sfp-list"), o[..]); dom::DIRTY = 1
+append(s core::Srv&, token const byte[:]):
+	v ~= hin::value(input())
+	while v.len > 0 && v[v.len - 1] == ' ': v.pop()
+	hin::setvalue(input(), str(v, if v.len > 0 { " " } else { "" }, token, " ")[..]); hin::focus(input(), false)
+	root(s); q := query(); run(s, q[..])
+pickday(s core::Srv&):
+	v := hin::value(page::el("sfp-date-input"))
+	if v.len > 0 && ACTIVE.len > 0: append(s, str(ACTIVE, ":", v)[..])
+bytag(s core::Srv&, name const byte[:]):
+	con(true); t := tagtoken(name); hin::setvalue(input(), t[..]); run(s, t[..]); popsync(s)
+mentions(a app::App&, kind const byte[:]):
+	k := core::find_chan(a.srv[a.at], a.srv[a.at].cur[..])
+	if k < 0 || a.srv[a.at].chans[k].dm:
+		to ~= -1
+		for i a.srv[a.at].chans.len: if !a.srv[a.at].chans[i].dm && a.srv[a.at].chans[i].code.len > 0 && (to < 0 || a.srv[a.at].chans[i].code[..] == HOME[..]): to = i as int
+		if to < 0: return
+		code := copy(a.srv[a.at].chans[to].code); ctl::enter(a, code[..]); switched(a.srv[a.at])
+	con(true); t := str(kind, ":me"); hin::setvalue(input(), t[..]); run(a.srv[a.at], t[..]); popsync(a.srv[a.at])
+jump(a app::App&, code const byte[:], id int):
+	if code.len == 0 || code == a.srv[a.at].cur[..]: core::jump(a.srv[a.at], id); return
+	LATEC = str(code); LATEID = id; LATE = clock() + 0.6; to := str(code); ctl::enter(a, to[..])
+embed(s core::Srv&, b int):
+	u := str(dom::attrv(b, "data-url")); box := dom::element("div")
+	dom::before(dom::NODES[b].up as int, box, b); dom::drop(b); HOLDS.push(Hold{node: box, url: u}); dom::DIRTY = 1
+outside(n int):
+	if POP && dom::upid(n, "search-container") == 0 && dom::upid(n, "search-toggle-btn") == 0 && dom::up_attr(n, "data-tag") == 0: pop(false)
+click(a app::App&, n int) bool:
+	if modal::named(n, "search-toggle-btn"): toggle(a.srv[a.at]); return true
+	if modal::named(n, "search-close-btn") || modal::named(n, "search-panel-close"): close(a.srv[a.at]); return true
+	if modal::named(n, "search-page-prev") || modal::named(n, "search-page-next"): turn(a.srv[a.at], here() + (if modal::named(n, "search-page-prev") { -1 } else { 1 })); return true
+	if modal::named(n, "mentions-btn"): mentions(a, "mentions"); return true
+	if modal::named(n, "reactions-btn"): mentions(a, "reactions"); return true
+	if modal::named(n, "search-rerun-btn"):
+		j := have(key(a.srv[a.at])[..])
+		if j >= 0 && ST[j].query.len > 0: q := copy(ST[j].query); run(a.srv[a.at], q[..])
+		return true
+	if modal::named(n, "search-filter-btn"): show := !POP; pop(show); if show { root(a.srv[a.at]) }; return true
+	if n == input(): if !POP && !dmkey(key(a.srv[a.at])[..]) { pop(true); root(a.srv[a.at]) }; return false
+	if modal::named(n, "sfp-back"): root(a.srv[a.at]); return true
+	if modal::named(n, "sfp-date-apply"): pickday(a.srv[a.at]); return true
+	c := modal::owner(n, "data-sfp-filter")
+	if c != 0: kind := str(dom::attrv(c, "data-sfp-filter")); picker(a.srv[a.at], kind[..]); return true
+	o := dom::up_cls(n, "sfp-sort-btn")
+	if o != 0:
+		j := slot(key(a.srv[a.at])[..]); ST[j].sort = str(dom::attrv(o, "data-sort")); sorts(a.srv[a.at])
+		if ST[j].query.len > 0: q := copy(ST[j].query); run(a.srv[a.at], q[..])
+		return true
+	r := dom::up_cls(n, "sfp-recent-item")
+	if r != 0: q := str(dom::attrv(r, "data-q")); hin::setvalue(input(), q[..]); hin::focus(input(), false); pop(false); remember(a.srv[a.at], q[..]); run(a.srv[a.at], q[..]); return true
+	i := dom::up_cls(n, "sfp-item")
+	if i != 0: t := str(dom::attrv(i, "data-token")); append(a.srv[a.at], t[..]); return true
+	e := dom::up_cls(n, "search-load-embed")
+	if e != 0: embed(a.srv[a.at], e); return true
+	g := dom::up_cls(n, "message-tag")
+	if g != 0 && dom::hasattr(g, "data-tag"): t := str(dom::attrv(g, "data-tag")); bytag(a.srv[a.at], t[..]); return true
+	w := dom::up_cls(n, "search-result-item")
+	if w == 0: return false
+	m ~= n
+	while m != 0 && m != w:
+		t := dom::tagname(m)
+		if t == "a" || t == "img" || t == "video" || t == "audio" || t == "summary": return false
+		for x ["chat-image", "file-video", "file-audio", "link-preview", "search-result-thread", "spoiler", "code-copy-btn"]: if dom::iscls(m, x): return false
+		m = dom::NODES[m].up as int
+	code := str(dom::attrv(w, "data-channel-code")); jump(a, code[..], ctl::num(dom::attrv(w, "data-msg-id"))); true
+shares(s core::Srv&, code const byte[:]) bool:
+	k := core::find_chan(s, code)
+	if k < 0 || s.chans[k].dm: return false
+	d json::Doc ~= json::Doc{}; r, err := json::parse(s.chans[k].js[..], d)
+	r >= 0 && core::gi(d, r, "is_private") == 0 && core::gs(d, r, "code_visibility")[..] != "private"
+context(s core::Srv&, n int, x int, y int) bool:
+	w := dom::up_cls(n, "search-result-item")
+	if w == 0 || hin::COPIED.len > 0: return false
+	m ~= n
+	while m != 0 && m != w:
+		if dom::tagname(m) == "video" || dom::tagname(m) == "audio" || dom::iscls(m, "chat-image") || dom::iscls(m, "file-video") || dom::iscls(m, "file-audio"): return false
+		m = dom::NODES[m].up as int
+	me := vmsg::me(s); code := str(dom::attrv(w, "data-channel-code")); at := if code.len > 0 { copy(code) } else { copy(s.cur) }
+	link := shares(s, at[..]); del := dom::attrv(w, "data-user-id") == str(s.uid)[..] || me.admin || me.level >= 25 || vmsg::has(me, "delete_message")
+	if !link && !del: return true
+	o byte[>..] ~= []
+	if link: o.append(modal::ctx_item("🔗", "s-link", "msg_toolbar.copy_link")[..])
+	if link && del: o.append(modal::SEP)
+	if del: o.append(modal::ctx_item("🗑️", "s-del", "msg_toolbar.delete", true)[..])
+	DCODE = copy(at); MENUED = true; modal::popup(ctl::num(dom::attrv(w, "data-msg-id")), w, x, y, o[..]); true
+act(s core::Srv&, what const byte[:], id int) bool:
+	if what == "s-link": share(s, DCODE[..], id); return true
+	if what != "s-del": return false
+	if !mlg::noted(s, 7, id): confirm(id, "")
+	true
+share(s core::Srv&, code const byte[:], id int = 0):
+	ivl::ask(s)
+	if !shares(s, code): panels::toast(page::tr("toasts.channel_link_unavailable")[..], "error"); return
+	gfx::set_clipboard(str(ivl::origin(s), "/app.html?channel=", code, if id > 0 { str("&message=", id) } else { str("") })[..])
+	panels::toast(page::tr(if id > 0 { "toasts.message_link_copied" } else { "toasts.channel_link_copied" })[..], "success")
+confirm(id int, note const byte[:]): mem::askfor(str("srdel|", id, "|", DCODE)[..], page::tr("confirm.delete_message")[..], note, page::tr("msg_toolbar.delete")[..], true, false, "")
+erase(s core::Srv&, v const byte[:]):
+	at := ::find(v, "|")
+	if at > 0: net::sio_emit(s.ss[0], "delete-message", str("{\"messageId\":", v[0..at], ",\"channelCode\":", core::jq(v[at + 1..v.len]), "}")[..])
+changed(s core::Srv&, n int) bool:
+	if n == 0: return false
+	if n == input(): typed(s); if POP && ACTIVE.len == 0 { root(s) }; return true
+	if n != 0 && n == page::el("sfp-filter-input"): v := hin::value(n); list(s, v[..]); return true
+	false
+submit(s core::Srv&, n int) bool:
+	if n == 0: return false
+	if n == input(): enter(s); return true
+	if n != 0 && n == page::el("sfp-date-input"): pickday(s); return true
+	if n != page::el("search-page-input"): return false
+	hin::focus(0, false); true
+blur(s core::Srv&, n int) bool:
+	if n == 0 || n != page::el("search-page-input"): return false
+	typedpage(s); true
+step(s core::Srv&):
+	if CUR[..] != s.cur[..]: switched(s)
+	if FGEN < 0: FGEN = s.foundgen; FREV = s.foundrev; SLOW = s.fslow
+	if s.foundgen != FGEN: FGEN = s.foundgen; FREV = s.foundrev; received(s)
+	if s.foundrev != FREV:
+		FREV = s.foundrev; j := have(PUBLIC)
+		if j >= 0: ST[j].total = s.stotal; if ST[j].open && !dmkey(key(s)[..]): render(s)
+	if s.fslow != SLOW: SLOW = s.fslow; load(s, false); if CON || PAN { panels::toast(page::tr("header.search_rate_limited")[..], "error") }
+	while s.gone.len > 0:
+		id := s.gone[0]; remove_at(s.gone, 0)
+		for j ST.len:
+			at ~= -1
+			for i ST[j].res.len: if ST[j].res[i].id == id: at = i as int
+			if at >= 0: remove_at(ST[j].res, at); ST[j].total = ST[j].res.len as int; if ST[j].key[..] == KEYED[..] && ST[j].open: BACK = -1
+		if BACK < 0: render(s)
+	stale(s)
+	if WAIT > 0.0 && clock() >= WAIT: settle(s)
+	if TAGAT > 0.0 && clock() >= TAGAT && s.ss.len > 0: TAGAT = 0.0; if ACTIVE[..] == "tag" { PA = net::sio_call(s.ss[0], "search-upload-tags", str("{\"query\":", core::jq(PQ[..]), ",\"code\":", core::jq(s.cur[..]), "}")[..]) }
+	if PA >= 0: b byte[>..] ~= []; if net::sio_ack(s.ss[0], PA, b) { PA = -1; tagged(s, b[..]) }
+	if LATE > 0.0 && clock() >= LATE: LATE = 0.0; if s.cur[..] == LATEC[..] { core::jump(s, LATEID) }
+	h ~= 0
+	while h < HOLDS.len:
+		u := copy(HOLDS[h].url); node := HOLDS[h].node; html := lprev::card(s, u[..], 0)
+		if html.len == 0: h += 1; continue
+		remove_at(HOLDS, h); page::fill(node, html[..]); dom::DIRTY = 1
+	if mlg::TELL == 7: mlg::TELL = 0; note := copy(mlg::NOTE); confirm(mlg::GID, note[..])
+	if PAN: scrolls()
+	day := (tstamp::localsecs(time() as int) / 86400) as int
+	if day != DAY: old := DAY; DAY = day; if PAN && old != 0 { render(s) }
+	if POP && GEO != page::GEOMETRY: modal::column(page::el("search-filter-popover")); GEO = page::GEOMETRY
+scrolls():
+	list := page::el("search-panel-list"); b := layout::boxof(list); j := have(KEYED[..])
+	if b == 0 || j < 0: return
+	if BACK > 0: BACK -= 1; if BACK == 0 { layout::scroll(list, 0.0, ST[j].top); dom::DIRTY = 1 }; return
+	x, y := layout::scrolled(b)
+	if MENUED && y != SEEN: MENUED = false; modal::menu_close()
+	SEEN = y; ST[j].top = y
+reset(): ST.clear(); CON = false; PAN = false; POP = false; LOADING = false; FORCED = false; CUR.clear(); HOME.clear(); KEYED.clear(); WAIT = 0.0; FGEN = -1; SIG = 0; RGEN = -1; LREV = -1; BACK = 0; ACTIVE.clear(); TAGAT = 0.0; PA = -1; LATE = 0.0; HOLDS.clear(); MENUED = false; GEO = -1

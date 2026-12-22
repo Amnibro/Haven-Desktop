@@ -33,21 +33,10 @@ among(l const int[:], id int) bool:
 	false
 two(n int) byte[>..]: str(if n < 10 { "0" } else { "" }, n)
 yes(d json::Doc&, n int, k const byte[:]) bool: core::gb(d, n, k)
-swap(js const byte[:], key const byte[:], raw const byte[:]) byte[>..]:
-	d json::Doc ~= json::Doc{}; r, e := json::parse(js, d)
-	if r < 0: return str(js)
-	o byte[>..] ~= []; o.push('{')
-	if raw.len > 0: o.append(str(core::jq(key)[..], ":", raw)[..])
-	c ~= core::kids(d, r)
-	while c >= 0:
-		if json::name_of(d, c) != key:
-			o.append(str(if o.len > 1 { "," } else { "" }, core::jq(json::name_of(d, c))[..], ":")[..]); json::format_node(o, d, c)
-		c = d.nodes[c].next
-	o.push('}'); o
 edit(s core::Srv&, id int, key const byte[:], raw const byte[:]):
-	for i s.msgs.len: if s.msgs[i].id == id: s.msgs[i].js = swap(s.msgs[i].js[..], key, raw); s.msgs[i].hw = 0.0
-	for i s.side.len: if s.side[i].id == id: s.side[i].js = swap(s.side[i].js[..], key, raw)
-	for i s.pipm.len: if s.pipm[i].id == id: s.pipm[i].js = swap(s.pipm[i].js[..], key, raw); s.pipgen += 1
+	for i s.msgs.len: if s.msgs[i].id == id: s.msgs[i].js = core::jput(s.msgs[i].js[..], key, raw); s.msgs[i].hw = 0.0
+	for i s.side.len: if s.side[i].id == id: s.side[i].js = core::jput(s.side[i].js[..], key, raw)
+	for i s.pipm.len: if s.pipm[i].id == id: s.pipm[i].js = core::jput(s.pipm[i].js[..], key, raw); s.pipgen += 1
 	s.rev += 1; dom::DIRTY = 1
 source(s core::Srv&, id int) byte[>..]:
 	for i s.msgs.len: if s.msgs[i].id == id: return str(s.msgs[i].js[..])
@@ -235,14 +224,14 @@ regrip(js const byte[:], rid int, on bool) byte[>..]:
 		if ok && v as int != rid: o.append(str(if o.len > 1 { "," } else { "" }, v as int)[..])
 		c = d.nodes[c].next
 	if on: o.append(str(if o.len > 1 { "," } else { "" }, rid)[..])
-	o.push(']'); swap(js, "roleMenu", swap(core::node(d, rm)[..], "held", o[..])[..])
+	o.push(']'); core::jput(js, "roleMenu", core::jput(core::node(d, rm)[..], "held", o[..])[..])
 menued(js const byte[:]) bool: find(js, "\"roleMenu\":{") >= 0
 own_role(s core::Srv&, rid int, on bool):
 	for i s.msgs.len: if menued(s.msgs[i].js[..]): s.msgs[i].js = regrip(s.msgs[i].js[..], rid, on); s.msgs[i].hw = 0.0
 	for i s.pipm.len: if menued(s.pipm[i].js[..]): s.pipm[i].js = regrip(s.pipm[i].js[..], rid, on); s.pipgen += 1
 	s.rev += 1; dom::DIRTY = 1
 official(s core::Srv&) bool: find(s.info[..], "\"officialMode\":true") >= 0
-setmode(s core::Srv&, on bool): s.info = swap(s.info[..], "officialMode", if on { "true" } else { "false" }); s.rev += 1; dom::DIRTY = 1
+setmode(s core::Srv&, on bool): s.info = core::jput(s.info[..], "officialMode", if on { "true" } else { "false" }); s.rev += 1; dom::DIRTY = 1
 arm(s core::Srv&, w vmsg::Me&, dm bool):
 	can := !dm && vmsg::has(w, "highlight_messages"); on := official(s); key := str(s.cur[..], "|", can, on)
 	if key[..] != REST[..]: REST = copy(key); s.loud = can && on
@@ -269,7 +258,7 @@ event(s core::Srv&, nm const byte[:], raw const byte[:]) bool:
 	else if nm == "official-mode-changed": setmode(s, yes(d, r, "officialMode"))
 	else:
 		js := source(s, id); jd json::Doc ~= json::Doc{}; jr, je := json::parse(js[..], jd); rm := json::member(jd, jr, "roleMenu"); p := core::node(d, json::member(d, r, "pickers"))
-		if core::obj(jd, rm) && p.len > 0: edit(s, id, "roleMenu", swap(core::node(jd, rm)[..], "pickers", p[..])[..])
+		if core::obj(jd, rm) && p.len > 0: edit(s, id, "roleMenu", core::jput(core::node(jd, rm)[..], "pickers", p[..])[..])
 	true
 row(n int) int:
 	m := dom::up_attr(n, "data-nsfw")

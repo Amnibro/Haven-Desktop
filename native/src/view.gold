@@ -4,6 +4,7 @@ namespace view
 use std, json, os
 
 ```he
+use panels
 use core
 use usr
 use pers
@@ -150,6 +151,7 @@ item(s core::Srv&, k int, sub bool, parent int, w vmsg::Me&, kids bool, hide boo
 	if c.vc > 0: o.append(str("<span class=\"channel-voice-indicator\"><span class=\"voice-icon\">🔊</span>", c.vc, "</span>")[..])
 	o.append(str("<button class=\"channel-more-btn\" title=\"", tr("channels.channel_options")[..], "\">⋯</button>")[..])
 	if c.unread > 0 && c.code[..] != s.cur[..]: o.append(str("<span class=\"channel-badge", if ann { " announcement-badge" } else { "" }, "\">", if c.unread > 99 { str("99+") } else { str(c.unread) }, "</span>")[..])
+	if c.fu > 0 && c.forum && (c.unread <= 0 || c.code[..] == s.cur[..]) && !c.dm && !core::coded(s, 0, c.code[..]): o.append(str("<span class=\"channel-forum-dot\" title=\"", vmsg::tr("forum.sidebar_unread"), "\"></span>")[..])
 	o.append(str(thn::marks(s, c.code[..], c.forum), "</div>", invoice(s, k))[..])
 	o
 invoice(s core::Srv&, k int) byte[>..]:
@@ -398,7 +400,7 @@ topic(s core::Srv&, k int, dm bool, w vmsg::Me&):
 		dom::before(dom::NODES[head].up as int, fresh, dom::NODES[head].next as int)
 		page::fill(fresh, "<span class=\"channel-topic-text\"></span><button type=\"button\" class=\"channel-topic-toggle\"></button>")
 		bar = fresh
-	hidden := k < 0 || dm || s.chans[k].forum
+	hidden := k < 0 || dm
 	text := if hidden { vfmt::cp("") } else { vfmt::cp(s.chans[k].topic[..]) }
 	edit := w.admin || vmsg::has(w, "set_channel_topic")
 	if hidden || (text.len == 0 && !edit):
@@ -1738,6 +1740,7 @@ startup(s core::Srv&, w vmsg::Me&):
 	templates()
 	tog := page::el("sidebar-toggle-btn")
 	if tog != 0: page::setstyle(tog, "right", "260px")
+	panels::sidebar(prefs::get(s, "haven-sidebar-collapsed", "0")[..] == "1")
 templates():
 	o byte[>..] ~= []
 	for pair ["chat=💬", "announcements=📢", "forum=🗂️", "team=🔒", "event=🎉", "slow=🐢", "text_only=📝"]:
@@ -1751,7 +1754,7 @@ composer(s core::Srv&, k int, w vmsg::Me&):
 	textoff := json::member(d, root, "text_enabled") >= 0 && core::gi(d, root, "text_enabled") == 0
 	mediaoff := json::member(d, root, "media_enabled") >= 0 && core::gi(d, root, "media_enabled") == 0
 	ro := s.chans[k].ro && !w.admin && !core::gb(d, root, "canOverrideReadOnly")
-	own := !s.chans[k].dm && s.chans[k].mode >= 1
+	own := !s.chans[k].dm && s.chans[k].mode >= 2
 	area := page::el("message-input-area")
 	if area == 0: return
 	page::setstyle(area, "display", if ro || own || textoff && mediaoff { "none" } else { "" })
@@ -1830,7 +1833,8 @@ chat(s core::Srv&):
 		if own: layout::scroll(box, 0.0, 0.0)
 	for cl ["calendar-view", "bracket-view", "docs-view", "overview-view"]: page::cls(box, cl, cl == cview::cls(m))
 	page::cls(box, "forum-view", m == 1)
-	if m == 1: put(3, "messages", frm::html(s)[..])
+	if m != 1: frm::unchrome(box)
+	if m == 1: frm::paint(s)
 	else if own: put(3, "messages", cview::html(s)[..])
 	else: put(3, "messages", vmsg::list(s)[..],same)
 LIT int[>..] ~= []
@@ -1883,4 +1887,10 @@ sync(s core::Srv&):
 		root, err := json::parse(s.settings[..], d)
 		name := core::gs(d, root, "server_name")
 		if name.len > 0: page::attr(home, "title", name[..])
+nearest(box int, m int) bool:
+	if m == 0 || box == 0 || layout::boxof(m) == 0: return false
+	r := modal::rectof(m); b := modal::rectof(box); x, y := layout::scrolled(layout::boxof(box)); mx, my := layout::reach(layout::boxof(box))
+	tall := r[3] - r[1] > b[3] - b[1]; low := r[3] > b[3]; high := r[1] < b[1]
+	if high != low: layout::scroll(box, x, clamp(if high != tall { y + r[1] - b[1] } else { y + r[3] - b[3] }, 0.0, my)); dom::DIRTY = 1
+	true
 ```
