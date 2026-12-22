@@ -1,5 +1,6 @@
 namespace pcard
 use core
+use bdg
 use page
 use vfmt
 use usr
@@ -92,10 +93,8 @@ badges(d json::Doc&, root int) byte[>..]:
 	while c >= 0:
 		name := core::gs(d, c, "name")
 		desc := core::gs(d, c, "description")
-		kind := core::gs(d, c, "iconType")
-		icon := core::gs(d, c, "icon")
 		tip := if desc.len > 0 { str(name[..], ": ", desc[..]) } else { str(name[..]) }
-		img := if kind[..] == "builtin" { str("<img class=\"badge-icon\" src=\"/img/badges/", vfmt::e(icon[..])[..], ".svg\" alt=\"\">") } else if kind[..] == "image" && starts_with(icon[..], "/uploads/badges/") { str("<img class=\"badge-icon\" src=\"", vfmt::e(icon[..])[..], "\" alt=\"\">") } else { str("<span class=\"badge-icon badge-icon-emoji\" aria-hidden=\"true\">", vfmt::e(icon[..])[..], "</span>") }
+		img := bdg::icon(d, c, "badge-icon")
 		rows.append(str("<button type=\"button\" class=\"profile-badge", if core::gb(d, c, "hidden") { " is-hidden" } else { "" }, "\" data-badge-id=\"", core::gi(d, c, "id"), "\" title=\"", vfmt::e(tip[..])[..], "\" aria-label=\"", vfmt::e(name[..])[..], "\">", img[..], "</button>")[..])
 		c = d.nodes[c].next
 	o byte[>..] ~= []

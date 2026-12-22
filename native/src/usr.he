@@ -1,5 +1,6 @@
 namespace usr
 use core
+use bdg
 use page
 use hv_dom
 use hv_input
@@ -600,14 +601,6 @@ rep1(s const byte[:], nm const byte[:], v const byte[:]) byte[>..]:
 		if k < 0: o.append(s[i..s.len]); break
 		o.append(s[i..i + k]); o.append(v); i += k + tag.len
 	o
-bicon(d json::Doc&, b int) byte[>..]:
-	ty := core::gs(d, b, "iconType")
-	ic := core::gs(d, b, "icon")
-	ok ~= ic.len > 0
-	for i ic.len: if !(ic[i] >= 'a' && ic[i] <= 'z'): ok = false
-	src := if ty[..] == "builtin" && ok { str("/img/badges/", ic[..], ".svg") } else { if ty[..] == "image" && starts_with(ic[..], "/uploads/badges/") { str(ic[..]) } else { str("") } }
-	if src.len > 0: return str("<img class=\"badge-icon badge-icon-lg\" src=\"", vfmt::e(src[..])[..], "\" alt=\"\" draggable=\"false\">")
-	str("<span class=\"badge-icon badge-icon-lg badge-icon-emoji\" aria-hidden=\"true\">", vfmt::e(ic[..])[..], "</span>")
 openbadges(s core::Srv&, uid int, name const byte[:]):
 	UU = uid
 	UN.clear(); UN.append(name)
@@ -636,7 +629,7 @@ badgot(s core::Srv&, buf const byte[:]):
 		id := core::gi(d, c, "id")
 		GA.push(id); GH.push(if hd { 1 } else { 0 }); GP.push(-1)
 		so := if en { str("") } else { str(" <span class=\"muted-text\">", vfmt::e(page::tr("badges.member.switched_off")[..])[..], "</span>") }
-		o.append(str("<label class=\"badge-member-row", if en { "" } else { " is-off" }, "\"><input type=\"checkbox\" data-badge-id=\"", id, "\"", if hd { " checked" } else { "" }, "> ", bicon(d, c)[..], " <span class=\"badge-member-text\"><span class=\"badge-admin-name\">", vfmt::e(core::gs(d, c, "name")[..])[..], "</span> ", so[..], "</span></label>")[..])
+		o.append(str("<label class=\"badge-member-row", if en { "" } else { " is-off" }, "\"><input type=\"checkbox\" data-badge-id=\"", id, "\"", if hd { " checked" } else { "" }, "> ", bdg::icon(d, c, "badge-icon badge-icon-lg")[..], " <span class=\"badge-member-text\"><span class=\"badge-admin-name\">", vfmt::e(core::gs(d, c, "name")[..])[..], "</span> ", so[..], "</span></label>")[..])
 		c = d.nodes[c].next
 	page::fill(ls, o[..])
 	dom::DIRTY = 1
@@ -664,6 +657,7 @@ badpoll(s core::Srv&):
 						msg := if er.len > 0 { er } else { page::tr("badges.save_failed") }
 						core::note(s, msg[..])
 					else:
+						bdg::AT = 0.0
 						core::note(s, page::tr(if GH[i] == 1 { "badges.given" } else { "badges.taken_back" })[..])
 					dom::DIRTY = 1
 			else:

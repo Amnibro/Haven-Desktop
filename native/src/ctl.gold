@@ -14,6 +14,7 @@ use pers
 use ugrp
 use impd
 use botm
+use bdg
 use rcpt
 use safe
 use thn
@@ -805,7 +806,7 @@ brand(a app::App&, n int) bool:
 	if named(n, "emoji-pack-import"):
 		if !a.pick: a.pickfor = 14; app::pick_file(a)
 		return true
-	for ln split("emoji-file-input|6\nsticker-file-input|7\nsound-file-input|8\nemoji-bulk-label|9\nsticker-bulk-label|10\navatar-upload-btn|11\nborder-upload-btn|12\nbanner-upload-btn|13\nrole-icon-upload-btn|15\npersona-edit-upload|17\nimport-browse-link|18\nbot-upload-avatar-btn|19\nba-upload|20", '\n'):
+	for ln split("emoji-file-input|6\nsticker-file-input|7\nsound-file-input|8\nemoji-bulk-label|9\nsticker-bulk-label|10\navatar-upload-btn|11\nborder-upload-btn|12\nbanner-upload-btn|13\nrole-icon-upload-btn|15\npersona-edit-upload|17\nimport-browse-link|18\nbot-upload-avatar-btn|19\nba-upload|20\nbadge-editor-upload|22", '\n'):
 		if !named(n, look::fld(ln, 0)): continue
 		kind, ok := parse_int(look::fld(ln, 1))
 		if !a.pick: a.pickfor = kind; app::pick_file(a, kind == 9 || kind == 10)
@@ -947,7 +948,7 @@ recursive click(a app::App&, n int):
 	if bots::click(a.srv[a.at], n):
 		if bots::JUMP_CODE.len > 0: jc := str(bots::JUMP_CODE[..]); bots::JUMP_CODE.clear(); enter(a, jc[..])
 		return
-	if fry::click(a.srv[a.at], n) || pers::click(a.srv[a.at], n) || ugrp::click(a.srv[a.at], n) || impd::click(a.srv[a.at], n) || botm::click(a.srv[a.at], n): pend(); FIX = 3; return
+	if fry::click(a.srv[a.at], n) || pers::click(a.srv[a.at], n) || ugrp::click(a.srv[a.at], n) || impd::click(a.srv[a.at], n) || botm::click(a.srv[a.at], n) || bdg::click(a.srv[a.at], n): pend(); FIX = 3; return
 	if avail::click(a.srv[a.at], n): return
 	if upto(n, "welcome-delete-btn") != 0:
 		wh := holding(n, "data-msg-id")
@@ -1173,7 +1174,7 @@ events(a app::App&):
 		else if o.kind == hin::SUBMIT && cfn::submit(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::SUBMIT: submit(a, n)
 		else if o.kind == hin::BLUR && cfn::blur(a.srv[a.at], n): FIX = 3
-		else if o.kind == hin::CHANGE && (mvm::changed(a.srv[a.at], n) || frm::changed(a.srv[a.at], n)): FIX = 3
+		else if o.kind == hin::CHANGE && (mvm::changed(a.srv[a.at], n) || frm::changed(a.srv[a.at], n) || bdg::changed(a.srv[a.at], n)): FIX = 3
 		else if o.kind == hin::CHANGE && org::changed(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::CHANGE && vcui::changed(a, n): FIX = 3
 		else if o.kind == hin::CHANGE && mtools::changed(a.srv[a.at], n): FIX = 3
@@ -1258,7 +1259,7 @@ open_page(a app::App&):
 	modal::OPEN.clear(); modal::MENU = 0; modal::MNODE = 0; dmm::reset()
 	panels::reset(); pinp::reset(); srch::reset(); wfill::reset(); qsw::reset(); rpick::reset(); rcpt::reset()
 	pick::reset()
-	suggest::reset(); fry::reset(); pers::reset(); ugrp::reset(); impd::reset(a.srv[a.at]); botm::reset(); frm::reset(); mvm::reset()
+	suggest::reset(); fry::reset(); pers::reset(); ugrp::reset(); impd::reset(a.srv[a.at]); botm::reset(); bdg::reset(); frm::reset(); mvm::reset()
 	view::reset()
 sync(a app::App&):
 	slot := (time() as int) / 30
@@ -1401,7 +1402,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		rcpt::step(a.srv[a.at]); safe::step(a.srv[a.at]); locp::step(); landing(a)
 		if mlg::TELL == 1: mlg::TELL = 0; ask(1, mlg::GID, page::tr("confirm.delete_message")[..], mlg::NOTE[..], page::tr("msg_toolbar.delete")[..], true)
 		rtool::step(a.srv[a.at])
-		fry::step(a.srv[a.at]); pers::step(a.srv[a.at]); ugrp::step(a.srv[a.at]); impd::step(a.srv[a.at]); botm::step(a.srv[a.at])
+		fry::step(a.srv[a.at]); pers::step(a.srv[a.at]); ugrp::step(a.srv[a.at]); impd::step(a.srv[a.at]); botm::step(a.srv[a.at]); bdg::step(a.srv[a.at])
 		bpart::step(a.srv[a.at])
 		if tagp::wipe(): ask(81, 0, page::tr("media_gallery.confirm_clear_title")[..], page::t1("media_gallery.confirm_clear_body", "count", str(gal::nmsg())[..])[..], page::tr("media_gallery.confirm_clear_ok")[..], true)
 		prof::step(a.srv[a.at])

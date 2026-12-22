@@ -1,0 +1,380 @@
+namespace bdg
+use core
+use page
+use vmsg
+use vfmt
+use abk
+use cty
+use dcv
+use emo
+use app
+use shell
+use mem
+use cfn
+use frm
+use mtools
+use modals
+use panels
+use hv_dom
+use hv_input
+use json
+use os
+use gfx
+use net.http
+use net.sio
+use gfx.codec_png
+Q int[>..] ~= []
+QK int[>..] ~= []
+QV int[>..] ~= []
+UPS net::Http[>..] ~= []
+DATA byte[>..] ~= []
+AT ~= 0.0
+SEEN ~= false
+EDIT ~= 0
+KIND byte[>..] ~= []
+ICON byte[>..] ~= []
+PIC byte[>..] ~= []
+PICKEY byte[>..] ~= []
+ask(s core::Srv&, kind int, id int, ev const byte[:], body const byte[:]):
+	Q.push(net::sio_call(s.ss[0], ev, body)); QK.push(kind); QV.push(id)
+face(kind const byte[:], icon const byte[:], cls const byte[:]) byte[>..]:
+	plain ~= icon.len > 0
+	for i icon.len: if !(icon[i] >= 'a' && icon[i] <= 'z'): plain = false
+	src := if kind == "builtin" && plain { str("/img/badges/", icon, ".svg") } else if kind == "image" && starts_with(icon, "/uploads/badges/") { str(icon) } else { str("") }
+	if src.len > 0: return str("<img class=\"", cls, "\" src=\"", vfmt::e(src[..])[..], "\" alt=\"\" draggable=\"false\">")
+	str("<span class=\"", cls, " badge-icon-emoji\" aria-hidden=\"true\">", vfmt::e(icon)[..], "</span>")
+icon(d json::Doc&, c int, cls const byte[:]) byte[>..]:
+	kind := core::gs(d, c, "iconType"); name := core::gs(d, c, "icon")
+	face(kind[..], name[..], cls)
+unit(days int) int: if days >= 365 && days % 365 == 0 { 365 } else if days >= 30 && days % 30 == 0 { 30 } else { 1 }
+unitname(u int) const byte[:]: if u == 365 { "years" } else if u == 30 { "months" } else { "days" }
+span(days int) byte[>..]:
+	u := unit(days); k := days / u
+	page::t1(str("badges.span.", unitname(u), if k == 1 { "_one" } else { "" })[..], "n", dcv::commas(k)[..])
+how(d json::Doc&, c int) byte[>..]:
+	kind := core::gs(d, c, "kind"); n := core::gi(d, c, "threshold"); role := core::gs(d, c, "roleName")
+	if kind[..] == "account_age": return page::t1("badges.how.account_age", "span", span(n)[..])
+	if kind[..] == "messages" || kind[..] == "forum_likes": return page::t1(str("badges.how.", kind[..])[..], "count", dcv::commas(n)[..])
+	if kind[..] == "role" && role.len > 0: return page::t1("badges.how.role", "role", role[..])
+	page::tr(if kind[..] == "role" { "badges.how.role_missing" } else { "badges.how.manual" })
+muted(text const byte[:]) byte[>..]: str("<p class=\"muted-text\">", vfmt::e(text)[..], "</p>")
+top(d json::Doc&) int:
+	if DATA.len == 0: return -1
+	r, e := json::parse(DATA[..], d)
+	r
+badge(d json::Doc&, r int, id int) int:
+	c ~= core::kids(d, json::member(d, r, "badges"))
+	while c >= 0 && core::gi(d, c, "id") != id: c = d.nodes[c].next
+	c
+editable(d json::Doc&, r int, b int) bool:
+	kind := core::gs(d, b, "kind"); want := core::gi(d, b, "roleId")
+	if core::gb(d, r, "canEditAll") || kind[..] != "role" || want == 0: return true
+	c ~= core::kids(d, json::member(d, r, "roles"))
+	while c >= 0:
+		if core::gi(d, c, "id") == want: return core::gi(d, c, "level") < core::gi(d, r, "myLevel")
+		c = d.nodes[c].next
+	true
+load(s core::Srv&):
+	w ~= vmsg::me(s)
+	if !vmsg::has(w, "manage_badges") || among(1) || AT > 0.0 && clock() - AT < 5.0: return
+	ask(s, 1, 0, "get-badges", "{}")
+among(kind int) bool:
+	for i QK.len: if QK[i] == kind: return true
+	false
+rowhtml(d json::Doc&, r int, c int) byte[>..]:
+	id := core::gi(d, c, "id"); on := core::gb(d, c, "enabled"); can := editable(d, r, c); kind := core::gs(d, c, "kind"); desc := core::gs(d, c, "description"); name := core::gs(d, c, "name")
+	flip := vmsg::tr("badges.admin.enabled")
+	lock := if can { str("") } else { str(" disabled title=\"", vmsg::tr("badges.admin.role_above_you")[..], "\"") }
+	held := if kind[..] == "manual" { str("<button class=\"btn-sm badge-admin-holders\">", vfmt::e(page::t1("badges.admin.holders", "n", str(core::gi(d, c, "holders"))[..])[..])[..], "</button>") } else { str("") }
+	more := if desc.len > 0 { str(" · ", vfmt::e(desc[..])[..]) } else { str("") }
+	str("<div class=\"badge-admin-row", if on { "" } else { " is-off" }, "\" data-badge-id=\"", id, "\">", icon(d, c, "badge-icon badge-icon-lg")[..], "<div class=\"badge-admin-text\"><div class=\"badge-admin-name\">", vfmt::e(name[..])[..], "</div><div class=\"badge-admin-how\">", vfmt::e(how(d, c)[..])[..], more[..], "</div></div><label class=\"toggle-row badge-admin-switch\" title=\"", flip[..], "\"><span>", vmsg::tr(if on { "badges.admin.on" } else { "badges.admin.off" })[..], "</span><input type=\"checkbox\" class=\"badge-admin-enabled\" data-badge-id=\"", id, "\" aria-label=\"", flip[..], "\"", if on { " checked" } else { "" }, if can { "" } else { " disabled" }, "></label><div class=\"badge-admin-actions\">", held[..], "<button class=\"btn-sm badge-admin-edit\"", lock[..], ">", vmsg::tr("badges.admin.edit")[..], "</button><button class=\"btn-sm badge-admin-delete\"", lock[..], ">", vmsg::tr("badges.admin.delete")[..], "</button></div><div class=\"badge-admin-holder-list\" hidden></div></div>")
+render():
+	list := page::el("badge-admin-list"); d json::Doc ~= json::Doc{}; r := top(d)
+	if list == 0 || r < 0: return
+	first := core::kids(d, json::member(d, r, "badges")); o byte[>..] ~= []
+	for g split("earned|,account_age,messages,forum_likes,\nrole|,role,\nmanual|,manual,", '\n'):
+		bar := find(g, "|") as int; rows byte[>..] ~= []; c ~= first
+		while c >= 0:
+			if find(g, str(",", core::gs(d, c, "kind")[..], ",")[..]) >= 0: rows.append(rowhtml(d, r, c)[..])
+			c = d.nodes[c].next
+		if rows.len > 0: o.append(str("<div class=\"badge-admin-group\"><div class=\"badge-admin-group-label\">", vmsg::tr(str("badges.admin.group_", g[0..bar])[..])[..], "</div>", rows[..], "</div>")[..])
+	page::fill(list, (if first < 0 { muted(page::tr("badges.admin.none")[..]) } else { copy(o) })[..])
+	dom::DIRTY = 1
+rowof(id int) int:
+	l int[>..] ~= []; list := page::el("badge-admin-list")
+	if list != 0: modal::all(list, "badge-admin-row", l)
+	for i l.len: if cfn::num(dom::attrv(l[i], "data-badge-id")) == id: return l[i]
+	0
+holders(s core::Srv&, id int):
+	row := rowof(id); box := if row != 0 { dom::firstcls(row, "badge-admin-holder-list") } else { 0 }
+	if box == 0: return
+	page::noattr(box, "hidden")
+	page::fill(box, muted(page::tr("badges.admin.loading")[..])[..])
+	ask(s, 2, id, "get-badge-holders", str("{\"badgeId\":", id, "}")[..])
+held(id int, d json::Doc&, r int, ok bool):
+	row := rowof(id); box := if row != 0 { dom::firstcls(row, "badge-admin-holder-list") } else { 0 }
+	if box == 0: return
+	if !ok: page::fill(box, muted(core::first(core::gs(d, r, "error")[..], page::tr("badges.admin.load_failed")[..], "")[..])[..]); return
+	o byte[>..] ~= []; n ~= 0
+	c ~= core::kids(d, json::member(d, r, "holders"))
+	while c >= 0:
+		by := core::gs(d, c, "grantedBy")
+		given := if by.len > 0 { page::t1("badges.admin.given_by", "name", by[..]) } else { str("") }
+		take := if core::gb(d, c, "canRevoke") { str("<button class=\"btn-sm badge-holder-revoke\" data-user-id=\"", core::gi(d, c, "userId"), "\">", vmsg::tr("badges.take_back")[..], "</button>") } else { str("") }
+		o.append(str("<div class=\"badge-holder\"><span class=\"badge-holder-name\">", vfmt::e(core::gs(d, c, "name")[..])[..], "</span><span class=\"muted-text\">", vfmt::e(given[..])[..], "</span>", take[..], "</div>")[..])
+		n += 1; c = d.nodes[c].next
+	page::fill(box, (if n == 0 { muted(page::tr("badges.admin.no_holders")[..]) } else { copy(o) })[..])
+	btn := dom::firstcls(row, "badge-admin-holders")
+	if btn != 0: page::text(btn, page::t1("badges.admin.holders", "n", str(n)[..])[..])
+fld(name const byte[:]) int:
+	ov := page::el("badge-editor")
+	n ~= if ov != 0 { dom::step(ov, ov) } else { 0 }
+	while n != 0:
+		if dom::NODES[n].tag != 0 && dom::attrv(n, "data-f") == name: return n
+		n = dom::step(n, ov)
+	0
+keyof() byte[>..]:
+	if ICON.len == 0: return str("")
+	if KIND[..] == "builtin": return str("builtin:", ICON[..])
+	if KIND[..] != "emoji": return copy(PICKEY)
+	o ~= str("emoji:"); i ~= 0
+	while i < ICON.len:
+		mark := i + 2 < ICON.len && ICON[i] == 0xef && ICON[i + 1] == 0xb8 && (ICON[i + 2] == 0x8e || ICON[i + 2] == 0x8f)
+		if !mark: o.push(ICON[i])
+		i += if mark { 3 } else { 1 }
+	o
+owner(d json::Doc&, r int, key const byte[:]) byte[>..]:
+	c ~= core::kids(d, json::member(d, r, "badges"))
+	while c >= 0:
+		if key.len > 0 && core::gi(d, c, "id") != EDIT && core::gs(d, c, "iconKey")[..] == key: return core::gs(d, c, "name")
+		c = d.nodes[c].next
+	str("")
+free(d json::Doc&, r int) byte[>..]:
+	c ~= core::kids(d, json::member(d, r, "builtinIcons"))
+	while c >= 0:
+		k, ok := json::as_string(d, c)
+		if ok && owner(d, r, str("builtin:", k[..])[..]).len == 0: return str(k[..])
+		c = d.nodes[c].next
+	str("")
+option(value const byte[:], label const byte[:], on bool) byte[>..]: str("<option value=\"", vfmt::e(value)[..], "\"", if on { " selected" } else { "" }, ">", vfmt::e(label)[..], "</option>")
+editor(s core::Srv&, id int):
+	d json::Doc ~= json::Doc{}; r := top(d)
+	if r < 0: load(s); return
+	b := if id > 0 { badge(d, r, id) } else { -1 }
+	if id > 0 && b < 0: return
+	EDIT = id
+	KIND = if b >= 0 { core::gs(d, b, "iconType") } else { str("builtin") }
+	ICON = if b >= 0 { core::gs(d, b, "icon") } else { free(d, r) }
+	own := KIND[..] == "image"
+	PIC = if own { copy(ICON) } else { str("") }
+	PICKEY = if own { core::gs(d, b, "iconKey") } else { str("") }
+	kind := if b >= 0 { core::gs(d, b, "kind") } else { str("manual") }
+	limit := if b >= 0 { core::gi(d, b, "threshold") } else { 0 }
+	name := if b >= 0 { core::gs(d, b, "name") } else { str("") }
+	desc := if b >= 0 { core::gs(d, b, "description") } else { str("") }
+	aged := kind[..] == "account_age" && limit > 0
+	u := if aged { unit(limit) } else { 365 }
+	count := if (kind[..] == "messages" || kind[..] == "forum_likes") && limit > 0 { limit } else { 100 }
+	tabs byte[>..] ~= []; icons byte[>..] ~= []; kinds byte[>..] ~= []; units byte[>..] ~= []; roles byte[>..] ~= []
+	for k ["builtin", "emoji", "image"]: tabs.append(str("<button type=\"button\" class=\"btn-sm badge-editor-tab\" data-tab=\"", k, "\">", vmsg::tr(str("badges.editor.icon_", k)[..])[..], "</button>")[..])
+	for k ["account_age", "messages", "forum_likes", "role", "manual"]: kinds.append(option(k, page::tr(str("badges.kind.", k)[..])[..], kind[..] == k)[..])
+	for k ["days", "months", "years"]: units.append(option(k, page::tr(str("badges.editor.unit_", k)[..])[..], unitname(u) == k)[..])
+	c ~= core::kids(d, json::member(d, r, "builtinIcons"))
+	while c >= 0:
+		k, ok := json::as_string(d, c)
+		who := owner(d, r, str("builtin:", k[..])[..])
+		tip := if who.len > 0 { page::t1("badges.editor.icon_used", "name", who[..]) } else { str(k[..]) }
+		icons.append(str("<button type=\"button\" class=\"badge-editor-builtin", if who.len > 0 { " is-used" } else { "" }, "\" data-icon=\"", vfmt::e(k[..])[..], "\" title=\"", vfmt::e(tip[..])[..], "\"", if who.len > 0 { " aria-disabled=\"true\"" } else { "" }, ">", face("builtin", k[..], "badge-icon badge-icon-lg")[..], "</button>")[..])
+		c = d.nodes[c].next
+	all := core::gb(d, r, "canEditAll"); mine := core::gi(d, r, "myLevel"); chosen := if b >= 0 { core::gi(d, b, "roleId") } else { 0 }
+	c = core::kids(d, json::member(d, r, "roles"))
+	while c >= 0:
+		if all || core::gi(d, c, "level") < mine: roles.append(option(str(core::gi(d, c, "id"))[..], core::gs(d, c, "name")[..], core::gi(d, c, "id") == chosen)[..])
+		c = d.nodes[c].next
+	if roles.len == 0: roles.append(option("", page::tr("badges.editor.no_roles")[..], false)[..])
+	o ~= str("<div class=\"modal badge-modal\"><h3 style=\"margin-top:0\">🏅 ", vmsg::tr(if id > 0 { "badges.editor.edit_title" } else { "badges.editor.new_title" })[..], "</h3><div class=\"badge-editor\"><div class=\"badge-editor-preview\"><span class=\"badge-editor-preview-icon\"></span><span class=\"badge-editor-preview-name\"></span></div>")
+	o.append(str("<label class=\"badge-editor-field\">", vmsg::tr("badges.editor.name")[..], "<input type=\"text\" class=\"settings-text-input\" data-f=\"name\" maxlength=\"32\" value=\"", vfmt::e(name[..])[..], "\"></label><label class=\"badge-editor-field\">", vmsg::tr("badges.editor.description")[..], "<input type=\"text\" class=\"settings-text-input\" data-f=\"description\" maxlength=\"120\" value=\"", vfmt::e(desc[..])[..], "\" placeholder=\"", vmsg::tr("badges.editor.description_placeholder")[..], "\"></label>")[..])
+	o.append(str("<div class=\"badge-editor-field\">", vmsg::tr("badges.editor.icon")[..], "<div class=\"badge-editor-tabs\" role=\"tablist\">", tabs[..], "</div><div class=\"badge-editor-pane\" data-pane=\"builtin\"><div class=\"badge-editor-builtins\">", icons[..], "</div></div><div class=\"badge-editor-pane\" data-pane=\"emoji\"><input type=\"text\" class=\"settings-text-input badge-editor-emoji\" data-f=\"emoji\" maxlength=\"16\" value=\"", vfmt::e((if KIND[..] == "emoji" { copy(ICON) } else { str("") })[..])[..], "\" placeholder=\"🏅\"><small class=\"settings-hint\">", vmsg::tr("badges.editor.emoji_hint")[..], "</small></div><div class=\"badge-editor-pane\" data-pane=\"image\"><button type=\"button\" class=\"btn-sm\" id=\"badge-editor-upload\">", vmsg::tr("badges.editor.upload")[..], "</button><small class=\"settings-hint\">", vmsg::tr("badges.editor.upload_hint")[..], "</small></div><small class=\"badge-editor-icon-used\" role=\"alert\" hidden></small></div>")[..])
+	o.append(str("<label class=\"badge-editor-field\">", vmsg::tr("badges.editor.kind")[..], "<select class=\"settings-select\" data-f=\"kind\">", kinds[..], "</select></label><div class=\"badge-editor-field\" data-show=\"account_age\">", vmsg::tr("badges.editor.after")[..], "<div class=\"badge-editor-inline\"><input type=\"number\" class=\"settings-text-input\" data-f=\"span\" min=\"1\" max=\"36500\" value=\"", if aged { limit / u } else { 1 }, "\"><select class=\"settings-select\" data-f=\"unit\">", units[..], "</select></div></div><label class=\"badge-editor-field\" data-show=\"messages forum_likes\">", vmsg::tr("badges.editor.count")[..], "<input type=\"number\" class=\"settings-text-input\" data-f=\"count\" min=\"1\" value=\"", count, "\"></label><label class=\"badge-editor-field\" data-show=\"role\">", vmsg::tr("badges.editor.role")[..], "<select class=\"settings-select\" data-f=\"role\">", roles[..], "</select></label>")[..])
+	o.append(str("<small class=\"settings-hint badge-editor-kind-hint\"></small><label class=\"toggle-row\"><span>", vmsg::tr("badges.editor.enabled")[..], "</span><input type=\"checkbox\" data-f=\"enabled\"", if b < 0 || core::gb(d, b, "enabled") { " checked" } else { "" }, "></label></div><div class=\"modal-actions\" style=\"margin-top:12px\"><button class=\"btn-sm\" id=\"badge-editor-cancel\">", vmsg::tr("modals.common.cancel")[..], "</button><button class=\"btn-sm btn-accent\" id=\"badge-editor-save\">", vmsg::tr("badges.editor.save")[..], "</button></div></div>")[..])
+	cty::pop("badge-editor", o[..])
+	first := copy(KIND)
+	tab(first[..]); kindly()
+	hin::focus(fld("name"), false)
+preview():
+	ov := page::el("badge-editor")
+	if ov == 0: return
+	d json::Doc ~= json::Doc{}; r := top(d); typed := hin::value(fld("name")); name := vfmt::trim(typed[..])
+	page::fill(dom::firstcls(ov, "badge-editor-preview-icon"), (if ICON.len > 0 { face(KIND[..], ICON[..], "badge-icon badge-icon-lg") } else { str("") })[..])
+	page::text(dom::firstcls(ov, "badge-editor-preview-name"), (if name.len > 0 { str(name) } else { page::tr("badges.editor.name") })[..])
+	l int[>..] ~= []; modal::all(ov, "badge-editor-builtin", l)
+	for i l.len: page::cls(l[i], "is-selected", KIND[..] == "builtin" && dom::attrv(l[i], "data-icon") == ICON[..])
+	who := owner(d, r, keyof()[..]); note := dom::firstcls(ov, "badge-editor-icon-used")
+	page::flag(note, "hidden", who.len == 0)
+	page::text(note, (if who.len > 0 { page::t1("badges.editor.icon_in_use", "name", who[..]) } else { str("") })[..])
+	page::flag(page::el("badge-editor-save"), "disabled", who.len > 0)
+	dom::DIRTY = 1
+tab(want const byte[:]):
+	ov := page::el("badge-editor")
+	if ov == 0: return
+	l int[>..] ~= []; modal::all(ov, "badge-editor-tab", l)
+	for i l.len: page::cls(l[i], "btn-accent", dom::attrv(l[i], "data-tab") == want)
+	p int[>..] ~= []; modal::all(ov, "badge-editor-pane", p)
+	for i p.len: page::flag(p[i], "hidden", dom::attrv(p[i], "data-pane") != want)
+	if want == "emoji": KIND = str("emoji"); typed := hin::value(fld("emoji")); ICON = str(vfmt::trim(typed[..]))
+	if want == "image": KIND = str("image"); ICON = copy(PIC)
+	if want == "builtin" && KIND[..] != "builtin":
+		d json::Doc ~= json::Doc{}; r := top(d)
+		KIND = str("builtin"); ICON = free(d, r)
+	preview()
+kindly():
+	ov := page::el("badge-editor"); kind := hin::value(fld("kind"))
+	n ~= if ov != 0 { dom::step(ov, ov) } else { 0 }
+	while n != 0:
+		if dom::NODES[n].tag != 0 && dom::hasattr(n, "data-show"): page::flag(n, "hidden", find(str(" ", dom::attrv(n, "data-show"), " ")[..], str(" ", kind[..], " ")[..]) < 0)
+		n = dom::step(n, ov)
+	if ov != 0: page::text(dom::firstcls(ov, "badge-editor-kind-hint"), page::tr(str("badges.kind_hint.", kind[..])[..])[..])
+	dom::DIRTY = 1
+save(s core::Srv&):
+	kind := hin::value(fld("kind")); u := hin::value(fld("unit")); role := cfn::num(hin::value(fld("role"))[..])
+	o ~= str("{\"name\":", core::jq(hin::value(fld("name"))[..])[..], ",\"description\":", core::jq(hin::value(fld("description"))[..])[..], ",\"iconType\":", core::jq(KIND[..])[..], ",\"icon\":", core::jq(ICON[..])[..], ",\"kind\":", core::jq(kind[..])[..], ",\"enabled\":", dom::hasattr(fld("enabled"), "checked"))
+	if kind[..] == "account_age": o.append(str(",\"threshold\":", cfn::num(hin::value(fld("span"))[..]) * (if u[..] == "years" { 365 } else if u[..] == "months" { 30 } else { 1 }))[..])
+	if kind[..] == "messages" || kind[..] == "forum_likes": o.append(str(",\"threshold\":", cfn::num(hin::value(fld("count"))[..]))[..])
+	if kind[..] == "role": o.append((if role > 0 { str(",\"roleId\":", role) } else { str(",\"roleId\":null") })[..])
+	if EDIT > 0: o.append(str(",\"badgeId\":", EDIT)[..])
+	o.push('}')
+	ask(s, 6, EDIT, if EDIT > 0 { "update-badge" } else { "create-badge" }, o[..])
+small(px const byte[:], w int, h int) byte[>..]:
+	f := min(64.0 / (w as real), 64.0 / (h as real)); tw := max(1, round((w as real) * f) as int); th := max(1, round((h as real) * f) as int)
+	fit byte[>..] ~= []; emo::shrink(px, w, h, tw, th, fit)
+	o byte[>..] ~= []; o.resize(16384, 0)
+	left := (64 - tw) / 2; high := (64 - th) / 2
+	for y th: for x tw * 4: o[((y + high) * 64 + left) * 4 + x] = fit[y * tw * 4 + x]
+	png byte[>..] ~= []; codec_png::encode(64, 64, 4, o[..], png)
+	png
+picked(s core::Srv&, path const byte[:]):
+	if !frm::raster(path): panels::toast(page::tr("badges.editor.bad_type")[..], "error"); return
+	raw byte[>..] ~= []; px byte[>..] ~= []; sz int[>..] ~= []; use_path ~= str(path)
+	if read_file(path, raw) && app::decode(raw[..], px, sz) && sz.len > 1 && sz[0] > 0 && sz[1] > 0:
+		spot := str((if s.kdir.len > 0 { copy(s.kdir) } else { str("/tmp") })[..], "/badge.png")
+		if write_file_atomic(spot[..], small(px[..], sz[0], sz[1])[..]): use_path = copy(spot)
+	if shell::filesize(use_path[..]) > 262144: panels::toast(page::tr("badges.editor.too_large")[..], "error"); return
+	UPS.push(abk::form(s, "/api/upload-badge-icon", "icon", use_path[..]))
+stored(ok bool, body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	path := if r >= 0 { core::gs(d, r, "path") } else { str("") }
+	why := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+	if !ok || path.len == 0: panels::toast((if why.len > 0 { copy(why) } else { page::tr("badges.editor.upload_failed") })[..], "error"); return
+	if page::el("badge-editor") == 0: return
+	PIC = copy(path); PICKEY = core::gs(d, r, "iconKey"); KIND = str("image"); ICON = copy(path)
+	preview()
+detail(s core::Srv&, btn int):
+	card := dom::up_cls(btn, "profile-popup"); box := if card != 0 { dom::firstcls(card, "profile-badge-detail") } else { 0 }
+	if box == 0: return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.pr[..], d)
+	c := if r >= 0 { badge(d, r, cfn::num(dom::attrv(btn, "data-badge-id"))) } else { -1 }
+	if c < 0: return
+	l int[>..] ~= []; modal::all(card, "profile-badge", l)
+	for i l.len: page::cls(l[i], "is-open", l[i] == btn)
+	desc := core::gs(d, c, "description"); veiled := dom::iscls(btn, "is-hidden")
+	line := if desc.len > 0 { str("<div class=\"profile-badge-detail-desc\">", vfmt::e(desc[..])[..], "</div>") } else { str("") }
+	note := if veiled { str("<div class=\"profile-badge-detail-how\">", vmsg::tr("badges.hidden_note")[..], "</div>") } else { str("") }
+	own := if core::gi(d, r, "id") == s.uid { str("<button type=\"button\" class=\"btn-sm profile-badge-hide\">", vmsg::tr(if veiled { "badges.show_on_profile" } else { "badges.hide_on_profile" })[..], "</button>", note[..]) } else { str("") }
+	page::fill(box, str("<div class=\"profile-badge-detail-head\">", icon(d, c, "badge-icon badge-icon-lg")[..], "<strong>", vfmt::e(core::gs(d, c, "name")[..])[..], "</strong></div>", line[..], "<div class=\"profile-badge-detail-how\">", vfmt::e(how(d, c)[..])[..], "</div>", own[..])[..])
+	page::noattr(box, "hidden")
+	dom::DIRTY = 1
+card(s core::Srv&, n int) bool:
+	pop := dom::up_cls(n, "profile-popup"); btn := dom::up_cls(n, "profile-badge")
+	if pop == 0 || btn == 0 && dom::up_cls(n, "profile-badge-hide") == 0: return false
+	if btn == 0:
+		on := dom::firstcls(pop, "is-open")
+		if on != 0: ask(s, 7, cfn::num(dom::attrv(on, "data-badge-id")), "set-badge-hidden", str("{\"badgeId\":", cfn::num(dom::attrv(on, "data-badge-id")), ",\"hidden\":", !dom::iscls(on, "is-hidden"), "}")[..])
+		return true
+	if dom::iscls(btn, "is-open"): page::cls(btn, "is-open", false); page::attr(dom::firstcls(pop, "profile-badge-detail"), "hidden", "")
+	else: detail(s, btn)
+	true
+hidden(s core::Srv&, id int):
+	l int[>..] ~= []; modal::all(view::body(), "profile-badge", l)
+	for i l.len:
+		if cfn::num(dom::attrv(l[i], "data-badge-id")) != id: continue
+		page::cls(l[i], "is-hidden", !dom::iscls(l[i], "is-hidden"))
+		detail(s, l[i])
+click(s core::Srv&, n int) bool:
+	if card(s, n): return true
+	if modal::named(n, "badge-new-btn"): editor(s, 0); return true
+	if modal::named(n, "badge-editor-cancel"): mtools::close_pop("badge-editor"); return true
+	if modal::named(n, "badge-editor-save"): save(s); return true
+	t := dom::up_cls(n, "badge-editor-tab")
+	if t != 0: want := str(dom::attrv(t, "data-tab")); tab(want[..]); return true
+	g := dom::up_cls(n, "badge-editor-builtin")
+	if g != 0:
+		if !dom::iscls(g, "is-used"): KIND = str("builtin"); ICON = str(dom::attrv(g, "data-icon")); preview()
+		return true
+	row := dom::up_cls(n, "badge-admin-row")
+	if row == 0 || dom::hasattr(n, "disabled"): return false
+	id := cfn::num(dom::attrv(row, "data-badge-id")); give := dom::up_cls(n, "badge-holder-revoke")
+	if dom::up_cls(n, "badge-admin-edit") != 0: editor(s, id)
+	else if dom::up_cls(n, "badge-admin-delete") != 0:
+		d json::Doc ~= json::Doc{}; r := top(d); c := if r >= 0 { badge(d, r, id) } else { -1 }
+		if c >= 0: mem::askfor(str("bdel|", id)[..], page::t1("badges.admin.delete_title", "name", core::gs(d, c, "name")[..])[..], page::tr("badges.admin.delete_body")[..], page::tr("badges.admin.delete")[..], true, false, "")
+	else if dom::up_cls(n, "badge-admin-holders") != 0:
+		box := dom::firstcls(row, "badge-admin-holder-list")
+		if dom::hasattr(box, "hidden"): holders(s, id)
+		else: page::attr(box, "hidden", "")
+	else if give != 0: ask(s, 3, id, "revoke-badge", str("{\"userId\":", cfn::num(dom::attrv(give, "data-user-id")), ",\"badgeId\":", id, "}")[..])
+	else: return false
+	true
+erase(s core::Srv&, id int): ask(s, 5, id, "delete-badge", str("{\"badgeId\":", id, "}")[..])
+changed(s core::Srv&, n int) bool:
+	if n == 0: return false
+	if dom::iscls(n, "badge-admin-enabled"):
+		id := cfn::num(dom::attrv(n, "data-badge-id"))
+		ask(s, 4, id, "update-badge", str("{\"badgeId\":", id, ",\"enabled\":", dom::hasattr(n, "checked"), "}")[..])
+		return true
+	if page::el("badge-editor") == 0 || !modal::inside(page::el("badge-editor"), n): return false
+	if n == fld("emoji"): KIND = str("emoji"); typed := hin::value(n); ICON = str(vfmt::trim(typed[..])); preview()
+	else if n == fld("name"): preview()
+	else if n == fld("kind"): kindly()
+	true
+answered(s core::Srv&, kind int, id int, body byte[>..]&):
+	d json::Doc ~= json::Doc{}; r := cty::parse(body, d); ok := r >= 0 && core::gb(d, r, "ok")
+	why := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+	if kind == 2: held(id, d, r, ok); return
+	if !ok:
+		if kind == 1:
+			list := page::el("badge-admin-list")
+			if list != 0: page::fill(list, muted((if why.len > 0 { copy(why) } else { page::tr("badges.admin.load_failed") })[..])[..])
+		else: panels::toast((if why.len > 0 { copy(why) } else { page::tr("badges.save_failed") })[..], "error")
+		if kind == 4: render()
+		return
+	if kind == 3: panels::toast(page::tr("badges.taken_back")[..], "success"); holders(s, id); return
+	if kind == 7: hidden(s, id); return
+	DATA = core::node(d, r); AT = clock(); render()
+	if kind == 5: panels::toast(page::tr("badges.admin.deleted")[..], "success")
+	if kind == 6: mtools::close_pop("badge-editor"); panels::toast(page::tr("badges.admin.saved")[..], "success")
+step(s core::Srv&):
+	on := page::visible(page::el("section-badges"))
+	if on && !SEEN: load(s)
+	SEEN = on
+	for i s.fpick.len:
+		k := find(s.fpick[i][..], "|")
+		if k <= 0 || s.fpick[i][0..k] != "22": continue
+		p := vfmt::cp(s.fpick[i][k + 1..s.fpick[i].len]); s.fpick[i].clear()
+		picked(s, p[..])
+	i ~= 0
+	while i < UPS.len:
+		if net::http_pump(UPS[i]) == net::HTTP_PENDING: i += 1; continue
+		code := UPS[i].status; body := copy(UPS[i].body)
+		remove_at(UPS, i)
+		stored(code >= 200 && code < 300, body[..])
+	i = 0
+	while i < Q.len:
+		b byte[>..] ~= []
+		if s.ss.len == 0 || Q[i] >= 0 && !net::sio_ack(s.ss[0], Q[i], b): i += 1; continue
+		kind := QK[i]; id := QV[i]
+		remove_at(Q, i); remove_at(QK, i); remove_at(QV, i)
+		if b.len > 0: answered(s, kind, id, b)
+reset():
+	Q.clear(); QK.clear(); QV.clear(); UPS.clear(); DATA.clear(); AT = 0.0; SEEN = false; EDIT = 0
