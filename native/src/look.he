@@ -3,12 +3,14 @@ use core
 use page
 use hv_dom
 use hv_input
+use hv_paint
 use modals
 use prefs
 use calls
 use tstamp
 use vfmt
 use json
+use os
 SEEN ~= -1
 BOUND ~= -1
 PL byte[>..] ~= []
@@ -28,7 +30,7 @@ SYSMOTION ~= -1
 MSIG byte[>..] ~= []
 sysmotion() bool:
 	if SYSMOTION < 0:
-		SYSMOTION = 0
+		SYSMOTION = if system_motion() { 1 } else { 0 }
 		hm byte[>..] ~= []
 		env("HOME", hm)
 		for v ["4.0", "3.0"]:
@@ -40,8 +42,7 @@ motion(s core::Srv&):
 	less := dom::iscls(tag("html"), "lite-mode") || v[..] == "on" || (v[..] == "system" && sysmotion())
 	page::cls(tag("html"), "reduce-motion", less)
 	p := prefs::get(s, "pk.animate-pfp-picker", "hover"); c := prefs::get(s, "pk.animate-chat-picker", "always")
-	paint::PFPLOOP = if p[..] == "never" { 2 } else if p[..] == "always" && !less { 0 } else { 1 }
-	paint::CHATLOOP = if c[..] == "never" { 2 } else if c[..] == "hover" || less { 1 } else { 0 }
+	paint::AVATAR = motion_mode(p[..]); paint::CHAT = motion_mode(c[..]); paint::REDUCED = less
 	hin::REPAINT = true
 grouping(s core::Srv&):
 	mine := prefstr(s, "media_group_layout")
@@ -102,6 +103,17 @@ mark(picker int, battr const byte[:], val const byte[:]):
 		on := dom::attrv(bs[i], battr) == val
 		page::cls(bs[i], "active", on)
 		dom::setattr(bs[i], "aria-pressed", if on { "true" } else { "false" })
+system_motion() bool:
+	path byte[>..] ~= []; home byte[>..] ~= []; data byte[>..] ~= []
+	env("XDG_CONFIG_HOME",path); env("HOME",home)
+	if path.len == 0 && home.len > 0: path = str(home,"/.config")
+	if path.len == 0 || !read_file(str(path,"/kdeglobals")[..],data): return false
+	for line split(data[..],'\n'):
+		if starts_with(trim(line),"AnimationDurationFactor="):
+			v := trim(line[find(line,"=")+1..])
+			return v == "0" || v == "0.0"
+	false
+motion_mode(v const byte[:]) int: if v == "never" { 2 } else if v == "hover" { 1 } else { 0 }
 pick(s core::Srv&, row const byte[:], val const byte[:], save bool):
 	id := fld(row, 0)
 	if fld(row, 2).len > 0: setattr(tag("html"), fld(row, 2), val)
@@ -331,8 +343,8 @@ click(s core::Srv&, n int) bool:
 			return true
 		for row split(pk(), '\n'):
 			if fld(row, 0) == id:
-				v := dom::attrv(btn, fld(row, 1))
-				if v.len > 0: pick(s, row, v, true)
+				v := str(dom::attrv(btn, fld(row, 1)))
+				if v.len > 0: pick(s, row, v[..], true)
 				return true
 		p = dom::NODES[p].up as int
 		k += 1

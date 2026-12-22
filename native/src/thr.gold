@@ -10,6 +10,7 @@ use hv_dom
 use hv_input
 use hv_layout
 use vmsg
+use look
 use vfmt
 use view
 use tstamp
@@ -190,7 +191,7 @@ tmsg(s core::Srv&, k int, w vmsg::Me&, prev int, r vmsg::Room&) byte[>..]:
 	made := core::gs(d, root, "created_at"); id := str(if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }, " data-raw-content=\"", vfmt::e(m.text[..])[..], "\" data-user-id=\"", m.uid, "\" data-time=\"", vfmt::e(made[..])[..], "\" data-username=\"", vfmt::e(m.user[..])[..], "\"", mx::traits(d, root, m.id, true)[..], mx::cover(s, d, root, m.id)[..])
 	copy := page::tr("common.copy")
 	spoil := page::tr("app.messages.spoiler")
-	body0 := vmsg::body(m, copy[..], spoil[..])
+	body0 := vmsg::body(m, copy[..], spoil[..], if frm::blog_on(s) { 0 } else { 1 })
 	body1 := lprev::dress(s, body0[..])
 	pvh := if frm::blog_on(s) && frm::votes_mode(s) > 0 { frm::piece_votes_html(s, m.id) } else { str("") }
 	body := str("<div class=\"thread-msg-content\">", mx::ghost(d, root)[..], body1[..], mx::hushed(d, root)[..], "</div>", if m.parts.len > 0 { bpart::html(s, m.id, m.parts[..]) } else { str("") }, pvh[..], vmsg::reactions(m)[..], vmsg::tags(d, root)[..])

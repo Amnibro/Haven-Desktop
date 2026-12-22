@@ -18,6 +18,7 @@ GLITCH ~= false
 NEXT ~= 0.0
 FREQ ~= 50
 LAST_PAGE ~= -1
+REDUCED ~= false
 LAST_PREF byte[>..] ~= []
 FX_MAIN ~= 0
 FX_NODE ~= 0
@@ -54,7 +55,9 @@ apply(s core::Srv&, names byte[>..][>..]):
 	iced int[>..] ~= []
 	modal::all(page::ROOT, "fx-ice-overflow", iced)
 	for n iced: page::cls(n, "fx-ice-overflow", false)
-	CANVAS.clear()
+	for job RUN:
+		if job.node > 0 && job.node < dom::NODES.len: page::text(job.node,job.text[..])
+	RUN.clear(); CANVAS.clear()
 	fxp::reset()
 	GLITCH = false
 	root := view::htmlel()
@@ -146,10 +149,12 @@ scramble(now real):
 		i -= 1
 step(s core::Srv&):
 	miss := CANVAS.len > 0 && (FX_NODE <= 0 || FX_NODE >= dom::NODES.len || dom::NODES[FX_NODE].up == 0)
-	if page::PAGES != LAST_PAGE || s.pref[..] != LAST_PREF[..] || miss:
-		if page::PAGES != LAST_PAGE: FX_MAIN = 0; FX_NODE = 0
+	if page::PAGES != LAST_PAGE || s.pref[..] != LAST_PREF[..] || miss || REDUCED != paint::REDUCED:
+		if page::PAGES != LAST_PAGE: FX_MAIN = 0; FX_NODE = 0; SIG.clear(); RUN.clear(); CANVAS.clear(); GLITCH = false
+		REDUCED = paint::REDUCED
 		LAST_PAGE = page::PAGES; LAST_PREF = vfmt::cp(s.pref[..])
-		names := thm::chosen(s)
+		names byte[>..][>..] ~= []
+		if !REDUCED: names = thm::chosen(s)
 		sig byte[>..] ~= []
 		for n names: sig.append(str(n[..], ",")[..])
 		if FX_MAIN <= 0 || FX_MAIN >= dom::NODES.len || dom::NODES[FX_MAIN].up == 0: FX_MAIN = find_class("main")

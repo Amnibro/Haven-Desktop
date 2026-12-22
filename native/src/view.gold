@@ -233,24 +233,18 @@ channels(s core::Srv&) byte[>..]:
 	if away > 0: o.append(str("<div class=\"channel-item hidden-channels-bar\" style=\"", line, "\" title=\"", tr("channels.hidden_channels_restore_title")[..], "\"><span style=\"font-size:0.9rem\">🙈</span><span>", vfmt::e(page::t1("channels.hidden_channels_count", "count", str(away)[..])[..])[..], "</span></div>")[..])
 	o
 dms(s core::Srv&) byte[>..]:
-	ord := org::dm_list(s)
-	marks := dmm::codes(s)
-	front ~= 0
-	for m marks:
-		for i front..ord.len:
-			if s.chans[ord[i]].code[..] != m[..]: continue
-			t := ord[i]
-			j ~= i
-			while j > front:
-				ord[j] = ord[j - 1]
-				j -= 1
-			ord[front] = t
-			front += 1
-			break
-	o byte[>..] ~= []
-	for i ord.len:
-		let c .= s.chans[ord[i]]
-		o.append(str("<div class=\"channel-item dm-item", if i < front { " dm-pinned" } else { "" }, if c.code[..] == s.cur[..] { " active" } else { "" }, "\" data-code=\"", vfmt::e(c.code[..])[..], "\" draggable=\"true\"><span class=\"channel-hash\">", if c.group { "👥" } else { "@" }, "</span><span class=\"channel-name\">", vfmt::e(c.name[..])[..], "</span>", if i < front { str("<span class=\"dm-pin-mark\" title=\"", tr("channels.dm_pinned_mark")[..], "\">📌</span>") } else { str("") }, if c.vc > 0 { str("<span class=\"channel-voice-indicator\"><span class=\"voice-icon\">📞</span>", c.vc, "</span>") } else { str("") }, if c.unread > 0 && c.code[..] != s.cur[..] { str("<span class=\"channel-badge\">", if c.unread > 99 { str("99+") } else { str(c.unread) }, "</span>") } else { str("") }, "<button class=\"channel-more-btn dm-more-btn\" title=\"", tr("channels.more_options")[..], "\">⋯</button></div>", invoice(s, ord[i]))[..])
+	rows := org::dm_rows(s,true)
+	o byte[>..] ~= []; prev byte[>..] ~= []; folded ~= false; tags ~= false
+	for row rows:
+		pinned := row.pin < 0x7fffffff
+		if !pinned && (row.tag.len > 0 || tags) && (row.tag[..] != prev[..] || !tags):
+			tags = true; prev = copy(row.tag)
+			tag := if prev.len > 0 { copy(prev) } else { str("__uncategorized__") }
+			title := if prev.len > 0 { copy(prev) } else { page::tr("channels.uncategorized") }
+			folded = org::dm_folded(s,tag[..])
+			o.append(str("<div class=\"dm-category-header\" data-category=\"",vfmt::e(tag[..]),"\" style=\"cursor:pointer",if prev.len == 0 { ";opacity:0.5" } else { "" },"\"><span class=\"dm-category-arrow",if folded { " collapsed" } else { "" },"\">▾</span> <span class=\"dm-category-name\">",vfmt::e(title[..]),"</span></div>")[..])
+		let c .= s.chans[row.k]
+		o.append(str("<div class=\"channel-item dm-item",if pinned { " dm-pinned" } else { "" },if c.code[..] == s.cur[..] { " active" } else { "" },"\" data-code=\"",vfmt::e(c.code[..]),"\" draggable=\"true\"",if row.tag.len > 0 { str(" data-dm-tag=\"",vfmt::e(row.tag[..]),"\"") } else { str("") },if folded { " style=\"display:none\"" } else { "" },"><span class=\"channel-hash\">",if c.group { "👥" } else { "@" },"</span><span class=\"channel-name\">",vfmt::e(row.label[..]),"</span>",if pinned { str("<span class=\"dm-pin-mark\" title=\"",tr("channels.dm_pinned_mark"),"\">📌</span>") } else { str("") },if c.vc > 0 { str("<span class=\"channel-voice-indicator\"><span class=\"voice-icon\">📞</span>", c.vc, "</span>") } else { str("") },if c.unread > 0 && c.code[..] != s.cur[..] { str("<span class=\"channel-badge\">",if c.unread > 99 { str("99+") } else { str(c.unread) },"</span>") } else { str("") },"<button class=\"channel-more-btn dm-more-btn\" title=\"",tr("channels.more_options"),"\">⋯</button></div>",invoice(s, row.k))[..])
 	o
 dmunread(s core::Srv&) int:
 	n ~= 0
@@ -270,7 +264,7 @@ rowfor(s core::Srv&, u int, w vmsg::Me&, icons bool, after bool) byte[>..]:
 	shape := core::gs(d, root, "avatarShape")
 	cls := str("avatar-", if shape.len > 0 { vfmt::e(shape[..]) } else { vfmt::cp("circle") })
 	letter := vmsg::initial(p.name[..])
-	pic := if p.avatar.len > 0 { str("<img class=\"user-item-avatar user-item-avatar-img ", cls[..], "\" data-animate=\"trigger\" src=\"", vfmt::e(p.avatar[..])[..], "\" alt=\"", letter[..], "\"><div class=\"user-item-avatar ", cls[..], "\" style=\"background-color:", tone, ";display:none\">", letter[..], "</div>") } else { str("<div class=\"user-item-avatar ", cls[..], "\" style=\"background-color:", tone, "\">", letter[..], "</div>") }
+	pic := if p.avatar.len > 0 { str("<img class=\"user-item-avatar user-item-avatar-img ", cls[..], "\" data-animate=\"", if core::gs(d,root,"animateProfile")[..] == "disabled" { "disabled" } else { "trigger" }, "\" src=\"", vfmt::e(p.avatar[..])[..], "\" alt=\"", letter[..], "\"><div class=\"user-item-avatar ", cls[..], "\" style=\"background-color:", tone, ";display:none\">", letter[..], "</div>") } else { str("<div class=\"user-item-avatar ", cls[..], "\" style=\"background-color:", tone, "\">", letter[..], "</div>") }
 	color byte[>..] ~= []
 	badge byte[>..] ~= []
 	art byte[>..] ~= []
@@ -438,7 +432,7 @@ userbar(s core::Srv&):
 	face := page::el("user-bar-face")
 	if face != 0:
 		page::cls(face, "avatar-circle", shape.len == 0 || shape[..] == "circle")
-		inner := if pic.len > 0 { str("<img src=\"", vfmt::e(pic[..])[..], "\" data-animate=\"trigger\" alt=\"\">") } else { str(vmsg::initial(s.me[..])[..]) }
+		inner := if pic.len > 0 { str("<img src=\"", vfmt::e(pic[..])[..], "\" data-animate=\"", if core::gs(d,root,"animateProfile")[..] == "disabled" { "disabled" } else { "trigger" }, "\" alt=\"\">") } else { str(vmsg::initial(s.me[..])[..]) }
 		back := if pic.len > 0 { str("") } else { str(vmsg::tint(s.me[..])) }
 		page::setstyle(face, "background-color", back[..])
 		put(5, "user-bar-face", inner[..])

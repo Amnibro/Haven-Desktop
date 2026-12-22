@@ -630,7 +630,7 @@ strip(s const byte[:]) byte[>..]:
 medialine(l const byte[:]) bool:
 	t ~= trim(l)
 	if starts_with(t, "spoiler-img:"): t = t[12..t.len]
-	if uploadimage(t) || starts_with(t, "e2e-file:"): return true
+	if uploadimage(t) || starts_with(t, "e2e-file:") || starts_with(t,"e2e-img:"): return true
 	nm byte[>..] ~= []; u byte[>..] ~= []; z byte[>..] ~= []
 	filematch(t, nm, u, z)
 GRID ~= 1
@@ -681,7 +681,7 @@ trim(s const byte[:]) const byte[:]:
 	while a < b && blank(s[a]): a += 1
 	while b > a && blank(s[b - 1]): b -= 1
 	s[a..b]
-recursive format(src const byte[:], copylabel const byte[:], spoilerlabel const byte[:]) byte[>..]:
+recursive format(src const byte[:], copylabel const byte[:], spoilerlabel const byte[:], mode int = 1) byte[>..]:
 	s := strip(src)
 	o byte[>..] ~= []
 	if starts_with(s[..], "spoiler-img:") && find(s[..], "\n") < 0:
@@ -710,7 +710,7 @@ recursive format(src const byte[:], copylabel const byte[:], spoilerlabel const 
 			run byte[>..][>..] ~= []
 			for k at.len - 1:
 				l := s[at[k]..min(at[k + 1] - 1, s.len)]
-				if GRID > 0 && gridkind(l) > 0:
+				if GRID > 0 && mode != 0 && gridkind(l) > 0:
 					pair := run.len > 0 || (k + 2 < at.len && gridkind(s[at[k + 1]..min(at[k + 2] - 1, s.len)]) > 0)
 					if pair:
 						if run.len == 0 && trim(text[..]).len > 0: o.append(str("<div class=\"content-text-part\">", format(text[..], copylabel, spoilerlabel)[..], "</div>")[..])

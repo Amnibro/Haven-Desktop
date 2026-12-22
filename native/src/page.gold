@@ -462,7 +462,14 @@ unseal(s core::Srv&, n int) bool:
 		if k >= 0: line.append(s.msgs[k].text[..])
 		else:
 			for i s.side.len: if s.side[i].id == id: line.append(s.side[i].text[..]); break
-	if room.len == 0 || !core::is_sealed(line[..]) || core::up_path(line[..])[..] != u[..]: return true
+	if room.len == 0: return true
+	if find(line[..], "\n") >= 0:
+		attachment byte[>..] ~= []
+		for part split(line[..], '\n'):
+			t := vfmt::trim(part)
+			if core::is_sealed(t) && core::up_path(t)[..] == u[..]: attachment = str(t); break
+		line = attachment
+	if !core::is_sealed(line[..]) || core::up_path(line[..])[..] != u[..]: return true
 	key := str("sealed:", room, "/", id, u)
 	if !img::known(dom::atom(key[..])):
 		j := want(u[..])
@@ -738,14 +745,21 @@ render() bool:
 	if BOTTOM != 0: hin::scrollend(BOTTOM, 0.0); BOTTOM = 0
 	if KEEP >= 0.0 && STICK != 0: hin::scrollend(STICK, KEEP,true); KEEP = -1.0
 	if STICK != 0 && STUCK && hin::fromend(STICK) > 0.5: hin::scrollend(STICK, 0.0)
-	if anim::RUNNING && (gfx::focused() || anim::FINITE) && clock() - LASTDRAW >= (if anim::FINITE { 0.016 } else { 0.033 }): hin::REPAINT = true
-	if gfx::focused() && img::play(clock()): hin::REPAINT = true
-	if !hin::REPAINT: faces(); return false
-	hin::caret()
-	anim::apply(clock())
-	paint::begin(WIDE, TALL)
-	paint::tree(TOP)
-	paint::draw(gfx::screen(), paint::canvas(ROOT))
+	now := clock()
+	motion := anim::RUNNING && (gfx::focused() || anim::FINITE) && now - LASTDRAW >= (if anim::FINITE { 0.016 } else { 0.033 })
+	if gfx::focused() && img::play(now):
+		if !hin::REPAINT && !anim::RUNNING && paint::INSTS.len > 0 && !paint::FULL:
+			paint::draw(gfx::screen(),paint::canvas(ROOT),true)
+			LASTDRAW = clock(); faces(); return true
+		if !motion: hin::REPAINT = true
+	if !hin::REPAINT && !motion: faces(); return false
+	if hin::REPAINT: hin::caret()
+	anim::apply(now,paint::REDUCED)
+	replay := !hin::REPAINT && motion && !anim::FINITE && paint::redraw()
+	if !replay:
+		paint::begin(WIDE, TALL)
+		paint::tree(TOP)
+	paint::draw(gfx::screen(),paint::canvas(ROOT),replay)
 	anim::restore()
 	LASTDRAW = clock()
 	AGAIN = paint::FULL && !AGAIN
@@ -848,7 +862,7 @@ setstyle(n int, prop const byte[:], val const byte[:]):
 	if o.len > 0: dom::setattr(n, "style", o[..])
 	else: dom::unset(n, "style")
 	dom::DIRTY = keep
-	if prop == "color" || prop == "background" || prop == "background-color" || prop == "border-color" || prop == "opacity" || prop == "pointer-events" || prop == "visibility" || prop == "box-shadow": hin::dirty_hover(n)
+	if (prop == "transform" && dom::iscls(n, "lightbox-img")) || prop == "color" || prop == "background" || prop == "background-color" || prop == "border-color" || prop == "opacity" || prop == "pointer-events" || prop == "visibility" || prop == "box-shadow": hin::dirty_hover(n)
 	else: hin::dirty(n)
 show(n int, display const byte[:]): setstyle(n, "display", display)
 hide(n int): setstyle(n, "display", "none")

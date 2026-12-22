@@ -30,6 +30,15 @@ use thr
 use rtc
 use cmenu
 use cfn
+use usr
+use prefs
+use view
+use lbox
+use lprev
+use mtools
+use pics
+use tiles
+use e2e
 use net.sio
 use gfx
 check(ok bool, name const byte[:]):
@@ -55,8 +64,184 @@ test_channel_menu():
 	ctl::clearmenus(); cfn::step(a.srv[0])
 	check(!cfn::ON && !cmenu::ON && cmenu::WANT.len == 0 && cfn::EDIT == 0 && cfn::GONE == 0 && ctl::GONE == 0 && cfn::GQ < 0,"server change drops menu handles and pending actions")
 	dom::reset(); page::PAGES += 1; page::ROOT = 0
+member_action(key const byte[:]) int:
+	buttons int[>..] ~= []
+	modal::all(modal::MENU,"user-ctx-btn",buttons)
+	for i buttons: if dom::attrv(i,"data-ctx") == key: return i
+	0
+test_people():
+	dom::reset(); page::PAGES += 1
+	page::ROOT = dom::document("<html><body><div data-user-id='17' class='user-item'><button id='dm' class='user-dm-btn' data-dm-uid='17'></button></div><div data-user-id='21'><span id='poster' class='thread-msg-author'></span><i id='pad' class='thread-msg-avatar thread-msg-compact-spacer'></i></div></body></html>")
+	a ~= app::App{}; a.srv.push(core::Srv{uid:7,cur:str("group")}); a.srv[0].info = str("{\"effectiveLevel\":25}")
+	a.srv[0].ss.push(net::Sio{st:3,poll:true}); a.srv[0].st = core::S_LIVE
+	check(ctl::author(page::el("poster")) == 21 && ctl::author(page::el("pad")) == 0,"thread author and compact spacer hit testing")
+	check(ctl::panel(a,page::el("dm")) && find(a.srv[0].ss[0].outq[..],"start-dm") >= 0 && dom::hasattr(page::el("dm"),"disabled"),"member message button starts DM")
+	dmm::release_dm()
+	check(!dom::hasattr(page::el("dm"),"disabled"),"member DM button recovers")
+	a.srv[0].chans.push(core::Chan{js:str("{\"created_by\":7,\"group_members\":[{\"id\":7},{\"id\":17,\"username\":\"Three\"}]}"),code:str("group"),dm:true,group:true})
+	a.srv[0].chans.push(core::Chan{js:str("{\"code_visibility\":\"private\"}"),name:str("Hidden"),code:str("private")})
+	a.srv[0].chans.push(core::Chan{js:str("{\"canInvitePrivate\":true}"),name:str("Delegated"),code:str("delegate"),parent:7,priv:true})
+	check(!usr::invitable(a.srv[0].chans[1],false,false) && usr::invitable(a.srv[0].chans[2],false,false) && !usr::invitable(a.srv[0].chans[2],false,true),"invite and add pickers distinguish private access and subchannels")
+	modal::user_menu(a.srv[0],7,float2{0.0,0.0})
+	check(modal::MENU == 0,"self moderation limited to admins")
+	modal::user_menu(a.srv[0],17,float2{0.0,0.0})
+	check(modal::MENU > 0 && member_action("addch") == 0 && member_action("remove-member") > 0 && member_action("kick") > 0,"group owner controls and private-only menu")
+	check(!usr::removable(a.srv[0],0,7) && !usr::removable(a.srv[0],0,19),"group owner cannot remove self or stranger")
+	modal::menu_close()
+	a.srv[0].uid = 19
+	dmm::remove_member(a.srv[0],"group",17,true)
+	check(find(a.srv[0].ss[0].outq[..],"remove-group-member") < 0,"confirm rechecks ownership")
+	a.srv[0].uid = 7
+	dmm::remove_member(a.srv[0],"group",17,true)
+	check(find(a.srv[0].ss[0].outq[..],"remove-group-member") >= 0,"confirmed member removal packet")
+	dom::reset(); page::PAGES += 1; page::ROOT = 0
+test_dm_order():
+	s ~= core::Srv{base:str("http://127.0.0.1:1"),uid:43,st:core::S_LIVE,kdir:str(".")}
+	s.ss.push(net::Sio{st:3,poll:true}); s.pref = str("{\"dm_sort\":\"recent\"}")
+	s.chans.push(core::Chan{id:94,name:str("Space"),code:str("third"),dm:true,latest:7})
+	s.chans.push(core::Chan{id:21,name:str("Nova"),code:str("second"),dm:true,latest:179})
+	s.chans.push(core::Chan{id:14,name:str("Aurora"),code:str("first"),dm:true,latest:7})
+	s.chans.push(core::Chan{id:9,name:str("Aurora"),code:str("also"),dm:true,latest:7})
+	prefs::set(s,"dm.sort","manual"); prefs::set(s,"dm.order",""); prefs::set(s,"dm.tags","{}"); prefs::set(s,org::dm_fold_key("Team&Desk")[..],"0")
+	recent := org::dm_list(s)
+	check(recent.len == 4 && recent[0] == 1 && recent[1] == 3 && recent[2] == 2 && recent[3] == 0,"DM account recent uses latest message and stable name ties")
+	org::dm_mode_set(s,"manual")
+	check(look::prefstr(s,"dm_order")[..] == "[\"second\",\"also\",\"first\",\"third\"]" && org::dm_list(s)[0] == 1,"manual starts in shown order and syncs JSON")
+	look::prefpatch(s,"dm_order","[\"third\",\"first\"]")
+	custom := org::dm_list(s)
+	check(custom[0] == 0 && custom[1] == 2 && custom[2] == 1 && custom[3] == 3,"saved manual order keeps new DMs stable")
+	look::prefpatch(s,"dm_sort","alpha")
+	look::prefpatch(s,"pinned_dms","[\"third\"]")
+	prefs::set(s,"dm.tags","{\"second\":\"Team&Desk\",\"third\":\"A\"}")
+	rows := org::dm_rows(s,true)
+	check(rows.len == 4 && rows[0].k == 0 && rows[0].tag.len == 0 && rows[1].k == 1 && rows[2].k == 3 && rows[3].k == 2,"pinned before categories and untagged DMs")
+	prefs::set(s,org::dm_fold_key("Team&Desk")[..],"1")
+	o := view::dms(s)
+	check(find(o[..],"dm-pinned") >= 0 && find(o[..],"Team&amp;Desk") >= 0 && find(o[..],"dm-category-arrow collapsed") >= 0 && find(o[..],"__uncategorized__") >= 0,"DM categories escape and retain collapse state")
+	look::prefpatch(s,"dm_order",""); prefs::set(s,"dm.order","second,third,also")
+	check(org::dm_order_str(s)[..] == "[\"second\",\"third\",\"also\"]","legacy comma list migrates to JSON")
+test_images():
+	dom::reset(); page::PAGES += 1
+	page::ROOT = dom::document("<html><body><div id='messages'><img src='main' class='chat-image'></div><div id='thread-messages'><img src='a' class='chat-image'><img src='b' class='chat-image'><img id='copy' src='a' class='chat-image'></div><div id='dm-pip-messages'><img src='c' class='chat-image'><div class='media-grid'><img src='d' id='grid' class='chat-image'><img src='e' class='chat-image'></div></div><div id='image-lightbox'><button id='lightbox-prev'></button><img id='lightbox-img'><button id='lightbox-next'></button><button id='lightbox-zoom-out'></button><button id='lightbox-zoom-in'></button><button id='lightbox-zoom-reset'></button></div></body></html>")
+	page::TOP = 0
+	check(lbox::click(page::el("copy")) && lbox::IDX == 2 && lbox::IMAGES.len == 3 && dom::hasattr(page::el("lightbox-next"),"disabled"),"duplicate image keeps its position within the thread")
+	lbox::step(-1)
+	check(lbox::shown() == "b" && !dom::hasattr(page::el("lightbox-next"),"disabled"),"navigation follows the clicked conversation")
+	lbox::zoom(9.0)
+	check(lbox::ZOOM == 8.0 && dom::hasattr(page::el("lightbox-zoom-in"),"disabled") && lbox::axis(9999.0,500.0,500.0,1000.0) == 1750.0, "zoom limit and pan bounds")
+	lbox::step(1)
+	check(lbox::ZOOM == 1.0 && dom::hasattr(page::el("lightbox-zoom-out"),"disabled"), "each image starts fitted")
+	lbox::close()
+	check(lbox::click(page::el("grid")) && lbox::IMAGES.len == 2 && lbox::IDX == 0, "a photo grid stays inside the selected group in PiP")
+	s ~= core::Srv{base:str("https://example.test"), uid:77}
+	pics::context(s,page::el("lightbox-img"),11,17)
+	check(page::el("image-context-menu") > 0 && pics::shut() && lbox::OPEN, "closing image actions preserves the photo")
+	lbox::close()
+	check(!lbox::OPEN && lbox::IMAGES.len == 0 && lbox::shown().len == 0,"closing releases the active source")
+	img := "<img src=\"/uploads/a.png\" class=\"chat-image\"><img src=\"b\" class=\"chat-image\">"
+	lprev::hide(s,"/uploads/a.png")
+	html := lprev::dress(s,img)
+	check(find(html[..],"hidden-image") >= 0 && find(html[..],"<img src=\"b\"") >= 0,"hidden images collapse individually")
+	lprev::hide(s,"/uploads/b.enc")
+	check(find(lprev::held(s,"<img data-e2e-src=\"/uploads/b.enc\" class=\"chat-image e2e-img-pending\">",false)[..],"hidden-image") >= 0, "hidden encrypted image stays collapsed before decryption")
+	check(pics::fname("/uploads/name.jpg?t=7","gif")[..] == "name.gif" && pics::fname("/uploads/../.profile","webp")[..] == "haven-image.webp", "filename follows the decoded image type and strips paths")
+	dom::reset(); page::PAGES += 1; page::ROOT = 0
+test_groups():
+	s ~= core::Srv{base:str("http://127.0.0.1:1"),uid:77,st:core::S_LIVE}
+	s.ss.push(net::Sio{st:3,poll:true})
+	s.settings = str("{\"media_group_layout\":\"stacked\"}")
+	look::grouping(s); check(vfmt::GRID == 2,"media default respects server settings")
+	s.pref = str("{\"media_group_layout\":\"grid\"}"); look::grouping(s); check(vfmt::GRID == 1,"personal layout overrides server")
+	s.pref = str("{}"); look::grouping(s); check(vfmt::GRID == 2,"clearing personal layout follows server")
+	vfmt::GRID = 1
+	example := "A caption\n/uploads/a.png\n/uploads/b.webp\n/uploads/c.jpg"
+	wide := vfmt::format(example,"copy","spoiler")
+	vfmt::GRID = 2; stack := vfmt::format(example,"copy","spoiler"); vfmt::GRID = 1
+	check(find(wide[..],"grid-row:span 2") >= 0 && find(wide[..],"content-text-part") >= 0 && find(stack[..],"media-grid is-stacked") >= 0 && find(stack[..],"grid-row") < 0,"caption and grid or stacked tiles")
+	check(find(vfmt::format(example,"copy","spoiler",0)[..],"media-grid") < 0 && find(vfmt::format("/uploads/a.png\ncaption\n/uploads/b.jpg","copy","spoiler")[..],"media-grid") < 0,"no grouping through text or when disabled")
+	mixed := vfmt::format("spoiler-img:/uploads/a.png\n[file:movie.mp4](/uploads/clip.mp4|1 MB)\ne2e-img:image/png:/uploads/b.enc","copy","spoiler")
+	check(find(mixed[..],"data-video-src=\"/uploads/clip.mp4\"") >= 0 && find(mixed[..],"spoiler-media") >= 0 && find(mixed[..],"e2e-img-pending") >= 0,"video and concealed media in a group")
+	ten byte[>..] ~= []
+	for i 10: ten.append(str("/uploads/",i,".png\n")[..])
+	run := vfmt::format(ten[..],"copy","spoiler")
+	check(find(run[..],"mg-hidden") >= 0 && find(run[..],">+2</span>") >= 0,"the ninth tile opens all photos")
+	dom::reset(); page::PAGES += 1; layout::reset(); css::reset(); style::flush()
+	page::ROOT = dom::document("<html><body><div style='display:grid;width:384px;aspect-ratio:4 / 3;grid-template-columns:repeat(6,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:3px'><div id='first' style='min-height:0;grid-column:span 3;grid-row:span 2'></div><div id='upper' style='grid-column:span 3'></div><div id='lower' style='grid-column:span 3'></div></div></body></html>")
+	ua::load(); css::viewport(1280.0,800.0); style::restyle(page::ROOT)
+	page::TOP = layout::run(page::ROOT,1280.0,800.0)
+	a := modal::rectof(page::el("first")); b := modal::rectof(page::el("upper")); c := modal::rectof(page::el("lower"))
+	check(abs(a[3]-a[1]-288.0) < 0.01 && abs(b[0]-a[2]-3.0) < 0.01 && abs(c[0]-b[0]) < 0.01 && abs(c[1]-b[3]-3.0) < 0.01 && abs(c[3]-a[3]) < 0.01,"row spans reserve cells and keep the original gutters")
+	style::flush(); css::reset(); dom::reset(); layout::reset(); page::PAGES += 1; page::ROOT = 0; page::TOP = 0
+test_motion():
+	dom::reset()
+	parent := dom::element("div"); dom::cls(parent,"message",true)
+	avatar := dom::element("img"); dom::before(parent,avatar,0); dom::setattr(avatar,"data-animate","trigger")
+	photo := dom::element("img"); dom::before(parent,photo,0); dom::cls(photo,"chat-image",true)
+	paint::IMGS.push(paint::Img{gfx::Texture{0},7,7,0,true,gfx::Texture{0},true})
+	check(paint::motion(1,avatar) == paint::POSTER + 1 && paint::motion(1,photo) == 1,"shared GIF respects per-element defaults")
+	hin::REPAINT = false; hin::states(0,parent,dom::HOVER)
+	check(hin::REPAINT && paint::motion(1,avatar) == 1,"message hover wakes animated portrait")
+	dom::setattr(avatar,"data-animate","disabled")
+	check(paint::motion(1,avatar) == paint::POSTER + 1,"avatar owner blocks animation")
+	paint::REDUCED = true
+	check(paint::motion(1,photo) == paint::POSTER + 1,"reduced motion waits for a direct hover")
+	hin::states(parent,photo,dom::HOVER)
+	check(paint::motion(1,photo) == 1,"direct hover triggers animated chat media")
+	paint::CHAT = 2
+	check(paint::motion(1,photo) == paint::POSTER + 1,"never stays frozen while hovered")
+	paint::CHAT = 0; paint::REDUCED = false; paint::GATES.clear(); paint::IMGS.clear(); dom::reset()
+test_bundles():
+	s ~= core::Srv{base:str("http://127.0.0.1:1"),uid:7,st:core::S_LIVE,cur:str("lobby"),pip:str("pip7")}
+	s.ss.push(net::Sio{st:3,poll:true}); s.chans.push(core::Chan{code:str("lobby")}); s.chans.push(core::Chan{code:str("pip7"),dm:true,peer:17})
+	s.settings = str("{\"max_attachments\":\"2\"}")
+	check(core::stage_att(s,"notes.pdf",2) && core::stage_att(s,"picture.png",2) && !core::stage_att(s,"overflow.png",2),"server file count caps the pop-out queue")
+	check(!core::queue_post(s,"caption",33,2) && s.upq.len == 0 && s.att.len == 2,"pending encryption approval preserves DM drafts")
+	allow := core::permit_key(s,1); s.plain.push(allow)
+	check(core::queue_post(s,"caption",33,2) && s.posts.len == 1 && s.upq[0][..] == "+#pip7\npicture.png","PiP groups pictures before files for the selected DM")
+	s.cur = str("pip7"); s.pip = str("other")
+	for i 2:
+		remove_at(s.upq,0); s.grouped = true
+		s.up.push(net::Http{status:200,body:str(if i == 0 { "{\"url\":\"/uploads/0.png\"}" } else { "{\"url\":\"/uploads/1.pdf\",\"originalName\":\"notes.pdf\"}" })})
+		core::up_done(s)
+		if i == 0: check(s.ss[0].outq.len == 0,"PiP sends no early caption")
+	packet := copy(s.ss[0].outq)
+	check(find(packet[..],"caption\\n/uploads/0.png\\n[file:notes.pdf]") >= 0 && find(packet[..],"\"replyTo\":33") >= 0 && find(packet[..],"pip7") >= 0 && s.posts.len == 0,"one captioned DM preserves the reply after switching the pop-out")
+	s.ss[0].outq.clear(); s.plain.clear()
+	receiver ~= e2e::Keys{}
+	check(e2e::fresh(s.keys) && e2e::fresh(receiver),"local test accounts")
+	s.peers.push(e2e::Peer{id:17,pub:copy(receiver.pub)})
+	core::stage_att(s,"secret.png"); s.att[0].tags = str("hidden-label")
+	check(core::queue_post(s,"sealed caption",0) && core::post_valid(s,true) && !core::post_valid(s,false),"DM requires the same encrypted recipient for every file")
+	s.peers[0].pub = copy(s.keys.pub)
+	check(!core::post_valid(s,true),"key changes invalidate queued uploads")
+	s.peers[0].pub = copy(receiver.pub); s.upe = str("image/png\n7\n"); s.upn = str("secret.png"); remove_at(s.upq,0); s.grouped = true
+	s.up.push(net::Http{status:200,body:str("{\"url\":\"/uploads/sealed.enc\"}")}); core::up_done(s)
+	wire0 := copy(s.ss[0].outq)
+	check(s.posts.len == 0 && wire0.len > 0 && find(wire0[..],"sealed caption") < 0 && find(wire0[..],"e2e-img") < 0 && find(wire0[..],"hidden-label") < 0 && find(wire0[..],"mediaTags") < 0,"encrypted attachment keeps caption, file key and tags off the socket")
+	check(find(wire0[..],"\"encrypted\":true,\"files\":[\"/uploads/sealed.enc\"]") >= 0,"server learns which sealed upload to remove with the message")
+	s.ss[0].outq.clear()
+	core::stage_att(s,"a.jpg"); core::stage_att(s,"b.jpg"); core::queue_post(s,"retain",0)
+	s.peers.clear(); remove_at(s.upq,0); s.grouped = true
+	s.up.push(net::Http{status:200,body:str("{\"url\":\"/uploads/a.enc\"}")}); core::up_done(s); core::up_step(s)
+	check(s.unsent.len == 1 && s.unsent[0].files.len == 2 && s.upq.len == 0 && s.ss[0].outq.len == 0,"lost peer cannot downgrade a pending batch")
+	s.cur = str("lobby"); s.settings = str("{\"max_attachments\":21}")
+	for i 21: core::stage_att(s,str("image",i,".png")[..])
+	check(core::queue_post(s,"album",77) && s.posts.len == 1 && s.posts[0].files.len == 21 && s.posts[0].reply == 77,"large selections stay in one post")
+	for i 21:
+		remove_at(s.upq,0); s.grouped = true; s.upe.clear(); s.upn = str("image",i,".png")
+		s.up.push(net::Http{status:200,body:str("{\"url\":\"/uploads/",i,".png\"}")}); core::up_done(s)
+	sent := copy(s.ss[0].outq); n ~= 0; q ~= 0
+	while find(sent[q..],"send-message") >= 0: n += 1; q += find(sent[q..],"send-message") + 7
+	check(n == 3 && find(sent[..],"album") == rfind(sent[..],"album"[..]) && find(sent[..],"\"bundled\":true") >= 0 && s.posts.len == 0,"large selections split at ten with caption and reply once")
+	e2e::drop(receiver); core::clear_account(s)
 main():
+	test_bundles()
+	test_motion()
+	test_groups()
+	test_images()
+	test_dm_order()
 	test_channel_menu()
+	test_people()
 	check(vfmt::uploadpath("/uploads/item-7.enc") && !vfmt::uploadpath("/uploads/../other") && !vfmt::uploadpath("/uploads/private?id=1") && !vfmt::uploadpath("https://invalid.test/uploads/item-7.enc"), "encrypted attachment paths stay in this server's upload directory")
 	departed ~= core::Srv{}
 	departed.call.push(rtc::Call{}); departed.vu.push(core::Voice{id: 7}); vst := core::vst_at(departed, 7)
@@ -102,7 +287,7 @@ main():
 	check(paint::BATCHES[1].target == 1 && !paint::BATCHES[1].fresh && paint::BATCHES[2].first == 1 && paint::BATCHES[3].first == 3, "disjoint groups share a clear and composite in order")
 	paint::INSTS.clear(); paint::BATCHES.clear(); paint::LAYERTEX.clear()
 	paint::INSTS.resize(84, paint::Inst{..})
-	paint::IMGS.push(paint::Img{gfx::Texture{0}, 7, 7, 0, false, gfx::Texture{0}})
+	paint::IMGS.push(paint::Img{gfx::Texture{0}, 7, 7, 0, false, gfx::Texture{0},false})
 	paint::BATCHES.push(paint::Batch{0, 77, 0, 0, false}); paint::BATCHES.push(paint::Batch{77, 7, 1, 0, false})
 	check(paint::stable(0) == 0 && paint::stable(0) == 2, "unchanged scene can reuse both batches")
 	paint::IMGS[0].changing = true
@@ -145,7 +330,7 @@ main():
 	call.call[0].sen = false
 	check(core::call_protection(call) != "End-to-end encrypted", "peer key change updates call status")
 	check(tstamp::relative(1, 60)[..] == "just now" && tstamp::relative(1, 61)[..] == "1m ago" && tstamp::relative(1, 3601)[..] == "1h ago" && tstamp::relative(1, 86401)[..] == "1d ago", "message timestamp boundaries")
-	check(vcui::framekey(1, 2)[..] != vcui::framekey(2, 1)[..], "separate camera and screen keys")
+	check(tiles::framekey(1, 2)[..] != tiles::framekey(2, 1)[..], "separate camera and screen keys")
 	page::ROOT = dom::document("<html><body><button id=\"glyph-test\">⚙</button><div class=\"message-content\"><button id=\"glyph-chat\">⚙</button></div></body></html>")
 	page::icondata("window.HAVEN_ICON_DATA = {\"icons\":{\"settings\":{\"cp\":57344,\"emoji\":[\"⚙\"]}}};"); page::iconmode("glyphs")
 	gi := dom::NODES[page::el("glyph-test")].first as int; gc := dom::NODES[page::el("glyph-chat")].first as int

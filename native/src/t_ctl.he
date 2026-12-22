@@ -8,9 +8,15 @@ use dtop
 use input_hook
 use page
 use hv_dom
+use hv_style
 use hv_layout
 use hv_input
+use hv_paint
+use hv_img
+use hv_anim
 use core
+use lbox
+use mtools
 use gfx
 use os
 A app::App ~= app::App{}
@@ -225,8 +231,9 @@ switches(times int):
 	for i times:
 		dest := 1-A.at
 		if A.srv[dest].st != core::S_LIVE || !aim(str("[data-idx=",dest,"]")[..]): print("FAIL switch target ",i); exit(1)
+		previous := copy(A.srv[dest].cur); had := A.srv[dest].msgs.len > 0
 		start := clock(); click(1)
-		if A.at != dest || A.srv[dest].st != core::S_LIVE || page::STAGE != 3 || ctl::switched(A) || ctl::composer() == 0 || A.srv[dest].msgs.len == 0: print("FAIL switch ",i," target ",dest," active ",A.at," stage ",page::STAGE); exit(1)
+		if A.at != dest || A.srv[dest].st != core::S_LIVE || page::STAGE != 3 || ctl::switched(A) || ctl::composer() == 0 || (had && A.srv[dest].msgs.len == 0) || previous[..] != A.srv[dest].cur[..]: print("FAIL switch ",i," target ",dest," active ",A.at," stage ",page::STAGE," composer ",ctl::composer()," messages ",A.srv[dest].msgs.len); exit(1)
 		print("SWITCH ",i+1," target ",dest," ms ",((clock()-start)*1000.0) as int); flush_stdout()
 	print("PASS switches ",times)
 step(s const byte[:]):
@@ -289,10 +296,61 @@ step(s const byte[:]):
 	else if verb == "css": looks(arg)
 	else if verb == "text": words(arg)
 	else if verb == "state": state()
+	else if verb == "computed":
+		for n visible(arg):
+			if n >= style::STY.len: continue
+			v := style::STY[n]
+			print("STYLE ",n," ",dom::attrv(n,"class")," bg ",v.bg," corner ",v.rtl.px," position ",v.position," filter ",v.fblur," box ",layout::boxof(n))
+	else if verb == "benchmark": benchmark()
+	else if verb == "loops":
+		for i layout::BOXES.len:
+			b := layout::BOXES[i]; n := b.node as int
+			if b.st < 0 || b.st >= layout::BS.len || layout::BS[b.st].anim <= 0 || n <= 0: continue
+			a := style::ANIMS[layout::BS[b.st].anim - 1]
+			if a.count < 0.0: print("LOOP ",dom::name(a.name)," node ",dom::attrv(n,"id")," ",dom::attrv(n,"class")," box ",b.w," ",b.h," frames ",a.n," steps ",a.steps)
+	else if verb == "motion":
+		shown ~= 0
+		for a img::ANIMS:
+			if paint::shown(a.url): shown += 1
+		print("MOTION chat ",paint::CHAT," avatar ",paint::AVATAR," reduced ",paint::REDUCED," visible ",shown," total ",img::ANIMS.len," watched ",paint::GATES.len," loops ",img::CELLS," stamps ",paint::STAMP," patched ",paint::PATCHED," replays ",paint::REPLAYS," focus ",gfx::focused()," animation ",anim::RUNNING)
+	else if verb == "photo":
+		print("PHOTO open ",lbox::OPEN," item ",lbox::IDX," count ",lbox::IMAGES.len," scale ",lbox::ZOOM," pan ",lbox::TX," ",lbox::TY," geometry ",page::GEOMETRY)
+	else if verb == "zoom":
+		e := gfx::Event{kind:gfx::EVENT_MOUSE_WHEEL, scancode:0, keycode:0, mods:0, down:false, repeat:false, button:0, clicks:0, codepoint:0, x:0.0, y:ctl::num(arg) as f32}
+		if !lbox::pointer(e): print("FAIL wheel"); exit(1)
+		settle()
+	else if verb == "hold":
+		deadline := clock() + min(27, ctl::num(arg)) as real
+		while clock() < deadline: tick(); sleep_ms(7)
 	else if verb == "ctls": ctls()
 	else if verb == "shot": gfx::save_png(gfx::screen(), arg); print("SHOT ", arg)
 	else: print("UNKNOWN ", s)
 	flush_stdout()
+benchmark():
+	pass ~= 0; quick ~= 0.0; slow ~= 0.0; anchor := clock()
+	for f 21:
+		now := anchor + (f+1) as real * 0.173
+		start := clock()
+		anim::apply(now,paint::REDUCED)
+		ok := paint::redraw(false)
+		fast := clock() - start
+		snapshot byte[>..] ~= []
+		if ok: snapshot.append(bytes_of(paint::INSTS[..]))
+		then := clock()
+		paint::begin(page::WIDE,page::TALL)
+		paint::tree(page::TOP)
+		elapsed := clock() - then
+		if ok:
+			if snapshot[..] != bytes_of(paint::INSTS[..]): print("FAIL motion mismatch ",f," bytes ",snapshot.len," expected ",paint::INSTS.len * 192); exit(1)
+			pass += 1; quick += fast; slow += elapsed
+		else if f == 0:
+			print("DECOR prepared ",paint::MOTION.len," held ", anim::HELD.len)
+			for h anim::HELD:
+				for b layout::BOXES:
+					if b.st == h.st: print("DECOR ",dom::name(style::ANIMS[h.s.anim-1].name)," children ",b.first," fc ",b.fc," pointer ",h.s.pe," pos ",h.s.position," layers ",h.s.nlayers," flags ",b.flags); break
+		anim::restore()
+	print("BENCH matched ",pass," frames, update us ",(quick*1000000.0/max(pass,1) as real) as int," full paint us ",(slow*1000000.0/max(pass,1) as real) as int," patches ",paint::PATCHED)
+	paint::forget_scene(); hin::REPAINT = true; tick()
 main():
 	testguard::check()
 	app::prepare()

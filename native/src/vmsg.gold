@@ -339,9 +339,9 @@ groups(s core::Srv&, d json::Doc&, n int, m core::Msg&, p core::Msg&, plain bool
 	if m.uid != p.uid || m.user[..] != p.user[..]: return false
 	if mx::yes(d, n, "break_chain") || mx::yes(pd, pr, "break_chain") || (m.reply != 0 && !plain) || !mx::chained(s, d, n, pd, pr): return false
 	abs(m.at - p.at) < 300 && tstamp::floordiv(tstamp::localsecs(m.at), 86400) == tstamp::floordiv(tstamp::localsecs(p.at), 86400)
-body(m core::Msg&, copylabel const byte[:], spoiler const byte[:]) byte[>..]:
+body(m core::Msg&, copylabel const byte[:], spoiler const byte[:], mode int = 1) byte[>..]:
 	if m.burned: return str("<span class=\"muted-text burn-complete-label\" style=\"font-style:italic\">🔥 ", vfmt::e(lang::t("messages.burn_done"))[..], "</span>")
-	vfmt::format(m.text[..], copylabel, spoiler)
+	vfmt::format(m.text[..], copylabel, spoiler, mode)
 system(s core::Srv&, kind const byte[:], d json::Doc&, n int, m core::Msg&, w Me&) byte[>..]:
 	id := if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }
 	if kind == "welcome":
@@ -399,7 +399,7 @@ message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler co
 	imported := core::gs(d, root, "imported_from")
 	if imported[..] == "discord": pic = core::gs(d, root, "webhook_avatar")
 	letter := initial(m.user[..])
-	still := core::gs(d, root, "animateProfile")[..] == "disabled"
+	still := core::gs(d, root, "animateProfile")[..] == "disabled" || core::gs(ud, uroot, "animateProfile")[..] == "disabled"
 	avatar := if pic.len > 0 { str("<img class=\"message-avatar message-avatar-img ", cls[..], "\" data-animate=\"", if still { "disabled" } else { "trigger" }, "\" src=\"", vfmt::e(pic[..])[..], "\" alt=\"", letter[..], "\"><div class=\"message-avatar ", cls[..], "\" style=\"background-color:", tone, ";display:none\">", letter[..], "</div>") } else { str("<div class=\"message-avatar ", cls[..], if imported[..] == "discord" { " discord-import-avatar" } else { "" }, "\" style=\"background-color:", if imported[..] == "discord" { "#5865f2" } else { tone }, "\">", letter[..], "</div>") }
 	pers := core::gi(d, root, "persona_id") != 0; ink := if mx::tinted(s) { mx::looks(ud, role, false) } else { mx::Look{} }; color := if ink.a.len > 0 { str(ink.a[..]) } else { str(tone) }
 	shown := if pers { copy(m.user) } else { usr::nick(s, m.uid, m.user[..]) }

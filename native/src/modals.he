@@ -18,6 +18,7 @@ use gfx
 OPEN int[>..] ~= []
 MENU ~= 0
 MUID ~= 0
+MANCHOR ~= 0
 XA byte[>..] ~= []
 XU ~= 0
 BIO byte[>..] ~= []
@@ -197,13 +198,16 @@ menu_close():
 	if MENU != 0: dom::detach(MENU); MENU = 0; MUID = 0; MMSG = 0; dom::DIRTY = 1
 menu_button(label const byte[:], act const byte[:], danger bool = false) byte[>..]:
 	str("<button class=\"user-ctx-btn", if danger { " user-ctx-danger" } else { "" }, "\" data-ctx=\"", act, "\">", vfmt::e(label)[..], "</button>")
-user_menu(s core::Srv&, uid int, at float2):
+user_menu(s core::Srv&, uid int, at float2, anchor int = 0):
 	menu_close()
+	w := vmsg::me(s)
+	if uid <= 0 || uid == s.uid && !w.admin: return
+	MANCHOR = anchor
+	panels::close_profile()
 	name := core::uname(s, uid)
 	body byte[>..] ~= []
 	body.append(str("<div class=\"user-ctx-header\">", vfmt::e(name[..])[..], "</div>")[..])
 	body.append(menu_button(str("👤 ", page::tr("context.view_profile"))[..], "profile")[..])
-	w := vmsg::me(s)
 	canmod := w.admin || w.level >= 25
 	canban := w.admin || vmsg::has(w, "ban_user")
 	canprom := vmsg::has(w, "promote_user")
@@ -216,10 +220,10 @@ user_menu(s core::Srv&, uid int, at float2):
 		ib byte[>..] ~= []
 		na ~= 0
 		for i s.chans.len:
-			if s.chans[i].dm || s.chans[i].name.len == 0 || (s.chans[i].priv && !w.admin): continue
+			if !usr::invitable(s.chans[i],w.admin,false): continue
 			tp := if s.chans[i].topic.len > 0 { str(s.chans[i].topic[..]) } else { str(s.chans[i].name[..]) }
 			ib.append(str("<button data-ctx=\"invite:", s.chans[i].id, "\" title=\"", vfmt::e(tp[..])[..], "\"># ", vfmt::e(s.chans[i].name[..])[..], "</button>")[..])
-			na += 1
+			if s.chans[i].parent == 0: na += 1
 		if ib.len > 0: body.append(str("<div class=\"user-ctx-submenu-wrapper\"><button class=\"user-ctx-submenu-trigger\">📨 ", page::tr("context.invite_to_channel")[..], " <span class=\"user-ctx-arrow\">▸</span></button><div class=\"user-ctx-submenu\">", ib[..], "</div></div>")[..])
 		body.append(menu_button(str("🏷️ ", page::tr("users.set_nickname"))[..], "nick")[..])
 		canadd := (canmod || canprom || canban) && na > 0
@@ -246,6 +250,9 @@ user_menu(s core::Srv&, uid int, at float2):
 			if canban: body.append(menu_button(str("⛔ ", page::tr("users.gear_menu.ban"))[..], "ban", true)[..])
 			if w.admin: body.append(menu_button(str("🗑️ ", page::tr("users.gear_menu.delete_user"))[..], "delete-user", true)[..])
 			if canreset: body.append(menu_button(str("🔑 ", page::tr("users.gear_menu.reset_password"))[..], "resetpw", true)[..])
+		if usr::removable(s,core::find_chan(s,s.cur[..]),uid):
+			body.append("<div class=\"user-ctx-divider\"></div>")
+			body.append(menu_button(str("🚪 ",page::tr("groups.remove_member"))[..],"remove-member",true)[..])
 	MENU = dom::element("div")
 	MUID = uid
 	page::attr(MENU, "id", "user-context-menu")
@@ -348,8 +355,17 @@ menu_fit():
 	if r[2] <= 0.0: return
 	MFIX = false
 	w := r[2] - r[0]; h := r[3] - r[1]
-	if r[2] > layout::VW: page::setstyle(MENU, "left", str((layout::VW - w - 8.0) as int, "px")[..])
-	if r[3] > layout::VH: page::setstyle(MENU, "top", str((layout::VH - h - 8.0) as int, "px")[..])
+	x := max(0.0,min(r[0],layout::VW-w-8.0)); y := max(0.0,min(r[1],layout::VH-h-8.0))
+	if x != r[0]: page::setstyle(MENU,"left",str(x as int,"px")[..])
+	if y != r[1]: page::setstyle(MENU,"top",str(y as int,"px")[..])
+	if MUID > 0:
+		if h > layout::VH-8.0: page::setstyle(MENU,"max-height",str(max(1,layout::VH as int-8),"px")[..]); page::setstyle(MENU,"overflow-y","auto")
+		subs int[>..] ~= []
+		all(MENU,"user-ctx-submenu",subs)
+		for sub subs:
+			if x+w+180.0 > layout::VW && x >= 180.0: page::setstyle(sub,"left","auto"); page::setstyle(sub,"right","100%")
+			wrap := rectof(dom::NODES[sub].up as int); sy := y+wrap[1]-r[1]
+			if sy+280.0 > layout::VH: page::setstyle(sub,"top",str(max(-sy,layout::VH-sy-287.0) as int,"px")[..])
 	dom::DIRTY = 1
 menu_click(s core::Srv&, n int) bool:
 	if MENU == 0: return false
@@ -366,7 +382,7 @@ menu_click(s core::Srv&, n int) bool:
 	act := dom::attrv(b, "data-ctx")
 	uid := MUID
 	menu_close()
-	if act == "profile": panels::open_profile(s, uid, n)
+	if act == "profile": panels::open_profile(s, uid, if dom::valid(MANCHOR) { MANCHOR } else { 0 })
 	else if act == "dm": core::dm(s, uid)
 	else:
 		XA.clear()

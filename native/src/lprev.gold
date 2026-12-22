@@ -259,14 +259,15 @@ held(s core::Srv&, html const byte[:], every bool) byte[>..]:
 	o byte[>..] ~= []
 	p ~= 0
 	while p < html.len:
-		i := find(html[p..html.len], "<img src=\"")
+		i := find(html[p..html.len], "<img ")
 		if i < 0: break
 		a := p + i
 		g := find(html[a..html.len], ">")
 		if g < 0: break
 		tag := html[a..a + g + 1]
-		q := find(tag[10..tag.len], "\"")
-		url := unamp(tag[10..10 + q])
+		off := if starts_with(tag, "<img src=\"") { 10 } else if starts_with(tag, "<img data-e2e-src=\"") { 19 } else { 0 }
+		q := find(tag[off..tag.len], "\"")
+		url := if off > 0 && q > 0 { unamp(tag[off..off + q]) } else { str("") }
 		o.append(html[p..a])
 		whole := full(s, url[..])
 		if find(tag, "class=\"chat-image") >= 0 && (every && idx(RV, whole[..]) < 0 || idx(HIDE, whole[..]) >= 0): o.append(veil(whole[..], "")[..])
@@ -298,7 +299,7 @@ busy() bool: HS.len > 0 || MH.len > 0
 step(s core::Srv&):
 	if s.st != core::S_LIVE: return
 	if BS[..] != s.base[..]:
-		BS.clear()
+		BS.clear(); RV.clear()
 		BS.append(s.base[..])
 		MT.clear()
 		PX = 0

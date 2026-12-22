@@ -12,6 +12,14 @@ use gfx.codec_png
 use gfx.codec_jpeg
 use gfx.codec_webp
 WANT i32[>..<] ~= []
+PRIVATE_IDS int[>..] ~= []
+PRIVATE_DATA byte[>..][>..] ~= []
+TOTAL ~= 0
+remember(a int, data const byte[:]):
+	if data.len > 33554432: return
+	while PRIVATE_DATA.len > 0 && (PRIVATE_DATA.len >= 77 || TOTAL + data.len > 33554432):
+		TOTAL -= PRIVATE_DATA[0].len; remove_at(PRIVATE_DATA, 0); remove_at(PRIVATE_IDS, 0)
+	b byte[>..] ~= []; b.append(data); PRIVATE_DATA.push(b); PRIVATE_IDS.push(a); TOTAL += data.len
 struct Anim { url int = 0, w int = 0, h int = 0, gn int = 0, p int = 0, disp int = 0, x int = 0, y int = 0, fw int = 0, fh int = 0, due real = 0.0 }
 ANIMS Anim[>..] ~= []
 DATA byte[>..][>..] ~= []
@@ -22,9 +30,15 @@ LOOPS Cel[>..][>..] ~= []
 INDEX int[>..] ~= []
 RESIDENT ~= 0
 CELLS ~= 0
-discard(i int):
+stream_free(k int):
+	if k <= 0 || paint::IMGS[k - 1].frame.id == 0: return
+	gfx::release(paint::IMGS[k - 1].frame); paint::IMGS[k - 1].frame = gfx::Texture{0}
+discard(i int, retire bool = true):
 	k := paint::IKEYS.get(ANIMS[i].url as i32, 0 as i32)
-	if k > 0: paint::IMGS[k - 1].frame = gfx::Texture{0}
+	if LOOPS[i].len == 0: stream_free(k)
+	if k > 0:
+		paint::IMGS[k - 1].frame = gfx::Texture{0}
+		if retire: paint::IMGS[k - 1].animated = false
 	for c LOOPS[i]:
 		if c.tex.id == 0: continue
 		gfx::release(c.tex); RESIDENT -= ANIMS[i].w * ANIMS[i].h * 4; CELLS -= 1
@@ -60,6 +74,7 @@ datauri(u const byte[:], out byte[>..]&) bool:
 			i += 1
 	true
 reset():
+	PRIVATE_IDS.clear(); PRIVATE_DATA.clear(); TOTAL = 0
 	for i ANIMS.len: discard(i)
 	LOOPS.clear(); INDEX.clear()
 	paint::clear_images(); WANT.clear(); ANIMS.clear(); DATA.clear(); CV.clear(); KEEP.clear()
@@ -77,6 +92,7 @@ admit(url const byte[:], data const byte[:]) bool:
 	paint::image(a, px[..], w, h)
 	layout::image(url, w, h)
 	if data[0] == 'G': animate(a, data, px[..], w, h)
+	if starts_with(url, "sealed:"): remember(a, data)
 	true
 animate(a int, data const byte[:], px const byte[:], w int, h int):
 	if w * h > 2097152: return
@@ -96,6 +112,8 @@ animate(a int, data const byte[:], px const byte[:], w int, h int):
 		cels Cel[>..] ~= []
 		ANIMS.push(Anim{}); DATA.push(str("")); CV.push(str("")); KEEP.push(str("")); LOOPS.push(cels); INDEX.push(-1); at = ANIMS.len - 1
 	else: discard(at)
+	key := paint::IKEYS.get(a as i32, 0 as i32)
+	if key > 0: paint::IMGS[key - 1].animated = true; paint::IMGS[key - 1].changing = true
 	LOOPS[at].push(Cel{gfx::Texture{0}, f.ms})
 	ANIMS[at] = Anim{a, w, h, gn, f.p, f.disp, f.x, f.y, f.w, f.h, clock() + f.ms as real / 1000.0}
 	DATA[at].clear(); DATA[at].append(data); CV[at].clear(); CV[at].append(px); KEEP[at].clear()
@@ -103,9 +121,14 @@ play(now real) bool:
 	hit ~= false
 	for i ANIMS.len:
 		m := ANIMS[i]
-		if now < m.due || !paint::playing(m.url): continue
+		if now < m.due: continue
 		k := paint::IKEYS.get(m.url as i32, 0 as i32)
 		if k <= 0: continue
+		if paint::IMGS[k - 1].at != paint::STAMP:
+			if LOOPS[i].len == 0: stream_free(k)
+			if INDEX[i] >= 0: INDEX[i] = 0; paint::IMGS[k - 1].frame = gfx::Texture{0}
+			ANIMS[i].due = now + 0.1
+			continue
 		base := if now - m.due > 0.5 { now } else { m.due }
 		if INDEX[i] >= 0:
 			INDEX[i] = (INDEX[i] + 1) % LOOPS[i].len
@@ -134,8 +157,10 @@ play(now real) bool:
 					gfx::update_texture(t, CV[i][..]); RESIDENT += size; CELLS += 1
 					LOOPS[i].push(Cel{t, f.ms}); paint::IMGS[k - 1].changing = true
 					paint::IMGS[k - 1].frame = t; hit = true; continue
-			discard(i)
-		paint::image(m.url, CV[i][..], m.w, m.h)
+			discard(i,false)
+		if paint::IMGS[k - 1].frame.id == 0: paint::IMGS[k - 1].frame = gfx::texture(gfx::TextureDesc{width: m.w as i32, height: m.h as i32})
+		if paint::IMGS[k - 1].frame.id == 0: continue
+		gfx::update_texture(paint::IMGS[k - 1].frame, CV[i][..])
 		hit = true
 	hit
 want(url const byte[:]):
