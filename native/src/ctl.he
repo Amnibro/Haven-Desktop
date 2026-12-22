@@ -184,6 +184,11 @@ holding(n int, key const byte[:]) int:
 		m = dom::NODES[m].up as int
 	0
 named(n int, id const byte[:]) bool: modal::named(n, id)
+leap(a app::App&, n int, id const byte[:]):
+	side := dom::upid(n, "thread-messages"); pane := if side != 0 { side } else { dom::upid(n, "dm-pip-messages") }
+	seen := if pane != 0 { view::seek(pane, "data-msg-id", id) } else { 0 }
+	if seen != 0: view::center(pane, seen); view::flash(seen, if side != 0 { 2.0 } else { 1.2 })
+	else if pane == 0: core::jump(a.srv[a.at], num(id))
 msgof(n int) int:
 	m := holding(n, "data-msg-id")
 	if m == 0 { 0 } else { num(dom::attrv(m, "data-msg-id")) }
@@ -391,11 +396,6 @@ answer(s core::Srv&):
 	if kind == 1: core::erase(s, id)
 	if kind == 2: core::pin(s, id, true)
 	if kind == 3: core::pin(s, id, false)
-reacted(s core::Srv&, id int, emoji const byte[:]) bool:
-	k := core::find_msg(s, id)
-	if k < 0: return false
-	for i s.msgs[k].re.len: if s.msgs[k].re[i].emoji[..] == emoji: return s.msgs[k].re[i].mine
-	false
 author(s core::Srv&, k int) byte[>..]:
 	if s.msgs[k].user.len > 0 { vfmt::cp(s.msgs[k].user[..]) } else { page::tr("voice.someone") }
 reply(a app::App&, id int):
@@ -1030,8 +1030,9 @@ recursive click(a app::App&, n int):
 	if tb != 0 && upto(tb, "msg-toolbar") != 0: tool(a, dom::attrv(tb, "data-action"), msgof(tb), tb); return
 	r := upto(n, "reaction-badge")
 	if r != 0:
-		id := msgof(r); emoji := dom::attrv(r, "data-emoji")
-		core::react(a.srv[a.at], id, emoji, !reacted(a.srv[a.at], id, emoji)); return
+		core::react(a.srv[a.at], msgof(r), dom::attrv(r, "data-emoji"), !dom::iscls(r, "own")); return
+	hop := upto(n, "reply-banner")
+	if hop != 0: leap(a, n, dom::attrv(hop, "data-reply-msg-id")); return
 	sp := upto(n, "spoiler")
 	if sp != 0: dom::cls(sp, "revealed", !dom::iscls(sp, "revealed")); dom::DIRTY = 1; return
 	if upto(n, "edit-save-btn") != 0: save_edit(a.srv[a.at], view::classed(editrow(EDITID), "edit-textarea")); return
@@ -1051,9 +1052,7 @@ recursive click(a app::App&, n int):
 	link := holding(n, "href")
 	bq := upto(n, "chat-blockquote"); qo := holding(n, "data-quote-of")
 	if bq != 0 && qo != 0 && upto(n, "mention") == 0 && (link == 0 || dom::tagname(link) != "a") && dom::firstcls(bq, "chat-blockquote-author") != 0:
-		pane := dom::upid(n, "dm-pip-messages"); seen := if pane != 0 { view::seek(pane, "data-msg-id", dom::attrv(qo, "data-quote-of")) } else { 0 }
-		if seen != 0: view::center(pane, seen); view::flash(seen, 1.2); return
-		core::jump(a.srv[a.at], num(dom::attrv(qo, "data-quote-of"))); return
+		leap(a, n, dom::attrv(qo, "data-quote-of")); return
 	sm ~= n
 	while sm != 0 && dom::tagname(sm) != "summary": sm = dom::NODES[sm].up as int
 	if sm != 0 && dom::tagname(dom::NODES[sm].up as int) == "details":

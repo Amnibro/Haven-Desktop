@@ -106,13 +106,19 @@ recursive inner(n int, o byte[>..]&):
 		inner(c, o)
 		c = dom::NODES[c].next as int
 aim(sel const byte[:]) bool:
-	n := one(sel)
+	comma := find(sel, ",")
+	if comma > 0:
+		PX = ctl::num(sel[0..comma]) as real
+		PY = ctl::num(sel[comma + 1..sel.len]) as real
+		return true
+	low := sel.len > 1 && sel[sel.len - 1] == '~'
+	n := one(sel[0..(sel.len - (low as int))])
 	at real[>..] ~= []
 	if n == 0 || !spot(n, at):
 		print("MISS ", sel)
 		return false
-	PX = (at[0] + at[2]) / 2.0
-	PY = (at[1] + at[3]) / 2.0 + page::INSET
+	PX = if low { at[2] - 5.0 } else { (at[0] + at[2]) / 2.0 }
+	PY = (if low { at[3] - 5.0 } else { (at[1] + at[3]) / 2.0 }) + page::INSET
 	true
 pull(arg const byte[:]):
 	t := find(arg, ">")
@@ -225,7 +231,7 @@ scroll(sel const byte[:]):
 	settle()
 state():
 	let s .= A.srv[A.at]
-	print("STATE chan ", s.cur[..], " msgs ", s.msgs.len, " reply ", A.reply, " last ", if s.msgs.len > 0 { s.msgs[s.msgs.len - 1].text[..] } else { "" }, " snd ", ntf::N, ":", ntf::LAST[..], " say ", ntf::SAID[..], " unread ", core::unread(s))
+	print("STATE chan ", s.cur[..], " msgs ", s.msgs.len, " reply ", A.reply, " last ", if s.msgs.len > 0 { s.msgs[s.msgs.len - 1].text[..] } else { "" }, " snd ", ntf::N, ":", ntf::LAST[..], " say ", ntf::SAID[..], " unread ", core::unread(s), " t ", str(clock() as int), " pend ", page::PENDING, " stage ", page::STAGE as int, " geo ", page::GEOMETRY, " rev ", s.rev, " frm ", frm::REV, " side ", s.sidegen, " fgen ", s.fgen)
 switches(times int):
 	if A.srv.len < 2 || A.at > 1 || times <= 0: print("FAIL switch setup"); exit(1)
 	for i times:
@@ -250,6 +256,7 @@ step(s const byte[:]):
 		PY = y as real
 		click(1)
 	else if verb == "stage": app::stage(A.srv[A.at], arg, 0); settle()
+	else if verb == "pick": A.srv[A.at].fpick.push(str(arg)); settle()
 	else if verb == "side1": app::stage(A.srv[A.at], arg, 1); settle()
 	else if verb == "foc": print("FOC ", gfx::focused(), " ", hin::FOCUSED, " box ", ctl::composer(), " caret ", hin::CARET, " anchor ", hin::ANCHOR, " val ", hin::value(ctl::composer())[..], " pop ", dsk::POP, " ime ", gfx::IME_TEXT[..])
 	else if verb == "mid":
@@ -296,6 +303,9 @@ step(s const byte[:]):
 	else if verb == "css": looks(arg)
 	else if verb == "text": words(arg)
 	else if verb == "state": state()
+	else if verb == "clip":
+		held := gfx::clipboard()
+		print("CLIP ", held[..])
 	else if verb == "computed":
 		for n visible(arg):
 			if n >= style::STY.len: continue
