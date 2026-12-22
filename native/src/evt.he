@@ -1,0 +1,228 @@
+namespace evt
+use core
+use page
+use hv_dom
+use hv_input
+use panels
+use vmsg
+use vfmt
+use usr
+use mx
+use thr
+use dmm
+use dmpip
+use prefs
+use prof
+use modals
+use tiles
+use json
+use net.sio
+GO byte[>..] ~= []
+RING ~= 0.0
+BANAT ~= 0.0
+BANNED byte[>..] ~= []
+LEFT byte[>..] ~= []
+LIVEKEY byte[>..][>..] ~= []
+LIVEPIN int[>..] ~= []
+RELOADTOLD ~= false
+SBOX byte[>..] ~= []
+STEXT byte[>..] ~= []
+SCODE byte[>..] ~= []
+SAT ~= 0.0
+SSECS ~= 0
+RBOX ~= 0
+NOTE ~= 0
+NBOX ~= 0
+NTEXT byte[>..] ~= []
+NUNTIL ~= 0.0
+TIMEOUT ~= 0.0
+two(key const byte[:], a const byte[:], av const byte[:], b const byte[:], bv const byte[:]) byte[>..]:
+	o := page::t1(key, a, av)
+	page::sub(o[..], b, bv)
+pinkey(s core::Srv&) byte[>..]: str(s.base, "\n", s.cur)
+pinlive(s core::Srv&) int:
+	want := pinkey(s)
+	for i LIVEKEY.len: if LIVEKEY[i][..] == want[..]: return i
+	LIVEKEY.push(copy(want)); LIVEPIN.push(0)
+	LIVEKEY.len - 1
+pinseen(s core::Srv&, id int): prefs::set(s, str("seen_pin_max.", s.cur)[..], str(id)[..])
+pins(s core::Srv&) bool:
+	if s.pinc <= 0 || s.cur.len == 0: return false
+	key := str("seen_pin_max.", s.cur)
+	if !prefs::has(s, key[..]): return true
+	seen, ok := parse_int(prefs::get(s, key[..], "0")[..])
+	LIVEPIN[pinlive(s)] > seen
+sent(s core::Srv&, box const byte[:], code const byte[:], text const byte[:], secs int = 0):
+	if vfmt::trim(text).len == 0: return
+	SBOX = str(box); SCODE = str(code); STEXT = str(text); SAT = clock(); SSECS = secs
+refused(m const byte[:]) bool: starts_with(m, "Message too long") || ends_with(m, "self-destructing messages") || starts_with(m, "You are in a timeout") || starts_with(m, "Slow mode: wait") || m == "Text messages are disabled in this channel" || m == "Media uploads are disabled in this channel" || m == "This channel is read-only"
+restore(s core::Srv&, m const byte[:], always bool):
+	if SCODE.len == 0 || !(always || refused(m)): return
+	id := copy(SBOX); code := copy(SCODE); text := copy(STEXT); SCODE.clear()
+	now := if id[..] == "dm-pip-input" { str(s.pip) } else if id[..] == "thread-input" { str(s.sparent) } else { str(s.cur) }
+	box := page::el(id[..])
+	if clock() - SAT > 15.0 || now[..] != code[..] || box == 0: return
+	RBOX = box
+	if vfmt::trim(hin::value(box)[..]).len > 0: return
+	hin::setvalue(box, text[..])
+	if starts_with(m, "Message too long") && SSECS > 0 && id[..] == "message-input": s.fuse = true; s.fuses = SSECS; s.rev += 1
+	hin::focus(box, false)
+unnote():
+	if NOTE != 0 && dom::valid(NOTE) && dom::iscls(NOTE, "composer-refusal"): dom::detach(NOTE); dom::DIRTY = 1
+	NOTE = 0
+notice(m const byte[:]):
+	box := RBOX; RBOX = 0
+	if box == 0 || !dom::valid(box) || m.len == 0 || (box == page::el("message-input") && starts_with(m, "You are in a timeout")): return
+	unnote()
+	at ~= box
+	for c ["message-input-area", "dm-pip-input-area", "thread-input-area"]: if at == box && dom::up_cls(box, c) != 0: at = dom::up_cls(box, c)
+	NOTE = dom::element("div"); page::attr(NOTE, "class", "timeout-notice composer-refusal"); page::attr(NOTE, "role", "alert"); page::text(NOTE, m)
+	dom::before(dom::NODES[at].up as int, NOTE, at); NBOX = box; NTEXT = hin::value(box); NUNTIL = clock() + 10.0; dom::DIRTY = 1
+timeout(m const byte[:]):
+	head := "You are in a timeout for "
+	bar := page::el("timeout-notice")
+	if bar == 0 || !starts_with(m, head): return
+	stop ~= head.len
+	while stop < m.len && m[stop] >= '0' && m[stop] <= '9': stop += 1
+	n, ok := parse_int(m[head.len..stop])
+	if !ok || !starts_with(m[stop..m.len], " more minute"): return
+	page::text(bar, page::t1(if n == 1 { "toasts.timeout_notice_one" } else { "toasts.timeout_notice_other" }, "count", str(n)[..])[..])
+	page::setstyle(bar, "display", "flex"); TIMEOUT = clock() + n as real * 60.0; dom::DIRTY = 1
+removed(s core::Srv&, d json::Doc&, a int):
+	code := core::gs(d, a, "channelCode"); why := core::gs(d, a, "reason"); k := core::find_chan(s, code[..]); grp := core::gb(d, a, "group")
+	name := if k >= 0 { str(s.chans[k].name[..]) } else if grp { page::tr("groups.default_name") } else { str("") }
+	base := if grp { "groups.removed" } else if name.len > 0 { "toasts.kicked_from_channel" } else { "toasts.kicked_from_server" }
+	key := str(base, if why.len > 0 { "_reason" } else { "" })
+	words := two(key[..], if grp { "group" } else { "channel" }, name[..], "reason", why[..])
+	panels::toast(words[..], "error")
+	if s.cur[..] == code[..]: core::nochan(s)
+dropped(s core::Srv&, code const byte[:]):
+	mine := s.cur[..] == code
+	if core::in_call(s) && s.call[0].code[..] == code: core::call_leave(s)
+	if s.pip.len > 0 && s.pip[..] == code: dmpip::close(s)
+	core::chan_drop(s, code)
+	if mine && LEFT[..] != code: panels::toast(page::tr("toasts.channel_deleted")[..], "error")
+	if LEFT[..] == code: LEFT.clear()
+moved(s core::Srv&, d json::Doc&, a int):
+	open := thr::PCH.len > 0 && s.smode == 3 && s.sparent > 0
+	if !open || core::gb(d, a, "toThread") || core::gs(d, a, "toChannel")[..] == s.cur[..]: return
+	c ~= core::kids(d, json::member(d, a, "messageIds")); hit ~= false
+	while c >= 0:
+		v, ok := json::as_i64(d, c)
+		if ok && v == s.sparent: hit = true
+		c = d.nodes[c].next
+	if hit: thr::close(); s.smode = 0; s.sparent = 0; panels::toast(page::tr("modals.move_messages.open_thread_moved")[..], "info")
+game(id const byte[:]) byte[>..]:
+	for ln split(prof::gamelist(), '\n'):
+		f byte[>..][>..] ~= []
+		for part split(ln, '|'): f.push(str(part))
+		if f.len > 2 && f[0][..] == id: return copy(f[2])
+	str(id)
+disk(d json::Doc&, a int):
+	bar := page::el("disk-low-banner")
+	if bar == 0: return
+	if !core::gb(d, a, "low"): page::setstyle(bar, "display", "none"); return
+	label := page::tr("banners.disk_low"); free := json::member(d, a, "freeMb")
+	text := if free < 0 || json::kind(d, free) == json::K_NULL { copy(label) } else { two("banners.disk_low_detail", "free", core::node(d, free)[..], "reserve", core::node(d, json::member(d, a, "reserveMb"))[..]) }
+	page::text(dom::firstcls(bar, "disk-low-text"), label[..]); page::attr(bar, "title", text[..]); page::setstyle(bar, "display", "inline-flex")
+	panels::toast(text[..], "error")
+waiting(s core::Srv&, n int):
+	m := if n == 0 { page::tr("automod.new_account_check_failed") } else if n == 1 { page::tr("automod.new_account_wait_one") } else if n >= 120 { page::t1("automod.new_account_wait_hours", "n", str((n + 30) / 60)[..]) } else { page::t1("automod.new_account_wait_minutes", "n", str(n)[..]) }
+	restore(s, "", true); notice(m[..]); panels::toast(m[..], "error")
+event(s core::Srv&, nm const byte[:], d json::Doc&, a int) bool:
+	here := core::gs(d, a, "channelCode")[..] == s.cur[..] && s.cur.len > 0
+	if nm == "kicked": removed(s, d, a); return true
+	if nm == "channel-deleted": code := core::gs(d, a, "code"); dropped(s, code[..]); return true
+	if nm == "banned":
+		why := core::gs(d, a, "reason")
+		panels::toast((if why.len > 0 { page::t1("toasts.banned_from_server_reason", "reason", why[..]) } else { page::tr("toasts.banned_from_server") })[..], "error")
+		BANAT = clock() + 3.0; BANNED = copy(s.base); return true
+	if nm == "muted":
+		why := core::gs(d, a, "reason"); long := core::node(d, json::member(d, a, "duration"))
+		panels::toast((if why.len > 0 { two("toasts.muted_reason", "duration", long[..], "reason", why[..]) } else { page::t1("toasts.muted", "duration", long[..]) })[..], "error"); return true
+	if nm == "unmuted": panels::toast(page::tr("toasts.unmuted")[..], "success"); return true
+	if nm == "member-timed-out":
+		by := core::gs(d, json::member(d, a, "by"), "username"); why := core::gs(d, a, "reason"); who := core::gs(d, a, "username")
+		half := two(if core::gb(d, a, "auto") { "toasts.member_timed_out_auto" } else { "toasts.member_timed_out" }, "username", who[..], "minutes", str(core::gi(d, a, "minutes"))[..])
+		full := page::sub(half[..], "by", (if by.len > 0 { copy(by) } else { page::tr("toasts.a_moderator") })[..])
+		panels::toast((if why.len > 0 { str(full, " ", page::t1("toasts.member_timed_out_reason", "reason", why[..])) } else { copy(full) })[..], "info", "", "", 10.0); return true
+	if nm == "ban-appeal-received":
+		w := vmsg::me(s)
+		if !vmsg::has(w, "ban_user"): return true
+		who := core::gs(d, a, "username")
+		panels::toast(page::t1("toasts.ban_appeal_received", "username", (if who.len > 0 { copy(who) } else { page::tr("toasts.banned_user") })[..])[..], "info")
+		if page::visible(page::el("bans-modal")): net::sio_emit(s.ss[0], "get-bans", "")
+		return true
+	if nm == "new-high-score":
+		who := usr::nick(s, core::gi(d, a, "user_id"), core::gs(d, a, "username")[..]); half := two("toasts.record_set", "user", who[..], "game", game(core::gs(d, a, "game")[..])[..])
+		panels::toast(str("🏆 ", page::sub(half[..], "score", core::node(d, json::member(d, a, "score"))[..]))[..], "success"); return true
+	if nm == "disk-status": disk(d, a); return true
+	if nm == "extensions-updated":
+		if !RELOADTOLD: RELOADTOLD = true; panels::toast(page::tr("settings.extension_updates.reload_notice")[..], "info", "settings.extension_updates.reload", "1", 15.0)
+		return false
+	if nm == "play-sound":
+		url := core::gs(d, a, "soundUrl")
+		if here && url.len > 0: page::playclip(url[..])
+		return true
+	if nm == "channel-created" || nm == "channel-joined" || nm == "temp-channel-created":
+		code := core::gs(d, a, "code"); name := core::gs(d, a, "name")
+		if code.len == 0: return true
+		if core::find_chan(s, code[..]) < 0: s.chans.push(core::chan_of(d, a)); s.rev += 1
+		if nm == "channel-created": panels::toast(two("toasts.channel_created", "name", name[..], "code", code[..])[..], "success")
+		if nm != "temp-channel-created": GO = copy(code)
+		return true
+	if nm == "temp-channel-join-voice":
+		code := core::gs(d, a, "code")
+		if code.len > 0: GO = copy(code); RING = clock() + 0.5
+		return true
+	if nm == "channel-code-rotated":
+		was := core::gs(d, a, "oldCode"); now := core::gs(d, a, "newCode"); id := core::gi(d, a, "channelId"); w := vmsg::me(s)
+		for i s.chans.len:
+			if s.chans[i].id != id || id == 0: continue
+			name := str(s.chans[i].name[..])
+			if w.admin: panels::toast(page::t1("toasts.channel_code_rotated", "name", name[..])[..], "info")
+		for k ["last_channel"]: if prefs::get(s, k, "")[..] == was[..]: prefs::set(s, k, now[..])
+		key := str("seen_pin_max.", was)
+		if prefs::has(s, key[..]): prefs::set(s, str("seen_pin_max.", now)[..], prefs::get(s, key[..], "0")[..])
+		return true
+	if nm == "message-pinned" || nm == "message-unpinned":
+		if !here: return false
+		id := core::gi(d, a, "messageId")
+		if nm == "message-pinned":
+			mx::edit(s, id, "destruct_at", "null"); at := pinlive(s); LIVEPIN[at] = max(LIVEPIN[at], id); s.pinc += 1
+			core::line(s, str("📌 ", page::t1("header.messages.pinned_by", "name", core::gs(d, a, "pinnedBy")[..]))[..])
+		else: s.pinc = max(s.pinc - 1, 0); core::line(s, str("📌 ", page::tr("header.messages.message_unpinned"))[..])
+		return true
+	if nm == "message-archived" || nm == "message-unarchived":
+		if !here: return false
+		if nm == "message-archived": mx::edit(s, core::gi(d, a, "messageId"), "destruct_at", "null")
+		core::line(s, str("🛡️ ", if nm == "message-archived" { page::t1("header.messages.protected_by", "name", core::gs(d, a, "archivedBy")[..]) } else { page::tr("header.messages.message_unprotected") })[..])
+		return true
+	if nm == "pinned-messages":
+		if !here: return false
+		c ~= core::kids(d, json::member(d, a, "pins")); most ~= 0
+		while c >= 0: most = max(most, core::gi(d, c, "id")); c = d.nodes[c].next
+		if most > 0: pinseen(s, most)
+		LIVEPIN[pinlive(s)] = 0; s.rev += 1; return true
+	if nm == "messages-moved": moved(s, d, a); return false
+	if nm == "user-joined":
+		u := json::member(d, a, "user")
+		if here: who := usr::nick(s, core::gi(d, u, "id"), core::gs(d, u, "username")[..]); core::line(s, page::t1("header.messages.user_joined", "name", who[..])[..]); s.cues.push(str("join"))
+		return true
+	if nm == "welcome-avatar":
+		url := core::gs(d, a, "avatar")
+		if here && url.len > 0: mx::edit(s, core::gi(d, a, "messageId"), "persona_avatar", core::jq(url[..])[..])
+		return true
+	if nm == "error-msg":
+		m, ok := json::as_string(d, a)
+		if ok: restore(s, m[..], false); timeout(m[..]); notice(m[..])
+		return true
+	if nm == "automod-refused":
+		kind := core::gs(d, a, "surface")
+		if kind[..] == "message" || kind[..] == "dm": restore(s, "", true)
+		return true
+	if nm == "new-account-wait": waiting(s, core::gi(d, a, "minutes")); return true
+	false
+step():
+	if NOTE != 0 && (clock() > NUNTIL || !dom::valid(NBOX) || hin::value(NBOX)[..] != NTEXT[..]): unnote()
+	if TIMEOUT > 0.0 && clock() > TIMEOUT: TIMEOUT = 0.0; bar := page::el("timeout-notice"); if bar != 0: page::setstyle(bar, "display", "none")

@@ -16,6 +16,7 @@ use rail
 use lang
 use e2e
 use eyes
+use locp
 use panels
 use dsk
 use dstr
@@ -588,6 +589,7 @@ key(e gfx::Event) bool:
 	m := e.mods as int
 	kn := gfx::key_name(e.scancode as int)
 	if PICK && kn[..] == "Escape": picker(false); return true
+	if locp::key(kn[..]): return true
 	if kn[..] != "S" || (m & ((gfx::MOD_CTRL | gfx::MOD_GUI) as int)) == 0 || (m & (gfx::MOD_SHIFT as int)) == 0: return false
 	picker(true)
 	true
@@ -616,6 +618,10 @@ web(url const byte[:]):
 	app::open_url(t, url)
 click(a app::App&, n int):
 	if eyes::click(n): return
+	speech := locp::click(n)
+	if speech.len > 0:
+		if speech[..] != "-": dsk::speak(if speech[..] == "pt" { "pt-BR" } else { speech[..] })
+		return
 	if MODE == 1:
 		if held(n, "card-join"):
 			panel("page-join")
@@ -872,7 +878,7 @@ tick(a app::App&):
 			if u.len > 0: login(u[..])
 	if page::STAGE == 3:
 		if !BOUND: bind()
-		eyes::step()
+		eyes::step(); locp::step()
 		af_poll()
 		events(a)
 		watch(a)

@@ -2,6 +2,7 @@ namespace view
 use core
 use usr
 use vfmt
+use evt
 use vmsg
 use tstamp
 use page
@@ -353,7 +354,7 @@ header(s core::Srv&, w vmsg::Me&):
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(if k >= 0 { s.chans[k].js[..] } else { "" }, d)
 	dm := k >= 0 && s.chans[k].dm
-	say("channel-header-name", title(s, k)[..])
+	say("channel-header-name", title(s, k)[..]); show("no-channel-msg", k < 0, "flex"); show("message-area", k >= 0, "flex"); show("header-actions-box", k >= 0, "flex")
 	page::cls(body(), "viewing-dm", dm); show("dm-private-tag", dm, ""); safe::cleanup(s, dm)
 	shown ~= core::gs(d, root, "display_code")
 	if shown.len == 0: shown = vfmt::cp(s.cur[..])
@@ -378,7 +379,7 @@ header(s core::Srv&, w vmsg::Me&):
 		hint := if forum { page::tr("app.messages.placeholder_forum") } else if dm && !s.chans[k].group { page::t1("app.messages.placeholder_dm", "name", safe::partner(s, k)[..]) } else if dm { page::tr("app.messages.placeholder_dm_group") } else { page::tr("header.message_placeholder_commands") }
 		page::attr(box, "placeholder", hint[..])
 		page::attr(box, "data-submit", "1")
-	spot := if k < 0 { str("—") } else if dm && !s.chans[k].group { page::t1("channels.dm_status", "name", s.chans[k].name[..]) } else { str(s.chans[k].name[..]) }
+	spot := if k < 0 { page::tr("channels.status_none") } else if dm && !s.chans[k].group { page::t1("channels.dm_status", "name", s.chans[k].name[..]) } else { str(s.chans[k].name[..]) }
 	say("status-channel", spot[..])
 topic(s core::Srv&, k int, dm bool, w vmsg::Me&):
 	bar ~= page::el("channel-topic-bar")
@@ -1700,24 +1701,24 @@ section(s core::Srv&, which const byte[:], flip bool):
 		prefs::set(s, key[..], if shut { "1" } else { "0" })
 	page::cls(body, "collapsed", shut)
 	page::cls(page::el(str(which, "-section-arrow")[..]), "collapsed", shut)
+RIGHTS byte[>..] ~= []
+rights(s core::Srv&, w vmsg::Me&):
+	key := str(s.base, w.admin, w.level, ",", w.perms)
+	if RIGHTS[..] == key[..]: return
+	RIGHTS = copy(key); inv := w.admin || vmsg::has(w, "invite_users") || vmsg::has(w, "manage_server")
+	LCAN = w.admin || vmsg::has(w, "create_channel"); LCANT = LCAN || vmsg::has(w, "create_temp_channel")
+	show("sidebar-members-btn", w.admin || w.level >= 25 || vmsg::has(w, "view_all_members") || vmsg::has(w, "view_channel_members"), "")
+	show("sidebar-invite-panel", inv, "block"); show("new-channel-add-all-row", inv, "flex"); show("admin-controls", LCAN, "block")
+	show("organize-channels-btn", vmsg::has(w, "create_channel") || vmsg::has(w, "manage_sub_channels"), "")
 startup(s core::Srv&, w vmsg::Me&):
 	rootel(s)
 	lprev::apply(s)
-	show("no-channel-msg", false, "")
-	show("message-area", true, "flex")
-	show("header-actions-box", true, "flex")
-	show("sidebar-members-btn", true, "")
 	show("user-search-wrap", true, "")
 	for which ["join", "create"]: section(s, which, false)
-	show("sidebar-invite-panel", true, "block")
 	show("search-filter-btn", true, "")
 	show("status-url-item", false, "")
 	bar := page::el("status-bar")
 	if bar != 0: page::setstyle(bar, "display", "flex")
-	show("admin-controls", w.admin || vmsg::has(w, "create_channel"), "block")
-	show("organize-channels-btn", vmsg::has(w, "create_channel") || vmsg::has(w, "manage_sub_channels"), "")
-	show("new-channel-add-all-row", w.admin || vmsg::has(w, "invite_users") || vmsg::has(w, "manage_server"), "flex")
-	LCAN = w.admin || vmsg::has(w, "create_channel"); LCANT = LCAN || vmsg::has(w, "create_temp_channel")
 	laywear(s)
 	account(s)
 	templates()
@@ -1754,10 +1755,8 @@ extras(s core::Srv&, w vmsg::Me&):
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(s.info[..], d)
 	mx::arm(s, w, dm)
-	pins ~= false
-	for i s.msgs.len: if s.msgs[i].pinned: pins = true
 	pb := page::el("pinned-toggle-btn")
-	if pb != 0: page::cls(pb, "has-pins", pins)
+	if pb != 0: page::cls(pb, "has-pins", evt::pins(s))
 	pd json::Doc ~= json::Doc{}
 	pr, pe := json::parse(s.pref[..], pd)
 	show("android-beta-banner", s.pref.len > 0 && core::gs(pd, pr, "android_banner_seen")[..] != "true" && core::gs(pd, pr, "promo_seen_android")[..] != "true", "inline-flex")
@@ -1825,7 +1824,8 @@ sync(s core::Srv&):
 	names(s)
 	if SHOWN.len == 0:
 		SHOWN.push(1)
-		startup(s, w)
+		startup(s, w); RIGHTS.clear()
+	rights(s, w)
 	theme(s)
 	put(0, "channel-list", channels(s)[..])
 	has ~= false

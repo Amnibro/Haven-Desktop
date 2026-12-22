@@ -10,6 +10,7 @@ use vfmt
 use hv_ua
 use hv_img
 use clips
+use hv_keep
 use hv_input
 use core
 use lang
@@ -615,7 +616,7 @@ build():
 	SEALED.clear()
 	css::reset(); style::flush(); dom::reset(); layout::reset(); hin::reset(); img::reset()
 	font::WEB.clear(); font::SPECS.clear(); font::flush()
-	PAGES += 1; STICK = 0; KEEP = -1.0; BOTTOM = 0; STUCK = true
+	PAGES += 1; keep::reset(); STICK = 0; KEEP = -1.0; BOTTOM = 0; STUCK = true
 	ROOT = dom::document(body(PAGE[..]))
 	ua::load()
 	seen byte[>..][>..] ~= []
@@ -737,6 +738,7 @@ render() bool:
 			if layout::retext(hin::EDITED): hin::REPAINT = true
 			else: hin::RELAYOUT = true
 		hin::EDITED = 0
+	laid := hin::RELAYOUT; held := KEEP >= 0.0; low := BOTTOM; holds := [STICK, el("thread-messages"), el("dm-pip-messages")]
 	if hin::RELAYOUT:
 		img::scan(ROOT); images()
 		hin::forget()
@@ -746,6 +748,8 @@ render() bool:
 	if BOTTOM != 0: hin::scrollend(BOTTOM, 0.0); BOTTOM = 0
 	if KEEP >= 0.0 && STICK != 0: hin::scrollend(STICK, KEEP,true); KEEP = -1.0
 	if STICK != 0 && STUCK && hin::fromend(STICK) > 0.5: hin::scrollend(STICK, 0.0)
+	if laid: for h holds: if h != 0 && h != low && !(h == STICK && (STUCK || held)): keep::settle(h)
+	for h holds: if h != 0: keep::take(h, GEOMETRY)
 	now := clock()
 	motion := anim::RUNNING && (gfx::focused() || anim::FINITE) && now - LASTDRAW >= (if anim::FINITE { 0.016 } else { 0.033 })
 	if gfx::focused() && img::play(now):

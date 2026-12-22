@@ -17,11 +17,13 @@ use thm
 use look
 use ctl
 use lang
+use evt
 CODE byte[>..] ~= []
 ADDTO byte[>..] ~= []
 WHO byte[>..] ~= []
 PQ ~= -1
 DQ ~= -1
+DC byte[>..] ~= []
 struct Person { id int = 0, name byte[>..] = [] }
 pins(s core::Srv&) byte[>..]: look::prefstr(s, "pinned_dms")
 codes(s core::Srv&) byte[>..][>..]: code_list(pins(s)[..])
@@ -142,8 +144,8 @@ confirmed(s core::Srv&, kind int, code const byte[:]):
 		panels::toast(page::tr("groups.delete_not_alone")[..], "error")
 		return
 	payload := str("{\"code\":", core::jq(code)[..], ",\"attachments\":", files(s)[..], if kind == 47 { ",\"confirmed\":true}" } else { "}" })
-	if kind == 47: DQ = net::sio_call(s.ss[0], "delete-dm", payload[..])
-	else: net::sio_emit(s.ss[0], if kind == 50 { "delete-group-dm-for-everyone" } else { "leave-group-dm" }, payload[..])
+	if kind == 47: DC = str(code); DQ = net::sio_call(s.ss[0], "delete-dm", payload[..])
+	else: evt::LEFT = str(code); net::sio_emit(s.ss[0], if kind == 50 { "delete-group-dm-for-everyone" } else { "leave-group-dm" }, payload[..])
 picker(s core::Srv&, code const byte[:]):
 	ADDTO = vfmt::cp(code)
 	home ~= core::find_chan(s, s.cur[..])
@@ -342,5 +344,5 @@ step(s core::Srv&):
 		r := cty::parse(db, d)
 		er := core::gs(d, r, "error")
 		if er.len > 0: panels::toast(er[..], "error")
-		else: net::sio_emit(s.ss[0], "get-channels", "")
+		else: core::chan_drop(s, DC[..]); net::sio_emit(s.ss[0], "get-channels", "")
 ```

@@ -330,7 +330,7 @@ groups(s core::Srv&, d json::Doc&, n int, m core::Msg&, p core::Msg&, plain bool
 	pr, perr := json::parse(p.js[..], pd)
 	if pr < 0 || n < 0: return false
 	kind := core::gs(pd, pr, "type")
-	if kind[..] == "notice" || kind[..] == "missed_call" || kind[..] == "welcome" || m.uid == 0: return false
+	if kind[..] == "notice" || kind[..] == "missed_call" || kind[..] == "welcome" || kind[..] == "line" || m.uid == 0: return false
 	for key ["persona_id", "persona_username", "webhook_username", "imported_from", "is_webhook"]:
 		if core::node(d, json::member(d, n, key))[..] != core::node(pd, json::member(pd, pr, key))[..]: return false
 	if m.uid != p.uid || m.user[..] != p.user[..]: return false
@@ -341,26 +341,37 @@ body(m core::Msg&, copylabel const byte[:], spoiler const byte[:], mode int = 1)
 	vfmt::format(m.text[..], copylabel, spoiler, mode)
 system(s core::Srv&, kind const byte[:], d json::Doc&, n int, m core::Msg&, w Me&) byte[>..]:
 	id := if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }
+	if kind == "line": return str("<div class=\"system-message\">", vfmt::e(m.text[..])[..], "</div>")
 	if kind == "welcome":
-		name := core::gs(d, n, "welcomeName")
+		name := core::gs(d, n, "welcomeName"); face := core::gs(d, n, "persona_avatar"); cut := core::gs(d, n, "avatar_shape")
+		pic := if face.len == 0 { str("") } else { str("<img class=\"welcome-avatar avatar-", if cut[..] == "rounded" || cut[..] == "squircle" || cut[..] == "hex" || cut[..] == "diamond" { cut[..] } else { "circle" }, "\" data-animate=\"", if core::gs(d, n, "animateProfile")[..] == "disabled" { "disabled" } else { "trigger" }, "\" src=\"", vfmt::e(face[..])[..], "\" alt=\"\">") }
 		text ~= vfmt::e(m.text[..])
 		if m.uid != 0 && name.len > 0:
 			safe := vfmt::e(name[..])
 			k := find(text[..], safe[..])
 			if k >= 0: text = str(text[0..k], "<span class=\"mention\" data-mention-user=\"", m.uid, "\">", safe[..], "</span>", text[k + safe.len..text.len])
 		del := if m.id > 0 && (w.admin || has(w, "delete_message")) { str("<button type=\"button\" class=\"welcome-delete-btn\" title=\"", tr("app.messages.delete_welcome")[..], "\" aria-label=\"", tr("app.messages.delete_welcome")[..], "\">✕</button>") } else { str("") }
-		return str("<div class=\"welcome-message\" data-type=\"welcome\"", id[..], ">", text[..], del[..], "</div>")
+		return str("<div class=\"welcome-message\" data-type=\"welcome\"", id[..], ">", pic[..], text[..], del[..], "</div>")
 	if kind == "missed_call":
 		legal := core::gs(d, n, "real_username"); nm := usr::nick(s, m.uid, if legal.len > 0 { legal[..] } else { m.user[..] })
 		who := if m.uid == w.id { page::tr("calls.missed_own") } else { page::t1("calls.missed", "name", nm[..]) }
 		return str("<div class=\"system-message missed-call-notice\" data-type=\"missed_call\"", id[..], ">", vfmt::e(who[..])[..], " · ", vfmt::e(stamp(m.at)[..])[..], "</div>")
-	str("<div class=\"system-message group-notice\" data-type=\"notice\"", id[..], ">", vfmt::e(m.text[..])[..], "</div>")
+	str("<div class=\"system-message group-notice\" data-type=\"notice\"", id[..], ">", vfmt::e(joinline(s, m.text[..])[..])[..], "</div>")
+joinline(s core::Srv&, raw const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}; n, err := json::parse(raw, d); by := if n >= 0 { json::member(d, n, "by") } else { -1 }
+	if by < 0: return str("")
+	who := person(s, d, by); kind := core::gs(d, n, "event"); names byte[>..][>..] ~= []; u := json::member(d, n, "users"); c ~= if u >= 0 { core::kids(d, u) } else { -1 }
+	while c >= 0 && names.len < 50: names.push(person(s, d, c)); c = d.nodes[c].next
+	if kind[..] == "joined" || kind[..] == "left": return page::t1(str("groups.notice_", kind)[..], "name", who[..])
+	if names.len == 0 || (kind[..] != "invited" && kind[..] != "removed"): return str("")
+	page::sub(page::t1(str("groups.notice_", kind)[..], "name", who[..])[..], "names", usr::listed(names)[..])
+person(s core::Srv&, d json::Doc&, u int) byte[>..]: nm := core::gs(d, u, "name"); usr::nick(s, core::gi(d, u, "id"), if nm.len > 0 { nm[..] } else { page::tr("groups.someone") })
 message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler const byte[:]) byte[>..]:
 	let m .= s.msgs[i]
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(m.js[..], d)
 	kind := core::gs(d, root, "type")
-	if kind[..] == "welcome" || kind[..] == "notice" || kind[..] == "missed_call": return system(s, kind[..], d, root, m, w)
+	if kind[..] == "welcome" || kind[..] == "notice" || kind[..] == "missed_call" || kind[..] == "line": return system(s, kind[..], d, root, m, w)
 	compact := i > 0 && !r.forum && groups(s, d, root, m, s.msgs[i - 1])
 	iso := core::gs(d, root, "created_at")
 	e2e := starts_with(core::gs(d, root, "content")[..], "{\"v\":") || m.raw.len > 0

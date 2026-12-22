@@ -54,8 +54,8 @@ here(s core::Srv&) bool: core::in_call(s) && s.call[0].code[..] == s.cur[..]
 on(s core::Srv&, k const byte[:], def const byte[:]) bool: prefs::get(s, k, def)[..] == "1"
 tip(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
 buttons(s core::Srv&, live bool):
-	can := !live && voice_allowed(s, s.cur[..]); side := on(s, "ctl.sidebar-voice-controls", "0"); k := core::find_chan(s, s.cur[..])
-	tiles::show("voice-join-btn", can, "inline-flex"); tiles::show("voice-join-mobile", can); tiles::show("voice-active-indicator", live, "inline-flex"); tiles::show("voice-panel", live, "flex")
+	k := core::find_chan(s, s.cur[..]); can := !live && k >= 0 && voice_allowed(s, s.cur[..]); side := on(s, "ctl.sidebar-voice-controls", "0")
+	tiles::show("voice-join-btn", can, "inline-flex"); tiles::show("voice-join-mobile", can); tiles::show("voice-active-indicator", live && k >= 0, "inline-flex"); tiles::show("voice-panel", live && k >= 0, "flex")
 	page::text(view::seek(page::el("voice-join-btn"), "data-i18n", "voice.join"), page::tr(if k < 0 || !s.chans[k].dm { "voice.join" } else if s.chans[k].vc > 0 { "calls.join" } else { "calls.start" })[..])
 	mt := live && s.call[0].mute; df := live && s.call[0].deaf; held := mt && dtop::PTMHELD
 	for id ["voice-mute-btn", "voice-mute-btn-header"]: b := page::el(id); tiles::show(id, live && side == (id == "voice-mute-btn")); page::text(b, "🎙️"); page::cls(b, "muted", mt); page::cls(b, "ptm-held", held); page::attr(b, "title", page::tr(if held { "voice.push_to_mute_held" } else if mt { "voice.unmute" } else { "voice.mute" })[..])
@@ -223,6 +223,7 @@ toasted(a app::App&, n int) bool:
 	if act[..] == "voice.link_details" && ok: details(a.srv[a.at], uid)
 	if act[..] == "voice_runtime.join" && ok: tiles::watch(a.srv[a.at], uid)
 	if act[..] == "calls.call_back": accept(a, data[..], false)
+	if act[..] == "settings.extension_updates.reload": ctl::reload(a)
 	true
 accept(a app::App&, code const byte[:], ringing bool):
 	dmpip::close(a.srv[a.at])

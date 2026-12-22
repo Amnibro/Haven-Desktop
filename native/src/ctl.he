@@ -6,6 +6,8 @@ use rpick
 use rtool
 use rcpt
 use safe
+use evt
+use locp
 use app
 use view
 use panels
@@ -272,6 +274,7 @@ chan_leave(s core::Srv&, code const byte[:]):
 	panels::toast(page::t1("toasts.left_channel", "name", name[..])[..], "success")
 	if s.cur[..] == code:
 		for i s.chans.len: if s.chans[i].code[..] != code && !s.chans[i].dm: core::enter(s, s.chans[i].code[..]); break
+		if s.cur[..] == code: core::nochan(s)
 rowmenu(a app::App&, row int, at int):
 	if dom::iscls(row, "dm-item"): cmenu::opendm(a.srv[a.at], dom::attrv(row, "data-code"), at)
 	else: cmenu::open(a.srv[a.at], dom::attrv(row, "data-code"), at)
@@ -519,7 +522,7 @@ send(a app::App&):
 	if !starts_with(tv,"/") && !check_dm(a.srv[a.at],0,a.reply): return
 	while a.box.len < v.len: a.box.push(0)
 	for i v.len: a.box[i] = v[i]
-	a.bl = v.len; a.send = true
+	evt::sent(a.srv[a.at], "message-input", here[..], v[..], if a.srv[a.at].fuse { a.srv[a.at].fuses } else { 0 }); a.bl = v.len; a.send = true
 tool(a app::App&, what const byte[:], id int, at int):
 	holder := holding(at, "data-msg-id"); talk := !dmpip::inside(at) && (what == "reply" || what == "quote" || what == "thread"); spot := core::find_chan(a.srv[a.at], a.srv[a.at].cur[..])
 	if talk && vmsg::room(a.srv[a.at], vmsg::me(a.srv[a.at])).blocked: panels::toast(page::tr("thread_runtime.read_only_no_replies")[..], "info"); return
@@ -583,7 +586,7 @@ mobile_poll(a app::App&):
 		lk := view::laykey(a.srv[a.at])
 		if view::LNOW[..] != lk[..]: view::laywear(a.srv[a.at])
 		lc := prefs::get(a.srv[a.at], "last_channel", "")
-		if lc.len > 0 && core::find_chan(a.srv[a.at], lc[..]) >= 0 && lc[..] != a.srv[a.at].cur[..]: core::enter(a.srv[a.at], lc[..])
+		if app::envs("HN_MOBILE").len > 0 && lc.len > 0 && core::find_chan(a.srv[a.at], lc[..]) >= 0 && lc[..] != a.srv[a.at].cur[..]: core::enter(a.srv[a.at], lc[..])
 	mob := if page::WIDE > 0 && (page::WIDE as real / page::SCALE) <= 768.0 { 1 } else { 0 }
 	if page::WIDE > 0:
 		if WAS_MOB >= 0 && mob != WAS_MOB: mobile_close(); view::laywear(a.srv[a.at])
@@ -607,7 +610,8 @@ enter(a app::App&, code const byte[:]):
 	prefs::set(a.srv[a.at], "last_channel", code)
 	if a.srv[a.at].cur[..] == code: return
 	unreply(a); unedit()
-	core::enter(a.srv[a.at], code)
+	core::enter(a.srv[a.at], code); LANDED = clock() + 0.05
+LANDED ~= 0.0
 fold(key const byte[:]):
 	view::fold(key)
 	REV = -1
@@ -685,6 +689,16 @@ panel(a app::App&, n int) bool:
 		panels::close_profile()
 		return false
 	true
+landing(a app::App&):
+	if LANDED > 0.0 && clock() > LANDED: LANDED = 0.0; if composer() != 0 && page::visible(composer()) && modal::top() == 0: hin::focus(composer(), false)
+	evt::step()
+	if evt::GO.len > 0 && core::find_chan(a.srv[a.at], evt::GO[..]) >= 0: code := copy(evt::GO); evt::GO.clear(); enter(a, code[..])
+	if evt::RING > 0.0 && clock() > evt::RING:
+		evt::RING = 0.0
+		if !core::in_call(a.srv[a.at]): a.ring = 1
+	if evt::BANAT > 0.0 && clock() > evt::BANAT:
+		evt::BANAT = 0.0
+		if a.srv[a.at].base[..] == evt::BANNED[..]: core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1
 land(a app::App&):
 	if FLASH != 0 && clock() - FLASHAT > 2.0:
 		dom::cls(FLASH, "highlight-flash", false); FLASH = 0; dom::DIRTY = 1
@@ -821,6 +835,10 @@ recursive click(a app::App&, n int):
 	if qsw::click(a, n): return
 	if selpop::click(n): return
 	if colorpop::click(n): return
+	speech := locp::click(n)
+	if speech.len > 0:
+		if speech[..] != "-": dsk::speak(if speech[..] == "pt" { "pt-BR" } else { speech[..] })
+		return
 	if suggest::click(n): return
 	if OVER != 0:
 		if named(n,"dm-encryption-unlock") && OVERKIND == 71: close(); e2ui::open_unlock()
@@ -1059,7 +1077,7 @@ keys(a app::App&, e gfx::Event) bool:
 	if cview::key(a.srv[a.at], kn[..], ctrl, ((e.mods as int) & (gfx::MOD_SHIFT as int)) != 0, ((e.mods as int) & (gfx::MOD_ALT as int)) != 0): return true
 	if mgr::key(a.srv[a.at], kn[..], ctrl, ((e.mods as int) & (gfx::MOD_ALT as int)) != 0, ((e.mods as int) & (gfx::MOD_SHIFT as int)) != 0): return true
 	if colorpop::key(kn[..]): return true
-	if selpop::key(kn[..]): return true
+	if selpop::key(kn[..]) || locp::key(kn[..]): return true
 	if suggest::key(kn[..]): return true
 	if gifpick::key(a, kn[..]): return true
 	if vrec::key(a.srv[a.at], kn[..]): return true
@@ -1249,6 +1267,7 @@ drop_panel() int:
 	n, kind := hin::under(pt.x, pt.y)
 	if dmpip::inside(n) { 2 } else if named(n, "thread-panel") { 1 } else { 0 }
 tick(a app::App&, g app::Art&, n int) bool:
+	core::LAND = false
 	app::step(a, g, n, drop_panel())
 	if gate::HOLD || !app::signed(a) || a.srv[a.at].st == core::S_AUTH: return front(a, g)
 	gate::synced(a)
@@ -1312,7 +1331,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		tagp::step(a.srv[a.at])
 		mx::step(a.srv[a.at])
 		rpick::step(a.srv[a.at])
-		rcpt::step(a.srv[a.at]); safe::step(a.srv[a.at])
+		rcpt::step(a.srv[a.at]); safe::step(a.srv[a.at]); locp::step(); landing(a)
 		if mlg::TELL == 1: mlg::TELL = 0; ask(1, mlg::GID, page::tr("confirm.delete_message")[..], mlg::NOTE[..], page::tr("msg_toolbar.delete")[..], true)
 		rtool::step(a.srv[a.at])
 		bpart::step(a.srv[a.at])

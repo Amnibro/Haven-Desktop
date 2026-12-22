@@ -22,6 +22,7 @@ use mx
 use pcard
 use usr
 use frm
+use evt
 OPEN ~= false
 GEN ~= -1
 SIDE ~= -1
@@ -343,7 +344,7 @@ send(s core::Srv&):
 	else:
 		if t.len > 0 && !post_reply(s,t[..]): return
 		if count > 0: core::flush_att(s,1)
-	hin::setvalue(n,"")
+	evt::sent(s, "thread-input", str(s.sparent)[..], t[..]); hin::setvalue(n,"")
 	reply_clear()
 ready(s core::Srv&) bool: s.sparent > 0 && s.smode == 3 && s.st == core::S_LIVE && s.ss.len > 0 && PCH.len > 0 && PCH[..] == s.cur[..] && DRAFT[..] == str(s.base,"\n",s.uid,"\nthread/",s.cur,"/",s.sparent)[..]
 post_reply(s core::Srv&, t const byte[:]) bool: ready(s) && core::thread_say(s,t,s.sparent,RID)

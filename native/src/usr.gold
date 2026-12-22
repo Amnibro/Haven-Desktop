@@ -71,6 +71,14 @@ loaded(s core::Srv&):
 		bv, bok := json::as_i64(d, b)
 		if bok: BI.push(bv as int)
 		b = d.nodes[b].next
+listed(names const byte[>..][>..]&) byte[>..]:
+	glue ~= "and"
+	for row ["de und", "es y", "fr et", "pt e", "pl i", "ru и", "uk і", "fa و", "zh 和", "ja 、", "ko 및"]: if starts_with(page::LOC[..], row[0..2]): glue = row[3..row.len]
+	o byte[>..] ~= []
+	for i names.len:
+		if i > 0: o.append(if glue == "和" || glue == "、" { str(if i == names.len - 1 { glue } else { "、" }) } else if i == names.len - 1 { str(if names.len > 2 && glue == "and" { ", " } else { " " }, glue, " ") } else { str(", ") })
+		o.append(names[i][..])
+	return o
 nick(s core::Srv&, uid int, fb const byte[:]) byte[>..]:
 	loaded(s)
 	for i NI.len:

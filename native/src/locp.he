@@ -1,0 +1,88 @@
+namespace locp
+use page
+use hv_dom
+use hv_input
+use modals
+use vfmt
+use view
+SEEN ~= -1
+want() const byte[:]: "language-select,auth-lang-select"
+flag(v const byte[:]) byte[>..]:
+	for row split("en:gb,fr:fr,de:de,es:es,pl:pl,ru:ru,uk:ua,zh:cn,pt:br,ja:jp,ko:kr", ','): if starts_with(row, v) && row.len == v.len + 3: return str(row[v.len + 1..row.len])
+	str("")
+label(opt int) byte[>..]:
+	t byte[>..] ~= []; dom::content(opt, t); v := vfmt::trim(t[..])
+	if v.len > 0 { str(v) } else { str(dom::attrv(opt, "value")) }
+option(sel int, v const byte[:]) int:
+	c ~= dom::step(sel, sel)
+	while c != 0:
+		if dom::NODES[c].tag != 0 && dom::tagname(c) == "option" && dom::attrv(c, "value") == v: return c
+		c = dom::step(c, sel)
+	0
+face(sel int, opt int) byte[>..]:
+	v := str(dom::attrv(opt, "value")); auto := v[..] == "auto" || v.len == 0; f := flag(v[..]); name ~= label(opt)
+	if auto:
+		r := option(sel, page::LOC[..])
+		if r != 0 && r != opt:
+			full := label(r); k := find(full[..], " ("); cut := str(vfmt::trim(full[0..if k > 0 { k } else { full.len }]))
+			name.append(str(" (", cut, ")")[..])
+	up byte[>..] ~= []
+	for c v[..]: up.push(if c >= 'a' && c <= 'z' { c - 32 } else { c })
+	icon := if f.len > 0 { str("<img class=\"lang-flag\" src=\"/emoji/flags/", f, ".svg\" alt=\"\">") } else { str("<span class=\"lang-flag lang-flag-text", if auto { " lang-flag-auto" } else { "" }, "\" aria-hidden=\"true\">", if auto { "A" } else { up[..] }, "</span>") }
+	str(icon, "<span class=\"lang-name\">", vfmt::e(name[..]), "</span>")
+items(wrap int) int[>..]:
+	o int[>..] ~= []; modal::all(wrap, "lang-picker-item", o)
+	o
+paint(sel int, wrap int):
+	cur ~= option(sel, page::stored()[..])
+	if cur == 0: cur = option(sel, "auto")
+	if cur == 0: return
+	page::fill(view::classed(wrap, "lang-picker-btn"), str(face(sel, cur), "<span class=\"lang-caret\">▾</span>")[..])
+	v := str(dom::attrv(cur, "value")); hin::setvalue(sel, v[..])
+	for it items(wrap): on := dom::attrv(it, "data-value") == v[..]; page::cls(it, "active", on); page::attr(it, "aria-selected", if on { "true" } else { "false" })
+build(sel int):
+	o byte[>..] ~= []; c ~= dom::step(sel, sel)
+	while c != 0:
+		if dom::NODES[c].tag != 0 && dom::tagname(c) == "option": o.append(str("<button type=\"button\" class=\"lang-picker-item\" role=\"option\" data-value=\"", vfmt::e(dom::attrv(c, "value")), "\">", face(sel, c), "</button>")[..])
+		c = dom::step(c, sel)
+	wrap := dom::element("div"); dom::cls(wrap, "lang-picker", true)
+	dom::before(dom::NODES[sel].up as int, wrap, sel)
+	page::fill(wrap, str("<button type=\"button\" class=\"lang-picker-btn\" aria-haspopup=\"listbox\" aria-expanded=\"false\"></button><div class=\"lang-picker-list\" role=\"listbox\" hidden=\"\">", o[..], "</div>")[..])
+	page::cls(sel, "lang-select-hidden", true); paint(sel, wrap)
+step():
+	if SEEN == page::PAGES || page::ROOT == 0 || page::LOC.len == 0: return
+	SEEN = page::PAGES
+	for id split(want(), ','): sel := page::el(id); if sel != 0 && !dom::iscls(sel, "lang-select-hidden") && option(sel, "fr") != 0: build(sel)
+opened() int:
+	o int[>..] ~= []; if page::ROOT != 0: modal::all(page::ROOT, "lang-picker-list", o)
+	for l o: if !dom::hasattr(l, "hidden"): return dom::NODES[l].up as int
+	0
+turn(wrap int, on bool, back bool):
+	btn := view::classed(wrap, "lang-picker-btn")
+	page::flag(view::classed(wrap, "lang-picker-list"), "hidden", !on); page::attr(btn, "aria-expanded", if on { "true" } else { "false" })
+	if back: hin::focus(btn, true)
+	dom::DIRTY = 1
+pick(wrap int, it int) bool:
+	turn(wrap, false, false); true
+click(n int) byte[>..]:
+	was := opened(); it := dom::up_cls(n, "lang-picker-item"); btn := dom::up_cls(n, "lang-picker-btn"); wrap := dom::up_cls(n, "lang-picker")
+	if was != 0 && was != wrap: turn(was, false, false)
+	if it != 0: pick(wrap, it); return str(dom::attrv(it, "data-value"))
+	if btn != 0: turn(wrap, was != wrap, false); return str("-")
+	str("")
+key(name const byte[:]) bool:
+	f := hin::FOCUSED; wrap := if f != 0 && dom::valid(f) { dom::up_cls(f, "lang-picker") } else { 0 }
+	if wrap == 0: return false
+	on := opened() == wrap; down := name == "Down" || name == "ArrowDown"; up := name == "Up" || name == "ArrowUp"
+	if name == "Escape" && on: turn(wrap, false, true); return true
+	its := items(wrap); if its.len == 0: return false
+	at ~= -1
+	for i its.len: if its[i] == f: at = i
+	if at < 0:
+		if !down && !up: return false
+		turn(wrap, true, false); sel ~= its[0]
+		for it its: if dom::iscls(it, "active"): sel = it
+		hin::focus(sel, true); return true
+	to := if down { (at + 1) % its.len } else if up { (at + its.len - 1) % its.len } else if name == "Home" { 0 } else if name == "End" { its.len - 1 } else { -1 }
+	if to < 0: return false
+	hin::focus(its[to], true); true
