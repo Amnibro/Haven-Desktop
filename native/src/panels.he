@@ -32,6 +32,9 @@ RGONE real ~= 0.0
 RPLACE ~= false
 TOASTS int[>..] ~= []
 UNTIL real[>..] ~= []
+TPAGE ~= -1
+turned():
+	if TPAGE != page::PAGES: TPAGE = page::PAGES; TOASTS.clear(); UNTIL.clear()
 word(js const byte[:], k const byte[:]) byte[>..]:
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(js, d)
@@ -51,6 +54,7 @@ flag(id const byte[:], off bool):
 toast(text const byte[:], kind const byte[:], act const byte[:] = "", data const byte[:] = "", dur real = 4.0):
 	holder := page::el("toast-container")
 	if holder == 0 || text.len == 0: return
+	turned()
 	n := dom::element("div")
 	page::attr(n, "class", str("toast ", kind)[..])
 	dom::before(holder, n, 0)
@@ -76,6 +80,7 @@ tick(s core::Srv&):
 	if s.noted != NOTED:
 		NOTED = s.noted
 		toast(s.note[..], if s.nbad { "error" } else { "info" })
+	turned()
 	k ~= TOASTS.len
 	while k > 0:
 		k -= 1

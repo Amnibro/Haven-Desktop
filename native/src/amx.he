@@ -10,6 +10,7 @@ use adl
 use cty
 use vmsg
 use modals
+use panels
 use gfx
 use json
 TQ net::Http[>..] ~= []
@@ -18,6 +19,7 @@ SQ net::Http[>..] ~= []
 TURL byte[>..] ~= []
 TON ~= false
 POLL ~= 0.0
+COPIED ~= 0.0
 TH ~= -1
 TX ~= -1
 MB ~= -1
@@ -48,12 +50,15 @@ status(body const byte[:]):
 	if st == 0: return
 	line := if TURL.len > 0 { str(TURL[..]) } else if starting { sa("tunnel_starting") } else if err.len > 0 { str(err[..]) } else { sa("tunnel_inactive") }
 	page::text(st, line[..])
+	page::setstyle(st, "cursor", if TURL.len > 0 { "pointer" } else { "" })
+	page::attr(st, "title", (if TURL.len > 0 { sa("tunnel_active_title") } else { str("") })[..])
 	POLL = if starting { clock() + 2.0 } else { 0.0 }
 toggle(s core::Srv&):
 	want := str(if TON { "false" } else { "true" })
 	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"tunnel_enabled\",\"value\":\"", want[..], "\"}")[..])
 	pv := hin::value(page::el("tunnel-provider-select"))
 	body := str("{\"enabled\":", want[..], ",\"provider\":", core::jq(if pv.len > 0 { pv[..] } else { "localtunnel" })[..], "}")
+	panels::flag("tunnel-toggle-btn", true)
 	TS.clear()
 	TS.push(net::http_start("POST", str(s.base[..], "/api/tunnel/sync")[..], abk::hdr(s, true)[..], body[..]))
 	st := page::el("tunnel-status-display")
@@ -209,7 +214,7 @@ hours(s core::Srv&):
 click(s core::Srv&, n int) bool:
 	b := dom::up_cls(n, "btn-sm")
 	if adl::hit(n, b, "tunnel-toggle-btn"): toggle(s); return true
-	if adl::hit(n, b, "tunnel-status-display") && TURL.len > 0: gfx::set_clipboard(TURL[..]); core::note(s, page::tr("common.copied")[..]); return true
+	if adl::hit(n, b, "tunnel-status-display") && TURL.len > 0: gfx::set_clipboard(TURL[..]); page::text(page::el("tunnel-status-display"), page::tr("common.copied")[..]); COPIED = clock() + 1.5; return true
 	if adl::hit(n, b, "idle-online-refresh"): hours(s); return true
 	if adl::hit(n, b, "admin-giphy-key-save"): giphy(s); return true
 	if adl::hit(n, b, "tag-admin-add-btn"): add(s); return true
@@ -244,20 +249,29 @@ reply(s core::Srv&, h int, out byte[>..]&) bool:
 	true
 step(s core::Srv&):
 	if TQ.len > 0 && net::http_pump(TQ[0]) != net::HTTP_PENDING:
-		body byte[>..] ~= []
-		body.append(TQ[0].body[..])
+		body := str(TQ[0].body[..]); code := TQ[0].status
 		TQ.clear()
-		status(body[..])
+		if code >= 200 && code < 300: status(body[..])
+		else if code != 304: page::text(page::el("tunnel-status-display"), sa("tunnel_status_error")[..])
 	if TS.len > 0 && net::http_pump(TS[0]) != net::HTTP_PENDING:
+		body := str(TS[0].body[..]); code := TS[0].status
 		TS.clear()
-		tunnel(s)
+		panels::flag("tunnel-toggle-btn", false)
+		if code >= 200 && code < 300: status(body[..])
+		else: page::text(page::el("tunnel-status-display"), sa(if code > 0 { "tunnel_sync_failed" } else { "tunnel_error" })[..])
+	if COPIED > 0.0 && clock() > COPIED: COPIED = 0.0; page::text(page::el("tunnel-status-display"), TURL[..])
 	if POLL > 0.0 && clock() > POLL:
 		POLL = 0.0
 		tunnel(s)
 	if SQ.len > 0 && net::http_pump(SQ[0]) != net::HTTP_PENDING:
 		code := SQ[0].status
+		d json::Doc ~= json::Doc{}
+		root, e := json::parse(SQ[0].body[..], d)
+		why := if root >= 0 { core::gs(d, root, "error") } else { str("") }
+		note := if why.len > 0 { copy(why) } else { str("HTTP ", code) }
 		SQ.clear()
-		core::note(s, sa(if code == 200 { "shutdown_sent" } else { "update_failed" })[..])
+		if code >= 200 && code < 300: panels::toast(sa("shutdown_sent")[..], "success")
+		else: panels::toast(page::t1("settings.admin.update_failed", "error", note[..])[..], "error")
 	t byte[>..] ~= []
 	if reply(s, TH, t):
 		TH = -1

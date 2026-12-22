@@ -34,6 +34,9 @@ PNG byte[>..] ~= []
 MIME byte[>..] ~= []
 SIZE byte[>..] ~= []
 MIMES byte[>..] ~= []
+RICH byte[>..] ~= []
+FLAT byte[>..] ~= []
+KINDS byte[>..] ~= []
 MENU ~= 0
 FROM ~= 0
 SRC byte[>..] ~= []
@@ -45,6 +48,21 @@ le(v uint) byte[>..]:
 give(user uint, mime uint, size uint) uint:
 	ffi::write(size, SIZE[..])
 	ffi::ptr(PNG[..])
+serve(user uint, mime uint, size uint) uint:
+	m := ffi::cstr(mime)
+	rich := m[..] == "text/html"
+	SIZE = le(if rich { RICH.len as uint } else { FLAT.len as uint })
+	ffi::write(size, SIZE[..])
+	if rich { ffi::ptr(RICH[..]) } else { ffi::ptr(FLAT[..]) }
+both(html const byte[:], text const byte[:]) bool:
+	RICH = str(html)
+	FLAT = str(text)
+	KINDS.clear()
+	MIMES.clear()
+	at int[>..] ~= []
+	for k ["text/html", "text/plain;charset=utf-8", "text/plain", "UTF8_STRING"]: at.push(KINDS.len); KINDS.append(k); KINDS.push(0)
+	for k at: MIMES.append(le(ffi::ptr(KINDS[..]) + (k as uint))[..])
+	sdl_clip(c_callback(serve), 0 as uint, 0 as uint, ffi::ptr(MIMES[..]), at.len as uint)
 absolute(u const byte[:]) byte[>..]: if starts_with(u, "/") { str(page::BASE[..], u) } else { str(u) }
 say(key const byte[:], kind const byte[:], name const byte[:] = "", val const byte[:] = ""):
 	t := if name.len > 0 { page::t1(str("media_runtime.image.", key)[..], name, val) } else { page::tr(str("media_runtime.image.", key)[..]) }

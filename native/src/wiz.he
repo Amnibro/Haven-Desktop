@@ -1,0 +1,136 @@
+namespace wiz
+use core
+use cfn
+use page
+use hv_dom
+use hv_input
+use modals
+use panels
+use vfmt
+use vmsg
+use sadm
+use json
+use gfx
+use net.sio
+SHOWN ~= false
+GATED ~= false
+SEEN ~= -1
+STEP ~= 1
+CODE byte[>..] ~= []
+WAIT ~= false
+PORT ~= 0
+IP byte[>..] ~= []
+COPIED ~= 0.0
+wz(k const byte[:]) byte[>..]: page::tr(str("modals.wizard.", k)[..])
+wv(k const byte[:], n const byte[:], v const byte[:]) byte[>..]: page::t1(str("modals.wizard.", k)[..], n, v)
+named(s core::Srv&) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.settings[..], d)
+	if r >= 0 { core::gs(d, r, "server_name") } else { str("") }
+proto(s core::Srv&) byte[>..]: str(if starts_with(s.base[..], "https:") { "https:" } else { "http:" })
+port(s core::Srv&) byte[>..]:
+	k := find(s.base[..], "://")
+	host := str(s.base[(if k < 0 { 0 } else { k + 3 })..s.base.len])
+	c := rfind(host[..], ":")
+	if c < 0 || c < find(host[..], "]"): return str("")
+	str(host[c + 1..host.len])
+render(s core::Srv&):
+	n ~= dom::step(page::el("setup-wizard-modal"), page::el("setup-wizard-modal"))
+	while n != 0:
+		if dom::NODES[n].tag != 0 && dom::iscls(n, "wizard-indicator"):
+			at := cfn::num(dom::attrv(n, "data-step"))
+			page::cls(n, "active", at == STEP); page::cls(n, "done", at < STEP)
+		n = dom::step(n, page::el("setup-wizard-modal"))
+	for i 1..5: panels::display(str("wizard-step-", i)[..], if i == STEP { "block" } else { "none" })
+	panels::display("wizard-back-btn", if STEP > 1 { "" } else { "none" })
+	page::text(page::el("wizard-next-btn"), (if STEP == 4 { str("🚀 ", wz("get_started_btn")[..]) } else if STEP == 2 && CODE.len == 0 { wz("create_continue_btn") } else { wz("next_btn") })[..])
+	dom::DIRTY = 1
+	if STEP != 4: return
+	page::text(page::el("wizard-summary-channel"), (if CODE.len > 0 { str("✅ ", wv("channel_created_summary", "code", CODE[..])[..]) } else { str("⏭️ ", wz("no_channel_created")[..]) })[..])
+	page::text(page::el("wizard-summary-port"), (if PORT == 1 { str("✅ ", wz("port_open_summary")[..]) } else if PORT == 2 { str("⚠️ ", wz("port_blocked_summary")[..]) } else { str("⏭️ ", wz("check_port_skipped")[..]) })[..])
+	if IP.len == 0: return
+	p := port(s)
+	page::text(page::el("wizard-final-url"), str(proto(s)[..], "//", IP[..], ":", (if p.len > 0 { copy(p) } else { str(if starts_with(s.base[..], "https:") { "443" } else { "80" }) })[..])[..])
+open(s core::Srv&):
+	if page::el("setup-wizard-modal") == 0: return
+	STEP = 1; CODE.clear(); PORT = 0; IP.clear(); WAIT = false
+	name := named(s)
+	if name.len > 0: hin::setvalue(page::el("wizard-server-name"), name[..])
+	render(s)
+	modal::open("setup-wizard-modal")
+made(s core::Srv&, code const byte[:]):
+	if !WAIT: return
+	WAIT = false
+	if code.len == 0: return
+	CODE.clear(); CODE.append(code)
+	panels::display("wizard-channel-result", "block")
+	page::text(page::el("wizard-channel-code"), code)
+	panels::flag("wizard-channel-name", true)
+	STEP = 3
+	render(s)
+finish(s core::Srv&):
+	core::fire(s, "update-server-setting", "{\"key\":\"setup_wizard_complete\",\"value\":\"true\"}")
+	modal::close("setup-wizard-modal")
+	panels::toast(wz("setup_complete")[..], "success")
+next(s core::Srv&):
+	if STEP == 1:
+		raw := hin::value(page::el("wizard-server-name")); name := vfmt::trim(raw[..]); had := named(s)
+		if name.len > 0 && name != (if had.len > 0 { copy(had) } else { str("Haven") })[..]: core::fire(s, "update-server-setting", str("{\"key\":\"server_name\",\"value\":", core::jq(name)[..], "}")[..])
+		STEP = 2
+	else if STEP == 2:
+		if CODE.len == 0:
+			raw := hin::value(page::el("wizard-channel-name")); name := vfmt::trim(raw[..])
+			WAIT = true
+			core::fire(s, "create-channel", str("{\"name\":", core::jq(if name.len > 0 { name } else { "General" })[..], "}")[..])
+			return
+		STEP = 3
+	else if STEP == 3: STEP = 4
+	else: finish(s); return
+	render(s)
+result(html const byte[:], button const byte[:]):
+	panels::display("wizard-port-checking", "none")
+	page::fill(page::el("wizard-port-result"), html)
+	panels::display("wizard-port-result", "block")
+	if button.len > 0: page::text(page::el("wizard-check-port-btn"), str("🔄 ", button)[..]); panels::display("wizard-check-port-btn", "")
+	dom::DIRTY = 1
+got(s core::Srv&, st int, body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	if r < 0: result(str("<div class=\"wizard-port-fail\">❌ ", wv("check_failed", "error", vfmt::e((if st > 0 { str("HTTP ", st) } else { str("Failed to fetch") })[..])[..])[..], "</div>")[..], wz("retry_btn")[..]); return
+	IP = core::gs(d, r, "publicIp")
+	ip := vfmt::e(IP[..]); own := port(s); at := if own.len > 0 { copy(own) } else { str("3000") }
+	if core::gb(d, r, "reachable"):
+		PORT = 1
+		result(str("<div class=\"wizard-port-success\">✅ <strong>", wz("port_reachable_title")[..], "</strong><br> ", wz("public_ip_label")[..], " <code>", ip[..], "</code><br> ", wz("friends_connect_at")[..], " <code>", proto(s)[..], "//", ip[..], ":", at[..], "</code></div>")[..], "")
+		return
+	PORT = 2
+	err := core::gs(d, r, "error")
+	why := if IP.len > 0 { wv("port_fail_blocked_ip", "ip", str("<code>", ip[..], "</code>")[..]) } else if err.len > 0 { vfmt::e(err[..]) } else { vfmt::e(wz("port_fail_error")[..]) }
+	result(str("<div class=\"wizard-port-fail\">⚠️ <strong>", wv("port_fail_title", "port", at[..])[..], "</strong><br> ", why[..], "<br><br> <strong>", wz("to_fix")[..], "</strong><ol><li>", wz("fix_step_1")[..], "</li><li>", wz("fix_step_2")[..], "</li><li>", wv("fix_step_3", "port", at[..])[..], "</li><li>", wv("fix_step_4", "port", at[..])[..], "</li><li>", wz("fix_step_5")[..], "</li></ol><strong>", wz("lan_only")[..], "</strong> ", wz("lan_detail")[..], "</div>")[..], wz("recheck_btn")[..])
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "wizard-next-btn"): next(s); return true
+	if modal::named(n, "wizard-skip-btn"): finish(s); return true
+	if modal::named(n, "wizard-back-btn"):
+		if STEP > 1: STEP -= 1; render(s)
+		return true
+	if modal::named(n, "wizard-check-port-btn"):
+		panels::display("wizard-check-port-btn", "none"); panels::display("wizard-port-checking", "flex"); panels::display("wizard-port-result", "none")
+		sadm::send(s, "port", "GET", "/api/port-check")
+		return true
+	if modal::named(n, "wizard-copy-code"):
+		if CODE.len > 0 && gfx::set_clipboard(CODE[..]): page::text(page::el("wizard-copy-code"), wz("copied_btn")[..]); COPIED = clock() + 2.0; dom::DIRTY = 1
+		return true
+	false
+step(s core::Srv&):
+	if COPIED > 0.0 && clock() > COPIED: COPIED = 0.0; page::text(page::el("wizard-copy-code"), wz("copy_btn")[..]); dom::DIRTY = 1
+	if SEEN == s.setgen || s.settings.len == 0 || s.info.len == 0 || page::STAGE != 3: return
+	SEEN = s.setgen
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.settings[..], d)
+	me := vmsg::me(s)
+	if r >= 0 && !GATED && core::gs(d, r, "role_gate_notice") == "1" && (vmsg::has(me, "manage_roles") || vmsg::has(me, "manage_server")): GATED = true; modal::open("role-gate-notice-modal")
+	if SHOWN || !me.admin: return
+	if r < 0 || core::gs(d, r, "setup_wizard_complete") == "true": return
+	SHOWN = true
+	open(s)
+reset(): SHOWN = false; GATED = false; SEEN = -1; WAIT = false; CODE.clear(); COPIED = 0.0

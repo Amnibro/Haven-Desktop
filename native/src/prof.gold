@@ -24,15 +24,10 @@ use look
 use rail
 use proc
 use mdef
-PORT_H net::Http[>..] ~= []
-EXT_H net::Http[>..] ~= []
-TPL_H net::Http[>..] ~= []
-UPD_H net::Http[>..] ~= []
 RMEMQ ~= -1
 PERSQ ~= -1
 DONR net::Http[>..] ~= []
 DONS byte[>..] ~= []
-WSTEP ~= 1
 BZOOM ~= 100
 BZROT ~= 0
 BZOP ~= 100
@@ -40,7 +35,6 @@ BZLOCK ~= false
 EZOOM ~= 100
 ACT_AT ~= 0.0
 LAST_ACT byte[>..] ~= []
-MODMODE ~= false
 show(id const byte[:], on bool, d const byte[:] = ""):
 	n := page::el(id)
 	if n != 0: page::setstyle(n, "display", if on { d } else { "none" })
@@ -57,40 +51,6 @@ auth_h(s core::Srv&) byte[>..]: str("Authorization: Bearer ", s.token[..], "\r\n
 json_h(s core::Srv&) byte[>..]: str("Content-Type: application/json\r\nAuthorization: Bearer ", s.token[..], "\r\n")
 set_srv(s core::Srv&, k const byte[:], v const byte[:]):
 	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":", core::jq(k)[..], ",\"value\":", core::jq(v)[..], "}")[..])
-open_port_check(s core::Srv&):
-	if PORT_H.len > 0: return
-	PORT_H.push(net::http_start("GET", str(s.base[..], "/api/port-check")[..], auth_h(s)[..], ""))
-	show("wizard-port-checking", true, "block")
-	panels::toast(page::tr("settings.admin.connectivity_checking")[..], "info")
-open_ext_check(s core::Srv&):
-	if EXT_H.len > 0: return
-	EXT_H.push(net::http_start("GET", str(s.base[..], "/api/admin/extensions")[..], auth_h(s)[..], ""))
-	st := page::el("extension-update-status")
-	if st != 0: page::text(st, page::tr("modals.common.loading")[..])
-open_update_check(s core::Srv&):
-	if UPD_H.len > 0: return
-	UPD_H.push(net::http_start("GET", str(s.base[..], "/api/admin/update-check")[..], auth_h(s)[..], ""))
-	st := page::el("update-status")
-	if st != 0: show("update-status", true, "block"); page::text(st, page::tr("modals.common.loading")[..])
-export_template(s core::Srv&):
-	if TPL_H.len > 0: return
-	posts := if checked("template-export-posts") { "1" } else { "0" }
-	assets := if checked("template-export-assets") { "1" } else { "0" }
-	TPL_H.push(net::http_start("GET", str(s.base[..], "/api/admin/template/export?posts=", posts, "&assets=", assets)[..], auth_h(s)[..], ""))
-	panels::toast(page::tr("settings.admin.template.exporting")[..], "info")
-apply_template(s core::Srv&):
-	path := hin::value(page::el("template-file"))
-	raw byte[>..] ~= []
-	if path.len == 0 || !read_file(path[..], raw): panels::toast(page::tr("settings.admin.select_file_first")[..], "error"); return
-	mode := hin::value(page::el("template-mode"))
-	body := str("{\"template\":", raw[..], ",\"mode\":", core::jq(if mode.len > 0 { mode[..] } else { "merge" })[..], ",\"posts\":", if checked("template-opt-posts") { "true" } else { "false" }, ",\"webhooks\":", if checked("template-opt-webhooks") { "true" } else { "false" }, ",\"join\":", if checked("template-opt-join") { "true" } else { "false" }, "}")
-	TPL_H.push(net::http_start("POST", str(s.base[..], "/api/admin/template/apply")[..], json_h(s)[..], body[..]))
-	panels::toast(page::tr("settings.admin.template.applying")[..], "info")
-restore_backup(s core::Srv&):
-	path := hin::value(page::el("backup-restore-file"))
-	if path.len == 0: panels::toast(page::tr("settings.admin.select_file_first")[..], "error"); return
-	core::upload_as(s, path[..], "/api/admin/restore")
-	panels::toast(page::tr("settings.admin.backup_restoring")[..], "info")
 open_role_members(s core::Srv&, rid int, title const byte[:]):
 	t := page::el("role-members-modal-title")
 	if t != 0: page::text(t, title)
@@ -197,11 +157,6 @@ open_activities(s core::Srv&):
 	page::fill(page::el("activities-grid"), "")
 	FLKIND = 1
 	ask(FLR, s, "GET", "/api/flash-rom-status")
-wizard_show(step int):
-	WSTEP = clamp(step, 1, 4)
-	for i 1..5: show(str("wizard-step-", i)[..], i == WSTEP, "block")
-	show("wizard-back-btn", WSTEP > 1, "")
-	dom::DIRTY = 1
 border_save(s core::Srv&):
 	anc := hin::value(page::el("border-resize-anchor"))
 	op := num(hin::value(page::el("border-opacity-slider"))[..])
@@ -238,9 +193,6 @@ click(a app::App&, n int) bool:
 		return true
 	if modal::named(n, "border-file-input"):
 		if !a.pick: a.pickfor = 12; app::pick_file(a)
-		return true
-	if modal::named(n, "backup-restore-file") || modal::named(n, "template-file"):
-		if !a.pick: a.pickfor = 0; app::pick_file(a)
 		return true
 	click_s(a.srv[a.at], n)
 click_s(s core::Srv&, n int) bool:
@@ -292,24 +244,9 @@ click_s(s core::Srv&, n int) bool:
 	if modal::named(n, "create-role-btn") || modal::named(n, "save-role-btn") || modal::named(n, "close-role-modal-btn"): return roles::click(s, n)
 	if modal::named(n, "perm-view-roles") || modal::named(n, "perm-view-users") || modal::named(n, "perm-add-role-btn") || modal::named(n, "perm-open-classic-btn") || modal::named(n, "perm-discard-btn") || modal::named(n, "perm-save-btn") || modal::named(n, "close-perm-matrix-btn"): return perm::click(s, n)
 	if mdef::click(s, n): return true
-	if modal::named(n, "test-connectivity-btn") || modal::named(n, "wizard-check-port-btn"): open_port_check(s); return true
 	if modal::named(n, "admin-giphy-key-remove"):
 		set_srv(s, "giphy_api_key", "")
 		panels::toast(page::tr("settings.admin.giphy_removed")[..], "success")
-		return true
-	if modal::named(n, "backup-restore-btn"): restore_backup(s); return true
-	if modal::named(n, "template-export-btn"): export_template(s); return true
-	if modal::named(n, "template-apply-btn"): apply_template(s); return true
-	if modal::named(n, "mod-mode-settings-toggle"):
-		MODMODE = !MODMODE
-		dom::cls(page::ROOT, "mod-mode", MODMODE)
-		panels::toast(if MODMODE { "Mod Mode enabled" } else { "Mod Mode disabled" }, "info")
-		dom::DIRTY = 1
-		return true
-	if modal::named(n, "mod-mode-reset"):
-		MODMODE = false
-		dom::cls(page::ROOT, "mod-mode", false)
-		dom::DIRTY = 1
 		return true
 	if modal::named(n, "emoji-recrop-btn"): modal::open("emoji-crop-modal"); return true
 	if modal::named(n, "emoji-crop-cancel-btn"): modal::close("emoji-crop-modal"); return true
@@ -325,12 +262,6 @@ click_s(s core::Srv&, n int) bool:
 	if modal::named(n, "plugin-refresh-btn"):
 		s.rev += 1
 		panels::toast(page::tr("settings.plugins_section.refreshed")[..], "info")
-		return true
-	if modal::named(n, "extension-update-check"): open_ext_check(s); return true
-	if modal::named(n, "update-check-btn"): open_update_check(s); return true
-	if modal::named(n, "update-run-btn"):
-		net::sio_emit(s.ss[0], "run-server-update", "{}")
-		panels::toast(page::tr("settings.admin.updating")[..], "info")
 		return true
 	if modal::named(n, "donors-btn"): open_donors(s); return true
 	if modal::named(n, "donors-close-btn"): modal::close("donors-modal"); return true
@@ -359,25 +290,6 @@ click_s(s core::Srv&, n int) bool:
 		modal::close("game-iframe-overlay")
 		return true
 	if modal::named(n, "game-iframe-close"): modal::close("game-iframe-overlay"); return true
-	if modal::named(n, "wizard-back-btn"): wizard_show(WSTEP - 1); return true
-	if modal::named(n, "wizard-skip-btn"): modal::close("setup-wizard-modal"); return true
-	if modal::named(n, "wizard-next-btn"):
-		if WSTEP == 1:
-			sn := hin::value(page::el("wizard-server-name"))
-			if sn.len > 0: set_srv(s, "server_name", sn[..])
-		else if WSTEP == 2:
-			cn := hin::value(page::el("wizard-channel-name"))
-			if cn.len > 0: net::sio_emit(s.ss[0], "create-channel", str("{\"name\":", core::jq(cn[..])[..], "}")[..])
-		if WSTEP >= 4: modal::close("setup-wizard-modal")
-		else: wizard_show(WSTEP + 1)
-		return true
-	if modal::named(n, "wizard-copy-code"):
-		el := page::el("wizard-channel-code")
-		if el != 0:
-			t byte[>..] ~= []
-			dom::content(el, t)
-			if t.len > 0: gfx::set_clipboard(t[..]); panels::toast(page::tr("toasts.code_copied")[..], "success")
-		return true
 	if modal::named(n, "webhook-create-btn") || modal::named(n, "webhook-copy-url-btn") || modal::named(n, "webhook-close-btn"): return chm::click(s, n)
 	if modal::named(n, "create-sub-cancel-btn") || modal::named(n, "create-sub-confirm-btn") || modal::named(n, "reparent-cancel-btn") || modal::named(n, "merge-channel-back") || modal::named(n, "merge-channel-cancel") || modal::named(n, "merge-channel-go"): return chm::click(s, n)
 	if modal::named(n, "call-preview-mic") || modal::named(n, "call-preview-camera") || modal::named(n, "call-preview-loopback"):
@@ -403,7 +315,6 @@ changed(s core::Srv&, n int) bool:
 		el := page::el("game-volume-pct")
 		if el != 0: page::text(el, str(v, "%")[..])
 		return true
-	if id == "template-export-posts" || id == "template-export-assets" || id == "template-mode" || id == "template-opt-posts" || id == "template-opt-webhooks" || id == "template-opt-join": return true
 	if id == "oidc-enabled" || id == "oidc-issuer-url" || id == "oidc-client-id" || id == "oidc-scopes" || id == "oidc-button-label" || id == "oidc-create-users":
 		save_oidc(s); return true
 	if id == "auto-accept-streams" || id == "sidebar-voice-controls" || id == "push-notif-enabled" || id == "desktop-app-activity" || id == "blur-nsfw-topics" || id == "effect-speed-slider" || starts_with(id, "pref-debug-"):
@@ -414,38 +325,6 @@ changed(s core::Srv&, n int) bool:
 	false
 step(s core::Srv&):
 	sync_activity(s)
-	if PORT_H.len > 0 && net::http_pump(PORT_H[0]) != net::HTTP_PENDING:
-		ok := PORT_H[0].status == 200
-		bd := vfmt::cp(PORT_H[0].body[..])
-		PORT_H.clear()
-		show("wizard-port-checking", false)
-		r := page::el("wizard-port-result")
-		if r != 0: show("wizard-port-result", true, "block"); page::text(r, if ok { bd[0..min(bd.len, 220)] } else { "Port check failed" })
-		panels::toast(if ok { "Connectivity OK" } else { "Connectivity check failed" }, if ok { "success" } else { "error" })
-	if EXT_H.len > 0 && net::http_pump(EXT_H[0]) != net::HTTP_PENDING:
-		ok := EXT_H[0].status == 200
-		EXT_H.clear()
-		st := page::el("extension-update-status")
-		em := page::tr(if ok { "settings.extension_updates.up_to_date" } else { "settings.extension_updates.failed" })
-		if st != 0: page::text(st, em[..])
-	if UPD_H.len > 0 && net::http_pump(UPD_H[0]) != net::HTTP_PENDING:
-		ok := UPD_H[0].status == 200
-		bd := vfmt::cp(UPD_H[0].body[..])
-		UPD_H.clear()
-		st := page::el("update-status")
-		if st != 0: show("update-status", true, "block"); page::text(st, if ok { bd[0..min(bd.len, 240)] } else { "Update check failed" })
-	if TPL_H.len > 0 && net::http_pump(TPL_H[0]) != net::HTTP_PENDING:
-		ok := TPL_H[0].status == 200
-		bd := vfmt::cp(TPL_H[0].body[..])
-		TPL_H.clear()
-		if ok && bd.len > 2 && bd[0] == '{':
-			hm byte[>..] ~= []
-			env("HOME", hm)
-			dir := str(hm[..], "/Downloads")
-			make_dir(dir[..])
-			write_file_atomic(str(dir[..], "/haven-template.json")[..], bd[..])
-			panels::toast("Saved haven-template.json to Downloads", "success")
-		else: panels::toast(if ok { "Template applied" } else { "Template operation failed" }, if ok { "success" } else { "error" })
 	if RMEMQ >= 0:
 		b byte[>..] ~= []
 		if net::sio_ack(s.ss[0], RMEMQ, b):

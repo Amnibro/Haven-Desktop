@@ -16,6 +16,11 @@ use look
 use abk
 use adl
 use modals
+use hv_style
+use panels
+use pics
+use view
+use e2e
 LJ byte[>..] ~= []
 LG ~= 0
 SEEN ~= -1
@@ -87,9 +92,9 @@ card(s core::Srv&, d json::Doc&, c int, base const byte[:], top int) byte[>..]:
 	o byte[>..] ~= []
 	o.append(str("<div class=\"invite-code-card\" data-id=\"", id, "\" data-on=\"", if on { 1 } else { 0 }, "\" data-code=\"", vfmt::e(code[..])[..], "\" data-link=\"", vfmt::e(link[..])[..], "\" data-date=\"", vfmt::e(dated[..])[..], "\" style=\"border:1px solid var(--border);border-radius:8px;padding:10px\">")[..])
 	o.append(str("<div style=\"display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap\"><div style=\"font-weight:600\">", name[..], " &nbsp;<code style=\"font-size:.85rem\">", vfmt::e(code[..])[..], "</code></div><div style=\"font-size:.8rem\"><span style=\"color:", look::fld(state[..], 1), "\">● ", vfmt::e(il(look::fld(state[..], 0))[..])[..], "</span></div></div>")[..])
-	o.append(str("<div style=\"display:flex;align-items:center;gap:6px;margin-top:6px\"><input type=\"text\" readonly value=\"", vfmt::e(link[..])[..], "\" class=\"settings-text-input\" style=\"flex:1;min-width:0;font-size:.8rem\">", btn("copy", "📋", "")[..], "</div>")[..])
+	o.append(str("<div style=\"display:flex;align-items:center;gap:6px;margin-top:6px\"><input type=\"text\" readonly value=\"", vfmt::e(link[..])[..], "\" class=\"settings-text-input\" style=\"flex:1;min-width:0;font-size:.8rem\">", btn("copy", "📋", str(" title=\"", vfmt::e(il("copy_link")[..])[..], "\"")[..])[..], "</div>")[..])
 	o.append(str("<div style=\"font-size:.8rem;opacity:.8;margin-top:6px;display:flex;gap:12px;flex-wrap:wrap\"><span>", vfmt::e(il("grants")[..])[..], " ", vfmt::e(count[..])[..], "</span><span>", vfmt::e(il("uses")[..])[..], " ", used[..], "</span><span>", vfmt::e(il("expires")[..])[..], " ", vfmt::e(expiry[..])[..], "</span></div>")[..])
-	o.append(str("<div style=\"display:flex;gap:4px;margin-top:8px;flex-wrap:wrap\">", btn("toggle", il(if on { "disable" } else { "enable" })[..], "")[..], btn("edit", page::tr("msg_toolbar.edit")[..], "")[..], btn("delete", page::tr("msg_toolbar.delete")[..], "")[..], btn("copy_card", "✉️", " style=\"margin-left:auto\"")[..], "</div>")[..])
+	o.append(str("<div style=\"display:flex;gap:4px;margin-top:8px;flex-wrap:wrap\">", btn("toggle", il(if on { "disable" } else { "enable" })[..], "")[..], btn("edit", page::tr("msg_toolbar.edit")[..], "")[..], btn("delete", page::tr("msg_toolbar.delete")[..], "")[..], btn("copy_card", "✉️", str(" style=\"margin-left:auto\" title=\"", vfmt::e(il("copy_email_card")[..])[..], "\"")[..])[..], "</div>")[..])
 	o.append(str("<div class=\"invite-code-editor\" style=\"display:none;margin-top:10px;padding-top:8px;border-top:1px dashed var(--border)\"><h6 style=\"margin:0 0 4px;font-size:.8rem;font-weight:600\">", vfmt::e(il("channels_granted")[..])[..], "</h6><div class=\"invite-edit-channels\" style=\"max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:6px\">", checks(s, "invite-edit-channel-cb", false, ids)[..], "</div>")[..])
 	o.append(str("<div style=\"display:flex;gap:4px;margin-top:4px\">", btn("edit-all", il("select_all")[..], "")[..], btn("edit-none", il("select_none")[..], "")[..], "</div><label class=\"select-row\" style=\"margin-top:8px\"><span>", vfmt::e(il("max_uses")[..])[..], "</span><input type=\"number\" min=\"", if top > 0 { 1 } else { 0 }, "\" max=\"", if top > 0 { top } else { 100000 }, "\" value=\"", mx, "\" class=\"settings-number-input invite-edit-max\"></label>")[..])
 	o.append(str("<label class=\"select-row\" style=\"margin-top:4px\"><span>", vfmt::e(il("reset_expiry")[..])[..], "</span><select class=\"settings-number-input invite-edit-expiry\" style=\"width:6.5rem\">")[..])
@@ -193,17 +198,51 @@ save(s core::Srv&, cd int, id int):
 	tail := if h >= 0 { str(",\"expiresInHours\":", h) } else { str("") }
 	net::sio_emit(s.ss[0], "update-invite-code", str("{\"id\":", id, ",\"channels\":", arr(picked)[..], ",\"maxUses\":", num(first(cd, "invite-edit-max"), 0), tail[..], "}")[..])
 remove(s core::Srv&, id const byte[:]): net::sio_emit(s.ss[0], "delete-invite-code", str("{\"id\":", id, "}")[..])
+themed(k const byte[:], def const byte[:]) byte[>..]:
+	raw byte[>..] ~= []
+	o byte[>..] ~= []
+	nm := dom::known(k)
+	at := if nm < 0 { -1 } else { style::lookup(style::STY[view::htmlel()].scope as int, nm, raw) }
+	ok := at >= 0 && style::subst(raw[..], at, o, 0)
+	if !ok || vfmt::trim(o[..]).len == 0 { str(def) } else { str(vfmt::trim(o[..])) }
+emblem() byte[>..]:
+	src := str(dom::attrv(view::classed(page::ROOT, "brand-icon"), "src"))
+	if src.len == 0: return str("")
+	if starts_with(src[..], "data:image/"): return copy(src)
+	for u [copy(src), str(page::BASE[..], src[..])]:
+		raw byte[>..] ~= []
+		if read_file(page::cachefile(u[..])[..], raw) && raw.len > 0:
+			k := pics::kindof(raw[..])
+			if k.len > 0: return str("data:image/", if k[..] == "jpg" { "jpeg" } else { k[..] }, ";base64,", e2e::b64(raw[..])[..])
+	str("")
 mail(s core::Srv&, cd int):
-	d json::Doc ~= json::Doc{}
-	root, e := json::parse(s.settings[..], d)
-	nm := core::gs(d, root, "server_name")
-	brand := if nm.len > 0 { str(nm[..]) } else { str("Haven") }
+	url := str(dom::attrv(cd, "data-link"))
+	if !starts_with(url[..], "http://") && !starts_with(url[..], "https://"): panels::toast(il("email_card_copy_failed")[..], "info"); return
+	brand byte[>..] ~= []
+	sign byte[>..] ~= []
+	dom::content(view::classed(page::ROOT, "brand-text"), brand)
+	dom::content(view::classed(page::ROOT, "logo-sm"), sign)
+	name := if vfmt::trim(brand[..]).len > 0 { str(vfmt::trim(brand[..])) } else { str("HAVEN") }
+	mark := if vfmt::trim(sign[..]).len > 0 { str(vfmt::trim(sign[..])) } else { str("⬡") }
 	date := dom::attrv(cd, "data-date")
-	until := if date.len > 0 { str(" ", page::t1("settings.admin.invite_links.card_expires", "date", date)[..]) } else { str("") }
-	hello := page::t1("settings.admin.invite_links.card_invited", "server", brand[..])
-	join := page::t1("settings.admin.invite_links.card_join", "server", brand[..])
-	gfx::set_clipboard(str(hello[..], " ", il("card_register")[..], " ", join[..], ": ", dom::attrv(cd, "data-link"), until[..])[..])
-	core::note(s, il("email_card_copied")[..])
+	hello := page::t1("settings.admin.invite_links.card_invited", "server", name[..])
+	join := page::t1("settings.admin.invite_links.card_join", "server", name[..])
+	until := if date.len > 0 { page::t1("settings.admin.invite_links.card_expires", "date", date) } else { str("") }
+	card := themed("--bg-card", ""); tint := themed("--accent", ""); ink := themed("--accent-text", "#fff"); main := themed("--text-primary", ""); soft := themed("--text-secondary", ""); link := themed("--text-link", ""); edge := themed("--border", ""); round := themed("--radius", "8px"); face := vfmt::e(themed("--font-main", "")[..])
+	logo := emblem()
+	safe := vfmt::e(url[..])
+	o ~= str("<div style=\"margin:0;padding:40px 20px;font-family:", face[..], ";text-align:center\"><div style=\"max-width:600px;margin:0 auto;padding:32px 24px;box-sizing:border-box;background:", card[..], ";border:1px solid ", edge[..], ";border-radius:", round[..], "\">")
+	if logo.len > 0: o.append(str("<img src=\"", logo[..], "\" alt=\"", vfmt::e(name[..])[..], "\" style=\"display:block;width:96px;height:96px;margin:0 auto 16px;border-radius:", round[..], ";object-fit:contain\">")[..])
+	else: o.append(str("<div style=\"margin:0 auto 16px;font-size:84px;line-height:96px;color:", tint[..], "\">", vfmt::e(mark[..])[..], "</div>")[..])
+	o.append(str("<h2 style=\"margin:0 0 16px;font-family:", face[..], ";font-size:24px;color:", main[..], "\">", vfmt::e(hello[..])[..], "</h2><p style=\"margin:0 0 24px;color:", soft[..], ";font-size:16px\">", vfmt::e(il("card_register")[..])[..], "</p>")[..])
+	o.append(str("<a href=\"", safe[..], "\" style=\"display:inline-block;padding:12px 24px;background:", tint[..], ";color:", ink[..], ";text-decoration:none;border-radius:", round[..], ";font-size:16px;font-weight:bold\">", vfmt::e(join[..])[..], "</a>")[..])
+	o.append(str("<p style=\"margin:24px 0 8px;color:", soft[..], ";font-size:14px\">", vfmt::e(il("card_copy_link")[..])[..], "</p><p style=\"margin:0;word-break:break-all;font-size:14px\"><a href=\"", safe[..], "\" style=\"color:", link[..], ";text-decoration:none\">", safe[..], "</a></p>")[..])
+	if until.len > 0: o.append(str("<p style=\"margin:24px 0 0;padding-top:16px;border-top:1px solid ", edge[..], ";color:", soft[..], ";font-size:13px\">", vfmt::e(until[..])[..], "</p>")[..])
+	o.append("</div></div>")
+	plain ~= str(hello[..], "\n\n", il("card_register")[..], "\n\n", join[..], ":\n", url[..])
+	if until.len > 0: plain.append("\n\n"); plain.append(until[..])
+	done := pics::both(o[..], plain[..])
+	panels::toast(il(if done { "email_card_copied" } else { "email_card_copy_failed" })[..], if done { "success" } else { "info" })
 act(s core::Srv&, n int) bool:
 	b := dom::up_attr(n, "data-act")
 	cd := dom::up_cls(n, "invite-code-card")

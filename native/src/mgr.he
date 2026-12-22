@@ -43,6 +43,7 @@ DY ~= 0.0
 HOST ~= 0
 MOVED ~= false
 NEED ~= false
+SPAGE ~= -1
 APPLY ~= false
 pairs() const byte[:]: "assign-msg-sound|notif-msg-sound\nassign-sent-sound|notif-sent-sound\nassign-mention-sound|notif-mention-sound\nassign-join-sound|notif-join-sound\nassign-leave-sound|notif-leave-sound"
 get(s core::Srv&, path const byte[:], out net::Http[>..]&):
@@ -610,8 +611,9 @@ live(s core::Srv&):
 		sbx::load(s)
 		NEED = true
 		APPLY = true
-	if APPLY && page::el("sb-sidebar-panel") != 0:
+	if (APPLY || SPAGE != page::PAGES) && page::el("sb-sidebar-panel") != 0:
 		APPLY = false
+		if SPAGE != page::PAGES: SPAGE = page::PAGES; prefs::set(s, "sb.hidden", "1")
 		sbx::apply(s)
 	if NEED && s.st == core::S_LIVE:
 		NEED = false

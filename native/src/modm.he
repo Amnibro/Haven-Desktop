@@ -1,0 +1,337 @@
+namespace modm
+use core
+use page
+use hv_dom
+use hv_input
+use hv_style
+use hv_layout
+use modals
+use panels
+use prefs
+use look
+use vfmt
+use view
+use sbx
+use json
+use gfx
+KEYS := "server-bar|sidebar|right-sidebar|status-bar|voice-panel"
+SPOTS := "left,right|left,right|left,right,center|bottom,top|right-sidebar,left-sidebar,bottom,center"
+DONECSS := "#braid-mod-done{position:fixed;left:50%;bottom:5.75rem;transform:translateX(-50%);z-index:200;display:inline-flex;align-items:center;gap:.5rem;padding:.6875rem 1.25rem;border-radius:999px;border:1px solid color-mix(in srgb,var(--accent,#00ff9d) 55%,transparent);background:var(--accent,#00ff9d);color:var(--bg-primary,#0b0d12);font-family:inherit;font-size:.8125rem;font-weight:700;letter-spacing:-.01em;line-height:1;cursor:pointer;box-shadow:0 14px 36px -10px rgba(0,0,0,.5);transition:transform .12s,filter .15s}#braid-mod-done:hover{filter:brightness(1.08)}#braid-mod-done:active{transform:translateX(-50%) scale(.96)}"
+ACTIVE ~= false
+AT ~= -1
+ORDER byte[>..][>..] ~= []
+POS byte[>..][>..] ~= []
+GRAB ~= 0
+WHAT ~= 0
+MOVING ~= false
+X0 ~= 0.0
+Y0 ~= 0.0
+W0 ~= 0.0
+WAS ~= 0
+RATIO ~= 0.0
+SPOT ~= 0
+ABOVE ~= false
+ZONES int[>..] ~= []
+TOASTS int[>..] ~= []
+TIMES real[>..] ~= []
+OPEN ~= -1
+SINCE ~= 0.0
+SEAT ~= -1
+mt(k const byte[:]) byte[>..]: page::tr(str("modmode.", k)[..])
+spaced(k const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c k: o.push(if c == '-' { ' ' } else { c })
+	o
+panel(k int) int:
+	if k != 1: return page::el(look::fld(KEYS, k))
+	h := page::el("sidebar-resize-handle")
+	if h == 0 { 0 } else { dom::up_cls(h, "sidebar") }
+allowed(k int, pos const byte[:]) bool:
+	for p split(look::fld(SPOTS, k), ','): if p == pos: return true
+	false
+sections() int[>..]:
+	o int[>..] ~= []
+	box := page::el("sidebar-mod-container")
+	c ~= if box == 0 { 0 } else { dom::NODES[box].first as int }
+	while c != 0:
+		if dom::NODES[c].tag != 0 && dom::hasattr(c, "data-mod-id"): o.push(c)
+		c = dom::NODES[c].next as int
+	o
+toast(text const byte[:]):
+	n := view::made("div", "", "mod-toast", vfmt::e(text)[..])
+	dom::attach(view::body(), n)
+	TOASTS.push(n); TIMES.push(clock())
+	dom::DIRTY = 1
+defaults():
+	POS.clear()
+	for p ["left", "left", "right", "bottom", "right-sidebar"]: POS.push(str(p))
+load(s core::Srv&):
+	defaults()
+	ORDER.clear()
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(prefs::get(s, "haven-layout", "")[..], d)
+	c ~= if r >= 0 && json::kind(d, r) == json::K_ARR { core::kids(d, r) } else { -1 }
+	while c >= 0:
+		t, ok := json::as_string(d, c)
+		if ok: ORDER.push(str(t[..]))
+		c = d.nodes[c].next as int
+	g json::Doc ~= json::Doc{}
+	q, z := json::parse(prefs::get(s, "haven-panel-layout", "")[..], g)
+	if q < 0 || json::kind(g, q) != json::K_OBJ: return
+	for k 5:
+		v := core::gs(g, q, look::fld(KEYS, k))
+		if allowed(k, v[..]): POS[k] = copy(v)
+save(s core::Srv&):
+	ORDER.clear()
+	o ~= str("[")
+	for n sections():
+		if o.len > 1: o.append(",")
+		o.append(core::jq(dom::attrv(n, "data-mod-id"))[..])
+		ORDER.push(str(dom::attrv(n, "data-mod-id")))
+	o.append("]")
+	prefs::set(s, "haven-layout", o[..])
+	keep(s)
+keep(s core::Srv&):
+	o ~= str("{")
+	for k 5: o.append(str(if k > 0 { "," } else { "" }, core::jq(look::fld(KEYS, k))[..], ":", core::jq(POS[k][..])[..])[..])
+	o.append("}")
+	prefs::set(s, "haven-panel-layout", o[..])
+arrange():
+	box := page::el("sidebar-mod-container")
+	for id ORDER:
+		for n sections():
+			if dom::attrv(n, "data-mod-id") == id[..]: dom::detach(n); dom::attach(box, n)
+	dom::DIRTY = 1
+place(move bool):
+	for k 3: if panel(k) != 0: page::attr(panel(k), "data-panel-pos", POS[k][..])
+	if page::el("app") != 0: page::attr(page::el("app"), "data-status-pos", POS[3][..])
+	side := panel(2); voice := panel(4); at := copy(POS[4])
+	if side != 0: page::cls(side, "mod-float", POS[2][..] == "center")
+	dom::DIRTY = 1
+	if voice == 0: return
+	page::attr(voice, "data-mod-pos", at[..])
+	page::cls(voice, "mod-float", at[..] == "center"); page::cls(voice, "mod-voice-bottom", at[..] == "bottom"); page::cls(voice, "mod-voice-left", at[..] == "left-sidebar")
+	if !move: return
+	low := view::classed(page::ROOT, "sidebar-bottom")
+	if at[..] == "left-sidebar" && low != 0 && dom::NODES[voice].up as int != low: dom::detach(voice); dom::before(low, voice, dom::NODES[low].first as int)
+	if at[..] == "right-sidebar" && side != 0 && !dom::inside(voice, side): dom::detach(voice); dom::attach(side, voice)
+edit(s core::Srv&, on bool):
+	view::LEDIT = on
+	if on: page::attr(view::htmlel(), "data-haven-layout-editing", "1")
+	else: page::noattr(view::htmlel(), "data-haven-layout-editing")
+	view::laywear(s)
+grip(k int) int:
+	c ~= if panel(k) == 0 { 0 } else { dom::NODES[panel(k)].first as int }
+	while c != 0:
+		if dom::NODES[c].tag != 0 && dom::iscls(c, "mod-panel-handle"): return c
+		c = dom::NODES[c].next as int
+	0
+clearzones():
+	for z ZONES: if dom::valid(z) && dom::NODES[z].tag != 0: dom::drop(z)
+	ZONES.clear(); SPOT = 0; dom::DIRTY = 1
+toggle(s core::Srv&):
+	box := page::el("sidebar-mod-container")
+	if box == 0: return
+	ACTIVE = !ACTIVE
+	if ACTIVE: edit(s, true)
+	page::cls(box, "mod-mode-active", ACTIVE); page::cls(view::body(), "mod-mode-on", ACTIVE)
+	for n sections():
+		page::attr(n, "draggable", if ACTIVE { "true" } else { "false" }); page::cls(n, "mod-draggable", ACTIVE)
+		if !ACTIVE: for c ["mod-drag-over", "mod-drop-above", "mod-drop-below", "mod-dragging"]: page::cls(n, c, false)
+	for k 5:
+		p := panel(k)
+		if p == 0: continue
+		page::cls(p, "mod-panel-target", ACTIVE)
+		if ACTIVE && grip(k) == 0: dom::attach(p, view::made("button", "", "mod-panel-handle", "✥"))
+		h := grip(k)
+		if h == 0: continue
+		page::attr(h, "type", "button"); page::attr(h, "title", page::t1("modmode.drag_to_reposition", "panel", spaced(look::fld(KEYS, k))[..])[..]); page::attr(h, "data-panel-key", look::fld(KEYS, k)); page::flag(h, "draggable", ACTIVE)
+	done := page::el("braid-mod-done")
+	if done != 0: dom::drop(done)
+	if ACTIVE && prefs::get(s, "layout", "")[..] == "BraidLayout": page::laycss(DONECSS); dom::attach(view::body(), view::made("button", "braid-mod-done", "", "✓ Done editing layout"))
+	if !ACTIVE: clearzones(); save(s); edit(s, false)
+	toast(mt(if ACTIVE { "enabled" } else { "disabled" })[..])
+restore(s core::Srv&):
+	mine := !ACTIVE
+	if mine: edit(s, true)
+	prefs::set(s, "haven-layout", ""); prefs::set(s, "haven-panel-layout", "")
+	defaults(); ORDER.clear()
+	for k ["join", "create", "channels"]: ORDER.push(str(k))
+	arrange()
+	ORDER.clear()
+	side := panel(2); voice := panel(4)
+	if side != 0 && voice != 0: dom::detach(voice); dom::attach(side, voice)
+	place(true)
+	if mine: edit(s, false)
+	toast(mt("reset")[..])
+split(r real): page::setstyle(page::el("channels-pane"), "flex", str(r, " 1 0")[..]); page::setstyle(page::el("dm-pane"), "flex", str(1.0 - r, " 1 0")[..]); dom::DIRTY = 1
+ratio(s core::Srv&) real:
+	v, ok := parse_flt(prefs::get(s, "haven_sidebar_split_ratio", "")[..])
+	if ok && v > 0.0 { v } else { 0.6 }
+fold(s core::Srv&, dm bool, shut bool):
+	page::setstyle(page::el(if dm { "dm-list" } else { "channel-list" }), "display", if shut { "none" } else { "" })
+	page::cls(page::el(if dm { "dm-toggle-arrow" } else { "channels-toggle-arrow" }), "collapsed", shut)
+	if !shut: split(ratio(s)); return
+	page::setstyle(page::el(if dm { "dm-pane" } else { "channels-pane" }), "flex", "0 0 auto")
+	page::setstyle(page::el(if dm { "channels-pane" } else { "dm-pane" }), "flex", "1 1 0")
+	dom::DIRTY = 1
+start(s core::Srv&):
+	load(s)
+	for k 1..3:
+		w := prefs::get(s, if k == 1 { "haven_sidebar_width" } else { "haven_right_sidebar_width" }, "")
+		if w.len > 0 && panel(k) != 0: page::setstyle(panel(k), "width", str(w[..], "px")[..])
+	if prefs::has(s, "haven_sidebar_split_ratio"): split(ratio(s))
+	if prefs::get(s, "haven_channels_collapsed", "")[..] == "true": fold(s, false, true)
+	if prefs::get(s, "haven_dm_collapsed", "")[..] == "true": fold(s, true, true)
+	custom := ORDER.len > 0 || prefs::get(s, "haven-panel-layout", "").len > 0
+	if custom: view::LEDIT = true; view::laywear(s); arrange()
+	place(custom)
+	if custom: view::LEDIT = false; view::laywear(s)
+	OPEN = -1; SEAT = -1
+free(n int): hin::RSTART = -1; if n != 0 { hin::states(n, 0, dom::ACTIVE); hin::DOWN = 0 }
+grab(s core::Srv&, mx real, my real):
+	n := hin::DOWN
+	GRAB = -1; MOVING = false; X0 = mx; Y0 = my; WAS = 0; SPOT = 0
+	if n == 0 || !dom::valid(n): return
+	k := if n == page::el("sidebar-resize-handle") { 1 } else if n == page::el("right-sidebar-resize-handle") { 2 } else if n == page::el("sidebar-split-handle") { 3 } else { 0 }
+	if k > 0:
+		GRAB = k; WHAT = n
+		if k < 3: W0 = sbx::span(panel(k))
+		RATIO = 0.0
+		page::cls(n, "dragging", true)
+		page::setstyle(view::body(), "cursor", if k == 3 { "row-resize" } else { "col-resize" })
+		free(n)
+		dom::DIRTY = 1
+		return
+	if !ACTIVE: return
+	h := dom::up_cls(n, "mod-panel-handle")
+	if h != 0:
+		for i 5: if look::fld(KEYS, i) == dom::attrv(h, "data-panel-key"): WHAT = i; GRAB = 5
+		hin::RSTART = -1
+		return
+	at := dom::up_attr(n, "data-mod-id")
+	if at == 0 || !dom::inside(at, page::el("sidebar-mod-container")) || hin::field(n): return
+	GRAB = 4; WHAT = at; hin::RSTART = -1
+label(pos const byte[:]) byte[>..]:
+	name := mt(str("positions.", if pos == "center" { "float" } else if pos == "right-sidebar" { "right_panel" } else if pos == "left-sidebar" { "left_panel" } else { pos })[..])
+	if pos == "right": return str(name[..], " →")
+	str(if pos == "left" { "← " } else if pos == "top" { "↑ " } else if pos == "bottom" { "↓ " } else if pos == "center" { "⬤ " } else { "" }, name[..])
+lift():
+	MOVING = true
+	free(hin::DOWN)
+	if GRAB == 4: page::cls(WHAT, "mod-dragging", true); dom::DIRTY = 1; return
+	page::cls(grip(WHAT), "dragging", true)
+	for p split(look::fld(SPOTS, WHAT), ','):
+		z := view::made("div", "", str("mod-snap-zone ", p)[..], vfmt::e(label(p)[..])[..])
+		page::attr(z, "data-panel-key", look::fld(KEYS, WHAT)); page::attr(z, "data-pos", p)
+		dom::attach(view::body(), z)
+		ZONES.push(z)
+	dom::DIRTY = 1
+over(n int, mx real, my real) bool:
+	r := modal::rectof(n)
+	r[2] > r[0] && mx >= r[0] && mx < r[2] && my >= r[1] && my < r[3]
+mark(n int, cls const byte[:], on bool): if dom::iscls(n, cls) != on { page::cls(n, cls, on); dom::DIRTY = 1 }
+drag(s core::Srv&):
+	if !hin::HELD:
+		if GRAB > 0: drop(s)
+		GRAB = 0
+		return
+	mx := hin::MX / hin::SC; my := hin::MY / hin::SC
+	if GRAB == 0: grab(s, mx, my); return
+	if GRAB < 0: return
+	if GRAB < 3:
+		f := if POS[GRAB][..] == "right" { -1.0 } else { 1.0 }
+		w := clamp(W0 + (mx - X0) * f, 200.0, 400.0) as int
+		if w == WAS || (WAS == 0 && mx == X0): return
+		WAS = w
+		page::setstyle(panel(GRAB), "width", str(w, "px")[..])
+		dom::DIRTY = 1
+		return
+	if GRAB == 3:
+		r := modal::rectof(page::el("sidebar-split"))
+		if r[3] <= r[1] || (RATIO == 0.0 && my == Y0): return
+		at := clamp((my - r[1]) / (r[3] - r[1]), 0.05, 0.95)
+		if at != RATIO: RATIO = at; split(at)
+		return
+	if !MOVING:
+		if abs(mx - X0) < 4.0 && abs(my - Y0) < 4.0: return
+		lift()
+		return
+	SPOT = 0
+	if GRAB == 5:
+		for z ZONES:
+			hit := over(z, mx, my)
+			mark(z, "active", hit)
+			if hit: SPOT = z
+		return
+	for n sections():
+		hit := n != WHAT && over(n, mx, my)
+		if hit:
+			r := modal::rectof(n)
+			SPOT = n; ABOVE = my < (r[1] + r[3]) / 2.0
+		mark(n, "mod-drag-over", hit); mark(n, "mod-drop-above", hit && ABOVE); mark(n, "mod-drop-below", hit && !ABOVE)
+drop(s core::Srv&):
+	dom::DIRTY = 1
+	if GRAB < 4:
+		page::cls(WHAT, "dragging", false)
+		page::setstyle(view::body(), "cursor", "")
+		if GRAB == 3 && RATIO > 0.0: prefs::set(s, "haven_sidebar_split_ratio", str(RATIO)[..])
+		if GRAB < 3 && WAS > 0: prefs::set(s, if GRAB == 1 { "haven_sidebar_width" } else { "haven_right_sidebar_width" }, str(WAS)[..])
+		return
+	if !MOVING: return
+	if GRAB == 4:
+		page::cls(WHAT, "mod-dragging", false)
+		for n sections(): for c ["mod-drag-over", "mod-drop-above", "mod-drop-below"]: page::cls(n, c, false)
+		if SPOT == 0: return
+		dom::detach(WHAT)
+		dom::before(page::el("sidebar-mod-container"), WHAT, if ABOVE { SPOT } else { dom::NODES[SPOT].next as int })
+		return
+	page::cls(grip(WHAT), "dragging", false)
+	pos := if SPOT == 0 { str("") } else { str(dom::attrv(SPOT, "data-pos")) }
+	clearzones()
+	if pos.len == 0: return
+	POS[WHAT] = copy(pos)
+	place(true)
+	keep(s)
+	toast(page::sub(page::t1("modmode.moved", "panel", spaced(look::fld(KEYS, WHAT))[..])[..], "position", spaced(pos[..])[..])[..])
+seat(s core::Srv&):
+	side := page::el("right-sidebar"); btn := page::el("sidebar-toggle-btn")
+	if side == 0 || btn == 0 || side >= style::STY.len: return
+	kind := style::STY[side].position as int
+	open := if kind == style::P_ABS || kind == style::P_FIXED || dom::iscls(side, "collapsed") { 0 } else { 1 }
+	now := sbx::span(side) as int
+	if open != OPEN: SEAT = -1; SINCE = clock(); OPEN = open
+	v, ok := parse_int(prefs::get(s, "haven_right_sidebar_width", "")[..])
+	want := if open == 0 { 0 } else if clock() - SINCE > 0.3 || GRAB == 2 { now } else if ok { v as int } else { max(now, 240) }
+	if want == SEAT || (SEAT >= 0 && open == 1 && now == 0): return
+	SEAT = want
+	page::setstyle(btn, "right", str(want, "px")[..])
+	dom::DIRTY = 1
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "mod-mode-settings-toggle") || modal::named(n, "braid-mod-done"): toggle(s); return true
+	if modal::named(n, "mod-mode-reset"): restore(s); return true
+	if dom::up_cls(n, "mod-panel-handle") != 0: return true
+	for dm [false, true]:
+		head := page::el(if dm { "dm-toggle-header" } else { "channels-toggle" })
+		if head == 0 || !dom::inside(n, head): continue
+		b ~= n
+		while b != head && b != 0 && (dom::NODES[b].tag == 0 || dom::tagname(b) != "button"): b = dom::NODES[b].up as int
+		if b != head: return false
+		key := if dm { "haven_dm_collapsed" } else { "haven_channels_collapsed" }
+		shut := prefs::get(s, key, "")[..] != "true"
+		prefs::set(s, key, if shut { "true" } else { "false" })
+		fold(s, dm, shut)
+		return true
+	false
+step(s core::Srv&):
+	if page::STAGE != 3 || view::LPAGE != page::PAGES: return
+	if AT != page::PAGES: AT = page::PAGES; start(s)
+	drag(s)
+	seat(s)
+	i ~= 0
+	while i < TOASTS.len:
+		age := clock() - TIMES[i]; n := TOASTS[i]
+		if !dom::valid(n) || age > 2.5: dom::drop(n); dom::DIRTY = 1; remove_at(TOASTS, i); remove_at(TIMES, i); continue
+		mark(n, "show", age > 0.03 && age < 2.2)
+		i += 1
+reset(): ACTIVE = false; view::LEDIT = false; AT = -1; GRAB = 0; ZONES.clear(); TOASTS.clear(); TIMES.clear(); OPEN = -1; SEAT = -1

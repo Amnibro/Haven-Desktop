@@ -96,10 +96,32 @@ recursive sync_node(n int):
 	while c != 0:
 		if dom::NODES[c].tag != 0: sync_node(c)
 		c = dom::NODES[c].next as int
+stuck(c int) real, real:
+	let C .= BOXES[c]
+	let s .= st(c)
+	u ~= C.up as int
+	if s.position != style::P_STICKY || u == 0: return 0.0, 0.0
+	m ~= u; rx ~= C.x as real; ry ~= C.y as real
+	while m != 0 && (BOXES[m].flags & SCROLLS) == 0:
+		rx += BOXES[m].x; ry += BOXES[m].y; m = BOXES[m].up as int
+	if m == 0: return 0.0, 0.0
+	hx, hy := scrolled(m)
+	rx -= hx; ry -= hy
+	let P .= BOXES[m]
+	px ~= rx - C.x; py ~= ry - C.y
+	while s.display == style::D_CELL && u != m && st(u).display != style::D_TABLE: px -= BOXES[u].x; py -= BOXES[u].y; u = BOXES[u].up as int
+	let U .= BOXES[u]
+	dx ~= 0.0; dy ~= 0.0
+	if s.left.k != value::AUTO: dx = max(0.0, P.bl + P.pl + value::solve(s.left, P.w) - rx); if u != m: dx = min(dx, max(0.0, px + U.w - U.br - U.pr - C.mr - rx - C.w))
+	else if s.right.k != value::AUTO: dx = max(min(0.0, P.w - P.br - P.bar - P.pr - value::solve(s.right, P.w) - rx - C.w), min(0.0, px + U.bl + U.pl + C.ml - rx))
+	if s.top.k != value::AUTO: dy = max(0.0, P.bt + P.pt + value::solve(s.top, P.h) - ry); if u != m: dy = min(dy, max(0.0, py + U.h - U.bb - U.pb - C.mb - ry - C.h))
+	else if s.bottom.k != value::AUTO: dy = max(min(0.0, P.h - P.bb - P.low - P.pb - value::solve(s.bottom, P.h) - ry - C.h), min(0.0, py + U.bt + U.pt + C.mt - ry))
+	return dx, dy
 origin(b int) real, real:
 	x ~= 0.0; y ~= 0.0; k ~= b
 	while k != 0:
 		x += BOXES[k].x as real; y += BOXES[k].y as real
+		if st(k).position == style::P_STICKY && BOXES[k].kind != TEXT: ex, ey := stuck(k); x += ex; y += ey
 		u := BOXES[k].up as int
 		if u != 0:
 			sx, sy := scrolled(u)
@@ -1974,6 +1996,7 @@ recursive bounds(b int, ax real, ay real, out real[>..]&, seen int[>..]&):
 	x ~= ax + B.x; y ~= ay + B.y
 	w ~= B.w as real; h ~= B.h as real
 	let s .= st(b)
+	if s.position == style::P_STICKY && B.kind != TEXT: ex, ey := stuck(b); x += ex; y += ey
 	if s.xform > 0 && B.kind != TEXT && B.kind != INLINE:
 		X := style::XFORMS[s.xform - 1]
 		ox := value::solve(X.ox, w); oy := value::solve(X.oy, h)

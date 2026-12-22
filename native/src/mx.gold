@@ -22,6 +22,7 @@ SHOWN int[>..] ~= []
 UNLABEL int[>..] ~= []
 WHERE byte[>..] ~= []
 REST byte[>..] ~= []
+WORE ~= -1
 STYLED byte[>..] ~= []
 LABEL byte[>..] ~= []
 LIFT byte[>..] ~= []
@@ -320,9 +321,9 @@ step(s core::Srv&):
 	perch()
 	if WHERE[..] != s.cur[..]: WHERE = copy(s.cur); SHOWN.clear(); UNLABEL.clear()
 	now := style(s); label := page::tr("msg_toolbar.nsfw_hidden"); h := look::tag("html")
-	if h != 0 && label[..] != LABEL[..]: LABEL = copy(label); page::setstyle(h, "--nsfw-message-label", core::jq(label[..])[..]); dom::DIRTY = 1
-	if now[..] != STYLED[..]:
-		STYLED = copy(now)
+	if h != 0 && (WORE != page::PAGES || label[..] != LABEL[..]): LABEL = copy(label); page::setstyle(h, "--nsfw-message-label", core::jq(label[..])[..]); dom::DIRTY = 1
+	if h != 0 && (WORE != page::PAGES || now[..] != STYLED[..]):
+		STYLED = copy(now); WORE = page::PAGES
 		if now[..] == "badge": page::noattr(h, "data-official-style")
 		else: page::attr(h, "data-official-style", now[..])
 		view::redo(3); s.rev += 1; dom::DIRTY = 1

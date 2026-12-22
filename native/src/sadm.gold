@@ -1,0 +1,492 @@
+into sadm.he
+lang he
+namespace sadm
+use std, gfx, json, os, net.http, net.tls, net.udp, net.rtc
+
+```he
+use core
+use page
+use rtc
+use proc
+use hv_dom
+use hv_input
+use modals
+use panels
+use look
+use vfmt
+use abk
+use adl
+use mem
+use shell
+use extu
+use wiz
+struct Row { urls byte[>..] = [], user byte[>..] = [], pass byte[>..] = [], err byte[>..] = [], turn bool = false, srflx bool = false, relay bool = false }
+struct Leg { row int = 0, st int = 0, fd int = -1, pid int = -1, out int = -1, ip int = 0, port int = 0, tries int = 0, turn bool = false, tcp bool = false, tls bool = false, next real = 0.0, host byte[>..] = [], said byte[>..] = [], tx byte[>..] = [], realm byte[>..] = [], nonce byte[>..] = [], key byte[>..] = [], wire net::Tls[>..] = [] }
+HK byte[>..][>..] ~= []
+HQ net::Http[>..] ~= []
+UPD byte[>..] ~= []
+COPIED ~= 0.0
+BACK byte[>..] ~= []
+UPS net::Http[>..] ~= []
+HOME byte[>..] ~= []
+SIZE ~= 0
+SENT ~= 0
+LEAD ~= 0
+ENDED ~= false
+PHASE ~= 0
+DRAWN ~= 0.0
+TAIL := "\r\n--hvn7r--\r\n"
+TFILE byte[>..] ~= []
+TPL byte[>..] ~= []
+ROWS Row[>..] ~= []
+LEGS Leg[>..] ~= []
+UNTIL ~= 0.0
+sa(k const byte[:]) byte[>..]: page::tr(str("settings.admin.", k)[..])
+sv(k const byte[:], n const byte[:], v const byte[:]) byte[>..]: page::t1(str("settings.admin.", k)[..], n, v)
+tk(k const byte[:]) byte[>..]: page::tr(str("settings.admin.template.", k)[..])
+tick(id const byte[:]) byte[>..]: str(if dom::hasattr(page::el(id), "checked") { "true" } else { "false" })
+lone(kind const byte[:]):
+	i ~= 0
+	while i < HK.len:
+		if HK[i][..] == kind: remove_at(HK, i); remove_at(HQ, i)
+		else: i += 1
+send(s core::Srv&, kind const byte[:], method const byte[:], path const byte[:], body const byte[:] = ""):
+	lone(kind)
+	HK.push(str(kind)); HQ.push(net::http_start(method, str(s.base[..], path)[..], abk::hdr(s, body.len > 0)[..], body))
+box(id const byte[:], html const byte[:]): page::fill(page::el(id), html); panels::display(id, if html.len > 0 { if id == "update-status" { "block" } else { "" } } else { "none" }); dom::DIRTY = 1
+why(st int, body const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	w := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+	if w.len > 0 { w } else { str("HTTP ", st) }
+check(s core::Srv&):
+	box("update-status", vfmt::e(sa("update_checking")[..])[..])
+	send(s, "upd", "GET", "/api/admin/update/check")
+checked(st int, body const byte[:]):
+	UPD.clear()
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	if st < 200 || st >= 300 || r < 0:
+		box("update-status", vfmt::e(sv("update_check_failed", "error", why(st, body)[..])[..])[..])
+		return
+	UPD.append(body)
+	last := core::gs(d, r, "latestVersion"); more := core::gb(d, r, "updateAvailable"); cmd := core::gs(d, r, "command"); msg := core::gs(d, r, "message"); rel := core::gs(d, r, "releaseUrl")
+	o ~= str("<div><strong>", sa("update_installed")[..], "</strong> v", vfmt::e(core::gs(d, r, "currentVersion")[..])[..], "</div><div><strong>", sa("update_latest")[..], "</strong> ")
+	o.append((if last.len > 0 { str("v", vfmt::e(last[..])[..]) } else { sa("update_unknown") })[..])
+	o.append(str("</div><div><strong>", sa("update_install_method")[..], "</strong> ", vfmt::e(core::gs(d, r, "method")[..])[..], "</div><div style=\"margin-top:6px\">", sa(if more { "update_available" } else { "update_current" })[..], "</div>")[..])
+	if msg.len > 0: o.append(str("<div style=\"margin-top:6px\"><small>", vfmt::e(msg[..])[..], "</small></div>")[..])
+	if !core::gb(d, r, "runnable") && cmd.len > 0: o.append(str("<div style=\"margin-top:8px\"><div style=\"display:flex;align-items:center;gap:6px;margin-bottom:4px\"><strong>", sa("update_run_on_host")[..], "</strong> <button type=\"button\" class=\"btn-sm\" id=\"update-copy-cmd-btn\" title=\"", vfmt::e(sa("update_copy_command")[..])[..], "\">📋 ", page::tr("common.copy")[..], "</button></div><pre style=\"background:var(--bg-input);border:1px solid var(--border);border-radius:4px;padding:6px 8px;margin:0;white-space:pre-wrap;word-break:break-all\"><code>", vfmt::e(cmd[..])[..], "</code></pre></div>")[..])
+	if rel.len > 0: o.append(str("<div style=\"margin-top:6px\"><a href=\"", vfmt::e(rel[..])[..], "\" target=\"_blank\" rel=\"noopener\">", sa("update_release_notes")[..], " →</a></div>")[..])
+	box("update-status", o[..])
+	panels::flag("update-run-btn", !more)
+run(s core::Srv&):
+	if UPD.len == 0:
+		check(s)
+		box("update-status", vfmt::e(sa("update_check_first")[..])[..])
+		return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(UPD[..], d)
+	if !core::gb(d, r, "updateAvailable"): box("update-status", vfmt::e(sa("update_nothing_to_install")[..])[..]); return
+	if !core::gb(d, r, "runnable"):
+		msg := core::gs(d, r, "message")
+		check(s)
+		panels::toast((if msg.len > 0 { copy(msg) } else { sv("update_not_supported", "method", core::gs(d, r, "method")[..]) })[..], "info")
+		return
+	mem::askfor("srvupd|", page::tr("modals.common.confirm")[..], sv("update_confirm", "version", core::gs(d, r, "latestVersion")[..])[..], page::tr("modals.common.confirm")[..], false, false, "")
+restore(s core::Srv&):
+	if UPS.len > 0: return
+	if BACK.len == 0: panels::toast(page::tr("toasts.backup_no_file")[..], "error"); return
+	mem::askfor("srvrest|", page::tr("modals.common.confirm")[..], page::tr("confirm.backup_restore")[..], page::tr("modals.common.confirm")[..], false, false, "")
+confirmed(s core::Srv&, w const byte[:]):
+	if w == "srvupd": box("update-status", vfmt::e(sa("update_sending")[..])[..]); send(s, "updrun", "POST", "/api/admin/update/run")
+	if w == "srvrest": abk::reauth(s, "restore", "", "")
+	if w == "tplapply" && TPL.len > 0: panels::flag("template-apply-btn", true); send(s, "tpldo", "POST", "/api/admin/template/apply", options()[..])
+bar(pct int, loose bool):
+	page::cls(page::el("restore-progress"), "indeterminate", loose)
+	n := page::el("restore-progress-fill")
+	if n != 0: page::setstyle(n, "width", (if loose { str("40%") } else { str(clamp(pct, 0, 100), "%") })[..])
+label(text const byte[:]): page::text(page::el("restore-progress-label"), text)
+button(text const byte[:]): page::fill(page::el("backup-restore-btn"), text)
+base(p const byte[:]) byte[>..]:
+	k ~= p.len as int
+	while k > 0 && p[k - 1] != '/' && p[k - 1] != '\\': k -= 1
+	str(p[k..p.len])
+upload(s core::Srv&, pw const byte[:], code const byte[:]):
+	name := base(BACK[..])
+	head := str("--hvn7r\r\nContent-Disposition: form-data; name=\"backup\"; filename=\"", name[..], "\"\r\nContent-Type: application/zip\r\n\r\n")
+	SIZE = shell::filesize(BACK[..]); SENT = 0; LEAD = head.len as int; ENDED = false; PHASE = 1; DRAWN = 0.0
+	HOME.clear(); HOME.append(s.base[..])
+	pin := if code.len > 0 { str("X-Haven-Code: ", abk::enc(code)[..], "\r\n") } else { str("") }
+	h ~= net::http_start("POST", str(s.base[..], "/api/admin/restore")[..], str(abk::hdr(s, false)[..], "X-Haven-Password: ", abk::enc(pw)[..], "\r\n", pin[..], "Content-Type: multipart/form-data; boundary=hvn7r\r\n")[..], "")
+	k := find(h.req[..], "Content-Length: 0\r\n")
+	req := if k >= 0 { str(h.req[0..k], "Content-Length: ", LEAD + SIZE + TAIL.len, h.req[k + 17..], head[..]) } else { copy(h.req) }
+	h.req = req
+	UPS.push(h)
+	panels::flag("backup-restore-btn", true); panels::display("restore-progress", "block")
+	bar(0, false); label(sv("restore_upload_progress", "pct", "0")[..]); button(str("⏳ ", vfmt::e(sa("restore_uploading")[..])[..])[..]); dom::DIRTY = 1
+feed(h net::Http&):
+	if h.st != 1 || PHASE != 1: return
+	part byte[>..] ~= []
+	while SENT < SIZE && h.c.wbuf.len < 1048576:
+		part.clear()
+		if !read_file_range(BACK[..], SENT, min(262144, SIZE - SENT), part) || part.len == 0: h.st = -1; h.err.append("read"); return
+		if !net::tls_write(h.c, part[..]): return
+		SENT += part.len
+	if SENT >= SIZE && !ENDED: ENDED = net::tls_write(h.c, TAIL)
+amounts(key const byte[:], pct int, done int, total int) byte[>..]: page::sub(page::sub(sv(key, "pct", str(pct)[..])[..], "done", abk::fmtb(done)[..])[..], "total", abk::fmtb(total)[..])
+restored(st int, body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	PHASE = 0
+	if st >= 200 && st < 300:
+		bar(100, false); label(sa("restore_done")[..])
+		msg := if r >= 0 { core::gs(d, r, "message") } else { str("") }
+		panels::toast((if msg.len > 0 { copy(msg) } else { sa("restore_staged") })[..], "success")
+		button(str("✓ ", vfmt::e(sa("restore_restarting")[..])[..])[..])
+	else:
+		panels::display("restore-progress", "none")
+		panels::toast(str(page::tr("toasts.backup_restore_failed")[..], (if st <= 0 { sa("restore_network_error") } else { why(st, body) })[..])[..], "error")
+		panels::flag("backup-restore-btn", false)
+		button(str("⬆️ <span data-i18n=\"settings.admin.backup_restore_btn\">", vfmt::e(sa("backup_restore_btn")[..])[..], "</span>")[..])
+	dom::DIRTY = 1
+restoring(s core::Srv&):
+	for k 7:
+		if UPS.len == 0: return
+		if net::http_pump(UPS[0]) != net::HTTP_PENDING:
+			st := UPS[0].status; body := copy(UPS[0].body)
+			UPS.clear()
+			if s.base[..] == HOME[..]: restored(st, body[..])
+			return
+		feed(UPS[0])
+	if PHASE != 1 || clock() - DRAWN < 0.1: return
+	DRAWN = clock()
+	total := LEAD + SIZE + TAIL.len
+	done := if UPS[0].st == 1 { clamp(LEAD + SENT + (if ENDED { TAIL.len as int } else { 0 }) - (UPS[0].c.wbuf.len as int), 0, total) } else { 0 }
+	if ENDED && UPS[0].c.wbuf.len == 0: PHASE = 2
+	if s.base[..] != HOME[..]: return
+	if PHASE == 2: bar(0, true); label(sa("restore_upload_complete")[..]); button(str("⏳ ", vfmt::e(sa("restore_extracting_short")[..])[..])[..])
+	else if done > 0:
+		pct := round(done as real * 100.0 / (total as real)) as int
+		bar(pct, false); label(amounts("restore_upload_progress_bytes", pct, done, total)[..])
+	dom::DIRTY = 1
+event(s core::Srv&, nm const byte[:], d json::Doc&, a int) bool:
+	if nm != "restore-progress": return false
+	if UPS.len == 0 || core::gs(d, a, "phase")[..] != "extract": return true
+	total := core::gi(d, a, "bytesTotal"); done := core::gi(d, a, "bytesDone")
+	pct := if total > 0 { round(done as real * 100.0 / (total as real)) as int } else { 0 }
+	bar(pct, total <= 0); label((if total > 0 { amounts("restore_extract_progress", pct, done, total) } else { sa("restore_extracting") })[..])
+	true
+options() byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(TPL[..], d)
+	id := json::member(d, r, "id")
+	mode := hin::value(page::el("template-mode"))
+	str("{\"id\":", (if id >= 0 { core::node(d, id) } else { str("null") })[..], ",\"mode\":\"", if mode[..] == "replace" { "replace" } else { "merge" }, "\",\"posts\":", tick("template-opt-posts")[..], ",\"webhooks\":", tick("template-opt-webhooks")[..], ",\"joinMembers\":", tick("template-opt-join")[..], "}")
+plan(s core::Srv&): panels::flag("template-apply-btn", true); send(s, "tplplan", "POST", "/api/admin/template/plan", options()[..])
+items(d json::Doc&, a int, out byte[>..][>..]&):
+	if a < 0 || json::kind(d, a) != json::K_ARR: return
+	c ~= core::kids(d, a)
+	while c >= 0:
+		t, ok := json::as_string(d, c)
+		out.push(if ok { str(t[..]) } else { core::node(d, c) })
+		c = d.nodes[c].next
+refusal(st int, body const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	list byte[>..][>..] ~= []
+	if r >= 0: items(d, json::member(d, r, "details"), list)
+	o ~= str("<div class=\"template-report template-report-error\"><b>", vfmt::e(tk("invalid")[..])[..], "</b> ", vfmt::e(why(st, body)[..])[..])
+	if list.len > 0: o.append("<ul>")
+	for i min(list.len, 20): o.append(str("<li>", vfmt::e(list[i][..])[..], "</li>")[..])
+	if list.len > 0: o.append("</ul>")
+	o.append("</div>")
+	o
+lot(d json::Doc&, r int, part const byte[:], key const byte[:], name const byte[:]) byte[>..]:
+	list byte[>..][>..] ~= []
+	g := json::member(d, r, part)
+	if g >= 0: items(d, json::member(d, g, key), list)
+	if list.len == 0: return str("")
+	o ~= str("<div class=\"template-row\"><span class=\"template-row-label\">", vfmt::e(tk(name)[..])[..], " (", list.len, ")</span> ")
+	for i list.len: o.append(str(if i > 0 { ", " } else { "" }, vfmt::e(list[i][..])[..])[..])
+	o.append("</div>")
+	o
+group(title const byte[:], rows const byte[:]) byte[>..]: if rows.len > 0 { str("<div class=\"template-group\"><b>", vfmt::e(tk(title)[..])[..], "</b>", rows, "</div>") } else { str("") }
+report(body const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	p json::Doc ~= json::Doc{}
+	q, f := json::parse(TPL[..], p)
+	dry := core::gb(d, r, "dryRun")
+	b ~= group(if dry { "will_create" } else { "did_create" }, str(lot(d, r, "created", "channels", "channels")[..], lot(d, r, "created", "roles", "roles")[..], lot(d, r, "created", "webhooks", "webhooks")[..], lot(d, r, "created", "files", "files")[..])[..])
+	b.append(group(if dry { "will_update" } else { "did_update" }, str(lot(d, r, "updated", "channels", "channels")[..], lot(d, r, "updated", "roles", "roles")[..], lot(d, r, "updated", "settings", "settings")[..])[..])[..])
+	b.append(group("left_alone", str(lot(d, r, "existing", "channels", "channels")[..], lot(d, r, "existing", "roles", "roles")[..], lot(d, r, "existing", "settings", "settings")[..])[..])[..])
+	b.append(group("kept", str(lot(d, r, "extra", "channels", "channels")[..], lot(d, r, "extra", "roles", "roles")[..])[..])[..])
+	c := json::member(d, r, "counts")
+	posts := if c >= 0 { core::gi(d, c, "posts") } else { 0 }
+	menus := if c >= 0 { core::gi(d, c, "roleMenus") } else { 0 }
+	doms := if c >= 0 { core::gi(d, c, "domains") } else { 0 }
+	if posts + menus + doms > 0: b.append(str("<div class=\"template-row\">", vfmt::e(page::sub(page::sub(sv("template.counts", "posts", str(posts)[..])[..], "menus", str(menus)[..])[..], "domains", str(doms)[..])[..])[..], "</div>")[..])
+	notes byte[>..][>..] ~= []
+	if q >= 0: items(p, json::member(p, q, "warnings"), notes)
+	if r >= 0: items(d, json::member(d, r, "warnings"), notes)
+	u := if q >= 0 { json::member(p, q, "summary") } else { -1 }
+	name := if u >= 0 { core::gs(p, u, "name") } else { str("") }
+	text := if u >= 0 { core::gs(p, u, "description") } else { str("") }
+	nums := if u >= 0 { [core::gi(p, u, "channels"), core::gi(p, u, "roles"), core::gi(p, u, "posts")] } else { [0, 0, 0] }
+	o ~= str("<div class=\"template-report\"><div class=\"template-summary\">", vfmt::e(page::sub(page::sub(page::sub(sv("template.summary", "name", if name.len > 0 { name[..] } else { "?" })[..], "channels", str(nums[0])[..])[..], "roles", str(nums[1])[..])[..], "posts", str(nums[2])[..])[..])[..], "</div>")
+	if text.len > 0: o.append(str("<div class=\"template-row\">", vfmt::e(text[..])[..], "</div>")[..])
+	o.append((if b.len > 0 { copy(b) } else { str("<div class=\"template-row\">", vfmt::e(tk("nothing")[..])[..], "</div>") })[..])
+	if notes.len > 0:
+		o.append(str("<div class=\"template-group\"><b>", vfmt::e(tk("notes")[..])[..], "</b><ul>")[..])
+		for i notes.len: o.append(str("<li>", vfmt::e(notes[i][..])[..], "</li>")[..])
+		o.append("</ul></div>")
+	o.append("</div>")
+	o
+chosen(s core::Srv&, path const byte[:]):
+	TPL.clear(); TFILE.clear(); TFILE.append(path)
+	panels::flag("template-apply-btn", true)
+	if path.len == 0: box("template-preview", ""); return
+	box("template-preview", str("<small class=\"settings-hint\">", vfmt::e(tk("checking")[..])[..], "</small>")[..])
+	some ~= false
+	for i s.chans.len: some = some || !s.chans[i].dm
+	if !some: hin::setvalue(page::el("template-mode"), "replace")
+	lone("tplup")
+	HK.push(str("tplup")); HQ.push(abk::form(s, "/api/admin/template/upload", "template", path))
+bare(url const byte[:], row int) bool:
+	k := find(url, ":")
+	if k <= 0: return false
+	kind := vfmt::lower(url[0..k]); rest := url[k + 1..url.len]
+	q := find(rest, "?")
+	spot := if q >= 0 { rest[0..q] } else { rest }
+	more := if q >= 0 { vfmt::lower(rest[q..rest.len]) } else { str("") }
+	c ~= spot.len as int
+	while c > 0 && spot[c - 1] != ':' && spot[c - 1] != ']': c -= 1
+	pt, ok := parse_int(spot[c..spot.len])
+	named := c > 0 && spot[c - 1] == ':' && ok
+	g ~= Leg{}
+	g.row = row; g.turn = starts_with(kind[..], "turn"); g.tls = ends_with(kind[..], "s"); g.tcp = g.tls || find(more[..], "transport=tcp") >= 0
+	g.port = if named { pt } else if g.tls { 5349 } else { 3478 }
+	g.host.append(spot[0..(if named { c - 1 } else { spot.len as int })])
+	g.ip = rtc::ipn(g.host[..])
+	if g.ip == 0 && os_kind() == 0 && file_exists("/usr/bin/getent"):
+		p, o, e := proc::spawn_pipes(["/usr/bin/getent", "ahostsv4", g.host[..]], "", [])
+		g.pid = p; g.out = o
+		proc::close_fd(e)
+	else if g.ip == 0: g.ip = rtc::lookup(g.host[..], g.port)
+	turn := g.turn
+	LEGS.push(g)
+	turn
+quit():
+	for i LEGS.len:
+		if LEGS[i].fd >= 0: net::udp_close(LEGS[i].fd)
+		if LEGS[i].wire.len > 0: net::tls_close(LEGS[i].wire[0])
+		if LEGS[i].pid > 0: proc::kill(LEGS[i].pid, 9); rc, done := proc::wait(LEGS[i].pid); proc::close_fd(LEGS[i].out)
+	LEGS.clear(); UNTIL = 0.0
+probe(st int, body const byte[:]):
+	quit(); ROWS.clear()
+	if st < 200 || st >= 300: flop(sa("test_server_list_failed")[..]); return
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	c ~= if r >= 0 { core::kids(d, json::member(d, r, "iceServers")) } else { -1 }
+	while c >= 0:
+		u := json::member(d, c, "urls")
+		list byte[>..][>..] ~= []
+		if u >= 0 && json::kind(d, u) == json::K_ARR: items(d, u, list)
+		else if core::gs(d, c, "urls").len > 0: list.push(core::gs(d, c, "urls"))
+		if list.len > 0:
+			w ~= Row{}
+			w.user = core::gs(d, c, "username"); w.pass = core::gs(d, c, "credential")
+			for i list.len:
+				if i > 0: w.urls.append(", ")
+				w.urls.append(list[i][..])
+				if bare(list[i][..], ROWS.len as int): w.turn = true
+			ROWS.push(w)
+		c = d.nodes[c].next
+	UNTIL = clock() + 5.0
+fault(row int, text const byte[:]): if ROWS[row].err.len == 0 { ROWS[row].err.append(text) }
+put(g Leg&, k const byte[:]):
+	if g.tcp:
+		sent := net::tls_write(g.wire[0], k)
+	else:
+		went := net::udp_send(g.fd, g.ip as! u32, g.port, k)
+seal(g Leg&, k byte[>..]&):
+	if g.nonce.len > 0: net::stun_attr(k, 6, ROWS[g.row].user[..]); net::stun_attr(k, 0x14, g.realm[..]); net::stun_attr(k, 0x15, g.nonce[..])
+	net::stun_finish(k, if g.nonce.len > 0 { g.key[..] } else { "" }, false)
+	g.tx.clear(); g.tx.append(k[8..20])
+	put(g, k[..])
+knock(g Leg&):
+	k ~= rtc::tbase(if g.turn { 3 } else { 1 })
+	want byte[>..] ~= [17, 0, 0, 0]
+	if g.turn: net::stun_attr(k, 0x19, want[..])
+	seal(g, k)
+hear(g Leg&, k const byte[:], now real):
+	if k.len < 20 || k[8..20] != g.tx[..]: return
+	t := ((k[0] as int) << 8) | (k[1] as int)
+	if t == 0x0101: ROWS[g.row].srflx = true; g.st = 2
+	else if t == 0x0103:
+		ROWS[g.row].relay = true; ROWS[g.row].srflx = true; g.st = 2
+		z ~= rtc::tbase(4)
+		none byte[>..] ~= [0, 0, 0, 0]
+		net::stun_attr(z, 0x0d, none[..])
+		seal(g, z)
+	else if t == 0x0111 || t == 0x0113:
+		ec := rtc::tattr(k, 9)
+		code := if ec.len >= 4 { ((ec[2] as int) & 7) * 100 + (ec[3] as int) } else { 0 }
+		if code == 401 && g.nonce.len == 0 || code == 438 && g.tries < 7:
+			realm := rtc::tattr(k, 0x14)
+			if realm.len > 0: g.realm = realm
+			g.nonce = rtc::tattr(k, 0x15)
+			g.key = rtc::md5(str(ROWS[g.row].user[..], ":", g.realm[..], ":", ROWS[g.row].pass[..])[..])
+			g.next = now + 0.5; g.tries += 1
+			knock(g)
+		else:
+			fault(g.row, str(if ec.len > 4 { ec[4..] } else { "error" }, if ec.len > 4 { " (" } else { " " }, code, if ec.len > 4 { ")" } else { "" })[..]); g.st = 2
+walk(g Leg&, now real):
+	if g.st == 2: return
+	if g.pid > 0:
+		b byte[>..] ~= []
+		n := proc::read_fd(g.out, b)
+		if n > 0: g.said.append(b[..]); return
+		if n == -1: return
+		proc::close_fd(g.out)
+		rc, done := proc::wait(g.pid)
+		g.pid = -1
+		k := find(g.said[..], " ")
+		if k > 0: g.ip = rtc::ipn(g.said[0..k])
+		g.said.clear()
+	if g.ip == 0: fault(g.row, if g.turn { "TURN host lookup received error. (701)" } else { "STUN host lookup received error. (701)" }); g.st = 2; return
+	if g.st == 0:
+		if g.tcp: g.wire.push(net::stream_open(g.tls, g.host[..], g.port, ""))
+		else: g.fd = net::udp_open(0)
+		g.st = 1
+	live ~= true
+	if g.tcp:
+		w := net::tls_pump(g.wire[0])
+		how := net::tls_state(g.wire[0])
+		live = how == net::TLS_OPEN
+		if live: got := net::tls_read(g.wire[0], g.said)
+		if how == net::TLS_ERR || how == net::TLS_CLOSED: g.st = 2; return
+		while g.st == 1 && g.said.len >= 20:
+			need := 20 + (((g.said[2] as int) << 8) | (g.said[3] as int))
+			if g.said.len < need: break
+			one := str(g.said[0..need]); rest := str(g.said[need..])
+			g.said = rest
+			hear(g, one[..], now)
+	else:
+		k byte[>..] ~= []
+		while g.st == 1:
+			got, ip, port := net::udp_recv(g.fd, k)
+			if got <= 0: break
+			hear(g, k[..], now)
+	if g.st == 1 && live && now >= g.next && (!g.tcp || g.tries == 0):
+		knock(g)
+		g.tries += 1
+		g.next = now + (if g.tcp { 7.0 } else { 0.25 * pow(2.0, g.tries as real) })
+flop(text const byte[:]):
+	box("connectivity-test-result", str("<small class=\"settings-hint\">", vfmt::e(sv("test_connectivity_failed", "error", if text.len > 0 { str(text) } else { sa("unknown_error") })[..])[..], "</small>")[..])
+	panels::flag("test-connectivity-btn", false)
+line(o byte[>..]&, icon const byte[:], text const byte[:], soft bool = false): o.append(str("<div style=\"display:flex;gap:6px;align-items:flex-start;margin:3px 0", if soft { ";opacity:0.75" } else { "" }, "\"><span class=\"connectivity-test-icon\" style=\"flex:none\">", icon, "</span><span>", text, "</span></div>")[..])
+verdict():
+	stun ~= 0; turn ~= 0; stunup ~= 0; turnup ~= 0
+	for i ROWS.len:
+		if ROWS[i].turn: turn += 1; turnup += if ROWS[i].relay { 1 } else { 0 }
+		else: stun += 1; stunup += if ROWS[i].srflx { 1 } else { 0 }
+	cross := stunup + turnup > 0
+	o ~= str("<div style=\"font-size:0.8125rem;line-height:1.45\">")
+	if stun + turn == 0: line(o, "⚠️", sa("test_none_configured")[..])
+	if turnup > 0: line(o, "✅", sa("test_ok_relay")[..])
+	else if cross: line(o, "✅", sa("test_ok_stun")[..])
+	else if stun + turn > 0: line(o, "❌", sa("test_fail_nothing")[..])
+	for i ROWS.len:
+		name := vfmt::e(ROWS[i].urls[..])
+		up := if ROWS[i].turn { ROWS[i].relay } else { ROWS[i].srflx }
+		text := sv(if ROWS[i].turn { if up { "test_turn_ok" } else { "test_turn_dead" } } else { if up { "test_stun_ok" } else { "test_stun_dead" } }, "server", name[..])
+		note := if up || ROWS[i].err.len == 0 { str("") } else { str(" <span style=\"opacity:0.8\">(", vfmt::e(ROWS[i].err[..])[..], ")</span>") }
+		line(o, if up { "✅" } else { "❌" }, str(text[..], note[..])[..], up)
+	if turn > turnup: line(o, "💡", sa("test_tip_turn")[..])
+	else if cross && turn == 0: line(o, "💡", sa("test_tip_no_turn")[..])
+	if stun > stunup && stunup > 0: line(o, "💡", sa("test_tip_partial")[..])
+	line(o, "ℹ️", sa("test_caveat")[..], true)
+	o.append("</div>")
+	box("connectivity-test-result", o[..])
+	panels::flag("test-connectivity-btn", false)
+probing():
+	if UNTIL == 0.0: return
+	now := clock()
+	for i LEGS.len: walk(LEGS[i], now)
+	open ~= false
+	for i ROWS.len:
+		if ROWS[i].turn && ROWS[i].relay || !ROWS[i].turn && ROWS[i].srflx: continue
+		for j LEGS.len: open = open || LEGS[j].row == i && LEGS[j].st != 2
+	if open && now < UNTIL: return
+	quit(); verdict()
+got(s core::Srv&, kind const byte[:], st int, body const byte[:], hd const byte[:]):
+	fine := st >= 200 && st < 300
+	if kind == "upd": checked(st, body)
+	else if kind == "extchk" || kind == "extdo": extu::got(s, kind, st, body)
+	else if kind == "port": wiz::got(s, st, body)
+	else if kind == "updrun":
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(body, d)
+		if fine: box("update-status", str("<div>", sa("update_started")[..], "</div><div style=\"margin-top:6px\"><small>", vfmt::e((if r >= 0 { core::gs(d, r, "message") } else { str("") })[..])[..], "</small></div>")[..]); panels::flag("update-run-btn", true)
+		else: box("update-status", vfmt::e(sv("update_failed", "error", why(st, body)[..])[..])[..])
+	else if kind == "ice": probe(st, body)
+	else if kind == "tplex":
+		if fine: abk::saved(s, body, hd, "haven.haven-template.json"); panels::toast(tk("exported")[..], "success")
+		else: panels::toast(str(tk("export_failed")[..], ": ", why(st, body)[..])[..], "error")
+	else if kind == "tplup":
+		if fine: TPL.clear(); TPL.append(body); plan(s)
+		else: box("template-preview", refusal(st, body)[..])
+	else if kind == "tplplan":
+		if TPL.len == 0: return
+		box("template-preview", (if fine { report(body) } else { refusal(st, body) })[..])
+		panels::flag("template-apply-btn", !fine)
+	else if kind == "tpldo":
+		box("template-preview", (if fine { report(body) } else { refusal(st, body) })[..])
+		if fine: panels::toast(tk("applied")[..], "success"); TPL.clear(); TFILE.clear(); dom::DIRTY = 1
+		else: panels::toast(str(tk("apply_failed")[..], ": ", why(st, body)[..])[..], "error")
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "update-check-btn"): check(s); return true
+	if modal::named(n, "update-run-btn"): run(s); return true
+	if modal::named(n, "update-copy-cmd-btn"):
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(UPD[..], d)
+		if r >= 0 && gfx::set_clipboard(core::gs(d, r, "command")[..]): page::text(page::el("update-copy-cmd-btn"), str("✅ ", page::tr("common.copied")[..])[..]); COPIED = clock() + 1.5
+		return true
+	if modal::named(n, "backup-restore-btn"): restore(s); return true
+	if modal::named(n, "test-connectivity-btn"):
+		panels::flag("test-connectivity-btn", true)
+		box("connectivity-test-result", str("<small class=\"settings-hint\">", vfmt::e(sa("test_connectivity_running")[..])[..], "</small>")[..])
+		send(s, "ice", "GET", "/api/ice-servers")
+		return true
+	if modal::named(n, "template-export-btn"):
+		send(s, "tplex", "GET", str("/api/admin/template/export?posts=", if dom::hasattr(page::el("template-export-posts"), "checked") { "pinned" } else { "none" }, "&assets=", if dom::hasattr(page::el("template-export-assets"), "checked") { 1 } else { 0 })[..])
+		return true
+	if modal::named(n, "template-apply-btn"):
+		if TPL.len > 0: mem::askfor("tplapply|", tk("title")[..], tk("confirm")[..], page::tr("modals.common.confirm")[..], false, false, "")
+		return true
+	false
+changed(s core::Srv&, n int) bool:
+	id := dom::attrv(n, "id")
+	if id != "template-mode" && id != "template-opt-posts" && id != "template-opt-webhooks" && id != "template-opt-join": return false
+	if TPL.len > 0: plan(s)
+	true
+step(s core::Srv&):
+	for i s.fpick.len:
+		k := find(s.fpick[i][..], "|")
+		if k <= 0 || s.fpick[i][0..k] != "23" && s.fpick[i][0..k] != "24": continue
+		p := vfmt::cp(s.fpick[i][k + 1..s.fpick[i].len]); back := s.fpick[i][0..k] == "23"; s.fpick[i].clear()
+		if back: BACK.clear(); BACK.append(p[..])
+		else: chosen(s, p[..])
+		dom::DIRTY = 1
+	i ~= 0
+	while i < HQ.len:
+		if net::http_pump(HQ[i]) == net::HTTP_PENDING: i += 1; continue
+		kind := copy(HK[i]); st := HQ[i].status; body := copy(HQ[i].body); hd := net::http_header(HQ[i].head[..], "content-disposition")
+		remove_at(HK, i); remove_at(HQ, i)
+		got(s, kind[..], st, body[..], hd[..])
+	restoring(s)
+	probing()
+	if COPIED > 0.0 && clock() > COPIED: COPIED = 0.0; page::text(page::el("update-copy-cmd-btn"), str("📋 ", page::tr("common.copy")[..])[..])
+reset(): HK.clear(); HQ.clear(); UPD.clear(); TPL.clear(); TFILE.clear(); quit(); ROWS.clear(); COPIED = 0.0; if UPS.len == 0 { BACK.clear() }
+```

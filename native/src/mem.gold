@@ -41,6 +41,7 @@ use evt
 use fry
 use pers
 use bdg
+use sadm
 use impd
 use botm
 AK ~= 0
@@ -354,7 +355,7 @@ step(s core::Srv&):
 		if r0 < 0: continue
 		a := if json::kind(d, r0) == json::K_ARR { d.nodes[r0].first } else { r0 }
 		if evt::event(s, nm[..], d, a): dom::DIRTY = 1; continue
-		if fry::event(s, nm[..], d, a) || botm::event(s, nm[..], d, a): dom::DIRTY = 1; continue
+		if fry::event(s, nm[..], d, a) || botm::event(s, nm[..], d, a) || sadm::event(s, nm[..], d, a): dom::DIRTY = 1; continue
 		if chm::event(s, nm[..], d, a): continue
 		if nm[..] == "ban-list": bans(d, a)
 		else if nm[..] == "ip-ban-list": ipbans(d, a)
@@ -470,7 +471,8 @@ confirmed(s core::Srv&, code const byte[:], typed const byte[:]):
 	else if w == "sessrev": acct::revoke(s, typed)
 	else if w == "usrev": usr::revoke(s, parse_int(v[..]))
 	else if w == "ussess": usr::dosess(s, parse_int(v[..]))
-	else if w == "bkheavy": abk::reauth("backup", "", v[..])
+	else if w == "bkheavy": abk::reauth(s, "backup", "", v[..])
+	else if w == "srvupd" || w == "srvrest" || w == "tplapply": sadm::confirmed(s, w)
 	else if w == "fry": fry::confirmed(s, v)
 	else if w == "bdel": bdg::erase(s, cfn::num(v[..]))
 	else if w == "persdel": pers::confirmed(s, cfn::num(v[..]))

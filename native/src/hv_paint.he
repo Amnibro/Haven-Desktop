@@ -789,16 +789,8 @@ textfrag(i int, ox real, oy real, ctx int):
 		if (s.deco & 1) != 0: fill(x, base + max(pos, 1.0), f.w, thick, zero(), s.color, ctx)
 		if (s.deco & 2) != 0: fill(x, base - font::ascent(ch, s.fsize) * 0.3, f.w, thick, zero(), s.color, ctx)
 stick(c int, cx real, cy real) real, real:
-	m ~= layout::BOXES[c].up as int
-	while m != 0 && (layout::BOXES[m].flags & layout::SCROLLS) == 0: m = layout::BOXES[m].up as int
-	if m == 0: return cx, cy
-	ox, oy := layout::origin(m)
-	let P .= layout::BOXES[m]
-	let s .= layout::st(c)
-	nx ~= cx; ny ~= cy
-	if s.left.k != value::AUTO: nx = max(cx, ox + P.bl + value::solve(s.left, P.w))
-	if s.top.k != value::AUTO: ny = max(cy, oy + P.bt + value::solve(s.top, P.h))
-	return nx, ny
+	dx, dy := layout::stuck(c)
+	return cx + dx, cy + dy
 deferred(b int) bool:
 	let B .= layout::BOXES[b]
 	if B.kind == layout::TEXT || B.kind == layout::INLINE || B.kind == layout::BR: return false

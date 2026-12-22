@@ -1,0 +1,120 @@
+namespace extu
+use core
+use page
+use hv_dom
+use hv_input
+use modals
+use panels
+use vfmt
+use adl
+use cfn
+use cty
+use evt
+use mtools
+use sadm
+use json
+use gfx
+DATA byte[>..] ~= []
+TOKEN byte[>..] ~= []
+OPEN ~= false
+xt(k const byte[:]) byte[>..]: page::tr(str("settings.extension_updates.", k)[..])
+xv(k const byte[:], n const byte[:], v const byte[:]) byte[>..]: page::t1(str("settings.extension_updates.", k)[..], n, v)
+say(text const byte[:]): page::text(page::el("extension-update-status"), text); dom::DIRTY = 1
+busy(off bool):
+	panels::flag("extension-update-check", off)
+	root := page::el("extension-update-results")
+	n ~= if root == 0 { 0 } else { dom::step(root, root) }
+	while n != 0:
+		if dom::NODES[n].tag != 0 && dom::tagname(n) == "button": page::flag(n, "disabled", off)
+		n = dom::step(n, root)
+fault(body const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	w := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+	if w.len > 0 { w } else { xt("operation_failed") }
+note(text const byte[:]) byte[>..]: str("<div class=\"plugin-card-desc\">", vfmt::e(text)[..], "</div>")
+render(body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	list := if r >= 0 { json::member(d, r, "extensions") } else { -1 }
+	o byte[>..] ~= []
+	i ~= 0
+	n ~= if list >= 0 { core::kids(d, list) } else { -1 }
+	while n >= 0:
+		file := core::gs(d, n, "file"); ver := core::gs(d, n, "version"); repo := core::gs(d, n, "repo"); warn := core::gs(d, n, "warning"); held := core::gs(d, n, "blockedUpdate"); err := core::gs(d, n, "error")
+		o.append(str("<div class=\"plugin-card\"><div class=\"plugin-card-info\"><div class=\"plugin-card-name\">", vfmt::e(file[..])[..])[..])
+		if ver.len > 0: o.append(str(" · ", vfmt::e(ver[..])[..])[..])
+		o.append("</div>")
+		if repo.len > 0: o.append(note(repo[..])[..])
+		if warn.len > 0: o.append(note(xv("installed_flagged", "reason", warn[..])[..])[..])
+		if held.len > 0: o.append(note(xv("blocked_update", "reason", held[..])[..])[..])
+		if err.len > 0: o.append(note(err[..])[..])
+		acts byte[>..] ~= []
+		news ~= false
+		j ~= 0
+		offers := json::member(d, n, "offers")
+		c ~= if offers >= 0 { core::kids(d, offers) } else { -1 }
+		while c >= 0:
+			back := core::gs(d, c, "action") == "rollback"; to := core::gs(d, c, "version"); rel := core::gs(d, c, "releaseUrl")
+			news = news || core::gs(d, c, "action") == "install"
+			if rel.len > 0: acts.append(str("<a class=\"btn-sm\" href=\"", vfmt::e(rel[..])[..], "\" target=\"_blank\" rel=\"noopener noreferrer\">", vfmt::e(xt("release_link")[..])[..], "</a>")[..])
+			acts.append(str("<button class=\"", if back { "btn-sm" } else { "btn-sm btn-accent" }, "\" data-ext-item=\"", i, "\" data-ext-offer=\"", j, "\">", vfmt::e(xv(if back { "review_rollback" } else { "review_update" }, "version", to[..])[..])[..], "</button>")[..])
+			j += 1
+			c = d.nodes[c].next as int
+		if err.len == 0 && !news: o.append(note(xt("no_updates")[..])[..])
+		o.append("</div>")
+		if acts.len > 0: o.append(str("<div class=\"extension-update-actions\">", acts[..], "</div>")[..])
+		o.append("</div>")
+		i += 1
+		n = d.nodes[n].next as int
+	page::fill(page::el("extension-update-results"), o[..])
+	say(xt(if i > 0 { "check_complete" } else { "no_sources" })[..])
+review(item int, offer int):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(DATA[..], d)
+	if r < 0: return
+	n := json::element(d, json::member(d, r, "extensions"), item)
+	c := if n >= 0 { json::element(d, json::member(d, n, "offers"), offer) } else { -1 }
+	if c < 0: return
+	busy(true)
+	back := core::gs(d, c, "action") == "rollback"; notes := core::gs(d, c, "notes")
+	about := if back { xt("rollback_notes") } else if notes.len > 0 { copy(notes) } else { xt("no_notes") }
+	text := str(core::gs(d, n, "file")[..], "\n", core::gs(d, n, "repo")[..], "\n", core::gs(d, n, "version")[..], " → ", core::gs(d, c, "version")[..], "\n\n", about[..])
+	TOKEN = core::gs(d, c, "token")
+	cty::pop("extension-update-overlay", str("<div class=\"modal modal-confirm\"><h3 style=\"margin-top:0\">", vfmt::e(xt(if back { "rollback_title" } else { "update_title" })[..])[..], "</h3><p class=\"muted-text\" style=\"margin:0 0 12px;white-space:pre-line\">", vfmt::e(text[..])[..], "</p><div class=\"extension-update-warning\" role=\"alert\"><strong>⚠️ ", adl::tx("modals.common.warning")[..], "</strong><p>", vfmt::e(xt(if core::gs(d, n, "type") == "plugin" { "plugin_warning" } else { "theme_warning" })[..])[..], "</p><div class=\"modal-actions\"><button class=\"btn-sm\" id=\"extension-update-cancel\">", adl::tx("modals.common.cancel")[..], "</button><button class=\"btn-sm btn-accent\" id=\"extension-update-confirm\">", vfmt::e(xt(if back { "rollback" } else { "update" })[..])[..], "</button></div></div></div>")[..])
+	OPEN = true
+	hin::focus(page::el("extension-update-cancel"), false)
+got(s core::Srv&, kind const byte[:], st int, body const byte[:]):
+	fine := st >= 200 && st < 300
+	if kind == "extchk":
+		if fine: DATA.clear(); DATA.append(body); render(body)
+		else: say(fault(body)[..])
+		panels::flag("extension-update-check", false)
+		return
+	if fine:
+		page::fill(page::el("extension-update-results"), "")
+		say(xt("updated")[..])
+		if !evt::RELOADTOLD: evt::RELOADTOLD = true; panels::toast(xt("reload_notice")[..], "info", "settings.extension_updates.reload", "1", 15.0)
+	else: say(fault(body)[..])
+	busy(false)
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "extension-update-check"):
+		panels::flag("extension-update-check", true)
+		page::fill(page::el("extension-update-results"), "")
+		say(xt("checking")[..])
+		sadm::send(s, "extchk", "POST", "/api/admin/extensions/check", "{}")
+		return true
+	if modal::named(n, "extension-update-cancel"): modal::close("extension-update-overlay"); return true
+	if modal::named(n, "extension-update-confirm"):
+		OPEN = false
+		modal::close("extension-update-overlay")
+		say(xt("installing")[..])
+		sadm::send(s, "extdo", "POST", "/api/admin/extensions/apply", str("{\"token\":", core::jq(TOKEN[..])[..], "}")[..])
+		return true
+	b := modal::owner(n, "data-ext-item")
+	if b == 0: return false
+	if !dom::hasattr(b, "disabled"): review(cfn::num(dom::attrv(b, "data-ext-item")), cfn::num(dom::attrv(b, "data-ext-offer")))
+	true
+step(s core::Srv&):
+	if OPEN && !modal::isopen("extension-update-overlay"): OPEN = false; busy(false)
+reset(): OPEN = false; DATA.clear(); TOKEN.clear(); evt::RELOADTOLD = false

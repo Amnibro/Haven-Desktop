@@ -564,6 +564,7 @@ LATTR byte[>..][>..] ~= []
 LSTY int[>..] ~= []
 LSTYN byte[>..][>..] ~= []
 LNOW byte[>..] ~= []
+LEDIT ~= false
 LTXT byte[>..] ~= []
 LCAN ~= false
 LCANT ~= false
@@ -599,7 +600,7 @@ layoff():
 		at := LMOVES[i + 2]
 		move(LMOVES[i], LMOVES[i + 1], if at != 0 && dom::NODES[at].up as int == LMOVES[i + 1] { at } else { 0 })
 		i -= 3
-	for n LMADE: dom::detach(n)
+	for n LMADE: if dom::valid(n) && dom::NODES[n].tag != 0: dom::drop(n)
 	for i LCLS.len: page::cls(LCLS[i], LCLSN[i][..], false)
 	for i LSTY.len: page::setstyle(LSTY[i], LSTYN[i][..], "")
 	for k LATTR: page::noattr(htmlel(), k[..])
@@ -1612,14 +1613,15 @@ layfresh():
 	FCED = 0; BRMENU = 0; BRHEX = 0; BRHOLD = 0; BRREV = -1; FCH.clear(); FCA.clear(); FCL.clear(); LNOW.clear()
 layframe(s core::Srv&):
 	layfresh()
-	if LNOW[..] == "BraidLayout": brframe(s)
+	if !LEDIT && LNOW[..] == "BraidLayout": brframe(s)
 laywear(s core::Srv&):
 	layfresh()
 	layoff()
 	k := laykey(s)
 	LNOW = vfmt::cp(k[..])
-	page::layout(layfile(s)[..])
-	page::flag(htmlel(), "data-haven-original-layout", k.len == 0)
+	page::layout((if LEDIT { str("") } else { layfile(s) })[..])
+	page::flag(htmlel(), "data-haven-original-layout", LEDIT || k.len == 0)
+	if LEDIT: s.rev += 1; dom::DIRTY = 1; return
 	if k.len > 0: layattr("data-haven-layout-owner", k[..])
 	if k[..] == "CompactLayout": compact()
 	else if k[..] == "ChannelTabsLayout": tabs(s)
@@ -1638,6 +1640,7 @@ layclick(s core::Srv&, n int) int:
 	layfresh()
 	lb := dom::up_cls(n, "layout-opt")
 	if lb != 0: layset(s, dom::attrv(lb, "data-layout")); return 0
+	if LEDIT: return 0
 	if LNOW[..] == "ChannelTabsLayout": return tabclick(s, n)
 	if LNOW[..] == "ChromeLayout": return chromeclick(s, n)
 	if LNOW[..] == "FocusClassicLayout": return fcclick(s, n)
@@ -1696,7 +1699,8 @@ scheme():
 		dom::DIRTY = 1
 rootel(s core::Srv&):
 	root := htmlel()
-	for pair ["data-toggle-style=switch", "data-density=cozy", "data-haven-density=cozy", "data-channel-scroll=separate", "data-text-size=100", "data-emoji-style=system", "data-toolbaricons=mono", "data-icon-pack=mono", "data-desktop-app=1", "data-roledisplay=colored-name", "data-official-style=text", "data-color-scheme=dark"]:
+	MIX.clear()
+	for pair ["data-toggle-style=switch", "data-density=cozy", "data-haven-density=cozy", "data-channel-scroll=separate", "data-text-size=100", "data-emoji-style=system", "data-toolbaricons=mono", "data-icon-pack=mono", "data-desktop-app=1", "data-roledisplay=colored-name", "data-color-scheme=dark"]:
 		k := find(pair, "=")
 		page::attr(root, pair[0..k], pair[k + 1..pair.len])
 theme(s core::Srv&):

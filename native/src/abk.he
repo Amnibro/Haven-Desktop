@@ -13,6 +13,7 @@ use mem
 use vmsg
 use lang
 use eyes
+use sadm
 use json
 use os
 BL net::Http[>..] ~= []
@@ -109,7 +110,7 @@ save(s core::Srv&):
 	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"auto_backup_retention\",\"value\":", core::jq(if rt.len > 0 { rt[..] } else { "7" })[..], "}")[..])
 	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"auto_backup_sections\",\"value\":", core::jq(sc[..])[..], "}")[..])
 	core::note(s, page::tr("settings.admin.auto_backup_saved")[..])
-reauth(purpose const byte[:], name const byte[:], include const byte[:]):
+reauth(s core::Srv&, purpose const byte[:], name const byte[:], include const byte[:]):
 	BP.clear()
 	BP.append(purpose)
 	BN.clear()
@@ -118,16 +119,22 @@ reauth(purpose const byte[:], name const byte[:], include const byte[:]):
 	BI.append(include)
 	cty::pop("admin-reauth-modal", str("<div class=\"modal\" style=\"max-width:380px\"><h3 class=\"modal-title\">", adl::tx("admin_reauth.title")[..], "</h3><p class=\"settings-hint reauth-hint\">", adl::tx("admin_reauth.hint")[..], "</p><div class=\"form-group reauth-pw-row\"><input type=\"password\" class=\"form-input reauth-pw\" id=\"reauth-pw\" data-submit=\"1\" placeholder=\"", adl::tx("admin_reauth.password")[..], "\" autocomplete=\"current-password\"></div><div class=\"form-group\"><input type=\"text\" class=\"form-input reauth-code\" id=\"reauth-code\" data-submit=\"1\" inputmode=\"numeric\" maxlength=\"11\" placeholder=\"", adl::tx("admin_reauth.code")[..], "\"></div><p class=\"reauth-error\" id=\"reauth-error\" style=\"color:var(--danger,#ed4245);min-height:1em;margin:0\"></p><div class=\"modal-actions\"><button class=\"btn-sm\" id=\"reauth-cancel\">", adl::tx("modals.common.cancel")[..], "</button><button class=\"btn-sm btn-accent\" id=\"reauth-ok\">", adl::tx("admin_reauth.continue")[..], "</button></div></div>")[..])
 	eyes::scan(page::el("admin-reauth-modal"))
-	hin::focus(page::el("reauth-pw"), false)
+	if sso(s): page::hide(dom::firstcls(page::el("admin-reauth-modal"), "reauth-pw-row"))
+	hin::focus(page::el(if sso(s) { "reauth-code" } else { "reauth-pw" }), false)
+sso(s core::Srv&) bool:
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.info[..], d)
+	root >= 0 && core::gb(d, root, "isSso")
 rok(s core::Srv&):
 	pw := hin::value(page::el("reauth-pw"))
 	cd := hin::value(page::el("reauth-code"))
 	cv := vfmt::trim(cd[..])
-	if pw.len == 0:
+	if pw.len == 0 && !sso(s):
 		page::text(page::el("reauth-error"), page::tr("admin_reauth.need_password")[..])
 		dom::DIRTY = 1
 		return
 	modal::close("admin-reauth-modal")
+	if BP[..] == "restore": sadm::upload(s, pw[..], cv); return
 	b byte[>..] ~= []
 	b.append(str("{\"purpose\":", core::jq(BP[..])[..], ",\"name\":", core::jq(BN[..])[..], ",\"include\":", core::jq(BI[..])[..], ",\"password\":", core::jq(pw[..])[..], ",\"code\":", core::jq(cv[..])[..], "}")[..])
 	call(s, "tick", "POST", "/api/admin/download-ticket", b[..])
@@ -171,10 +178,10 @@ click(s core::Srv&, n int) bool:
 		if find(inc[..], "messages") >= 0 || find(inc[..], "files") >= 0:
 			mem::askfor(str("bkheavy|", inc[..])[..], page::tr("modals.common.confirm")[..], page::tr("confirm.backup_heavy")[..], page::tr("modals.common.confirm")[..], false, false, "")
 			return true
-		reauth("backup", "", inc[..])
+		reauth(s, "backup", "", inc[..])
 		return true
 	if dl != 0:
-		reauth("auto-backup", dom::attrv(dl, "data-name"), "")
+		reauth(s, "auto-backup", dom::attrv(dl, "data-name"), "")
 		return true
 	if dd != 0:
 		mem::askfor(str("abdel|", dom::attrv(dd, "data-name"))[..], page::tr("modals.common.confirm")[..], page::t1("settings.admin.auto_backup_delete_confirm", "name", dom::attrv(dd, "data-name"))[..], page::tr("msg_toolbar.delete")[..], true, false, "")

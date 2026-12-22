@@ -4,6 +4,7 @@ use app
 use look
 use ntf
 use ctl
+use pics
 use dtop
 use input_hook
 use page
@@ -167,6 +168,14 @@ dump(sel const byte[:]):
 		if dom::tagname(list[i]) == "textarea" || dom::tagname(list[i]) == "input": t = hin::value(list[i])
 		for j t.len: if t[j] == '\n': t[j] = ' '
 		print("  ", dom::tagname(list[i]), " .", dom::attrv(list[i], "class"), " | ", t[0..min(t.len, 90)], " | ", if shown { str((at[0]) as int, ",", (at[1]) as int, " ", (at[2] - at[0]) as int, "x", (at[3] - at[1]) as int) } else { str("hidden") })
+recursive recall(n int, deep int, out byte[>..]&):
+	let N .= dom::NODES[n]
+	if N.tag == 0: t byte[>..] ~= []; dom::content(n, t); if trim(t[..]).len > 0: out.append(str(deep, " '", trim(t[..]), "\n")[..]); return
+	out.append(str(deep, " ", dom::tagname(n))[..])
+	for i N.an: let A .= dom::ATTRS[N.at + i]; out.append(str(" ", dom::name(A.name), "=[", dom::view(A.val), "]")[..])
+	out.append(str(if n < style::STY.len && layout::boxof(n) != 0 { " +" } else { "" }, "\n")[..])
+	c ~= N.first as int
+	while c != 0: recall(c, deep + 1, out); c = dom::NODES[c].next as int
 looks(sel const byte[:]):
 	for n all(sel):
 		k := style::STY[n]
@@ -303,12 +312,13 @@ step(s const byte[:]):
 	else if verb == "switches": switches(ctl::num(arg))
 	else if verb == "wait": run(ctl::num(arg))
 	else if verb == "dump": dump(arg)
+	else if verb == "tree": wood ~= str(""); recall(page::ROOT, 0, wood); write_file(arg, wood[..])
 	else if verb == "rects": rects(arg)
 	else if verb == "css": looks(arg)
 	else if verb == "text": words(arg)
 	else if verb == "state": state()
 	else if verb == "clip":
-		held := gfx::clipboard()
+		held := if arg == "html" { copy(pics::RICH) } else { gfx::clipboard() }
 		print("CLIP ", held[..])
 	else if verb == "computed":
 		for n visible(arg):

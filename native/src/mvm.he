@@ -340,7 +340,9 @@ step(s core::Srv&):
 		if net::sio_ack(s.ss[0], AQ, b):
 			AQ = -1; d json::Doc ~= json::Doc{}; r := cty::parse(b, d); er := core::gs(d, r, "error"); n := core::gi(d, r, if AKIND == 2 { "deleted" } else { "moved" }); skipped := core::gi(d, r, "skipped")
 			bad := (r < 0 || er.len > 0) && !(AKIND == 2 && n > 0)
-			if bad: panels::toast((if er.len > 0 { copy(er) } else if AKIND == 4 { tr("unthread_failed") } else if AKIND == 3 { tr("thread_failed") } else { page::tr("toasts.generic_error") })[..], "error")
+			if bad:
+				line := if er.len > 0 { copy(er) } else if AKIND == 4 { tr("unthread_failed") } else if AKIND == 3 { tr("thread_failed") } else { str("") }
+				if line.len > 0: panels::toast(line[..], "error")
 			else:
 				stem := if AKIND == 1 { "moved" } else if AKIND == 2 { "deleted" } else if AKIND == 3 { "threaded" } else { "unthreaded" }
 				note := if AKIND == 5 { if FIDS.len == 1 { page::t1("forum.move_topic_done", "name", ANAME[..]) } else { page::sub(page::t1("forum.move_topics_done", "n", str(n)[..])[..], "name", ANAME[..]) } } else if AKIND == 2 && skipped > 0 { page::sub(tn("deleted_partial", n)[..], "skipped", str(skipped)[..]) } else { tn(one(n, stem)[..], n, ANAME[..]) }
