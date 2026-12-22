@@ -154,7 +154,7 @@ scroller(n int, wide bool = false) int, int:
 		if b != 0:
 			let B .= layout::BOXES[b]
 			if wide && layout::st(b).ovx >= style::OV_AUTO && B.sw > B.w - B.bl - B.br + 0.5: return m, b
-			if !wide && layout::st(b).ovy >= style::OV_AUTO && B.sh > B.h - B.bt - B.bb + 0.5: return m, b
+			if !wide && layout::st(b).ovy >= style::OV_AUTO && B.sh > B.h - B.bt - B.bb - B.low + 0.5: return m, b
 		m = up(m)
 	return 0, 0
 scrollby(n int, b int, dy real, dx real = 0.0):
@@ -218,23 +218,24 @@ grab(n int, kind int):
 	b := layout::boxof(n)
 	if b == 0: return
 	let B .= layout::BOXES[b]
-	view := (B.h - B.bt - B.bb) as real
+	view := (B.h - B.bt - B.bb - B.low) as real
 	content := max(B.sh as real, view)
-	btn := min(B.bar as real, view / 2.0)
+	btn := min(B.bar as real, view / 2.0); side := min(B.low as real, (B.w - B.bl - B.br - B.bar) as real / 2.0)
 	room := view - 2.0 * btn
 	th := min(max(room * view / content, 17.0), room)
 	x, y := layout::scrolled(b)
 	if kind == 7:
 		wide := (B.w - B.bl - B.br - B.bar) as real
-		all := max(B.sw as real, wide)
-		grip := min(max(wide * wide / all, 17.0), wide)
-		DRAGNODE = n; DRAGSIDE = true; DRAGY = MX; DRAGFROM = x; DRAGK = if wide > grip { (all - wide) / (wide - grip) } else { 0.0 }
+		all := max(B.sw as real, wide); track := wide - 2.0 * side
+		grip := min(max(track * wide / all, 17.0), track)
+		DRAGNODE = n; DRAGSIDE = true; DRAGY = MX; DRAGFROM = x; DRAGK = if track > grip { (all - wide) / (track - grip) } else { 0.0 }
 	else if kind == 8:
 		ox, oy := layout::origin(b)
 		wide := (B.w - B.bl - B.br - B.bar) as real
-		at := wide * (x / max(B.sw as real, 1.0))
+		at := side + (wide - 2.0 * side) * (x / max(B.sw as real, 1.0))
 		scrollby(n, b, 0.0, if MX / SC - ox - B.bl < at { -wide * 0.875 } else { wide * 0.875 })
 	else if kind == 1: DRAGNODE = n; DRAGSIDE = false; DRAGY = MY; DRAGFROM = y; DRAGK = if room > th { (content - view) / (room - th) } else { 0.0 }
+	else if kind == 9 || kind == 10: scrollby(n, b, 0.0, if kind == 9 { -40.0 } else { 40.0 })
 	else if kind == 3: scrollby(n, b, -40.0)
 	else if kind == 4: scrollby(n, b, 40.0)
 	else:
@@ -866,7 +867,7 @@ press(button int, clicks int, shift bool):
 	if button == 3: emit(CONTEXT, n); return
 	if button != 1: return
 	unmark()
-	if k >= 1 && k <= 4 || k == 7 || k == 8: grab(n, k); return
+	if k >= 1 && k <= 4 || k >= 7 && k <= 10: grab(n, k); return
 	DOWN = n
 	states(0, n, dom::ACTIVE)
 	f ~= n

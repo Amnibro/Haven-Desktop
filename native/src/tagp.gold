@@ -10,6 +10,7 @@ use hv_dom
 use hv_input
 use hv_layout
 use modals
+use mx
 use page
 use panels
 use prefs
@@ -217,22 +218,11 @@ bar(s core::Srv&):
 	if f != 0: page::fill(f, row[..]); page::show(f, if n > 0 { "flex" } else { "none" })
 	KIND = was; dom::DIRTY = 1
 	if was > 0 && was < 4: TAGS = hold
-patched(js const byte[:], raw const byte[:]) byte[>..]:
-	d json::Doc ~= json::Doc{}; r, e := json::parse(js, d)
-	if r < 0: return str(js)
-	o ~= str("{\"attachmentTags\":", if raw.len > 0 { raw } else { "[]" }); c ~= core::kids(d, r)
-	while c >= 0:
-		if json::name_of(d, c) != "attachmentTags": o.append(str(",", core::jq(json::name_of(d, c))[..], ":", core::node(d, c)[..])[..])
-		c = d.nodes[c].next
-	o.push('}'); o
 event(s core::Srv&, raw const byte[:]):
 	d json::Doc ~= json::Doc{}; r0, e := json::parse(raw, d)
 	if r0 < 0: return
 	r := if json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }; id := core::gi(d, r, "messageId"); t := core::node(d, json::member(d, r, "tags"))
-	for i s.msgs.len: if s.msgs[i].id == id: s.msgs[i].js = patched(s.msgs[i].js[..], t[..]); s.msgs[i].hw = 0.0
-	for i s.side.len: if s.side[i].id == id: s.side[i].js = patched(s.side[i].js[..], t[..])
-	for i s.pipm.len: if s.pipm[i].id == id: s.pipm[i].js = patched(s.pipm[i].js[..], t[..]); s.pipgen += 1
-	s.rev += 1; dom::DIRTY = 1
+	mx::edit(s, id, "attachmentTags", if t.len > 0 { t[..] } else { "[]" })
 fresh(d json::Doc&, r int) byte[>..]: core::node(d, json::member(d, json::element(d, r, 0), "tags"))
 step(s core::Srv&):
 	if s.ss.len == 0: return

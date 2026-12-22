@@ -1,0 +1,412 @@
+namespace bpart
+use core
+use e2e
+use hv_dom
+use hv_input
+use hv_layout
+use lprev
+use modals
+use mx
+use page
+use panels
+use pickers
+use tstamp
+use vfmt
+use view
+use vmsg
+use json
+use net.sio
+struct Wait { id int = -1, mid int = 0, kind int = 0, cid byte[>..] = [], was byte[>..] = [] }
+WAITS Wait[>..] ~= []
+OPENS int[>..] ~= []
+FORM byte[>..] ~= []
+FO ~= 0
+FA ~= -1
+TICK ~= 0
+ep(d json::Doc&, n int, k const byte[:]) byte[>..]: t := core::gs(d, n, k); vfmt::e(t[..])
+hex(d json::Doc&, n int, k const byte[:]) byte[>..]:
+	c := if core::obj(d, n) { json::member(d, n, k) } else { -1 }
+	if c >= 0 && (json::kind(d, c) == json::K_INT || json::kind(d, c) == json::K_NUM) { vmsg::hexcolor(core::gi(d, n, k)) } else { str("") }
+web(u const byte[:]) bool: l := vfmt::lower(u); starts_with(l[..], "http://") || starts_with(l[..], "https://")
+link(u const byte[:], inner const byte[:]) byte[>..]:
+	if !web(u): return str(inner)
+	str("<a href=\"", vfmt::e(u)[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">", inner, "</a>")
+img(u const byte[:], cls const byte[:], sealed bool, attrs const byte[:] = "alt=\"\"") byte[>..]:
+	if sealed && starts_with(u, "/uploads/"): return str("<img class=\"", cls, " e2e-img-pending\" data-e2e-src=\"", vfmt::e(u)[..], "\" ", attrs, ">")
+	if !web(u) && !starts_with(u, "/uploads/"): return str("")
+	str("<img class=\"", cls, "\" src=\"", vfmt::e(u)[..], "\" ", attrs, " loading=\"lazy\">")
+picture(s core::Srv&, u const byte[:], cls const byte[:], sealed bool) byte[>..]:
+	if lprev::masked(s, u): return lprev::veil(u, "")
+	c := str(cls, " chat-image"); img(u, c[..], sealed)
+glyph(t const byte[:], size int) byte[>..]:
+	name := t.len > 2 && t[0] == ':' && t[t.len - 1] == ':'; k := if name { vfmt::emote(t[1..t.len - 1]) } else { -1 }
+	url := if k >= 0 { str(vfmt::EMOTES[k].to[..]) } else if name { pick::named_url(t[1..t.len - 1]) } else { str("") }
+	if url.len == 0: return vfmt::e(t)
+	css := if size > 0 { str(" style=\"width:", size, "px;height:", size, "px\"") } else { str("") }
+	str("<img src=\"", vfmt::e(url[..])[..], "\" alt=\"", vfmt::e(t)[..], "\" class=\"custom-emoji\"", css[..], ">")
+face(d json::Doc&, n int, cls const byte[:]) byte[>..]:
+	nm := core::gs(d, json::member(d, n, "emoji"), "name")
+	if nm.len == 0: return str("")
+	str("<span class=\"", cls, "\">", glyph(nm[..], 18)[..], "</span>")
+kindof(d json::Doc&, n int) byte[>..]:
+	t := core::gs(d, n, "type")
+	if t.len > 0 { t } else { str(core::gi(d, n, "type")) }
+button(d json::Doc&, b int) byte[>..]:
+	st0 := core::gi(d, b, "style"); st := if st0 >= 1 && st0 <= 5 { st0 } else { 2 }; label := ep(d, b, "label"); off := core::gb(d, b, "disabled")
+	inner ~= face(d, b, "bot-btn-emoji"); if label.len > 0: inner.append(str("<span>", label[..], "</span>")[..])
+	if st == 5:
+		u := core::gs(d, b, "url")
+		if off || !web(u[..]): return str("<span class=\"bot-btn bot-btn-s5 disabled\">", inner[..], "</span>")
+		tip := page::t1("bot_parts.external_link", "url", u[..])
+		return str("<a class=\"bot-btn bot-btn-s5\" href=\"", vfmt::e(u[..])[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\" title=\"", vfmt::e(tip[..])[..], "\">", inner[..], "<span class=\"bot-btn-ext\" aria-hidden=\"true\">↗</span></a>")
+	str("<button type=\"button\" class=\"bot-btn bot-btn-s", st, "\" data-custom-id=\"", ep(d, b, "custom_id")[..], "\"", if off { " disabled" } else { "" }, ">", inner[..], "</button>")
+radio(d json::Doc&, r int) byte[>..]:
+	off := core::gb(d, r, "disabled"); o ~= str("<span class=\"bot-radio", if off { " disabled" } else { "" }, "\" role=\"radiogroup\" data-custom-id=\"", ep(d, r, "custom_id")[..], "\">"); c ~= core::kids(d, json::member(d, r, "options")); got ~= false
+	while c >= 0:
+		on := !got && core::gb(d, c, "default"); got = got || on
+		o.append(str("<button type=\"button\" class=\"bot-radio-opt\" role=\"radio\" aria-checked=\"", if on { "true" } else { "false" }, "\" data-value=\"", ep(d, c, "value")[..], "\"", if off { " disabled" } else { "" }, ">", face(d, c, "bot-radio-emoji")[..], "<span>", ep(d, c, "label")[..], "</span></button>")[..])
+		c = d.nodes[c].next
+	o.append("</span>"); o
+whole(d json::Doc&, n int, k const byte[:], def int) int: c := json::member(d, n, k); if c >= 0 && json::kind(d, c) == json::K_INT { core::gi(d, n, k) } else { def }
+choice(d json::Doc&, n int) byte[>..]:
+	lo := whole(d, n, "min_values", 1); hi := whole(d, n, "max_values", 1); multi := hi > 1 || lo == 0; first := core::kids(d, json::member(d, n, "options")); c ~= first; picked byte[>..] ~= []; count ~= 0
+	while c >= 0:
+		if core::gb(d, c, "default"): picked.append(if count > 0 { ", " } else { "" }); picked.append(core::gs(d, c, "label")[..]); count += 1
+		c = d.nodes[c].next
+	hint := core::gs(d, n, "placeholder"); ph := if count > 0 { picked } else if hint.len > 0 { hint } else { page::tr("bot_parts.select_placeholder") }; label := vfmt::e(ph[..])
+	if core::gb(d, n, "disabled"): return str("<div class=\"bot-select disabled\"><div class=\"bot-select-summary\"><span class=\"bot-select-label\">", label[..], "</span></div></div>")
+	o ~= str("<details class=\"bot-select\" data-custom-id=\"", ep(d, n, "custom_id")[..], "\" data-placeholder=\"", label[..], "\" data-min=\"", lo, "\" data-max=\"", hi, "\"", if multi { " data-multi=\"1\"" } else { "" }, "><summary class=\"bot-select-summary\"><span class=\"bot-select-label\">", label[..], "</span><span class=\"bot-select-caret\" aria-hidden=\"true\">▾</span></summary><div class=\"bot-select-menu\">")
+	c = first
+	while c >= 0:
+		v := ep(d, c, "value"); l := ep(d, c, "label"); about := ep(d, c, "description"); on := core::gb(d, c, "default"); tag := if multi { "label" } else { "button type=\"button\"" }
+		o.append(str("<", tag, " class=\"bot-select-option\" data-value=\"", v[..], "\" data-label=\"", l[..], "\">")[..])
+		if multi: o.append(str("<input type=\"checkbox\" value=\"", v[..], "\"", if on { " checked" } else if count >= hi { " disabled" } else { "" }, ">")[..])
+		o.append(str(face(d, c, "bot-select-emoji")[..], "<span class=\"bot-select-text\"><span>", l[..], "</span>")[..])
+		if about.len > 0: o.append(str("<small>", about[..], "</small>")[..])
+		o.append(if multi { "</span></label>" } else { "</span></button>" })
+		c = d.nodes[c].next
+	if multi: o.append(str("<div class=\"bot-select-foot\"><small>", vfmt::e(page::sub(page::t1("bot_parts.select_count", "min", str(lo)[..])[..], "max", str(hi)[..])[..])[..], "</small><button type=\"button\" class=\"bot-select-done\"", if count < lo { " disabled" } else { "" }, ">", vfmt::e(page::tr("bot_parts.select_done")[..])[..], "</button></div>")[..])
+	o.append("</div></details>"); o
+left(ms int) byte[>..]:
+	t := max(0, (ms + 999) / 1000); dd := t / 86400; h := t / 3600 % 24; m := t / 60 % 60; x := t % 60
+	hm := str(if dd > 0 { mx::two(h) } else { str(h) }, ":", mx::two(m)[..], ":", mx::two(x)[..])
+	if dd > 0 { str(dd, "d ", hm[..]) } else if h > 0 { hm } else { str(m, ":", mx::two(x)[..]) }
+find_widget(d json::Doc&, ws int, id const byte[:], inner bool) int:
+	c ~= core::kids(d, ws); hit ~= -1
+	while c >= 0:
+		if core::gs(d, c, "custom_id")[..] == id && !(inner && core::gs(d, c, "type")[..] == "table"): hit = c
+		c = d.nodes[c].next
+	hit
+restore(o byte[>..]&, part const byte[:], mark const byte[:], ids int[>..]&, d json::Doc&):
+	p ~= 0
+	while p < part.len:
+		i := find(part[p..part.len], mark)
+		if i < 0: break
+		a := p + i + mark.len as int; z ~= a
+		while z < part.len && part[z] >= '0' && part[z] <= '9': z += 1
+		v, ok := parse_int(part[a..z]); o.append(part[p..p + i])
+		if ok && v < ids.len: o.append(str("{{", ep(d, ids[v], "custom_id")[..], "}}")[..])
+		p = min(z + 1, part.len) as int
+	if p < part.len: o.append(part[p..part.len])
+recursive rich(s core::Srv&, text const byte[:], d json::Doc&, ws int, sealed bool, inner bool = false) byte[>..]:
+	cl := page::tr("common.copy"); sp := page::tr("app.messages.spoiler")
+	if core::kids(d, ws) < 0: return vfmt::format(text, cl[..], sp[..])
+	mark := str("bw", ((time() * 1000.0) as int * 7919) % 1000000007, "x"); ids int[>..] ~= []; t byte[>..] ~= []; i ~= 0
+	while i < text.len:
+		z := if starts_with(text[i..text.len], "{{") { find(text[i..text.len], "}}") } else { -1 }
+		w := if z > 2 { find_widget(d, ws, text[i + 2..i + z], inner) } else { -1 }
+		if w >= 0: t.append(str(mark[..], ids.len, "x")[..]); ids.push(w); i += z + 2
+		else: t.push(text[i]); i += 1
+	h := vfmt::format(t[..], cl[..], sp[..]); o byte[>..] ~= []; p ~= 0
+	while p < h.len:
+		if h[p] == '<':
+			stop0 := if starts_with(h[p..h.len], "<pre") { "</pre>" } else if starts_with(h[p..h.len], "<code") { "</code>" } else { ">" }
+			z0 := find(h[p..h.len], stop0); stop := if z0 < 0 { ">" } else { stop0 }; z := if z0 < 0 { find(h[p..h.len], stop) } else { z0 }
+			q := if z < 0 { h.len as int } else { p + z + stop.len as int }
+			restore(o, h[p..q], mark[..], ids, d); p = q
+		else if starts_with(h[p..h.len], mark[..]):
+			a := p + mark.len as int; z ~= a
+			while z < h.len && h[z] >= '0' && h[z] <= '9': z += 1
+			v, ok := parse_int(h[a..z]); if ok && v < ids.len: o.append(draw(s, d, ids[v], ws, sealed)[..])
+			p = min(z + 1, h.len) as int
+		else: o.push(h[p]); p += 1
+	o
+recursive table(s core::Srv&, d json::Doc&, w int, ws int, sealed bool) byte[>..]:
+	al byte[>..][>..] ~= []; a ~= core::kids(d, json::member(d, w, "align"))
+	while a >= 0: t, ok := json::as_string(d, a); al.push(str(if t == "center" || t == "right" { t } else { "" })); a = d.nodes[a].next
+	o ~= str("<table class=\"bot-table\">"); head := core::kids(d, json::member(d, w, "head"))
+	if head >= 0: o.append(str("<thead><tr>", cells(s, d, head, ws, sealed, al, "th")[..], "</tr></thead>")[..])
+	o.append("<tbody>"); r ~= core::kids(d, json::member(d, w, "rows"))
+	while r >= 0: o.append(str("<tr>", cells(s, d, core::kids(d, r), ws, sealed, al, "td")[..], "</tr>")[..]); r = d.nodes[r].next
+	o.append("</tbody></table>"); o
+recursive cells(s core::Srv&, d json::Doc&, first int, ws int, sealed bool, al byte[>..][>..]&, tag const byte[:]) byte[>..]:
+	o byte[>..] ~= []; c ~= first; i ~= 0
+	while c >= 0:
+		t, ok := json::as_string(d, c); at := if i < al.len && al[i].len > 0 { str(" style=\"text-align:", al[i][..], "\"") } else { str("") }; body := str(t)
+		o.append(str("<", tag, at[..], ">", rich(s, body[..], d, ws, sealed, true)[..], "</", tag, ">")[..]); c = d.nodes[c].next; i += 1
+	o
+recursive draw(s core::Srv&, d json::Doc&, w int, ws int, sealed bool) byte[>..]:
+	k := kindof(d, w); id := ep(d, w, "custom_id"); lb := ep(d, w, "label"); name := if lb.len > 0 { str(lb[..]) } else { str(id[..]) }; off := if core::gb(d, w, "disabled") { " disabled" } else { "" }
+	if k[..] == "2": return button(d, w)
+	if k[..] == "3": return choice(d, w)
+	if k[..] == "radio": return radio(d, w)
+	if k[..] == "divider": return str("<hr class=\"bot-divider\">")
+	if k[..] == "table": return table(s, d, w, ws, sealed)
+	if k[..] == "image":
+		u := core::gs(d, w, "url"); if lprev::masked(s, u[..]): return lb
+		tip := if lb.len > 0 { str(" title=\"", lb[..], "\"") } else { str("") }; at := str("style=\"--bot-pic:", core::node(d, json::member(d, w, "size"))[..], "em\" alt=\"", lb[..], "\"", tip[..])
+		pic := img(u[..], "bot-picture", sealed, at[..]); return if pic.len > 0 { pic } else { lb }
+	if k[..] == "toggle": return str("<input type=\"checkbox\" class=\"bot-toggle\" role=\"switch\" data-custom-id=\"", id[..], "\" aria-label=\"", name[..], "\" title=\"", name[..], "\"", if core::gb(d, w, "checked") { " checked" } else { "" }, off, ">")
+	if k[..] == "slider":
+		v := core::gi(d, w, "value")
+		return str("<span class=\"bot-slider\"><input type=\"range\" class=\"bot-slider-input\" data-custom-id=\"", id[..], "\" data-default=\"", v, "\" min=\"", core::gi(d, w, "min"), "\" max=\"", core::gi(d, w, "max"), "\" step=\"", core::gi(d, w, "step"), "\" value=\"", v, "\" aria-label=\"", name[..], "\" title=\"", name[..], "\"", off, "><output class=\"bot-slider-value\">", v, "</output></span>")
+	if k[..] == "countdown":
+		ends := tstamp::parse_iso(core::gs(d, w, "ends_at")[..])
+		return if ends <= 0 { str("") } else { str("<span class=\"bot-countdown\" data-ends=\"", ends, "000\"></span>") }
+	if k[..] == "progress":
+		top := if core::gi(d, w, "max") > 0 { core::gi(d, w, "max") } else { 100 }; v := min(max(core::gi(d, w, "value"), 0), top); c1 := hex(d, w, "color"); c2 := hex(d, w, "color2")
+		fill := if c1.len > 0 && c2.len > 0 { str(";--progress-fill:linear-gradient(90deg, ", c1[..], ", ", c2[..], ")") } else if c1.len > 0 { str(";--progress-fill:", c1[..]) } else { str("") }
+		return str("<span class=\"bot-progress\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"", top, "\" aria-valuenow=\"", v, "\" title=\"", v, " / ", top, "\" style=\"--progress:", v as real * 100.0 / top as real, "%", fill[..], "\"><span></span></span>")
+	str("")
+embed(s core::Srv&, d json::Doc&, e int, sealed bool) byte[>..]:
+	ws := json::member(d, e, "widgets"); c1 := hex(d, e, "color"); c2 := hex(d, e, "color2"); two := c1.len > 0 && c2.len > 0; au := json::member(d, e, "author"); ft := json::member(d, e, "footer")
+	tint := if two { str(" style=\"--embed-c:", c1[..], ";--embed-c2:", c2[..], "\"") } else if c1.len > 0 { str(" style=\"--embed-c:", c1[..], "\"") } else { str("") }
+	o ~= str("<div class=\"bot-embed", if two { " gradient" } else { "" }, "\"", tint[..], "><div class=\"bot-embed-main\">")
+	if core::obj(d, au): o.append(str("<div class=\"bot-embed-author\">", img(core::gs(d, au, "icon_url")[..], "bot-embed-author-icon", sealed)[..], link(core::gs(d, au, "url")[..], ep(d, au, "name")[..])[..], "</div>")[..])
+	tt := core::gs(d, e, "title"); ds := core::gs(d, e, "description")
+	if tt.len > 0: o.append(str("<div class=\"bot-embed-title\">", link(core::gs(d, e, "url")[..], rich(s, tt[..], d, ws, sealed)[..])[..], "</div>")[..])
+	if ds.len > 0: o.append(str("<div class=\"bot-embed-desc\">", rich(s, ds[..], d, ws, sealed)[..], "</div>")[..])
+	f ~= core::kids(d, json::member(d, e, "fields"))
+	if f >= 0:
+		o.append("<div class=\"bot-embed-fields\">")
+		while f >= 0:
+			v := core::gs(d, f, "value")
+			o.append(str("<div class=\"bot-embed-field", if core::gb(d, f, "inline") { " inline" } else { "" }, "\"><div class=\"bot-embed-field-name\">", ep(d, f, "name")[..], "</div><div class=\"bot-embed-field-value\">", rich(s, v[..], d, ws, sealed)[..], "</div></div>")[..]); f = d.nodes[f].next
+		o.append("</div>")
+	im := core::gs(d, json::member(d, e, "image"), "url"); if im.len > 0: o.append(picture(s, im[..], "bot-embed-image", sealed)[..])
+	iso := core::gs(d, e, "timestamp"); at := if iso.len > 0 { tstamp::parse_iso(iso[..]) } else { -1 }
+	if core::obj(d, ft) || at > 0:
+		o.append("<div class=\"bot-embed-footer\">")
+		if core::obj(d, ft): o.append(str(img(core::gs(d, ft, "icon_url")[..], "bot-embed-footer-icon", sealed)[..], "<span>", ep(d, ft, "text")[..], "</span>")[..])
+		if at > 0: o.append(str("<span class=\"bot-embed-time\">", tstamp::html(at, 'R')[..], "</span>")[..])
+		o.append("</div>")
+	o.append("</div>"); th := core::gs(d, json::member(d, e, "thumbnail"), "url"); if th.len > 0: o.append(picture(s, th[..], "bot-embed-thumb", sealed)[..])
+	o.append("</div>"); o
+html(s core::Srv&, id int, parts const byte[:]) byte[>..]:
+	if parts.len == 0: return str("")
+	d json::Doc ~= json::Doc{}; r, er := json::parse(parts, d)
+	if r < 0: return str("")
+	seal := core::gi(d, r, "sealed"); bad := core::gs(d, r, "error"); mark := if seal > 0 { str(" data-sealed-for=\"", seal, "\"") } else { str("") }
+	o ~= str("<div class=\"bot-parts\" data-bot-msg=\"", id, "\"", mark[..], ">"); e ~= core::kids(d, json::member(d, r, "embeds")); c ~= core::kids(d, json::member(d, r, "components"))
+	if bad.len > 0: o.append(str("<div class=\"bot-embed\"><div class=\"bot-embed-main\"><div class=\"bot-embed-desc\">", vfmt::e(page::t1("bot_parts.sealed_invalid", "error", bad[..])[..])[..], "</div></div></div>")[..])
+	while e >= 0: o.append(embed(s, d, e, seal > 0)[..]); e = d.nodes[e].next
+	while c >= 0:
+		o.append("<div class=\"bot-row\">"); x ~= core::kids(d, json::member(d, c, "components"))
+		while x >= 0: k := kindof(d, x); o.append((if k[..] == "3" { choice(d, x) } else if k[..] == "radio" { radio(d, x) } else if k[..] == "2" { button(d, x) } else { str("") })[..]); x = d.nodes[x].next
+		o.append("</div>"); c = d.nodes[c].next
+	o.append("</div>"); o
+unwrap(uid int, text byte[>..]&, parts byte[>..]&, bot bool) bool:
+	hit ~= false
+	if starts_with(text[..], "{") && find(text[..], "bot-message") > 0:
+		d json::Doc ~= json::Doc{}; r, er := json::parse(text[..], d)
+		if r >= 0 && core::gs(d, r, "haven")[..] == "bot-message":
+			em := json::member(d, r, "embeds"); cm := json::member(d, r, "components")
+			bad := if em >= 0 && json::kind(d, em) != json::K_ARR && json::kind(d, em) != json::K_NULL { "embeds must be an array" } else if cm >= 0 && json::kind(d, cm) != json::K_ARR && json::kind(d, cm) != json::K_NULL { "components must be an array" } else if json::count(d, em) > 10 { "A message can have up to 10 embeds" } else if json::count(d, cm) > 5 { "A message can have up to 5 rows of components" } else { "" }
+			es := if bad.len == 0 && json::count(d, em) > 0 { core::node(d, em) } else { str("[]") }; cs := if bad.len == 0 && json::count(d, cm) > 0 { core::node(d, cm) } else { str("[]") }
+			parts.clear(); if bad.len > 0 || es.len > 2 || cs.len > 2: parts.append(str("{\"embeds\":", es[..], ",\"components\":", cs[..], ",\"sealed\":", uid, if bad.len > 0 { ",\"error\":" } else { "" }, if bad.len > 0 { core::jq(bad) } else { str("") }, "}")[..])
+			t := core::gs(d, r, "content"); text.clear(); text.append(t[..]); hit = true
+	if !bot || find(text[..], "/uploads/") < 0: return hit
+	o byte[>..] ~= []; a ~= 0; warn := page::tr("bot_parts.file_not_encrypted")
+	for k text.len + 1:
+		if k < text.len && text[k] != '\n': continue
+		if a > 0: o.push('\n')
+		o.append(if find(text[a..k], "/uploads/") >= 0 && !core::is_sealed(text[a..k]) { warn[..] } else { text[a..k] }); a = k + 1
+	text.clear(); text.append(o[..]); hit
+host(n int) int: dom::up_cls(n, "bot-parts")
+attrint(n int, k const byte[:]) int: v, ok := parse_int(dom::attrv(n, k)); if ok { v as int } else { 0 }
+send(s core::Srv&, el int, vals const byte[:], label const byte[:], val const byte[:]):
+	h := host(el); mid := attrint(h, "data-bot-msg"); cid := str(dom::attrv(el, "data-custom-id")); sf := attrint(h, "data-sealed-for"); was := str(dom::attrv(el, "data-was"))
+	if h == 0 || mid == 0 || cid.len == 0 || s.ss.len == 0 || (val.len == 0 && dom::iscls(el, "busy")): return
+	if val.len == 0: page::cls(el, "busy", true)
+	if label.len > 0 && dom::iscls(el, "bot-select"): page::text(dom::firstcls(el, "bot-select-label"), label)
+	tail := str(core::jq(cid[..])[..], if vals.len > 0 { ",\"values\":" } else { "" }, vals, if val.len > 0 { ",\"value\":" } else { "" }, val, "}"); body ~= str("{\"messageId\":", mid, ",\"customId\":", tail[..])
+	if sf > 0:
+		shut := close_for(s, sf, str("{\"custom_id\":", tail[..])[..])
+		if shut.len == 0: settle(s, mid, 0, cid[..], was[..], page::tr("bot_parts.no_key")[..]); return
+		body = str("{\"messageId\":", mid, ",\"sealed\":", core::jq(shut[..])[..], "}")
+	WAITS.push(Wait{id: net::sio_call(s.ss[0], "bot-interaction", body[..]), mid: mid, kind: 0, cid: cid, was: was}); dom::DIRTY = 1
+close_for(s core::Srv&, uid int, text const byte[:]) byte[>..]:
+	p := core::find_peer(s, uid)
+	if p < 0 || s.peers[p].pub.len == 0: return str("")
+	c, ok := e2e::seal(s.keys, text, s.peers[p].pub[..], s.peers[p].ek[..]); if ok { c } else { str("") }
+pick_radio(g int, v const byte[:]):
+	l int[>..] ~= []; modal::all(g, "bot-radio-opt", l)
+	for i l.len: page::attr(l[i], "aria-checked", if dom::attrv(l[i], "data-value") == v { "true" } else { "false" })
+settle(s core::Srv&, mid int, kind int, cid const byte[:], was const byte[:], err const byte[:], held bool = false):
+	if err.len > 0: panels::toast(err, "error")
+	hs int[>..] ~= []; modal::all(page::ROOT, if kind == 1 { "role-menu-btn" } else { "bot-parts" }, hs)
+	if kind == 1:
+		for i hs.len: if dom::attrv(hs[i], "data-role-id") == cid && attrint(hs[i], "data-msg-id") == mid: page::noattr(hs[i], "disabled")
+		role, ok := parse_int(cid); if err.len == 0 && ok: mx::own_role(s, role as int, held)
+		dom::DIRTY = 1; return
+	for i hs.len:
+		if attrint(hs[i], "data-bot-msg") != mid: continue
+		el := view::seek(hs[i], "data-custom-id", cid)
+		if el == 0: continue
+		page::cls(el, "busy", false)
+		if dom::iscls(el, "bot-select"): page::text(dom::firstcls(el, "bot-select-label"), dom::attrv(el, "data-placeholder"))
+		if err.len == 0: continue
+		if dom::iscls(el, "bot-toggle"): page::flag(el, "checked", !dom::hasattr(el, "checked"))
+		else if dom::iscls(el, "bot-radio"): pick_radio(el, was)
+		else if dom::iscls(el, "bot-slider-input"): df := str(dom::attrv(el, "data-default")); hin::setvalue(el, df[..]); slid(el)
+	dom::DIRTY = 1
+slid(n int): o := dom::NODES[n].next as int; v := hin::value(n); if o != 0: page::text(o, v[..]); dom::DIRTY = 1
+tally(sel int):
+	l int[>..] ~= []; modal::all(sel, "bot-select-option", l); n ~= 0; boxes int[>..] ~= []
+	for i l.len: b := dom::NODES[l[i]].first as int; boxes.push(b); if dom::hasattr(b, "checked"): n += 1
+	lo := attrint(sel, "data-min"); hi := attrint(sel, "data-max"); page::flag(dom::firstcls(sel, "bot-select-done"), "disabled", n < lo || n > hi)
+	for i boxes.len: if !dom::hasattr(boxes[i], "checked"): page::flag(boxes[i], "disabled", n >= hi)
+	dom::DIRTY = 1
+shutall(n int):
+	i ~= OPENS.len - 1
+	while i >= 0:
+		if !dom::valid(OPENS[i]): remove_at(OPENS, i)
+		else if n == 0 || !dom::inside(n, OPENS[i]): page::noattr(OPENS[i], "open"); page::cls(OPENS[i], "drop-up", false); remove_at(OPENS, i); dom::DIRTY = 1
+		i -= 1
+place(n int):
+	sm := dom::firstcls(n, "bot-select-summary"); mn := dom::firstcls(n, "bot-select-menu"); b := layout::boxof(mn)
+	if sm == 0 || mn == 0 || b == 0: return
+	r := modal::rectof(sm); q := modal::rectof(mn); rx, ry := layout::reach(b); full := q[3] - q[1] + ry; under := page::TALL as real - r[3] - 12.0; over := r[1] - 12.0; up := over > under && under < min(full, 280.0)
+	room := page::WIDE as real - r[0] - 12.0; mh := str(max(min(if up { over } else { under }, 280.0), 120.0) as int, "px"); mw := if q[2] - q[0] + rx > room + 0.5 { str(max(room, 160.0) as int, "px") } else { str("") }
+	page::cls(n, "drop-up", up); page::setstyle(mn, "max-height", mh[..]); if mw.len > 0: page::setstyle(mn, "max-width", mw[..])
+click(s core::Srv&, n int) bool:
+	if FO != 0 && dom::inside(n, FO):
+		if dom::up_attr(n, "data-bot-modal") != 0: close(s)
+		else if dom::up_cls(n, "btn-accent") != 0: submit(s)
+		return true
+	shutall(n)
+	if host(n) == 0: return false
+	bt := dom::up_cls(n, "bot-btn"); if bt != 0 && dom::hasattr(bt, "data-custom-id"): if !dom::hasattr(bt, "disabled"): send(s, bt, "", "", "")
+	if bt != 0: return dom::hasattr(bt, "data-custom-id")
+	tb := dom::up_cls(n, "bot-radio-opt"); g := if tb != 0 { dom::up_cls(tb, "bot-radio") } else { 0 }
+	if g != 0:
+		if dom::hasattr(tb, "disabled") || dom::attrv(tb, "aria-checked") == "true": return true
+		l int[>..] ~= []; modal::all(g, "bot-radio-opt", l); was byte[>..] ~= []; for i l.len: if dom::attrv(l[i], "aria-checked") == "true": was = str(dom::attrv(l[i], "data-value"))
+		v := str(dom::attrv(tb, "data-value")); page::attr(g, "data-was", was[..]); pick_radio(g, v[..]); send(s, g, str("[", core::jq(v[..])[..], "]")[..], "", ""); return true
+	sel := dom::up_cls(n, "bot-select"); if sel == 0: return dom::iscls(n, "bot-toggle") || dom::iscls(n, "bot-slider-input")
+	if dom::tagname(sel) != "details": return true
+	if dom::up_cls(n, "bot-select-summary") != 0:
+		on := !dom::hasattr(sel, "open"); if on: page::attr(sel, "open", ""); OPENS.push(sel) else: shutall(0)
+		dom::DIRTY = 1; return true
+	op := dom::up_cls(n, "bot-select-option"); multi := dom::attrv(sel, "data-multi") == "1"
+	if op != 0 && !multi: v := str(dom::attrv(op, "data-value")); lb := str(dom::attrv(op, "data-label")); shutall(0); send(s, sel, str("[", core::jq(v[..])[..], "]")[..], lb[..], ""); return true
+	dn := dom::up_cls(n, "bot-select-done")
+	if dn != 0 && !dom::hasattr(dn, "disabled"):
+		l int[>..] ~= []; modal::all(sel, "bot-select-option", l); vs ~= str("["); ls byte[>..] ~= []
+		for i l.len:
+			if !dom::hasattr(dom::NODES[l[i]].first as int, "checked"): continue
+			if vs.len > 1: vs.push(','); ls.append(", ")
+			vs.append(core::jq(dom::attrv(l[i], "data-value"))[..]); ls.append(dom::attrv(l[i], "data-label"))
+		vs.push(']'); shutall(0); send(s, sel, vs[..], ls[..], "")
+	true
+changed(s core::Srv&, n int, done bool = false) bool:
+	if host(n) == 0: return false
+	if dom::iscls(n, "bot-slider-input"): slid(n); v := hin::value(n); if done: send(s, n, "", "", v[..])
+	else if dom::iscls(n, "bot-toggle"): send(s, n, "", "", if dom::hasattr(n, "checked") { "true" } else { "false" })
+	else if dom::up_cls(n, "bot-select") != 0: tally(dom::up_cls(n, "bot-select"))
+	else: return false
+	true
+bound(d json::Doc&, n int, k const byte[:], top int) bool: core::gs(d, n, k).len <= top
+checked(raw const byte[:], err byte[>..]&) byte[>..]:
+	d json::Doc ~= json::Doc{}; r, er := json::parse(raw, d); none byte[>..] ~= []
+	if r < 0 || !core::obj(d, r): err.append(page::tr("platform.e2e.unable_to_decrypt")[..]); return none
+	rows := json::member(d, r, "components"); n := json::count(d, rows)
+	why ~= if core::gs(d, r, "custom_id").len == 0 { "modal.custom_id is required" } else if core::gs(d, r, "title").len == 0 { "modal.title is required" } else if !bound(d, r, "title", 45) { "modal.title is longer than 45 characters" } else if n < 1 || n > 5 { "modal.components needs 1 to 5 action rows" } else { "" }
+	c ~= if why.len == 0 { core::kids(d, rows) } else { -1 }
+	while c >= 0 && why.len == 0:
+		x := core::kids(d, json::member(d, c, "components"))
+		why = if core::gi(d, c, "type") != 1 || json::count(d, json::member(d, c, "components")) != 1 || core::gi(d, x, "type") != 4 { "modal.components must be action rows holding one text input" } else if core::gs(d, x, "custom_id").len == 0 { "custom_id is required" } else if core::gs(d, x, "label").len == 0 || !bound(d, x, "label", 45) || !bound(d, x, "placeholder", 100) { "label is required (max 45 characters)" } else { "" }; c = d.nodes[c].next
+	if why.len > 0: err.append(why); return none
+	str(raw)
+begin(s core::Srv&):
+	raw ~= str(s.form[..]); s.form.clear(); d json::Doc ~= json::Doc{}; r, er := json::parse(raw[..], d)
+	if r < 0: return
+	seal := core::gs(d, r, "sealed"); from := core::gs(d, r, "from"); id := core::gs(d, r, "formId"); bot := core::gi(d, r, "botId")
+	if seal.len > 0:
+		p := core::find_peer(s, bot); bad byte[>..] ~= []; plain byte[>..] ~= []
+		if p >= 0: t, ok := e2e::open(s.keys, seal[..], s.peers[p].pub[..]); if ok: plain = t
+		good := checked(plain[..], bad)
+		if bad.len > 0: panels::toast(page::t1("bot_parts.form_unreadable", "error", bad[..])[..], "error"); return
+		raw = str("{\"formId\":", core::jq(id[..])[..], ",\"from\":", core::jq(from[..])[..], ",\"sealedFor\":", bot, ",", good[1..])
+	show(s, raw[..])
+show(s core::Srv&, raw const byte[:]):
+	d json::Doc ~= json::Doc{}; r, er := json::parse(raw, d); rows := json::member(d, r, "components")
+	if core::gs(d, r, "formId").len == 0 || rows < 0 || json::kind(d, rows) != json::K_ARR: return
+	close(s); FORM = str(raw); nm := core::gs(d, r, "from"); from := if nm.len > 0 { nm } else { page::tr("bot_parts.modal_a_bot") }
+	o ~= str("<form class=\"modal bot-modal\"><p class=\"bot-modal-from\">", vfmt::e(page::t1("bot_parts.modal_from", "name", from[..])[..])[..], "</p><h3 style=\"margin-top:0\">", ep(d, r, "title")[..], "</h3>"); c ~= core::kids(d, rows); i ~= 0; vals byte[>..][>..] ~= []
+	while c >= 0:
+		x := core::kids(d, json::member(d, c, "components")); c = d.nodes[c].next
+		if x < 0 || core::gi(d, x, "type") != 4: continue
+		most := core::gi(d, x, "max_length"); least := core::gi(d, x, "min_length"); req := core::gb(d, x, "required"); ph := ep(d, x, "placeholder"); vals.push(core::gs(d, x, "value"))
+		at ~= str("id=\"bot-modal-", i, "\" class=\"settings-text-input\" dir=\"auto\" data-custom-id=\"", ep(d, x, "custom_id")[..], "\" maxlength=\"", if most > 0 { most } else { 4000 }, "\"")
+		if least > 0: at.append(str(" minlength=\"", least, "\"")[..])
+		if req: at.append(" required")
+		if ph.len > 0: at.append(str(" placeholder=\"", ph[..], "\"")[..])
+		o.append(str("<label class=\"bot-modal-label\" for=\"bot-modal-", i, "\">", ep(d, x, "label")[..], if req { " <span class=\"bot-modal-required\" aria-hidden=\"true\">*</span>" } else { "" }, "</label>")[..])
+		o.append((if core::gi(d, x, "style") == 2 { str("<textarea ", at[..], " rows=\"4\"></textarea>") } else { str("<input type=\"text\" ", at[..], ">") })[..]); i += 1
+	o.append(str("<p class=\"bot-modal-note\">", vfmt::e(page::t1("bot_parts.modal_warning", "name", from[..])[..])[..], "</p><p class=\"bot-modal-error\" role=\"alert\" hidden></p><div class=\"modal-actions\" style=\"margin-top:12px\"><button type=\"button\" class=\"btn-sm\" data-bot-modal=\"cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button type=\"submit\" class=\"btn-sm btn-accent\">", vfmt::e(page::tr("bot_parts.modal_submit")[..])[..], "</button></div></form>")[..])
+	FO = view::made("div", "", "modal-overlay bot-modal-overlay", o[..]); page::setstyle(FO, "display", "flex"); dom::before(view::body(), FO, 0)
+	for k vals.len: hin::setvalue(page::el(str("bot-modal-", k)[..]), vals[k][..])
+	if vals.len > 0: hin::focus(page::el("bot-modal-0"), false)
+	dom::DIRTY = 1
+close(s core::Srv&) bool:
+	if FO == 0: return false
+	if dom::valid(FO): dom::detach(FO); dom::drop(FO)
+	FO = 0; FA = -1; FORM.clear(); hin::focus(page::el("message-input"), false); dom::DIRTY = 1; true
+fail(t const byte[:]): n := dom::firstcls(FO, "bot-modal-error"); page::text(n, t); page::noattr(n, "hidden"); page::flag(dom::firstcls(FO, "btn-accent"), "disabled", false); dom::DIRTY = 1
+submit(s core::Srv&):
+	if FO == 0 || FA >= 0 || s.ss.len == 0: return
+	d json::Doc ~= json::Doc{}; r, er := json::parse(FORM[..], d); fs ~= str("["); i ~= 0; c ~= core::kids(d, json::member(d, r, "components")); sf := core::gi(d, r, "sealedFor")
+	while c >= 0:
+		x := core::kids(d, json::member(d, c, "components")); c = d.nodes[c].next
+		if x < 0 || core::gi(d, x, "type") != 4: continue
+		v := hin::value(page::el(str("bot-modal-", i)[..])); lb := core::gs(d, x, "label"); least := core::gi(d, x, "min_length"); blank := vfmt::trim(v[..]).len == 0
+		if blank && core::gb(d, x, "required"): fail(str(lb[..], " is required")[..]); return
+		if !blank && v.len < least: fail(str(lb[..], " needs at least ", least, " characters")[..]); return
+		if i > 0: fs.push(',')
+		fs.append(str("{\"custom_id\":", core::jq(core::gs(d, x, "custom_id")[..])[..], ",\"value\":", core::jq(v[..])[..], "}")[..]); i += 1
+	fs.push(']'); id := core::jq(core::gs(d, r, "formId")[..]); body ~= str("{\"formId\":", id[..], ",\"fields\":", fs[..], "}")
+	if sf > 0:
+		shut := close_for(s, sf, str("{\"custom_id\":", core::jq(core::gs(d, r, "custom_id")[..])[..], ",\"fields\":", fs[..], "}")[..])
+		if shut.len == 0: fail(page::tr("bot_parts.no_key")[..]); return
+		body = str("{\"formId\":", id[..], ",\"sealed\":", core::jq(shut[..])[..], "}")
+	page::flag(dom::firstcls(FO, "btn-accent"), "disabled", true); FA = net::sio_call(s.ss[0], "submit-bot-modal", body[..])
+submitted(s core::Srv&, n int) bool:
+	if FO != 0 && dom::inside(n, FO): if dom::tagname(n) != "textarea": submit(s)
+	else: return changed(s, n, true)
+	true
+role_click(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "role-menu-btn")
+	if b == 0 || dom::up_cls(b, "role-menu-widget") == 0: return false
+	if dom::hasattr(b, "disabled") || s.ss.len == 0: return true
+	mid := attrint(b, "data-msg-id"); rid := str(dom::attrv(b, "data-role-id")); page::attr(b, "disabled", "")
+	WAITS.push(Wait{id: net::sio_call(s.ss[0], "toggle-self-role", str("{\"messageId\":", mid, ",\"roleId\":", rid[..], ",\"held\":", if dom::iscls(b, "held") { "false" } else { "true" }, "}")[..]), mid: mid, kind: 1, cid: rid}); dom::DIRTY = 1; true
+countdowns():
+	l int[>..] ~= []; modal::all(page::ROOT, "bot-countdown", l); now := (time() * 1000.0) as int
+	for i l.len: v, ok := parse_int(dom::attrv(l[i], "data-ends")); if ok: page::text(l[i], left(v as int - now)[..])
+step(s core::Srv&):
+	if s.form.len > 0: begin(s)
+	if FO != 0 && !dom::valid(FO): FO = 0; FA = -1
+	b byte[>..] ~= []
+	if FA >= 0 && s.ss.len > 0 && net::sio_ack(s.ss[0], FA, b):
+		FA = -1; d json::Doc ~= json::Doc{}; r, er := json::parse(b[..], d); bad := core::gs(d, json::element(d, r, 0), "error")
+		if bad.len > 0: fail(bad[..]) else: close(s)
+	i ~= WAITS.len - 1
+	while i >= 0 && s.ss.len > 0:
+		ans byte[>..] ~= []
+		if net::sio_ack(s.ss[0], WAITS[i].id, ans):
+			w := WAITS[i]; remove_at(WAITS, i); d json::Doc ~= json::Doc{}; r, er := json::parse(ans[..], d); r0 := json::element(d, r, 0); bad := core::gs(d, r0, "error")
+			settle(s, w.mid, w.kind, w.cid[..], w.was[..], bad[..], core::gb(d, r0, "held"))
+		i -= 1
+	for k OPENS.len: if dom::valid(OPENS[k]): place(OPENS[k])
+	now := time() as int; if now != TICK: TICK = now; countdowns()

@@ -1,0 +1,347 @@
+into rpick.he
+lang he
+namespace rpick
+use std, json
+
+```he
+use bpart
+use core
+use hv_dom
+use hv_input
+use hv_layout
+use modals
+use page
+use panels
+use pickers
+use prefs
+use vfmt
+use view
+use vmsg
+ROW ~= 0
+FULL ~= 0
+EDITOR ~= 0
+CHOOSE ~= 0
+ANCHOR ~= 0
+HOLD ~= 0
+MID ~= 0
+SLOT ~= -1
+SLOTS byte[>..][>..] ~= []
+FITS ~= 0
+KNOWN ~= 0
+BLOOM bool[>..] ~= []
+named(e const byte[:]) bool: e.len > 2 && e[0] == ':' && e[e.len - 1] == ':'
+usable(e const byte[:]) bool: !named(e) || pick::named_url(e[1..e.len - 1]).len > 0
+face(e const byte[:], px int) byte[>..]: if named(e) { bpart::glyph(e, px) } else { vfmt::e(pick::toned(e)[..]) }
+title(e const byte[:], all bool) byte[>..]: if named(e) { vfmt::e(e) } else { vfmt::e(pick::word(e, all)[..]) }
+live(n int, c const byte[:]) bool: n != 0 && dom::valid(n) && dom::NODES[n].tag != 0 && dom::iscls(n, c)
+usage(s core::Srv&, add const byte[:] = "") byte[>..][>..]:
+	raw := prefs::get(s, "reaction-usage", "")
+	ks byte[>..][>..] ~= []; ns int[>..] ~= []; idx int[>..] ~= []; o byte[>..][>..] ~= []; hit ~= add.len == 0
+	for p split(raw[..], ' '):
+		k := rfind(p, "=")
+		if k <= 0: continue
+		v, ok := parse_int(p[k + 1..p.len])
+		if !ok || v <= 0: continue
+		mine := p[0..k] == add
+		hit = hit || mine
+		ks.push(str(p[0..k])); ns.push(if mine { v as int + 1 } else { v as int })
+	if !hit: ks.push(str(add)); ns.push(1)
+	if add.len > 0:
+		w byte[>..] ~= []
+		for i ks.len: w.append(str(ks[i][..], "=", ns[i], " ")[..])
+		prefs::set(s, "reaction-usage", w[..])
+	for i ks.len:
+		at ~= idx.len
+		while at > 0 && (ns[idx[at - 1]] < ns[i] || (ns[idx[at - 1]] == ns[i] && pick::before(ks[i][..], ks[idx[at - 1]][..]))): at -= 1
+		insert_at(idx, at, i)
+	for i idx: o.push(copy(ks[i]))
+	o
+quick(s core::Srv&) byte[>..][>..]:
+	raw := prefs::get(s, "quick-emojis", "")
+	o byte[>..][>..] ~= []
+	if raw.len > 0:
+		for p split(raw[..], ' '): if p.len > 0: o.push(str(p))
+		if o.len == 8: return o
+		o.clear()
+	pick::favs(s)
+	top ~= pick::mine()
+	if top.len == 0: top = usage(s)
+	for e top: if usable(e[..]): pick::add(o, e[..])
+	for e ["👍", "👎", "😂", "❤️", "🔥", "💯", "😮", "😢"]: pick::add(o, e)
+	while o.len > 8: remove_at(o, o.len - 1)
+	o
+hang(at int, cls const byte[:], css const byte[:]) int:
+	n := dom::element("div")
+	page::attr(n, "class", cls)
+	page::attr(n, "style", str("visibility:hidden;", css)[..])
+	dom::before(at, n, 0)
+	n
+drop(n int):
+	if n == 0 || !dom::valid(n) || dom::NODES[n].tag == 0: return
+	dom::detach(n); dom::release(n); dom::DIRTY = 1
+unchoose():
+	if live(CHOOSE, "emoji-chooser"): drop(CHOOSE)
+	CHOOSE = 0; ANCHOR = 0
+shut() bool:
+	hit := ROW != 0 || FULL != 0 || EDITOR != 0
+	if live(HOLD, "showing-picker"): dom::cls(HOLD, "showing-picker", false)
+	if live(ROW, "reaction-picker"): drop(ROW)
+	if live(FULL, "reaction-full-picker"): drop(FULL)
+	if live(EDITOR, "quick-emoji-editor"): drop(EDITOR)
+	ROW = 0; FULL = 0; EDITOR = 0; HOLD = 0; MID = 0; SLOT = -1; FITS = FITS & 8
+	hit
+reset(): ROW = 0; FULL = 0; EDITOR = 0; CHOOSE = 0; ANCHOR = 0; HOLD = 0; MID = 0; SLOT = -1; FITS = 0
+floating(n int) bool:
+	t := dom::up_cls(n, "thread-panel")
+	dom::up_cls(n, "dm-pip-panel") != 0 || (t != 0 && dom::iscls(t, "pip"))
+rowbox(s core::Srv&):
+	q := quick(s)
+	o byte[>..] ~= []
+	for e q: o.append(str("<button class=\"reaction-pick-btn\" data-emoji=\"", vfmt::e(e[..])[..], "\" title=\"", title(e[..], true)[..], "\">", face(e[..], 20)[..], "</button>")[..])
+	o.append(str("<button class=\"reaction-pick-btn reaction-more-btn\" title=\"", pick::tr("emoji.all_emojis_title")[..], "\">⋯</button><span class=\"reaction-pick-sep\">|</span><button class=\"reaction-pick-btn reaction-gear-btn\" title=\"", pick::tr("emoji.customize_quick_title")[..], "\">⚙️</button>")[..])
+	pip := floating(HOLD)
+	dom::cls(HOLD, "showing-picker", true)
+	ROW = hang(if pip { view::body() } else { HOLD }, "reaction-picker", if pip { "position:fixed;z-index:100020;left:auto;bottom:auto" } else { "" })
+	page::fill(ROW, o[..])
+	FITS = FITS | 1; dom::DIRTY = 1
+row(s core::Srv&, holder int, id int):
+	same := ROW != 0 && HOLD == holder
+	shut()
+	if same || holder == 0: return
+	w := vmsg::me(s); r := vmsg::room(s, w)
+	if !r.react && !r.dm && dom::upid(holder, "dm-pip-messages") == 0: panels::toast(page::tr("channel_functions.reactions_disabled")[..], "info"); return
+	if !pick::LOADED: pick::load()
+	pick::fetch(s)
+	MID = id; HOLD = holder
+	rowbox(s)
+send(s core::Srv&, e const byte[:]):
+	k := str(e); id := MID
+	shut()
+	core::react(s, id, pick::toned(k[..])[..], true)
+	usage(s, k[..])
+has(list byte[>..][>..]&, e const byte[:]) bool:
+	for x list: if x[..] == e: return true
+	false
+span(c int) byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	for i pick::FROM[c]..pick::FROM[c + 1]: o.push(copy(pick::ITEMS[i]))
+	o
+section(o byte[>..]&, name const byte[:], items byte[>..][>..]&, px int):
+	if items.len == 0: return
+	o.append(str("<div class=\"reaction-full-category\">", pick::catname(name)[..], "</div><div class=\"reaction-full-row\">")[..])
+	for e items: o.append(str("<button class=\"reaction-full-btn", if px == 0 && pick::faved(e[..]) { " emoji-fav" } else { "" }, "\" data-emoji=\"", vfmt::e(e[..])[..], "\" title=\"", title(e[..], true)[..], "\">", face(e[..], px)[..], "</button>")[..])
+	o.append("</div>")
+grid(raw const byte[:]):
+	box := view::classed(FULL, "reaction-full-grid")
+	q := pick::low(vfmt::trim(raw))
+	o byte[>..] ~= []
+	if q.len == 0:
+		fv := pick::mine(); cu := pick::custom()
+		section(o, "Favorites", fv, 0)
+		section(o, "Custom", cu, 0)
+		for c pick::NAMES.len:
+			it := span(c)
+			section(o, pick::NAMES[c][..], it, 0)
+	else:
+		hit := pick::found(q[..]); cu byte[>..][>..] ~= []; own := pick::custom()
+		for e own: if find("custom", q[..]) >= 0 || find(pick::low(e[1..e.len - 1])[..], q[..]) >= 0: cu.push(copy(e))
+		section(o, "Custom", cu, 0)
+		for c pick::NAMES.len:
+			all := find(pick::low(pick::NAMES[c][..])[..], q[..]) >= 0; it := span(c); some byte[>..][>..] ~= []
+			for e it: if all || has(hit, e[..]): some.push(copy(e))
+			section(o, pick::NAMES[c][..], some, 0)
+		if o.len == 0: o.append(str("<p class=\"muted-text\" style=\"padding:12px;font-size:0.75rem;text-align:center\">", pick::tr("emoji.no_results")[..], "</p>")[..])
+	page::fill(box, o[..])
+	dom::DIRTY = 1
+panel(s core::Srv&):
+	if live(FULL, "reaction-full-picker"): drop(FULL)
+	if live(EDITOR, "quick-emoji-editor"): drop(EDITOR)
+	EDITOR = 0; pick::favs(s)
+	FULL = hang(view::body(), "reaction-full-picker", "position:fixed;z-index:100020;bottom:auto;right:auto")
+	page::fill(FULL, str("<div class=\"reaction-full-search\"><input type=\"text\" class=\"reaction-full-search-input\" placeholder=\"", pick::tr("reactions.search_placeholder")[..], "\"></div><div class=\"reaction-full-grid\"></div>")[..])
+	grid("")
+	hin::focus(view::classed(FULL, "reaction-full-search-input"), false)
+	FITS = FITS | 2
+slots():
+	o byte[>..] ~= []
+	for i SLOTS.len: o.append(str("<button class=\"reaction-pick-btn quick-emoji-slot", if i == SLOT { " active" } else { "" }, "\" data-slot=\"", i, "\" title=\"", title(SLOTS[i][..], true)[..], "\">", face(SLOTS[i][..], 20)[..], "</button>")[..])
+	page::fill(view::classed(EDITOR, "quick-emoji-slots"), o[..])
+	dom::DIRTY = 1
+choices():
+	o byte[>..] ~= []; cu := pick::custom()
+	section(o, "Custom", cu, 22)
+	for c pick::NAMES.len:
+		it := span(c)
+		section(o, pick::NAMES[c][..], it, 22)
+	page::fill(view::classed(EDITOR, "reaction-full-grid"), o[..])
+editor(s core::Srv&, fresh bool = true):
+	if live(FULL, "reaction-full-picker"): drop(FULL)
+	if live(EDITOR, "quick-emoji-editor"): drop(EDITOR)
+	FULL = 0
+	if fresh: SLOTS = quick(s); SLOT = -1
+	pip := floating(HOLD)
+	EDITOR = hang(if pip { view::body() } else { HOLD }, "quick-emoji-editor reaction-full-picker", if pip { "position:fixed;z-index:100021;left:auto;bottom:auto" } else { "" })
+	page::fill(EDITOR, str("<div class=\"reaction-full-category\">", pick::tr("emoji.customize_quick_title")[..], "</div><p class=\"muted-text\" style=\"font-size:0.6875rem;padding:0 8px 6px;margin:0\">", pick::tr("emoji.customize_quick_hint")[..], "</p><div class=\"quick-emoji-slots\"></div><div class=\"reaction-full-grid\" style=\"max-height:180px\"></div><button class=\"btn-sm quick-emoji-reset\" style=\"margin:8px 8px 0;width:calc(100% - 16px)", if prefs::get(s, "quick-emojis", "").len > 0 { "" } else { ";display:none" }, "\">", pick::tr("emoji.customize_quick_reset")[..], "</button><button class=\"btn-sm btn-accent quick-emoji-done\" style=\"margin:8px;width:calc(100% - 16px)\">", pick::tr("modals.common.done")[..], "</button>")[..])
+	slots(); choices()
+	FITS = FITS | 4
+	dom::DIRTY = 1
+unsee(e const byte[:], seen byte[>..][>..]&) bool:
+	k := (hash(e) as int) & 65535
+	if BLOOM[k] && has(seen, e): return false
+	BLOOM[k] = true; seen.push(str(e))
+	true
+near(e const byte[:], q const byte[:], hit byte[>..][>..]&) bool:
+	if q.len == 0: return true
+	if !named(e): return has(hit, e)
+	t ~= pick::low(e[1..e.len - 1])
+	for i t.len: if t[i] == '_': t[i] = ' '
+	for i pick::CN.len: if pick::CN[i][..] == e[1..e.len - 1]: t.append(" "); t.append(pick::BW[i][..])
+	find(t[..], q) >= 0
+bunch(o byte[>..]&, name const byte[:], items byte[>..][>..]&, q const byte[:], hit byte[>..][>..]&, seen byte[>..][>..]&):
+	first ~= true
+	for e items:
+		if !near(e[..], q, hit) || !unsee(e[..], seen): continue
+		if first: o.append(str("<div class=\"emoji-chooser-label\">", pick::catname(name)[..], "</div>")[..]); first = false
+		o.append(str("<button type=\"button\" class=\"emoji-chooser-btn\" data-emoji=\"", vfmt::e(e[..])[..], "\" title=\"", title(e[..], false)[..], "\">", bpart::glyph(e[..], 22)[..], "</button>")[..])
+draw(raw const byte[:]):
+	q := pick::low(vfmt::trim(raw)); hit byte[>..][>..] ~= []; seen byte[>..][>..] ~= []; o byte[>..] ~= []; cu := pick::custom()
+	if q.len > 0: hit = pick::found(q[..])
+	BLOOM.clear(); BLOOM.resize(65536, false)
+	bunch(o, "Custom", cu, q[..], hit, seen)
+	for turn 2:
+		for c pick::NAMES.len:
+			if (pick::NAMES[c][..] == "Platforms") != (turn == 0): continue
+			it := span(c)
+			bunch(o, pick::NAMES[c][..], it, q[..], hit, seen)
+	if o.len == 0: o.append(str("<div class=\"emoji-chooser-none\">", pick::tr("emoji.no_results")[..], "</div>")[..])
+	page::fill(view::classed(CHOOSE, "emoji-chooser-grid"), o[..])
+	dom::DIRTY = 1
+choose(s core::Srv&, anchor int):
+	unchoose()
+	if !pick::LOADED: pick::load()
+	pick::fetch(s)
+	ANCHOR = anchor
+	CHOOSE = hang(view::body(), "emoji-chooser", "")
+	page::attr(CHOOSE, "role", "dialog"); page::attr(CHOOSE, "aria-label", page::tr("emoji.choose")[..])
+	ph := pick::tr("emoji.search_placeholder")
+	page::fill(CHOOSE, str("<input type=\"search\" class=\"emoji-chooser-search\" placeholder=\"", ph[..], "\" aria-label=\"", ph[..], "\"><div class=\"emoji-chooser-grid\"></div>")[..])
+	draw("")
+	hin::focus(view::classed(CHOOSE, "emoji-chooser-search"), false)
+	FITS = FITS | 8
+chosen(e const byte[:]):
+	k := str(e); a := ANCHOR
+	unchoose()
+	if a == 0 || !dom::valid(a) || dom::NODES[a].tag == 0: return
+	page::attr(a, "data-emoji", k[..])
+	page::fill(a, bpart::glyph(k[..], 22)[..])
+	r := dom::up_cls(a, "rm-row")
+	if r != 0: page::attr(view::classed(r, "rm-role"), "checked", "checked")
+	dom::DIRTY = 1
+fav(s core::Srv&, item int):
+	box := view::classed(FULL, "reaction-full-grid"); x, y := layout::scrolled(layout::boxof(box))
+	pick::fav(s, item)
+	grid(hin::value(view::classed(FULL, "reaction-full-search-input"))[..])
+	layout::scroll(box, x, y)
+click(s core::Srv&, n int) bool:
+	if CHOOSE != 0:
+		b := dom::up_cls(n, "emoji-chooser-btn")
+		if b != 0: chosen(dom::attrv(b, "data-emoji")); return true
+		if modal::inside(CHOOSE, n): return true
+		unchoose()
+	if ROW == 0 && FULL == 0 && EDITOR == 0: return false
+	if EDITOR != 0 && modal::inside(EDITOR, n):
+		sl := dom::up_cls(n, "quick-emoji-slot"); op := dom::up_cls(n, "reaction-full-btn")
+		if sl != 0:
+			v, ok := parse_int(dom::attrv(sl, "data-slot"))
+			SLOT = if ok { v as int } else { -1 }
+			slots()
+		else if op != 0 && SLOT >= 0 && SLOT < SLOTS.len:
+			SLOTS[SLOT] = str(dom::attrv(op, "data-emoji"))
+			w byte[>..] ~= []
+			for e SLOTS: w.append(str(e[..], " ")[..])
+			prefs::set(s, "quick-emojis", w[..])
+			page::setstyle(view::classed(EDITOR, "quick-emoji-reset"), "display", "block")
+			slots()
+		else if dom::up_cls(n, "quick-emoji-reset") != 0:
+			prefs::set(s, "quick-emojis", "")
+			SLOTS = quick(s); SLOT = -1
+			page::setstyle(view::classed(EDITOR, "quick-emoji-reset"), "display", "none")
+			slots()
+		else if dom::up_cls(n, "quick-emoji-done") != 0: drop(EDITOR); EDITOR = 0
+		return true
+	if FULL != 0 && modal::inside(FULL, n):
+		b := dom::up_cls(n, "reaction-full-btn")
+		if b != 0: send(s, dom::attrv(b, "data-emoji"))
+		return true
+	if ROW != 0 && modal::inside(ROW, n):
+		b := dom::up_cls(n, "reaction-pick-btn")
+		if b == 0: return true
+		if dom::iscls(b, "reaction-more-btn"): panel(s)
+		else if dom::iscls(b, "reaction-gear-btn"): editor(s)
+		else: send(s, dom::attrv(b, "data-emoji"))
+		return true
+	t := modal::owner(n, "data-action")
+	if HOLD != 0 && t != 0 && dom::attrv(t, "data-action") == "react" && modal::inside(HOLD, n): return false
+	shut()
+	false
+changed(n int) bool:
+	if FULL != 0 && dom::iscls(n, "reaction-full-search-input"): grid(hin::value(n)[..]); return true
+	if CHOOSE != 0 && dom::iscls(n, "emoji-chooser-search"): draw(hin::value(n)[..]); return true
+	false
+key(name const byte[:]) bool:
+	if CHOOSE != 0 && name == "Escape": unchoose(); return true
+	if CHOOSE != 0 && (name == "Return" || name == "Keypad Enter") && hin::FOCUSED != 0 && dom::iscls(hin::FOCUSED, "emoji-chooser-search"):
+		b := dom::firstcls(CHOOSE, "emoji-chooser-btn")
+		if b != 0: chosen(dom::attrv(b, "data-emoji"))
+		return true
+	name == "Escape" && shut()
+px(v real) byte[>..]: str(floor(v + 0.5) as int, "px")
+keep(el int) bool:
+	m := modal::rectof(HOLD); r := modal::rectof(el); h := r[3] - r[1]
+	if h <= 0.0: return false
+	page::setstyle(el, "visibility", "visible")
+	if floating(HOLD):
+		up := m[1] - h - 6.0; low := if el == EDITOR { min(m[3] + 6.0, layout::VH as real - h - 8.0) } else { m[3] + 6.0 }
+		page::setstyle(el, "top", px(max(if up < 4.0 { low } else { up }, 4.0))[..])
+		page::setstyle(el, "right", px(max(8.0, layout::VW as real - m[2]))[..])
+		return true
+	c ~= dom::upid(HOLD, "messages")
+	if c == 0: c = dom::upid(HOLD, "thread-messages")
+	if c == 0: return true
+	v := modal::rectof(c)
+	if r[1] >= v[1] + 4.0 && r[3] <= v[3] - 4.0: return true
+	bar := view::classed(HOLD, "msg-toolbar"); under := if bar != 0 && layout::boxof(bar) != 0 { modal::rectof(bar)[3] } else { m[1] }
+	top := if m[1] - h - 6.0 >= v[1] + 4.0 { m[1] - h - 6.0 } else if m[3] + 6.0 + h <= v[3] - 4.0 { m[3] + 6.0 } else { max(under + 6.0, v[1] + 4.0) }
+	page::setstyle(el, "top", px(max(v[1] + 4.0, min(top, v[3] - h - 4.0)) - m[1])[..])
+	page::setstyle(el, "bottom", "auto")
+	true
+beside(el int, by int, chooser bool) bool:
+	q := modal::rectof(by); r := modal::rectof(el); w := r[2] - r[0]; h := r[3] - r[1]
+	if h <= 0.0: return false
+	left := min(max(q[2] - w, 8.0), layout::VW as real - w - 8.0)
+	top := if chooser { if q[3] + 6.0 + h <= layout::VH as real - 8.0 { q[3] + 6.0 } else { max(8.0, q[1] - h - 6.0) } } else if q[1] - 6.0 >= h + 8.0 { q[1] - h - 6.0 } else { q[3] + 6.0 }
+	page::setstyle(el, "left", px(max(left, 8.0))[..])
+	page::setstyle(el, "top", px(top)[..])
+	page::setstyle(el, "visibility", "visible")
+	true
+step(s core::Srv&):
+	if ROW == 0 && FULL == 0 && EDITOR == 0 && CHOOSE == 0: return
+	if ROW != 0 && !(live(ROW, "reaction-picker") && live(HOLD, "showing-picker")):
+		h := view::message(MID)
+		if h == 0: shut()
+		else:
+			if live(ROW, "reaction-picker"): drop(ROW)
+			HOLD = h
+			rowbox(s)
+			if EDITOR != 0 && !live(EDITOR, "quick-emoji-editor"): EDITOR = 0; editor(s, false)
+	have := pick::ITEMS.len + vfmt::EMOTES.len
+	if have != KNOWN:
+		KNOWN = have
+		if FULL != 0: grid(hin::value(view::classed(FULL, "reaction-full-search-input"))[..])
+		if EDITOR != 0: choices(); dom::DIRTY = 1
+		if CHOOSE != 0: draw(hin::value(view::classed(CHOOSE, "emoji-chooser-search"))[..])
+	if (FITS & 1) != 0 && ROW != 0 && keep(ROW): FITS = FITS & 14; dom::DIRTY = 1
+	if (FITS & 2) != 0 && FULL != 0 && ROW != 0 && beside(FULL, ROW, false): FITS = FITS & 13; dom::DIRTY = 1
+	if (FITS & 4) != 0 && EDITOR != 0 && keep(EDITOR): FITS = FITS & 11; dom::DIRTY = 1
+	if (FITS & 8) != 0 && CHOOSE != 0 && ANCHOR != 0 && beside(CHOOSE, ANCHOR, true): FITS = FITS & 7; dom::DIRTY = 1
+```

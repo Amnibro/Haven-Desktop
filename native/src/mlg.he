@@ -13,9 +13,16 @@ use mem
 use alg
 use abk
 use json
+use net.sio
 MQ ~= -1
 PQ ~= -1
 WQ ~= -1
+GQ ~= -1
+KIND ~= 0
+TELL ~= 0
+GID ~= 0
+DUE ~= 0.0
+NOTE byte[>..] ~= []
 MH net::Http[>..] ~= []
 MT byte[>..] ~= []
 RB byte[>..][>..] ~= []
@@ -277,7 +284,24 @@ click(s core::Srv&, n int) bool:
 			mem::askfor(str("mlwipe|", alg::PK[1])[..], page::tr("modals.common.confirm")[..], page::t1("message_logs.wipe_confirm", "name", nm[..])[..], page::tr("modals.common.confirm")[..], true, false, "")
 		return true
 	false
+days(s core::Srv&) int:
+	d json::Doc ~= json::Doc{}; r, e := json::parse(s.settings[..], d); raw := core::gs(d, r, "message_log_days"); n, ok := parse_int(raw[..])
+	if ok && n > 0 && n <= 90 { n as int } else { 0 }
+noted(s core::Srv&, kind int, id int) bool:
+	if days(s) == 0 || s.ss.len == 0: return false
+	KIND = kind; GID = id; DUE = clock() + 3.0; GQ = net::sio_call(s.ss[0], "get-my-preserved-count", "{}")
+	true
 step(s core::Srv&):
+	if KIND != 0:
+		cb byte[>..] ~= []
+		if net::sio_ack(s.ss[0], GQ, cb) || clock() > DUE:
+			d json::Doc ~= json::Doc{}; r, e := json::parse(cb[..], d); n := if cb.len > 0 { core::gi(d, json::element(d, r, 0), "count") } else { 0 }
+			NOTE = page::t1(if KIND == 2 { "message_logs.notice_account" } else { "message_logs.notice_delete" }, "days", str(days(s))[..])
+			if n > 0: NOTE.append(" "); NOTE.append(page::t1("message_logs.notice_preserved", "count", str(n)[..])[..])
+			box := if KIND == 2 { dom::firstcls(page::ROOT, "self-delete-retention") } else { 0 }
+			if box != 0: page::text(box, NOTE[..]); page::setstyle(box, "display", "block"); dom::DIRTY = 1
+			TELL = if KIND == 1 { 1 } else { 0 }
+			KIND = 0
 	alg::ensure()
 	mb byte[>..] ~= []
 	if MQ >= 0 && net::sio_ack(s.ss[0], MQ, mb):

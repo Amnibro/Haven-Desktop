@@ -1,0 +1,254 @@
+into safe.he
+lang he
+namespace safe
+use std, json, net.sio
+
+```he
+use core
+use hv_dom
+use page
+use panels
+use prefs
+use usr
+use vfmt
+struct Hit { host byte[>..], label byte[>..], plain bool }
+OWN byte[>..][>..] ~= []
+LAW byte[>..][>..] ~= []
+ASKED byte[>..][>..] ~= []
+TLD const byte[:] := " com net org io co gg tv me app dev gov edu info biz xyz online site shop store live link click top fun icu cyou rest cfd sbs lol zip mov download uk de fr nl ru cn jp br au ca us eu ch se no fi dk pl es it pt ie nz za in mx ar kr "
+policy(s core::Srv&) byte[>..]:
+	for i OWN.len: if OWN[i][..] == s.base[..]: return str(LAW[i][..])
+	str("")
+event(s core::Srv&, nm const byte[:], raw const byte[:]) bool:
+	if nm != "link-policy": return false
+	d json::Doc ~= json::Doc{}; r, e := json::parse(raw, d)
+	a := if r >= 0 && json::kind(d, r) == json::K_ARR { json::element(d, r, 0) } else { r }
+	law := if core::obj(d, a) && core::gb(d, a, "enabled") { core::node(d, a) } else { str("") }
+	at ~= -1
+	for i OWN.len: if OWN[i][..] == s.base[..]: at = i
+	if at < 0: OWN.push(str(s.base[..])); LAW.push(law)
+	else: LAW[at] = law
+	s.rev += 1
+	true
+step(s core::Srv&):
+	if s.st != core::S_LIVE || s.ss.len == 0: forget(s); return
+	for a ASKED: if a[..] == s.base[..]: return
+	ASKED.push(str(s.base[..])); net::sio_emit(s.ss[0], "get-link-policy", "null")
+forget(s core::Srv&):
+	for i ASKED.len: if ASKED[i][..] == s.base[..]: remove_at(ASKED, i); return
+bare(h const byte[:]) byte[>..]:
+	o ~= vfmt::lower(vfmt::trim(h)[..])
+	if o.len > 1 && o[0] == '[' && o[o.len - 1] == ']': o = str(o[1..o.len - 1])
+	while o.len > 0 && o[o.len - 1] == '.': o.len -= 1
+	if starts_with(o[..], "www."): str(o[4..o.len]) else: o
+fits(h const byte[:], d json::Doc&, table int) bool:
+	c ~= core::kids(d, table)
+	while c >= 0:
+		dom := core::gs(d, c, "domain"); sub := json::member(d, c, "includeSubdomains") < 0 || core::gb(d, c, "includeSubdomains")
+		if h == dom[..] || (sub && h.len > dom.len && ends_with(h, str(".", dom[..])[..])): return true
+		c = d.nodes[c].next
+	false
+number(h const byte[:]) bool:
+	if find(h, ":") >= 0: return true
+	k := rfind(h, "."); last := h[k + 1..h.len]
+	if last.len == 0: return false
+	if starts_with(last, "0x"): return true
+	for c last: if c < '0' || c > '9': return false
+	true
+odd(h const byte[:]) bool:
+	for c h: if (c as int) > 127: return true
+	starts_with(h, "xn--") || find(h, ".xn--") >= 0
+flagged(d json::Doc&, r int, key const byte[:]) bool: json::member(d, r, key) < 0 || core::gb(d, r, key)
+judge(host const byte[:], law const byte[:]) byte[>..]:
+	h := bare(host)
+	if h.len == 0: return str("unparseable_host")
+	d json::Doc ~= json::Doc{}; r, e := json::parse(law, d)
+	if r < 0: return str("")
+	if fits(h[..], d, json::member(d, r, "deny")): return str("blocklisted")
+	if fits(h[..], d, json::member(d, r, "allow")): return str("")
+	if h[..] == "localhost" || h[..] == "localhost.localdomain" || h[..] == "127.0.0.1" || h[..] == "0.0.0.0" || h[..] == "::1": return str("loopback")
+	if number(h[..]) && flagged(d, r, "blockIpUrls"): return str("raw_ip")
+	if odd(h[..]) && flagged(d, r, "blockPunycode"): return str("lookalike")
+	if core::gs(d, r, "mode")[..] == "allowlist": return str("not_allowed")
+	str("")
+hostof(url const byte[:]) byte[>..]:
+	k := find(url, "://"); a ~= if k >= 0 { k + 3 } else { 0 }
+	e ~= a
+	while e < url.len && url[e] != '/' && url[e] != '?' && url[e] != '#' && url[e] != '\\': e += 1
+	at := rfind(url[a..e], "@")
+	if at >= 0: a += at + 1
+	if a < e && url[a] == '[':
+		z := find(url[a..e], "]")
+		return str(url[a..if z >= 0 { a + z + 1 } else { e }])
+	c := find(url[a..e], ":")
+	str(url[a..if c >= 0 { a + c } else { e }])
+wordy(c byte) bool: (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || (c as int) > 127
+cut(c byte) bool: c == ' ' || c == '\n' || c == '\t' || c == '<' || c == '>' || c == '"' || c == '\'' || c == '`' || c == ')' || c == ']'
+veiled(cp int) bool: cp == 173 || cp == 6158 || (cp >= 8203 && cp <= 8207) || (cp >= 8234 && cp <= 8238) || (cp >= 8288 && cp <= 8292) || (cp >= 8298 && cp <= 8303) || cp == 65279
+shown(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < t.len:
+		at := i; cp := vfmt::codepoint(t, i)
+		if i <= at: i = at + 1
+		if !veiled(cp): o.append(t[at..min(i, t.len)])
+	o
+swap(t const byte[:], from const byte[:], to const byte[:]) byte[>..]:
+	o byte[>..] ~= []; low := vfmt::lower(t); p ~= 0
+	while p < t.len:
+		k := if low.len == t.len { find(low[p..low.len], from) } else { find(t[p..t.len], from) }
+		if k < 0: break
+		o.append(t[p..p + k]); o.append(to); p += k + from.len
+	o.append(t[p..t.len])
+	o
+undone(t const byte[:]) byte[>..]:
+	o ~= str(t)
+	for ln split("hxxp://|http://\nhxxps://|https://\nh**p://|http://\nh**ps://|https://\n[.]|.\n(.)|.\n{.}|.\n<.>|.\n[dot]|.\n(dot)|.\n{dot}|.\n<dot>|.\n dot |.\n[:]|:\n(:)|:\n[colon]|:\n(colon)|:", '\n'):
+		k := find(ln, "|"); o = swap(o[..], ln[0..k], ln[k + 1..ln.len])
+	o
+spread(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []; p ~= 0
+	while p < t.len:
+		k := find(t[p..t.len], "`")
+		if k < 0: break
+		o.append(t[p..p + k]); p += k
+		n ~= 0
+		while p + n < t.len && t[p + n] == '`': n += 1
+		z := find(t[p + n..t.len], t[p..p + n])
+		if z < 0: o.append(t[p..p + n]); p += n; continue
+		o.push(' ')
+		for w split(t[p + n..p + n + z], ' '): for x split(w, '\n'): if starts_with(x, "http://") || starts_with(x, "https://"): o.append(x); o.push(' ')
+		p += n + z + n
+	o.append(t[p..t.len])
+	o
+add(o Hit[>..]&, url const byte[:], label const byte[:]):
+	c := find(url, "://")
+	if c >= 0 && !starts_with(url, "http://") && !starts_with(url, "https://"): return
+	h := bare(hostof(url)[..])
+	if h.len == 0 || (find(h[..], ".") < 0 && !number(h[..]) && h[..] != "localhost"): return
+	for x o: if x.host[..] == h[..] && x.label[..] == label: return
+	o.push(Hit{host: h, label: str(label), plain: c < 0})
+trimmed(t const byte[:]) byte[>..]:
+	e ~= t.len
+	while e > 0 && find(".,;:!?", t[e - 1..e]) >= 0: e -= 1
+	str(t[0..e])
+pull(text const byte[:]) Hit[>..]:
+	o Hit[>..] ~= []; rest byte[>..] ~= []; p ~= 0
+	while p < text.len:
+		k := find(text[p..text.len], "](")
+		if k < 0: break
+		mid := p + k; a := rfind(text[p..mid], "["); z := find(text[mid..text.len], ")")
+		if a < 0 || z < 0 || find(vfmt::trim(text[mid + 2..mid + z])[..], " ") >= 0: rest.append(text[p..mid + 2]); p = mid + 2; continue
+		label := str(text[p + a + 1..mid]); target := vfmt::trim(text[mid + 2..mid + z])
+		rest.append(text[p..p + a]); rest.push(' ')
+		upload := starts_with(target[..], "/uploads/")
+		if !upload: add(o, target[..], label[..])
+		if !starts_with(target[..], "http") && find(label[..], "://") >= 0: rest.append(label[..]); rest.push(' ')
+		p = mid + z + 1
+	rest.append(text[p..text.len])
+	i ~= 0
+	while i < rest.len:
+		if cut(rest[i]): i += 1; continue
+		b := i
+		while i < rest.len && !cut(rest[i]): i += 1
+		w := str(rest[b..i]); lw := vfmt::lower(w[..]); h := find(lw[..], "http")
+		if h >= 0 && (starts_with(lw[h..lw.len], "http://") || starts_with(lw[h..lw.len], "https://")): add(o, trimmed(lw[h..lw.len])[..], ""); continue
+		naked(o, lw[..])
+	o
+naked(o Hit[>..]&, w const byte[:]):
+	i ~= 0
+	while i < w.len && !wordy(w[i]): i += 1
+	e ~= i
+	while e < w.len && (wordy(w[e]) || w[e] == '.'): e += 1
+	host := trimmed(w[i..e]); k := rfind(host[..], ".")
+	if k <= 0 || k + 2 >= host.len: return
+	last := host[k + 1..host.len]
+	for c last: if c < 'a' || c > 'z': return
+	if find(TLD, str(" ", last, " ")[..]) >= 0 || (e < w.len && w[e] == '/'): add(o, host[..], "")
+verdict(s core::Srv&, text const byte[:]) byte[>..]:
+	law := policy(s)
+	d json::Doc ~= json::Doc{}; r, e := json::parse(law[..], d)
+	if law.len == 0 || r < 0 || core::gs(d, r, "mode")[..] == "off" || !core::gb(d, r, "scanDms"): return str("")
+	seen := shown(spread(text)[..]); plain := undone(seen[..]); sly := plain[..] != seen[..]
+	for x pull(plain[..]):
+		if sly && flagged(d, r, "blockObfuscated") && !fits(x.host[..], d, json::member(d, r, "allow")): return page::tr("automod.block.obfuscated")
+		why := judge(x.host[..], law[..])
+		if why.len > 0: return page::sub(page::t1("automod.block.link", "host", x.host[..])[..], "reason", page::tr(str("automod.reason.", why[..])[..])[..])
+		if x.label.len > 0:
+			for y pull(x.label[..]): if y.host[..] != x.host[..]: return page::t1("automod.block.masked", "host", x.host[..])
+	str("")
+warn(s core::Srv&, code const byte[:], text const byte[:]):
+	k := core::find_chan(s, code)
+	if k < 0 || !s.chans[k].dm || s.chans[k].group: return
+	m := verdict(s, text)
+	if m.len > 0: panels::toast(page::t1("toasts.dm_link_blocked", "message", m[..])[..], "warning")
+bad(s core::Srv&, url const byte[:], law const byte[:]) bool:
+	if (!starts_with(url, "http://") && !starts_with(url, "https://")) || (s.base.len > 0 && starts_with(url, s.base[..])): return false
+	judge(hostof(url)[..], law)[..].len > 0
+field(tag const byte[:], key const byte[:]) byte[>..]:
+	pre := str(" ", key, "=\""); k := find(tag, pre[..])
+	if k < 0: return str("")
+	z := find(tag[k + pre.len..tag.len], "\"")
+	if z < 0 { str("") } else { vfmt::unesc(tag[k + pre.len..k + pre.len + z]) }
+exempt(s core::Srv&, uid int) bool:
+	k := core::find_chan(s, s.cur[..])
+	if k < 0: return true
+	d json::Doc ~= json::Doc{}; r, e := json::parse(s.chans[k].js[..], d)
+	c ~= if r < 0 { -1 } else { core::kids(d, json::member(d, r, "link_exempt_ids")) }
+	while c >= 0:
+		v, ok := json::as_i64(d, c)
+		if ok && v == uid: return true
+		c = d.nodes[c].next
+	false
+plainly(html const byte[:]) byte[>..]:
+	o byte[>..] ~= []; deep ~= false
+	for c html:
+		if c == '<': deep = true
+		else if c == '>' && deep: deep = false
+		else if !deep: o.push(c)
+	o
+inert(s core::Srv&, uid int, html const byte[:]) byte[>..]:
+	law := policy(s)
+	if law.len == 0 || find(law[..], "\"scanDms\":true") < 0 || (find(html, "<a ") < 0 && find(html, "<img ") < 0) || exempt(s, uid): return str(html)
+	o byte[>..] ~= []; p ~= 0
+	while p < html.len:
+		k := find(html[p..html.len], "<")
+		if k < 0: break
+		o.append(html[p..p + k]); p += k
+		z := find(html[p..html.len], ">")
+		if z < 0: break
+		tag := str(html[p..p + z + 1]); link := starts_with(tag[..], "<a "); pic := starts_with(tag[..], "<img ") && (find(tag[..], "chat-image") >= 0 || find(tag[..], "data-mp-origin") >= 0)
+		u := if link { field(tag[..], "href") } else if pic { first(field(tag[..], "data-mp-origin"), field(tag[..], "src")) } else { str("") }
+		if u.len == 0 || !bad(s, u[..], law[..]): o.append(tag[..]); p += z + 1; continue
+		if pic: o.append(str("<span class=\"hidden-image\" role=\"button\" tabindex=\"0\" data-hidden-src=\"", vfmt::e(u[..])[..], "\">", vfmt::e(page::tr("dm_runtime.blocked_image")[..])[..], "</span>")[..]); p += z + 1; continue
+		q := find(html[p..html.len], "</a>"); end := if q < 0 { html.len } else { p + q }
+		o.append(str("<span class=\"blocked-link\" title=\"", vfmt::e(page::t1("dm_runtime.blocked_link_tooltip", "host", hostof(u[..])[..])[..])[..], "\">", plainly(html[p + z + 1..end])[..], "<span class=\"blocked-link-badge\"> ⚠ ", vfmt::e(page::tr("dm_runtime.blocked_link_badge")[..])[..], "</span></span>")[..])
+		p = min(end + 4, html.len)
+	o.append(html[p..html.len])
+	o
+first(a const byte[:], b const byte[:]) byte[>..]: str(if a.len > 0 { a } else { b })
+note(s core::Srv&, kind const byte[:], icon const byte[:], key const byte[:]) byte[>..]:
+	if prefs::get(s, str("dm-", kind, "-dismissed")[..], "0")[..] == "1": return str("")
+	str("<div class=\"dm-safety-notice\" data-kind=\"", kind, "\"><span class=\"dm-safety-icon\" aria-hidden=\"true\">", icon, "</span><span class=\"dm-safety-text\">", vfmt::e(page::tr(key)[..])[..], "</span><button type=\"button\" class=\"dm-safety-dismiss\">", vfmt::e(page::tr("dm_runtime.safety_dismiss")[..])[..], "</button></div>")
+notices(s core::Srv&) byte[>..]: str(note(s, "safety", "🛡️", "dm_runtime.safety_notice")[..], note(s, "gps", "📍", "dm_runtime.gps_notice")[..])
+partner(s core::Srv&, k int) byte[>..]: if s.chans[k].dm && !s.chans[k].group { usr::nick(s, s.chans[k].peer, s.chans[k].name[..]) } else { str(s.chans[k].name[..]) }
+cleanup(s core::Srv&, dm bool):
+	bar ~= page::el("dm-cleanup-notice")
+	d json::Doc ~= json::Doc{}; r, e := json::parse(s.settings[..], d)
+	raw := if r < 0 { str("") } else { core::gs(d, r, "cleanup_max_age_days") }
+	days, ok := parse_int(raw[..])
+	on := dm && r >= 0 && core::gs(d, r, "cleanup_enabled")[..] == "true" && ok && days > 0
+	if bar == 0:
+		at ~= page::el("channel-topic-bar")
+		if at == 0: at = dom::up_cls(page::el("channel-header-name"), "channel-header")
+		if at == 0 || !on: return
+		bar = dom::element("div"); page::attr(bar, "id", "dm-cleanup-notice"); dom::cls(bar, "dm-cleanup-notice", true)
+		dom::before(dom::NODES[at].up as int, bar, dom::NODES[at].next as int)
+	page::text(bar, if on { page::t1("channels.dm_cleanup_notice", "days", str(days)[..])[..] } else { "" })
+	page::setstyle(bar, "display", if on { "block" } else { "none" })
+click(s core::Srv&, n int) bool:
+	b := dom::up_cls(n, "dm-safety-dismiss")
+	if b == 0: return false
+	prefs::set(s, str("dm-", dom::attrv(dom::up_cls(b, "dm-safety-notice"), "data-kind"), "-dismissed")[..], "1")
+	s.rev += 1; s.pipgen += 1
+	true
+```

@@ -10,7 +10,11 @@ use view
 use tstamp
 use panels
 use modals
+use bpart
 use lprev
+use mx
+use pcard
+use usr
 use frm
 use json
 OPEN ~= false
@@ -167,31 +171,33 @@ open(s core::Srv&, id int, listed bool = false):
 	dom::DIRTY = 1
 tmsg(s core::Srv&, k int, w vmsg::Me&, prev int, r vmsg::Room&) byte[>..]:
 	let m .= s.side[k]
-	compact := prev >= 0 && s.side[prev].uid == m.uid && m.at - s.side[prev].at < 300
-	more byte[>..] ~= []
-	if m.uid == w.id || w.admin || w.level >= 25:
+	d json::Doc ~= json::Doc{}
+	root, err := json::parse(m.js[..], d)
+	blog := frm::blog_on(s); toroot := m.reply != 0 && m.reply == s.sparent && !blog
+	compact := mx::yes(d, root, "post_part") || prev >= 0 && vmsg::groups(s, d, root, m, s.side[prev], toroot)
+	more byte[>..] ~= []; nsfw := mx::yes(d, root, "nsfw"); marks := m.uid == w.id || w.admin || w.level >= 25 || vmsg::has(w, "delete_message")
+	if marks:
 		more.append(str("<div class=\"thread-msg-more\"><button class=\"thread-msg-more-btn\" type=\"button\" aria-label=\"", vfmt::e(page::tr("app.actions.message_actions")[..])[..], "\">", vmsg::icon("more")[..], "</button><div class=\"thread-msg-overflow\">")[..])
+		more.append(tbtn(if nsfw { "unnsfw" } else { "nsfw" }, if nsfw { "msg_toolbar.unmark_nsfw" } else { "msg_toolbar.mark_nsfw" })[..])
 		if m.uid == w.id: more.append(tbtn("edit", "msg_toolbar.edit")[..])
-		more.append(tbtn("delete", "msg_toolbar.delete")[..])
+		if m.uid == w.id || w.admin || w.level >= 25: more.append(tbtn("delete", "msg_toolbar.delete")[..])
 		more.append("</div></div>")
 	tools := str("<div class=\"thread-msg-toolbar\"><div class=\"msg-toolbar-group\">", tbtn("react", "msg_toolbar.react")[..], tbtn("reply", "msg_toolbar.reply")[..], tbtn("quote", "msg_toolbar.quote")[..], "</div>", more[..], "</div>")
-	id := if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }
+	made := core::gs(d, root, "created_at"); id := str(if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }, " data-raw-content=\"", vfmt::e(m.text[..])[..], "\" data-user-id=\"", m.uid, "\" data-time=\"", vfmt::e(made[..])[..], "\" data-username=\"", vfmt::e(m.user[..])[..], "\"", mx::traits(d, root, m.id, true)[..], mx::cover(s, d, root, m.id)[..])
 	copy := page::tr("common.copy")
 	spoil := page::tr("app.messages.spoiler")
 	body0 := vmsg::body(m, copy[..], spoil[..])
 	body1 := lprev::dress(s, body0[..])
 	pvh := if frm::blog_on(s) && frm::votes_mode(s) > 0 { frm::piece_votes_html(s, m.id) } else { str("") }
-	body := str("<div class=\"thread-msg-content\">", body1[..], "</div>", pvh[..], vmsg::reactions(m)[..])
-	if compact: return str("<div class=\"thread-message thread-compact\"", id[..], " data-user-id=\"", m.uid, "\"><div class=\"thread-msg-row\"><div class=\"thread-msg-avatar thread-msg-compact-spacer\"><span class=\"thread-compact-time\">", vmsg::timetext(m.at)[..], "</span></div><div class=\"thread-msg-body\">", tools[..], body[..], "</div></div></div>")
+	body := str("<div class=\"thread-msg-content\">", mx::ghost(d, root)[..], body1[..], mx::hushed(d, root)[..], "</div>", if m.parts.len > 0 { bpart::html(s, m.id, m.parts[..]) } else { str("") }, pvh[..], vmsg::reactions(m)[..], vmsg::tags(d, root)[..])
+	if compact: return str("<div class=\"thread-message thread-compact\"", id[..], "><div class=\"thread-msg-row\"><div class=\"thread-msg-avatar thread-msg-compact-spacer\"><span class=\"thread-compact-time\">", vmsg::timetext(m.at)[..], "</span></div><div class=\"thread-msg-body\">", tools[..], body[..], "</div></div></div>")
 	tone := vmsg::tint(m.user[..])
-	ink := vmsg::namecolor(s, m.uid, m.user[..])
-	d json::Doc ~= json::Doc{}
-	root, err := json::parse(m.js[..], d)
+	ink := mx::chatlook(s, m.uid); color := if ink.a.len > 0 { str(ink.a[..]) } else { str(tone) }; shown := usr::nick(s, m.uid, m.user[..]); letter := vmsg::initial(shown[..])
 	pic ~= if m.avatar.len > 0 { str(m.avatar[..]) } else { core::gs(d, root, "avatar") }
 	sh := shape(core::gs(d, root, "avatar_shape")[..])
-	avatar := if pic.len > 0 { str("<img class=\"thread-msg-avatar", sh[..], "\" src=\"", vfmt::e(pic[..])[..], "\" alt=\"", vmsg::initial(m.user[..])[..], "\">") } else { str("<div class=\"thread-msg-avatar thread-msg-avatar-initial", sh[..], "\" style=\"background:", tone, "\">", vmsg::initial(m.user[..])[..], "</div>") }
+	avatar := if pic.len > 0 { str("<img class=\"thread-msg-avatar", sh[..], "\" src=\"", vfmt::e(pic[..])[..], "\" alt=\"", letter[..], "\">") } else { str("<div class=\"thread-msg-avatar thread-msg-avatar-initial", sh[..], "\" style=\"background:", tone, "\">", letter[..], "</div>") }
 	when := vmsg::stamp(m.at)
-	str("<div class=\"thread-message\"", id[..], " data-user-id=\"", m.uid, "\" data-raw-content=\"", vfmt::e(m.text[..])[..], "\"><div class=\"thread-msg-row\">", avatar[..], "<div class=\"thread-msg-body\"><div class=\"thread-msg-header\"><span class=\"thread-msg-author\" style=\"color:", ink[..], "\">", vfmt::e(m.user[..])[..], "</span><span class=\"thread-msg-time\">", vfmt::e(when[..])[..], "</span><span class=\"thread-msg-header-spacer\"></span>", tools[..], "</div>", body[..], "</div></div></div>")
+	str("<div class=\"thread-message\"", id[..], "><div class=\"thread-msg-row\">", mx::rim(d, root, avatar[..], true)[..], "<div class=\"thread-msg-body\"><div class=\"thread-msg-header\"><span class=\"thread-msg-author\" style=\"color:", color[..], "\">", mx::named(ink, shown[..])[..], "</span>", if core::gb(d, root, "bot") { "<span class=\"bot-badge\">BOT</span>" } else { "" }, "<span class=\"thread-msg-time\" data-ftime=\"", vfmt::e(made[..])[..], "\">", vfmt::e(when[..])[..], "</span><span class=\"thread-msg-header-spacer\"></span>", tools[..], "</div>", if toroot { str("") } else { vmsg::banner(s, m, vmsg::replyuid(d, root)) }, body[..], "</div></div></div>")
 tbtn(a const byte[:], key const byte[:]) byte[>..]: str("<button data-thread-action=\"", a, "\" title=\"", vfmt::e(page::tr(key)[..])[..], "\">", vmsg::icon(a)[..], "</button>")
 UNSEEN ~= 0
 HAD ~= 0

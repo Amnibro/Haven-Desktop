@@ -9,7 +9,7 @@ use hv_css
 use hv_value
 use hv_style
 use hv_font
-struct Box { node i32, st i32, kind byte, flags byte, first i32, last i32, next i32, up i32, x f32, y f32, w f32, h f32, mt f32, mr f32, mb f32, ml f32, pt f32, pr f32, pb f32, pl f32, bt f32, br f32, bb f32, bl f32, sw f32, sh f32, fa i32, fc i32, text dom::Sp, base f32, fbase f32, minc f32, maxc f32, bar f32 }
+struct Box { node i32, st i32, kind byte, flags byte, first i32, last i32, next i32, up i32, x f32, y f32, w f32, h f32, mt f32, mr f32, mb f32, ml f32, pt f32, pr f32, pb f32, pl f32, bt f32, br f32, bb f32, bl f32, sw f32, sh f32, fa i32, fc i32, text dom::Sp, base f32, fbase f32, minc f32, maxc f32, bar f32, low f32 }
 struct Frag { box i32, kind byte, x f32, y f32, w f32, h f32, a i32, b i32, base f32 }
 struct Item { kind byte, brk byte, box i32, a i32, b i32, w f32, above f32, below f32 }
 BLOCK := 1
@@ -54,7 +54,7 @@ scroll(node int, x real, y real):
 	SCROLL.insert(node as i32, ((max(x, 0.0) * 64.0) as int << 32) | (max(y, 0.0) * 64.0) as int);
 reach(b int) real, real:
 	let B .= BOXES[b]
-	return floor(max(B.sw - (B.w - B.bl - B.br - B.bar), 0.0) as real + 0.5), floor(max(B.sh - (B.h - B.bt - B.bb), 0.0) as real + 0.5)
+	return floor(max(B.sw - (B.w - B.bl - B.br - B.bar), 0.0) as real + 0.5), floor(max(B.sh - (B.h - B.bt - B.bb - B.low), 0.0) as real + 0.5)
 scrolled(b int) real, real:
 	if (BOXES[b].flags & (SCROLLS | ANON | BEFORE | AFTER)) != SCROLLS: return 0.0, 0.0
 	v := SCROLL.get(BOXES[b].node, 0 as int); mx, my := reach(b)
@@ -165,6 +165,7 @@ pseudobox(parent int, node int, idx int, flags int):
 	if s.content > 0:
 		t := dom::NAMES[s.content]
 		if t.n > 0: textbox(b, node, t)
+	if kind == FLEX || kind == GRID: fixup(b)
 masked(v const byte[:]) dom::Sp:
 	if BULLETS.n == 0:
 		o byte[>..] ~= []
@@ -1118,7 +1119,17 @@ isinlineblock(b int) bool:
 		if blocklevel(c): return false
 		c = BOXES[c].next
 	true
-barwidth(b int) real:
+spill(b int, room real) real:
+	let B .= BOXES[b]
+	right ~= room; c ~= B.first as int
+	for k B.fa..B.fa + B.fc: right = max(right, (FR[k].x + FR[k].w - B.bl) as real + (if FR[k].kind == 1 { B.pr as real } else { 0.0 }))
+	while c != 0:
+		let C .= BOXES[c]
+		if (C.flags & OOF) == 0: right = max(right, (C.x + C.w + C.mr - B.bl) as real + B.pr)
+		if (C.flags & ANON) != 0: for k C.fa..C.fa + C.fc: right = max(right, (C.x + FR[k].x + FR[k].w - B.bl + B.pr) as real)
+		c = C.next
+	right
+barwidth(b int, side bool = false) real:
 	let s .= st(b)
 	if s.swidth == 2: return 0.0
 	if s.swidth == 1: return 10.0
@@ -1126,7 +1137,8 @@ barwidth(b int) real:
 	if s.bar > 0:
 		B := style::PST[s.bar - 1]
 		if B.display == style::D_NONE: return 0.0
-		if B.w.k == value::FIXED: return value::solve(B.w, 0.0)
+		size := if side { B.h } else { B.w }
+		if size.k == value::FIXED: return value::solve(size, 0.0)
 		return 15.0
 	15.0
 atombase(x int) real:
@@ -1198,6 +1210,14 @@ recursive layout(b int, cbw real, cbh real, fw real, fh real, shrink bool):
 		bar = barwidth(b)
 		if bar > 0.0:
 			used = contentlayout(b, max(w - hpad(b) - bar, 0.0), max(h - vpad(b), 0.0))
+	inside := w - B.bl - B.br
+	low := if scrolls && (s.ovx == style::OV_SCROLL || (s.ovx == style::OV_AUTO && spill(b, inside - bar) > inside - bar + 0.5)) { barwidth(b, true) } else { 0.0 }
+	if low > 0.0:
+		if hh < 0.0: h = limith(b, used + vpad(b) + low, cbh)
+		room := h - vpad(b) - low; tight := used > room + 0.5
+		if tight && bar == 0.0 && s.ovy == style::OV_AUTO: bar = barwidth(b)
+		if hh >= 0.0 || tight: used = contentlayout(b, max(w - hpad(b) - bar, 0.0), max(room, 0.0))
+	B.low = low as f32
 	B.bar = bar as f32
 	B.h = h as f32
 	if B.base < 0.0 || s.ovy != style::OV_VISIBLE: B.base = B.h + B.mb
@@ -1208,13 +1228,7 @@ recursive layout(b int, cbw real, cbh real, fw real, fh real, shrink bool):
 		if K.fbase >= 0.0: B.fbase = K.y + K.fbase
 	if scrolls:
 		B.sh = (used + B.pt + B.pb) as f32
-		right ~= w - B.bl - B.br - bar
-		c ~= B.first as int
-		while c != 0:
-			let C .= BOXES[c]
-			if (C.flags & OOF) == 0: right = max(right, (C.x + C.w + C.mr - B.bl) as real + B.pr)
-			c = C.next
-		B.sw = right as f32
+		B.sw = spill(b, w - B.bl - B.br - bar) as f32
 contentlayout(b int, cw real, ch real) real:
 	let m .= MEASURES[b]
 	let box .= BOXES[b]
@@ -1714,7 +1728,7 @@ holder(b int) int:
 		if BOXES[p].node > 0 && holds(st(p)): return p
 		p = BOXES[p].up as int
 	0
-holds(s style::Style&) bool: s.hold != 0 || s.xform > 0 || s.bblur > 0.0 || s.gray > 0.0
+holds(s style::Style&) bool: s.hold != 0 || s.xform > 0 || s.bblur > 0.0 || s.fblur > 0.0 || s.gray > 0.0
 recursive place(b int, ox real, oy real, cx real, cy real, cw real, ch real):
 	let B .= BOXES[b]
 	let s .= st(b)
@@ -1764,7 +1778,7 @@ recursive place(b int, ox real, oy real, cx real, cy real, cw real, ch real):
 	sx, sy := scrolled(b)
 	nx ~= cx; ny ~= cy; nw ~= cw; nh ~= ch
 	if s.position != style::P_STATIC || s.xform > 0:
-		nx = ax + B.bl - sx; ny = ay + B.bt - sy; nw = B.w - B.bl - B.br - B.bar; nh = B.h - B.bt - B.bb
+		nx = ax + B.bl - sx; ny = ay + B.bt - sy; nw = B.w - B.bl - B.br - B.bar; nh = B.h - B.bt - B.bb - B.low
 	c ~= B.first as int
 	while c != 0:
 		if BOXES[c].kind != TEXT: place(c, ax - sx, ay - sy, nx, ny, nw, nh)
@@ -1822,7 +1836,7 @@ attach_oof(n int) bool:
 			cx = cbx + BOXES[cb].bl as real - cbsx
 			cy = cby + BOXES[cb].bt as real - cbsy
 			cw = (BOXES[cb].w - BOXES[cb].bl - BOXES[cb].br - BOXES[cb].bar) as real
-			ch = (BOXES[cb].h - BOXES[cb].bt - BOXES[cb].bb) as real
+			ch = (BOXES[cb].h - BOXES[cb].bt - BOXES[cb].bb - BOXES[cb].low) as real
 	place(b, ox, oy, cx, cy, cw, ch)
 	true
 EDIT_NODE ~= 0

@@ -1,0 +1,346 @@
+into mx.he
+lang he
+namespace mx
+use std, json, net.sio
+
+```he
+use bpart
+use core
+use hv_dom
+use hv_input
+use modals
+use page
+use panels
+use pcard
+use prefs
+use tstamp
+use vfmt
+use view
+use vmsg
+struct Look { a byte[>..] = [], b byte[>..] = [], shine bool = false }
+SHOWN int[>..] ~= []
+UNLABEL int[>..] ~= []
+WHERE byte[>..] ~= []
+REST byte[>..] ~= []
+STYLED byte[>..] ~= []
+LABEL byte[>..] ~= []
+LIFT byte[>..] ~= []
+SEAT byte[>..] ~= []
+BAR ~= 0
+OA ~= -1
+OWAS ~= false
+SECOND ~= 0
+FUSES ~= false
+among(l const int[:], id int) bool:
+	for v l: if v == id: return true
+	false
+two(n int) byte[>..]: str(if n < 10 { "0" } else { "" }, n)
+yes(d json::Doc&, n int, k const byte[:]) bool: core::gb(d, n, k)
+swap(js const byte[:], key const byte[:], raw const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}; r, e := json::parse(js, d)
+	if r < 0: return str(js)
+	o byte[>..] ~= []; o.push('{')
+	if raw.len > 0: o.append(str(core::jq(key)[..], ":", raw)[..])
+	c ~= core::kids(d, r)
+	while c >= 0:
+		if json::name_of(d, c) != key:
+			o.append(str(if o.len > 1 { "," } else { "" }, core::jq(json::name_of(d, c))[..], ":")[..]); json::format_node(o, d, c)
+		c = d.nodes[c].next
+	o.push('}'); o
+edit(s core::Srv&, id int, key const byte[:], raw const byte[:]):
+	for i s.msgs.len: if s.msgs[i].id == id: s.msgs[i].js = swap(s.msgs[i].js[..], key, raw); s.msgs[i].hw = 0.0
+	for i s.side.len: if s.side[i].id == id: s.side[i].js = swap(s.side[i].js[..], key, raw)
+	for i s.pipm.len: if s.pipm[i].id == id: s.pipm[i].js = swap(s.pipm[i].js[..], key, raw); s.pipgen += 1
+	s.rev += 1; dom::DIRTY = 1
+source(s core::Srv&, id int) byte[>..]:
+	for i s.msgs.len: if s.msgs[i].id == id: return str(s.msgs[i].js[..])
+	for i s.pipm.len: if s.pipm[i].id == id: return str(s.pipm[i].js[..])
+	for i s.side.len: if s.side[i].id == id: return str(s.side[i].js[..])
+	str("")
+looks(d json::Doc&, n int, own bool) Look:
+	o Look ~= Look{}
+	if !core::obj(d, n): return o
+	mine := own && json::member(d, n, "own_color") >= 0
+	a := core::gs(d, n, if mine { "own_color" } else { "color" }); b := core::gs(d, n, if mine { "own_color2" } else { "color2" })
+	o.a = vmsg::safecolor(a[..], "")
+	if o.a.len > 0: o.b = vmsg::safecolor(b[..], ""); o.shine = o.b.len > 0 && yes(d, n, if mine { "own_color_shimmer" } else { "color_shimmer" })
+	o
+runs(text const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0; on ~= false
+	while i < text.len:
+		at := i; cp := vfmt::codepoint(text, i); peek ~= i; next ~= 0
+		if peek < text.len: next = vfmt::codepoint(text, peek)
+		key := (cp >= 48 && cp <= 57 || cp == 35 || cp == 42) && (next == 0xfe0f || next == 0x20e3)
+		hit := key || vfmt::emojiish(cp) || on && vfmt::joiner(cp)
+		if hit != on: o.append(if hit { "<span class=\"role-emoji\">" } else { "</span>" }); on = hit
+		o.append(vfmt::e(text[at..i])[..])
+	if on: o.append("</span>")
+	o
+named(l Look&, text const byte[:]) byte[>..]:
+	if l.b.len == 0: return vfmt::e(text)
+	str("<span class=\"role-gradient", if l.shine { " role-shimmer" } else { "" }, "\" style=\"--role-c1:", l.a[..], ";--role-c2:", l.b[..], "\">", runs(text)[..], "</span>")
+fill(l Look&, fallback const byte[:]) byte[>..]: if l.b.len > 0 { str("linear-gradient(90deg, ", l.a[..], ", ", l.b[..], ")") } else if l.a.len > 0 { str(l.a[..]) } else { str(fallback) }
+tinted(s core::Srv&) bool: prefs::get(s, "ctl.role-display-picker", "colored-name")[..] == "colored-name"
+chatlook(s core::Srv&, uid int) Look:
+	k := vmsg::member(s, uid)
+	if k < 0 || !tinted(s): return Look{}
+	d json::Doc ~= json::Doc{}; r, e := json::parse(s.users[k].js[..], d)
+	looks(d, json::member(d, r, "role"), false)
+style(s core::Srv&) byte[>..]:
+	v := prefs::get(s, "ctl.official-style-select", "badge")
+	if v[..] == "text" || v[..] == "off" { v } else { str("badge") }
+chained(s core::Srv&, a json::Doc&, an int, b json::Doc&, bn int) bool:
+	v := style(s); x := core::obj(a, json::member(a, an, "highlight")); y := core::obj(b, json::member(b, bn, "highlight"))
+	if v[..] == "off" { true } else if v[..] == "text" { x == y } else { !x && !y }
+lit(d json::Doc&, root int) byte[>..]:
+	h := json::member(d, root, "highlight")
+	if !core::obj(d, h): return str("")
+	c := core::gs(d, h, "color"); str(" data-highlighted=\"1\" style=\"--hl-color:", vmsg::safecolor(c[..], "var(--accent)")[..], "\"")
+badge(d json::Doc&, root int) byte[>..]:
+	h := json::member(d, root, "highlight")
+	if !core::obj(d, h): return str("")
+	role := core::gs(d, h, "role"); l ~= looks(d, h, false); l.shine = l.b.len > 0 && yes(d, h, "shimmer")
+	label := if role.len > 0 { named(l, role[..]) } else { vfmt::e(page::tr("app.messages.official")[..]) }
+	title := if role.len > 0 { page::t1("app.messages.official_as", "role", role[..]) } else { page::tr("app.messages.official") }
+	str("<span class=\"msg-highlight-badge\" title=\"", vfmt::e(title[..])[..], "\">📣 ", label[..], "</span>")
+hushed(d json::Doc&, root int) byte[>..]:
+	if !yes(d, root, "silent"): return str("")
+	hint := vfmt::e(page::tr("app.messages.silent_hint")[..])
+	str("<span class=\"silent-tag\" title=\"", hint[..], "\" aria-label=\"", hint[..], "\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5\"/><path d=\"M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7\"/><path d=\"M10.3 21a1.94 1.94 0 0 0 3.4 0\"/><path d=\"m2 2 20 20\"/></svg></span>")
+ghost(d json::Doc&, root int) byte[>..]:
+	if !yes(d, root, "ephemeral"): return str("")
+	x := vfmt::e(page::tr("app.messages.only_visible_to_you")[..]); str("<span class=\"ephemeral-tag\" title=\"", x[..], "\">", x[..], "</span>")
+ferry(d json::Doc&, root int) byte[>..]:
+	t := core::gs(d, root, "ferry_target")
+	if t.len == 0: return str("")
+	to := if t[..] == "dm" { page::tr("app.messages.discord_dm") } else { copy(t) }
+	str("<span class=\"ferry-badge\" title=\"", vfmt::e(page::tr("app.messages.relayed_to_discord")[..])[..], "\">🛶 ", vfmt::e(to[..])[..], "</span>")
+cake(d json::Doc&, root int, ud json::Doc&, uroot int) byte[>..]:
+	if yes(d, root, "persona_id") || yes(d, root, "is_webhook") || core::gs(d, root, "imported_from").len > 0: return str("")
+	day := core::gs(ud, uroot, "birthday"); str(pcard::mark(day[..]))
+open(s core::Srv&, id int) bool: prefs::get(s, "ctl.blur-nsfw-topics", "1")[..] == "0" || among(SHOWN[..], id)
+cover(s core::Srv&, d json::Doc&, root int, id int) byte[>..]: str(if yes(d, root, "nsfw") { if open(s, id) { " data-nsfw=\"1\" data-nsfw-shown=\"1\"" } else { " data-nsfw=\"1\"" } } else { "" })
+given(d json::Doc&, root int, key const byte[:], attr const byte[:]) byte[>..]:
+	v := core::gs(d, root, key)
+	if v.len > 0 { str(" ", attr, "=\"", vfmt::e(v[..])[..], "\"") } else { str("") }
+traits(d json::Doc&, root int, id int, face bool) byte[>..]:
+	o byte[>..] ~= []; q := core::gi(d, root, "quoteOf"); p := core::gi(d, root, "persona_id"); b := json::member(d, root, "borderTransform")
+	if id < 0 && yes(d, root, "ephemeral"): o.append(str(" data-ephemeral-id=\"", id, "\"")[..])
+	if q != 0: o.append(str(" data-quote-of=\"", q, "\"")[..])
+	if p != 0: o.append(str(" data-persona-id=\"", p, "\"")[..])
+	o.append(given(d, root, "persona_username", "data-persona-username")[..])
+	if yes(d, root, "break_chain"): o.append(" data-break-chain=\"1\"")
+	if yes(d, root, "is_webhook"): o.append(" data-webhook=\"1\"")
+	o.append(given(d, root, "webhook_username", "data-webhook-username")[..]); o.append(given(d, root, "imported_from", "data-imported-from")[..])
+	if yes(d, root, "silent"): o.append(" data-silent=\"1\"")
+	if face:
+		o.append(given(d, root, "avatar", "data-avatar")[..]); o.append(given(d, root, "avatar_shape", "data-avatar-shape")[..]); o.append(given(d, root, "border", "data-border")[..])
+		if json::kind(d, b) == json::K_ARR: o.append(str(" data-border-transform=\"", vfmt::e(core::node(d, b)[..])[..], "\"")[..])
+		o.append(given(d, root, "animateProfile", "data-animate-profile")[..])
+	o
+fused(d json::Doc&, root int, m core::Msg&) bool: !m.burned && core::gi(d, root, "burn_seconds") > 0
+fuse(d json::Doc&, root int, m core::Msg&) byte[>..]:
+	if !fused(d, root, m): return str("")
+	str(" data-burn-seconds=\"", core::gi(d, root, "burn_seconds"), "\"", given(d, root, "burning_started_at", "data-burn-started-at")[..])
+slot(d json::Doc&, root int, m core::Msg&, sealed bool) byte[>..]:
+	n := core::gi(d, root, "burn_seconds")
+	if !sealed && n <= 0: return str("")
+	lock := if sealed { str("<span class=\"e2e-tag\" title=\"", vfmt::e(page::tr("app.messages.e2e_encrypted")[..])[..], "\">🔒</span>") } else { str("") }
+	mark := if n > 0 && !among(UNLABEL[..], m.id) { str("<span class=\"burn-pending-label\" title=\"", vfmt::e(page::t1("messages.burn_pending_tooltip", "seconds", str(n)[..])[..])[..], "\">🔥</span>") } else { str("") }
+	str("<span class=\"message-inline-status\">", lock[..], mark[..], "</span>")
+inner(s core::Srv&, d json::Doc&, root int, m core::Msg&, html const byte[:]) byte[>..]:
+	if !fused(d, root, m): return str(html)
+	n := core::gi(d, root, "burn_seconds"); w := core::gs(d, root, "burning_started_at"); at := tstamp::parse_iso(w[..])
+	if at >= 0: FUSES = true; return str("<span class=\"burn-countdown-pill\" data-ends=\"", at + n, "\" style=\"margin-left:6px;font-size:0.75em;opacity:0.7\">🔥 ", max(0, at + n - time() as int), "s</span>", html)
+	if m.uid == s.uid: return str(html)
+	str("<button type=\"button\" class=\"burn-reveal-btn\">🔥 ", vfmt::e(page::tr("messages.burn_reveal")[..])[..], " <span class=\"muted-text\">", vfmt::e(page::t1("messages.burn_reveal_hint", "seconds", str(n)[..])[..])[..], "</span></button>")
+destruct(d json::Doc&, root int) byte[>..]:
+	w := core::gs(d, root, "destruct_at"); at := tstamp::parse_iso(w[..])
+	if w.len == 0 || at < 0: return str("")
+	str("<div class=\"msg-self-destruct\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z\"/></svg><span>", page::t1("messages.self_destructing", "time", tstamp::html(at, 'R')[..])[..], "</span></div>")
+line(s core::Srv&, id int) byte[>..]: if s.newat != 0 && id == s.newat { str("<div class=\"new-messages-divider\" id=\"new-messages-divider\"><span>", vfmt::e(page::tr("messages.new_messages")[..])[..], "</span></div>") } else { str("") }
+num(d json::Doc&, n int, k const byte[:]) real: v, ok := json::as_f64(d, json::member(d, n, k)); if ok { v } else { 0.0 }
+pair(d json::Doc&, n int, k const byte[:], i int) real: v, ok := json::as_f64(d, json::element(d, json::member(d, n, k), i)); if ok { v } else { 0.0 }
+pct(v real) byte[>..]: str(round(v * 10000.0) / 100.0, "%")
+dec(v real) byte[>..]: str(round(v * 10000.0) / 10000.0)
+rim(d json::Doc&, n int, html const byte[:], host bool) byte[>..]:
+	src := core::gs(d, n, "border"); an := core::gs(d, n, "animateProfile")
+	if src.len == 0: return str(html)
+	mode := if an[..] == "disabled" { "disabled" } else { "trigger" }; ops := json::member(d, n, "borderTransform"); raw := if json::kind(d, ops) == json::K_ARR { core::node(d, ops) } else { str("[]") }
+	o ~= str("<img class=\"pfp-border-img\" data-animate=\"", mode, "\" src=\"", vfmt::e(src[..])[..], "\" alt=\"\">"); l ~= 0.0; t ~= 0.0; r ~= 1.0; b ~= 1.0
+	x ~= if json::kind(d, ops) == json::K_ARR { core::kids(d, ops) } else { -1 }
+	while x >= 0:
+		ty := core::gs(d, x, "type"); w := r - l; h := b - t; css byte[>..] ~= []
+		if ty[..] == "crop":
+			css = str("clip-path: inset(", pct(t + num(d, x, "top") * h)[..], " ", pct(1.0 - r + num(d, x, "right") * w)[..], " ", pct(1.0 - b + num(d, x, "bottom") * h)[..], " ", pct(l + num(d, x, "left") * w)[..], ");")
+			l += num(d, x, "left") * w; r -= num(d, x, "right") * w; t += num(d, x, "top") * h; b -= num(d, x, "bottom") * h
+		else if ty[..] == "move":
+			css = str("transform: translate(", pct(num(d, x, "x"))[..], ", ", pct(num(d, x, "y"))[..], ");"); l += num(d, x, "x"); r += num(d, x, "x"); t += num(d, x, "y"); b += num(d, x, "y")
+		else if ty[..] == "resize":
+			corner := core::gs(d, x, "anchor")[..] == "corner"; k := num(d, x, "scale"); ox := if !corner { 0.5 } else if (l + r) / 2.0 < 0.5 { l } else { r }; oy := if !corner { 0.5 } else if (t + b) / 2.0 < 0.5 { t } else { b }
+			css = str("transform: scale(", dec(k)[..], "); transform-origin: ", pct(ox)[..], " ", pct(oy)[..], ";"); l = ox + (l - ox) * k; r = ox + (r - ox) * k; t = oy + (t - oy) * k; b = oy + (b - oy) * k
+		else if ty[..] == "rotate": css = str("transform: rotate(", dec(num(d, x, "deg"))[..], "deg); transform-origin: center;")
+		else if ty[..] == "opacity": css = str("opacity: ", dec(num(d, x, "value"))[..], ";")
+		else if ty[..] == "distort": css = str("transform: quad(", dec(pair(d, x, "tl", 0))[..], ",", dec(pair(d, x, "tl", 1))[..], ",", dec(1.0 + pair(d, x, "tr", 0))[..], ",", dec(pair(d, x, "tr", 1))[..], ",", dec(pair(d, x, "bl", 0))[..], ",", dec(1.0 + pair(d, x, "bl", 1))[..], ",", dec(1.0 + pair(d, x, "br", 0))[..], ",", dec(1.0 + pair(d, x, "br", 1))[..], "); transform-origin: 0 0;")
+		o = str("<div class=\"bce-op\" style=\"", css[..], "\">", o[..], "</div>"); x = d.nodes[x].next
+	str(if host { "<span class=\"pfp-host\">" } else { "" }, html, "<span class=\"pfp-border\" data-border=\"", vfmt::e(src[..])[..], "\" data-bt=\"", vfmt::e(raw[..])[..], "\" data-animate=\"", mode, "\" data-pfp-done=\"1\">", o[..], "</span>", if host { "</span>" } else { "" })
+squeeze(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c vfmt::trim(t):
+		gap := c == ' ' || c == '\t' || c == '\r'
+		if !gap || o.len > 0 && o[o.len - 1] != ' ': o.push(if gap { ' ' } else { c })
+	vfmt::lower(o[..])
+roles(d json::Doc&, root int) int: json::member(d, json::member(d, root, "roleMenu"), "roles")
+menutext(d json::Doc&, root int, text const byte[:]) byte[>..]:
+	list ~= str("\n"); c ~= core::kids(d, roles(d, root))
+	while c >= 0: em := core::gs(d, c, "emoji"); nm := core::gs(d, c, "name"); list.append(squeeze(str(em[..], " ", nm[..])[..])[..]); list.push('\n'); c = d.nodes[c].next
+	o byte[>..] ~= []; first ~= true
+	for ln split(text, '\n'):
+		if find(list[..], str("\n", squeeze(ln)[..], "\n")[..]) >= 0: continue
+		if !first: o.push('\n')
+		first = false; o.append(ln)
+	o
+menuset(d json::Doc&, root int) byte[>..]:
+	o byte[>..] ~= []; c ~= core::kids(d, roles(d, root))
+	while c >= 0: em := core::gs(d, c, "emoji"); o.push('\n'); o.append(em[..]); c = d.nodes[c].next
+	if o.len > 0: o.push('\n')
+	o
+holds(d json::Doc&, menu int, id int) bool:
+	c ~= core::kids(d, json::member(d, menu, "held"))
+	while c >= 0: v, ok := json::as_i64(d, c); if ok && v as int == id: return true else: c = d.nodes[c].next
+	false
+picked(d json::Doc&, menu int, id int) byte[>..], int:
+	p := json::member(d, json::member(d, menu, "pickers"), str(id)[..]); total := core::gi(d, p, "total"); o byte[>..] ~= []; n ~= 0
+	c ~= core::kids(d, json::member(d, p, "names"))
+	while c >= 0: v, ok := json::as_string(d, c); o.append(if n > 0 { ", " } else { "" }); o.append(v[..]); n += 1; c = d.nodes[c].next
+	who := if n == 0 { str("") } else if total > n { page::sub(page::t1("role_menu.picked_by_more", "names", o[..])[..], "count", str(total - n)[..]) } else { page::t1("role_menu.picked_by", "names", o[..]) }
+	return who, total
+menu(d json::Doc&, root int, id int) byte[>..]:
+	rm := json::member(d, root, "roleMenu"); c ~= core::kids(d, roles(d, root))
+	if c < 0: return str("")
+	lim := core::gi(d, rm, "maxPicks"); o ~= str("<div class=\"role-menu-widget\" data-msg-id=\"", id, "\">")
+	if lim > 0: note := if lim == 1 { page::tr("role_menu.pick_one_only") } else { page::t1("role_menu.pick_up_to", "count", str(lim)[..]) }; o.append(str("<div class=\"role-menu-limit\">", vfmt::e(note[..])[..], "</div>")[..])
+	while c >= 0:
+		rid := core::gi(d, c, "id"); on := holds(d, rm, rid); l := looks(d, c, false); nm := core::gs(d, c, "name"); em := core::gs(d, c, "emoji"); base := if l.a.len > 0 { str(l.a[..]) } else { str("#aaa") }; who, total := picked(d, rm, rid)
+		title := str(page::t1(if on { "role_menu.leave" } else { "role_menu.join" }, "name", nm[..])[..], if who.len > 0 { "\n" } else { "" }, who[..])
+		o.append(str("<button class=\"role-menu-btn", if on { " held" } else { "" }, "\" type=\"button\" data-msg-id=\"", id, "\" data-role-id=\"", rid, "\" style=\"--role-c:", base[..], ";--role-fill:", fill(l, base[..])[..], "\" title=\"", vfmt::e(title[..])[..], "\"><span class=\"rm-emoji\">", bpart::glyph(em[..], 18)[..], "</span><span class=\"rm-name\">", vfmt::e(nm[..])[..], "</span><span class=\"rm-count\">", if total > 0 { str(total) } else { str("") }, "</span><span class=\"rm-state\">", if on { "✓" } else { "+" }, "</span></button>")[..])
+		c = d.nodes[c].next
+	o.append("</div>"); o
+regrip(js const byte[:], rid int, on bool) byte[>..]:
+	d json::Doc ~= json::Doc{}; r, e := json::parse(js, d); rm := json::member(d, r, "roleMenu"); o ~= str("[")
+	if !core::obj(d, rm): return str(js)
+	c ~= core::kids(d, json::member(d, rm, "held"))
+	while c >= 0:
+		v, ok := json::as_i64(d, c)
+		if ok && v as int != rid: o.append(str(if o.len > 1 { "," } else { "" }, v as int)[..])
+		c = d.nodes[c].next
+	if on: o.append(str(if o.len > 1 { "," } else { "" }, rid)[..])
+	o.push(']'); swap(js, "roleMenu", swap(core::node(d, rm)[..], "held", o[..])[..])
+menued(js const byte[:]) bool: find(js, "\"roleMenu\":{") >= 0
+own_role(s core::Srv&, rid int, on bool):
+	for i s.msgs.len: if menued(s.msgs[i].js[..]): s.msgs[i].js = regrip(s.msgs[i].js[..], rid, on); s.msgs[i].hw = 0.0
+	for i s.pipm.len: if menued(s.pipm[i].js[..]): s.pipm[i].js = regrip(s.pipm[i].js[..], rid, on); s.pipgen += 1
+	s.rev += 1; dom::DIRTY = 1
+official(s core::Srv&) bool: find(s.info[..], "\"officialMode\":true") >= 0
+setmode(s core::Srv&, on bool): s.info = swap(s.info[..], "officialMode", if on { "true" } else { "false" }); s.rev += 1; dom::DIRTY = 1
+arm(s core::Srv&, w vmsg::Me&, dm bool):
+	can := !dm && vmsg::has(w, "highlight_messages"); on := official(s); key := str(s.cur[..], "|", can, on)
+	if key[..] != REST[..]: REST = copy(key); s.loud = can && on
+	s.louds = can && on; armed := s.loud
+	view::show("highlight-btn", can, ""); view::show("highlight-divider", can, ""); view::show("official-mode-setting", vmsg::has(w, "highlight_messages"), "")
+	b := page::el("highlight-btn")
+	if b != 0:
+		page::cls(b, "active", armed); page::attr(b, "aria-pressed", if armed { "true" } else { "false" })
+		page::attr(b, "title", page::tr(if on { if armed { "app.input_bar.highlight_btn_mode_on" } else { "app.input_bar.highlight_btn_mode_skip" } } else if armed { "app.input_bar.highlight_btn_armed" } else { "app.input_bar.highlight_btn" })[..])
+	t := page::el("official-mode-toggle")
+	if t != 0 && dom::hasattr(t, "checked") != on: page::flag(t, "checked", on)
+event(s core::Srv&, nm const byte[:], raw const byte[:]) bool:
+	if !(nm == "message-highlight" || nm == "message-nsfw" || nm == "message-burning" || nm == "role-menu-pickers" || nm == "role-menu-updated" || nm == "self-role-updated" || nm == "official-mode-changed"): return false
+	d json::Doc ~= json::Doc{}; r0, e := json::parse(raw, d)
+	if r0 < 0: return true
+	r := if json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }; id := core::gi(d, r, "messageId")
+	if nm == "message-highlight": h := core::node(d, json::member(d, r, "highlight")); edit(s, id, "highlight", h[..])
+	else if nm == "message-nsfw": edit(s, id, "nsfw", if yes(d, r, "nsfw") { "1" } else { "" })
+	else if nm == "message-burning":
+		at := core::gs(d, r, "burningStartedAt"); n := core::gi(d, r, "burnSeconds"); UNLABEL.push(id); edit(s, id, "burning_started_at", core::jq(at[..])[..])
+		if n > 0: edit(s, id, "burn_seconds", str(n)[..])
+	else if nm == "role-menu-updated": m := core::node(d, json::member(d, r, "roleMenu")); edit(s, id, "roleMenu", m[..])
+	else if nm == "self-role-updated": own_role(s, core::gi(d, r, "roleId"), yes(d, r, "held"))
+	else if nm == "official-mode-changed": setmode(s, yes(d, r, "officialMode"))
+	else:
+		js := source(s, id); jd json::Doc ~= json::Doc{}; jr, je := json::parse(js[..], jd); rm := json::member(jd, jr, "roleMenu"); p := core::node(d, json::member(d, r, "pickers"))
+		if core::obj(jd, rm) && p.len > 0: edit(s, id, "roleMenu", swap(core::node(jd, rm)[..], "pickers", p[..])[..])
+	true
+row(n int) int:
+	m := dom::up_attr(n, "data-nsfw")
+	if m != 0 && !dom::hasattr(m, "data-nsfw-shown") && (dom::up_cls(n, "message-content") != 0 || dom::up_cls(n, "thread-msg-content") != 0) { m } else { 0 }
+click(s core::Srv&, n int) bool:
+	m := row(n)
+	if m != 0:
+		id, ok := parse_int(dom::attrv(m, "data-msg-id"))
+		if ok: SHOWN.push(id as int)
+		page::attr(m, "data-nsfw-shown", "1"); s.rev += 1; s.pipgen += 1; dom::DIRTY = 1; return true
+	b := dom::up_cls(n, "burn-reveal-btn")
+	if b != 0:
+		h := dom::up_attr(b, "data-burn-seconds"); id, ok := parse_int(dom::attrv(h, "data-msg-id")); pip := view::within(n, page::el("dm-pip-messages")); code := if pip && s.pip.len > 0 { copy(s.pip) } else { copy(s.cur) }
+		if ok && s.ss.len > 0: net::sio_emit(s.ss[0], "mark-burning", str("{\"code\":", core::jq(code[..])[..], ",\"messageId\":", id, "}")[..]); edit(s, id as int, "burning_started_at", core::jq(tstamp::iso(time() as int)[..])[..])
+		return true
+	if dom::up_attr(n, "id") != 0 && modal::named(n, "highlight-btn"): s.loud = !s.loud; s.rev += 1; dom::DIRTY = 1; return true
+	false
+changed(s core::Srv&, n int) bool:
+	if dom::attrv(n, "id") != "official-mode-toggle" || s.ss.len == 0: return false
+	on := dom::hasattr(n, "checked"); OWAS = official(s); setmode(s, on); OA = net::sio_call(s.ss[0], "set-official-mode", str("{\"enabled\":", on, "}")[..]); true
+perch():
+	n := hin::HOT; m ~= 0
+	if n != 0 && dom::valid(n) && dom::NODES[n].tag != 0:
+		for c ["message", "message-compact", "thread-message"]: if m == 0: m = dom::up_cls(n, c)
+	bar ~= if m != 0 { view::classed(m, "msg-toolbar") } else { 0 }
+	if m != 0 && bar == 0: bar = view::classed(m, "thread-msg-toolbar")
+	if bar != BAR:
+		if BAR != 0 && dom::valid(BAR) && dom::NODES[BAR].tag != 0 && LIFT.len > 0: page::setstyle(BAR, "bottom", ""); dom::DIRTY = 1
+		BAR = bar; LIFT.clear()
+	if bar == 0 || layout::boxof(bar) == 0: return
+	list ~= 0
+	for id ["messages", "thread-messages", "dm-pip-messages"]: if list == 0: list = dom::upid(m, id)
+	sx, sy := layout::scrolled(layout::boxof(list)); mark := str(n, " ", layout::boxof(bar), " ", sx, " ", sy, " ", page::TALL)
+	if mark[..] == SEAT[..]: return
+	pos real[>..] ~= []; seen int[>..] ~= []; pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0); layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	l := pos[bar * 4]; r := pos[bar * 4 + 2]; end := pos[m * 4 + 3]; low := end - 2.0; high := low - (pos[bar * 4 + 3] - pos[bar * 4 + 1]); top ~= end
+	row := view::classed(m, "reactions-row"); c ~= if row != 0 { dom::NODES[row].first as int } else { 0 }
+	while c != 0:
+		if seen[c] != 0 && pos[c * 4 + 2] > l - 8.0 && pos[c * 4] < r && pos[c * 4 + 3] > high && pos[c * 4 + 1] < low: top = min(top, pos[c * 4 + 1])
+		c = dom::NODES[c].next as int
+	past := if list != 0 { low - pos[list * 4 + 3] } else { 0.0 }
+	want := if top < end { str(end - top + 4.0, "px") } else if past > 0.0 { str(past + 7.0, "px") } else { str("") }
+	if want[..] != LIFT[..]: LIFT = copy(want); page::setstyle(bar, "bottom", want[..]); dom::DIRTY = 1; return
+	SEAT = copy(mark); wide := dom::up_cls(n, "msg-toolbar-more"); more := if wide != 0 { wide } else { dom::up_cls(n, "thread-msg-more") }; drop := if wide != 0 { view::classed(more, "msg-toolbar-overflow") } else if more != 0 { view::classed(more, "thread-msg-overflow") } else { 0 }
+	if drop != 0 && seen[drop] != 0:
+		tall := max(pos[drop * 4 + 3] - pos[drop * 4 + 1], 40.0) + 8.0; above := pos[more * 4 + 1] - (if list != 0 { pos[list * 4 + 1] } else { 0.0 }); under := (if list != 0 { pos[list * 4 + 3] } else { page::TALL }) - pos[more * 4 + 3]; flip := above < tall && under > above
+		if dom::iscls(drop, "flip-below") != flip: page::cls(drop, "flip-below", flip); dom::DIRTY = 1
+	blocks int[>..] ~= []; modal::all(m, "code-block", blocks)
+	for b blocks:
+		btn := view::classed(b, "code-block-copy")
+		if btn == 0 || seen[btn] == 0: continue
+		w := pos[btn * 4 + 2] - pos[btn * 4]; h := pos[btn * 4 + 3] - pos[btn * 4 + 1]; x := pos[b * 4 + 2] - 8.0 - w; y := pos[b * 4 + 1] + 4.0
+		over := x < r && x + w > l && y < pos[bar * 4 + 3] && y + h > pos[bar * 4 + 1]
+		if dom::iscls(b, "copy-button-shifted") != over: page::cls(b, "copy-button-shifted", over); dom::DIRTY = 1
+step(s core::Srv&):
+	perch()
+	if WHERE[..] != s.cur[..]: WHERE = copy(s.cur); SHOWN.clear(); UNLABEL.clear()
+	now := style(s); label := page::tr("msg_toolbar.nsfw_hidden"); h := look::tag("html")
+	if h != 0 && label[..] != LABEL[..]: LABEL = copy(label); page::setstyle(h, "--nsfw-message-label", core::jq(label[..])[..]); dom::DIRTY = 1
+	if now[..] != STYLED[..]:
+		STYLED = copy(now)
+		if now[..] == "badge": page::noattr(h, "data-official-style")
+		else: page::attr(h, "data-official-style", now[..])
+		view::redo(3); s.rev += 1; dom::DIRTY = 1
+	b byte[>..] ~= []
+	if OA >= 0 && s.ss.len > 0 && net::sio_ack(s.ss[0], OA, b):
+		OA = -1; d json::Doc ~= json::Doc{}; r, e := json::parse(b[..], d); r0 := json::element(d, r, 0); bad := core::gs(d, r0, "error")
+		if !core::gb(d, r0, "ok"): setmode(s, OWAS)
+		if bad.len > 0: panels::toast(bad[..], "error")
+	sec := time() as int
+	if !FUSES || sec == SECOND: return
+	SECOND = sec; l int[>..] ~= []; modal::all(page::ROOT, "burn-countdown-pill", l); FUSES = l.len > 0
+	for i l.len: v, ok := parse_int(dom::attrv(l[i], "data-ends")); if ok: page::text(l[i], str("🔥 ", max(0, v as int - sec), "s")[..])
+```

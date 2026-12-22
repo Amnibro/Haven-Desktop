@@ -2,6 +2,10 @@ namespace ctl
 use adc
 use dmpip
 use prefs
+use rpick
+use rtool
+use rcpt
+use safe
 use app
 use view
 use panels
@@ -39,7 +43,9 @@ use mlg
 use adt
 use usr
 use acct
+use bpart
 use lprev
+use mx
 use xlat
 use rpts
 use bots
@@ -93,7 +99,6 @@ OVERKIND ~= 0
 OVERID ~= 0
 OVERCODE byte[>..] ~= []
 GONE ~= 0
-PICKER ~= 0
 EDITID ~= 0
 FIRSTID ~= 0
 CURRENT byte[>..] ~= []
@@ -219,10 +224,7 @@ close() bool:
 	hit ~= false
 	if OVER != 0:
 		dom::detach(OVER); free_gone(); GONE = OVER; OVER = 0; OVERKIND = 0; hit = true
-	if PICKER != 0:
-		holder := dom::NODES[PICKER].up as int
-		if holder != 0: dom::cls(holder, "showing-picker", false)
-		dom::detach(PICKER); PICKER = 0; hit = true
+	if rpick::shut(): hit = true
 	if !hit && usr::close(): hit = true
 	if hit: dom::DIRTY = 1
 	hit
@@ -369,20 +371,6 @@ answer(s core::Srv&):
 	if kind == 1: core::erase(s, id)
 	if kind == 2: core::pin(s, id, true)
 	if kind == 3: core::pin(s, id, false)
-pick(s core::Srv&, holder int, id int):
-	same := PICKER != 0 && dom::NODES[PICKER].up as int == holder
-	close()
-	if same || holder == 0: return
-	dom::cls(holder, "showing-picker", true)
-	PICKER = dom::element("div")
-	page::attr(PICKER, "class", "reaction-picker")
-	page::attr(PICKER, "data-pick-id", str(id)[..])
-	o byte[>..] ~= []
-	for emoji ["👍", "👎", "😂", "❤️", "🔥", "💯", "😮", "😢"]: o.append(str("<button class=\"reaction-pick-btn\" title=\"", emoji, "\">", emoji, "</button>")[..])
-	o.append(str("<button class=\"reaction-pick-btn reaction-more-btn\" title=\"", view::tr("emoji.all_emojis_title")[..], "\">⋯</button><span class=\"reaction-pick-sep\">|</span><button class=\"reaction-pick-btn reaction-gear-btn\" title=\"", view::tr("emoji.customize_quick_title")[..], "\">⚙️</button>")[..])
-	dom::before(holder, PICKER, 0)
-	page::fill(PICKER, o[..])
-	dom::DIRTY = 1
 reacted(s core::Srv&, id int, emoji const byte[:]) bool:
 	k := core::find_msg(s, id)
 	if k < 0: return false
@@ -476,6 +464,7 @@ send(a app::App&):
 	count, last := core::staged(a.srv[a.at])
 	if v.len == 0 && count == 0: return
 	if vfmt::trim(v[..]) == "/rules": hin::setvalue(box, ""); rpts::open_policy(a.srv[a.at]); return
+	here := str(a.srv[a.at].cur[..]); safe::warn(a.srv[a.at], here[..], v[..])
 	tv := vfmt::trim(v[..])
 	if tv == "/timezone" || starts_with(tv, "/timezone "):
 		out := tzm::slash(if tv.len > 9 { vfmt::trim(tv[9..tv.len]) } else { "" }, app::dir()[..])
@@ -485,8 +474,10 @@ send(a app::App&):
 	for i v.len: a.box[i] = v[i]
 	a.bl = v.len; a.send = true
 tool(a app::App&, what const byte[:], id int, at int):
-	holder := holding(at, "data-msg-id")
-	if what == "react": pick(a.srv[a.at], holder, id)
+	holder := holding(at, "data-msg-id"); talk := !dmpip::inside(at) && (what == "reply" || what == "quote" || what == "thread"); spot := core::find_chan(a.srv[a.at], a.srv[a.at].cur[..])
+	if talk && vmsg::room(a.srv[a.at], vmsg::me(a.srv[a.at])).blocked: panels::toast(page::tr("thread_runtime.read_only_no_replies")[..], "info"); return
+	if what == "thread" && (dmpip::inside(at) || (spot >= 0 && a.srv[a.at].chans[spot].dm)): panels::toast(page::tr("thread_list.unavailable_in_dm")[..], "info"); return
+	if what == "react": rpick::row(a.srv[a.at], holder, id)
 	else if what == "reply" && dmpip::inside(at): dmpip::reply(a.srv[a.at], id)
 	else if what == "reply": reply(a, id)
 	else if what == "quote" && dmpip::inside(at): dmpip::quote(a.srv[a.at], id)
@@ -495,21 +486,19 @@ tool(a app::App&, what const byte[:], id int, at int):
 	else if what == "unpin": core::pin(a.srv[a.at], id, false)
 	else if what == "archive": core::act(a.srv[a.at], "archive-message", id, "", "")
 	else if what == "unarchive": core::act(a.srv[a.at], "unarchive-message", id, "", "")
-	else if what == "delete": ask(1, id, page::tr("confirm.delete_message")[..], "", page::tr("msg_toolbar.delete")[..], true)
+	else if what == "delete":
+		here := core::find_chan(a.srv[a.at], a.srv[a.at].cur[..])
+		if dmpip::inside(at) || (here >= 0 && a.srv[a.at].chans[here].dm) || !mlg::noted(a.srv[a.at], 1, id): ask(1, id, page::tr("confirm.delete_message")[..], "", page::tr("msg_toolbar.delete")[..], true)
 	else if what == "edit": edit(a, id)
 	else if what == "thread": thr::open(a.srv[a.at], id)
 	else if what == "nsfw" || what == "unnsfw": core::act(a.srv[a.at], "set-message-nsfw", id, "nsfw", if what == "nsfw" { "@true" } else { "@false" })
-	else if what == "select" || what == "move": mtools::start_select(a.srv[a.at], id)
-	else if what == "seen-by": mtools::open_seen_by(a.srv[a.at], id)
+	else if what == "select-messages": mtools::start_select(a.srv[a.at], id)
+	else if what == "highlight-on" || what == "highlight-off": core::act(a.srv[a.at], "set-message-highlight", id, "on", if what == "highlight-on" { "@true" } else { "@false" })
+	else if what == "edit-role-menu": rtool::open(a.srv[a.at], id)
+	else if what == "copy-href": gfx::set_clipboard(modal::MHREF[..]); panels::toast(page::tr("toasts.link_address_copied")[..], "success")
+	else if what == "seen-by": rcpt::readers(a.srv[a.at], id, modal::MX, modal::MY)
 	else if what == "report": rpts::open_report(a.srv[a.at], id)
 	else if what == "tags" || what == "edit-tags": tagp::edit(a.srv[a.at], id, at)
-	else if what == "copy-text":
-		let s .= a.srv[a.at]
-		k := core::find_msg(s, id); p := dmpip::index(s, id)
-		if p >= 0 && dmpip::inside(at): gfx::set_clipboard(s.pipm[p].text[..])
-		else if k >= 0: gfx::set_clipboard(s.msgs[k].text[..])
-		else:
-			for i s.side.len: if s.side[i].id == id: gfx::set_clipboard(s.side[i].text[..]); break
 	else if what == "copy-link": gfx::set_clipboard(str(a.srv[a.at].base, "/app#channel=", a.srv[a.at].cur[..], "&message=", id)[..])
 ontop() bool:
 	if modal::top() != 0: return true
@@ -633,9 +622,9 @@ panel(a app::App&, n int) bool:
 land(a app::App&):
 	if FLASH != 0 && clock() - FLASHAT > 2.0:
 		dom::cls(FLASH, "highlight-flash", false); FLASH = 0; dom::DIRTY = 1
-	id := a.srv[a.at].jump
-	if id <= 0: return
-	m := view::message(id)
+	id := a.srv[a.at].jump; top := id <= 0 && a.srv[a.at].goline
+	if id <= 0 && !top: return
+	m := if top { page::el("new-messages-divider") } else { view::message(id) }
 	msgs := page::el("messages")
 	if m == 0 || msgs == 0 || layout::boxof(m) == 0: return
 	pos real[>..] ~= []
@@ -645,8 +634,9 @@ land(a app::App&):
 	b := layout::boxof(msgs)
 	mx, my := layout::reach(b)
 	x, y := layout::scrolled(b)
-	layout::scroll(msgs, x, clamp(y + (pos[m * 4 + 1] + pos[m * 4 + 3]) / 2.0 - (pos[msgs * 4 + 1] + pos[msgs * 4 + 3]) / 2.0, 0.0, my))
-	page::STUCK = false
+	layout::scroll(msgs, x, clamp(if top { y + pos[m * 4 + 1] - pos[msgs * 4 + 1] } else { y + (pos[m * 4 + 1] + pos[m * 4 + 3]) / 2.0 - (pos[msgs * 4 + 1] + pos[msgs * 4 + 3]) / 2.0 }, 0.0, my))
+	page::STUCK = false; a.srv[a.at].goline = false
+	if top: page::cls(page::el("jump-to-bottom"), "visible", true); dom::DIRTY = 1; return
 	dom::cls(m, "highlight-flash", true)
 	FLASH = m; FLASHAT = clock()
 	a.srv[a.at].jump = 0
@@ -754,6 +744,10 @@ dm_open(a app::App&, row int, twice bool):
 	enter(a, code[..])
 	if composer() != 0: hin::focus(composer(), false)
 recursive click(a app::App&, n int):
+	if rcpt::BOX != 0 && !modal::inside(rcpt::BOX, n): rcpt::shut()
+	if rpick::click(a.srv[a.at], n) || rtool::click(a.srv[a.at], n): FIX = 3; return
+	if safe::click(a.srv[a.at], n) || mx::click(a.srv[a.at], n): FIX = 3; return
+	if bpart::click(a.srv[a.at], n) || bpart::role_click(a.srv[a.at], n): FIX = 3; return
 	if pics::click(a, n): FIX = 3; return
 	if OVER == 0 && tagp::click(a.srv[a.at], n): FIX = 3; return
 	if panels::RCARD != 0 && upto(n, "reaction-popout") == 0: panels::rclose()
@@ -898,6 +892,11 @@ recursive click(a app::App&, n int):
 		if w.len > 0: tool(a, w[..], thr::WID, thr::WNODE)
 		return
 	if modal::click(a.srv[a.at], n):
+		if modal::PICKB != 0:
+			tb := modal::PICKB
+			modal::PICKB = 0
+			click(a, tb)
+			return
 		if modal::PICKA.len > 0:
 			pk := str(modal::PICKA[..])
 			modal::PICKA.clear()
@@ -908,15 +907,6 @@ recursive click(a app::App&, n int):
 		if rail::REMOVE >= 0: ask(9, rail::REMOVE, rail::confirm(a, rail::REMOVE)[..], "", page::tr("modals.common.remove")[..], true)
 		rail::REMOVE = -1
 		return
-	if PICKER != 0:
-		b := upto(n, "reaction-pick-btn")
-		if b != 0 && !dom::iscls(b, "reaction-more-btn") && !dom::iscls(b, "reaction-gear-btn"):
-			id := num(dom::attrv(PICKER, "data-pick-id"))
-			core::react(a.srv[a.at], id, dom::attrv(b, "title"), true)
-			close()
-			return
-		if upto(n, "reaction-picker") != 0: return
-		if holding(n, "data-action") == 0: close()
 	tb := holding(n, "data-action")
 	if tb != 0 && upto(tb, "msg-toolbar") != 0: tool(a, dom::attrv(tb, "data-action"), msgof(tb), tb); return
 	r := upto(n, "reaction-badge")
@@ -963,6 +953,7 @@ recursive click(a app::App&, n int):
 		dm_open(a, row, false); return
 escape(a app::App&):
 	if mobile_close(): return
+	if bpart::close(a.srv[a.at]): return
 	if close(): return
 	if vcui::escape(a): return
 	if view::layesc(): return
@@ -1002,6 +993,7 @@ keys(a app::App&, e gfx::Event) bool:
 	if lbox::key(kn[..]): return true
 	if gal::key(kn[..]): return true
 	if thr::key(kn[..]): return true
+	if rpick::key(kn[..]) || (kn[..] == "Escape" && rcpt::shut()): FIX = 3; return true
 	if modal::key(a.srv[a.at], kn[..]): return true
 	if pick::key(a.srv[a.at], kn[..], e.mods as int, etarget()): FIX = 3; return true
 	if kn[..] == "Escape": escape(a); return true
@@ -1024,12 +1016,16 @@ events(a app::App&):
 		o := hin::OUT[i]
 		i += 1
 		n := o.node
+		if o.kind == hin::CONTEXT: rcpt::shut(); modal::menu_close()
 		if o.kind == hin::CLICK: click(a, n)
 		else if o.kind == hin::CHANGE && qsw::changed(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::CONTEXT && qsw::context(a, n, o.x as int, o.y as int): FIX = 3
 		else if o.kind == hin::DOUBLE && upto(n, "dm-item") != 0: dm_open(a, upto(n, "dm-item"), true)
 		else if o.kind == hin::DOUBLE && vcui::double(a, n): FIX = 3
 		else if o.kind == hin::CONTEXT && vcui::context(a.srv[a.at], n): FIX = 3
+		else if o.kind == hin::SUBMIT && bpart::submitted(a.srv[a.at], n): FIX = 3
+		else if o.kind == hin::CHANGE && (rpick::changed(n) || mx::changed(a.srv[a.at], n) || bpart::changed(a.srv[a.at], n)): FIX = 3
+		else if o.kind == hin::CONTEXT && rpick::FULL != 0 && upto(n, "reaction-full-btn") != 0 && modal::inside(rpick::FULL, n): rpick::fav(a.srv[a.at], upto(n, "reaction-full-btn"))
 		else if o.kind == hin::SUBMIT && cfn::submit(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::SUBMIT: submit(a, n)
 		else if o.kind == hin::BLUR && cfn::blur(a.srv[a.at], n): FIX = 3
@@ -1101,11 +1097,11 @@ open_page(a app::App&):
 	page::LAYOUT = view::layfile(a.srv[a.at])
 	if page::LAYOUT.len > 0: page::PLUGINS.push(copy(page::LAYOUT))
 	page::open(a.srv[a.at].base[..], a.srv[a.at].token[..], "/app.html", "/css/style.css", "auto", str(app::dir(), "/web-cache")[..])
-	STAGED = false; REV = -1; OVER = 0; PICKER = 0; EDITID = 0; FIRSTID = 0; CURRENT.clear(); FLASH = 0; RESTORED = false
+	STAGED = false; REV = -1; OVER = 0; EDITID = 0; FIRSTID = 0; CURRENT.clear(); FLASH = 0; RESTORED = false
 	a.reply = 0; a.edit = 0; a.send = false; a.bl = 0; suggest::SEND = false
 	selpop::close(); colorpop::close(); ETARGET = 0
 	modal::OPEN.clear(); modal::MENU = 0; modal::MNODE = 0; dmm::reset()
-	panels::reset(); qsw::reset()
+	panels::reset(); qsw::reset(); rpick::reset(); rcpt::reset()
 	pick::reset()
 	suggest::reset()
 	view::reset()
@@ -1122,7 +1118,7 @@ sync(a app::App&):
 	FIRSTID = first
 	if CURRENT[..] != a.srv[a.at].cur[..]:
 		change_draft(a.srv[a.at])
-		PICKER = 0; EDITID = 0
+		rpick::shut(); EDITID = 0
 		panels::rclose()
 		unreply(a)
 	held := view::classed(view::message(EDITID), "edit-textarea")
@@ -1221,6 +1217,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 			else if ETARGET == page::el("thread-input"): thr::post_reply(a.srv[a.at], st[..])
 			ETARGET = 0
 		if wheeled || gfx::mouse_down(1): scrolling(a.srv[a.at])
+		if wheeled && modal::MMSG != 0: modal::menu_close()
 		view::sought(a.srv[a.at])
 		chm::step(a.srv[a.at])
 		dmm::step(a.srv[a.at])
@@ -1236,6 +1233,12 @@ tick(a app::App&, g app::Art&, n int) bool:
 		mtools::step(a.srv[a.at])
 		pics::step(a)
 		tagp::step(a.srv[a.at])
+		mx::step(a.srv[a.at])
+		rpick::step(a.srv[a.at])
+		rcpt::step(a.srv[a.at]); safe::step(a.srv[a.at])
+		if mlg::TELL == 1: mlg::TELL = 0; ask(1, mlg::GID, page::tr("confirm.delete_message")[..], mlg::NOTE[..], page::tr("msg_toolbar.delete")[..], true)
+		rtool::step(a.srv[a.at])
+		bpart::step(a.srv[a.at])
 		if tagp::wipe(): ask(81, 0, page::tr("media_gallery.confirm_clear_title")[..], page::t1("media_gallery.confirm_clear_body", "count", str(gal::nmsg())[..])[..], page::tr("media_gallery.confirm_clear_ok")[..], true)
 		prof::step(a.srv[a.at])
 		if !a.send: restore_post(a)

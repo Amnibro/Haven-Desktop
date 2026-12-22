@@ -1,0 +1,108 @@
+into rtool.he
+lang he
+namespace rtool
+use std, json, net.sio
+
+```he
+use bpart
+use core
+use cty
+use hv_dom
+use hv_input
+use modals
+use page
+use panels
+use roles
+use rpick
+use vfmt
+use view
+EDITS ~= 0
+RQ ~= -1
+MQ ~= -1
+PQ ~= -1
+SAVED byte[>..] ~= []
+tx(k const byte[:]) byte[>..]: vfmt::e(page::tr(str("settings.admin.role_menu.", k)[..])[..])
+open(s core::Srv&, mid int = 0):
+	if s.ss.len == 0: return
+	EDITS = mid; SAVED.clear()
+	if mid > 0: MQ = net::sio_call(s.ss[0], "get-role-menu", str("{\"messageId\":", mid, "}")[..])
+	else: RQ = net::sio_call(s.ss[0], "get-roles", "{}")
+platform(name const byte[:]) byte[>..]:
+	l := vfmt::lower(name)
+	for set [" win windows pc =windows", " mac macos osx macbook imac =mac", " ios iphone ipad =ios", " android =android", " linux ubuntu fedora debian arch =linux"]:
+		k := find(set, "="); i ~= 0
+		while i < l.len:
+			j ~= i
+			while j < l.len && ((l[j] >= 'a' && l[j] <= 'z') || (l[j] >= '0' && l[j] <= '9') || l[j] == '_'): j += 1
+			if j > i && find(set[0..k], str(" ", l[i..j], " ")[..]) >= 0: return str(":os_", set[k + 1..set.len], ":")
+			i = j + 1
+	str("")
+stored(d json::Doc&, root int, id int) byte[>..]:
+	c ~= if root >= 0 { core::kids(d, json::member(d, root, "roles")) } else { -1 }
+	while c >= 0:
+		if core::gi(d, c, "roleId") == id: return core::gs(d, c, "emoji")
+		c = d.nodes[c].next
+	str("")
+build(s core::Srv&, d json::Doc&, res int):
+	md json::Doc ~= json::Doc{}; mr, me := json::parse(SAVED[..], md)
+	menu := if SAVED.len > 0 { mr } else { -1 }
+	rows byte[>..] ~= []; i ~= 0
+	basic := ["🎮", "🎨", "🎵", "📚", "🎬", "⚽", "💻", "🍕", "🌙", "☀️", "🐱", "🐶", "🚀", "🧪", "🎲", "📷", "🌍", "🔥", "💜", "🍀"]
+	c ~= core::kids(d, json::member(d, res, "roles"))
+	while c >= 0:
+		if core::gs(d, c, "scope")[..] != "channel":
+			id := core::gi(d, c, "id"); nm := core::gs(d, c, "name"); was := stored(md, menu, id); os := platform(nm[..]); hue := roles::fill_of(d, c)
+			em := if was.len > 0 { str(was[..]) } else if os.len > 0 { str(os[..]) } else { str(basic[i % basic.len]) }
+			rows.append(str("<div class=\"rm-row\"><label class=\"toggle-row\"><span><span class=\"role-color-dot\" style=\"background:", if hue.len > 0 { hue[..] } else { "#aaa" }, "\"></span> ", vfmt::e(nm[..])[..], " <span class=\"muted-text\">Lv.", core::gi(d, c, "level"), "</span></span><input type=\"checkbox\" class=\"rm-role\" value=\"", id, "\"", if was.len > 0 { " checked" } else { "" }, "></label>")[..])
+			rows.append(str("<button type=\"button\" class=\"rm-emoji-btn\" data-emoji=\"", vfmt::e(em[..])[..], "\" title=\"", tx("emoji_pick")[..], "\" aria-label=\"", tx("emoji_pick")[..], "\">", bpart::glyph(em[..], 22)[..], "</button></div>")[..])
+			i += 1
+		c = d.nodes[c].next
+	if i == 0: panels::toast(page::tr("settings.admin.roles_no_custom")[..], "error"); return
+	head byte[>..] ~= []
+	if menu >= 0:
+		sd json::Doc ~= json::Doc{}; sr, se := json::parse(s.settings[..], sd)
+		cap := core::gs(sd, sr, "max_message_chars"); v, ok := parse_int(cap[..])
+		text := core::gs(md, menu, "content")
+		head.append(str("<label class=\"settings-label\">", tx("content_label")[..], "</label><textarea id=\"rm-content\" class=\"settings-text-input\" rows=\"4\" maxlength=\"", if ok && v > 0 { v as int } else { 2000 }, "\">", vfmt::e(text[..])[..], "</textarea><small class=\"settings-hint\">", tx("content_hint")[..], "</small>")[..])
+	else:
+		head.append(str("<label class=\"settings-label\">", tx("channel")[..], "</label><select id=\"rm-channel\" class=\"settings-text-input\">")[..])
+		for k s.chans.len: if !s.chans[k].dm: head.append(str("<option value=\"", s.chans[k].code[..], "\"", if s.chans[k].code[..] == s.cur[..] { " selected" } else { "" }, "># ", vfmt::e(s.chans[k].name[..])[..], "</option>")[..])
+		head.append(str("</select><label class=\"settings-label\" style=\"margin-top:8px\">", tx("title_label")[..], "</label><input id=\"rm-title\" class=\"settings-text-input\" maxlength=\"120\" placeholder=\"", tx("title_placeholder")[..], "\">")[..])
+	o := str("<div class=\"modal tool-modal\"><h3>", tx(if menu >= 0 { "edit" } else { "post" })[..], "</h3><div class=\"tool-modal-body\"><p class=\"settings-hint\">", tx("hint")[..], "</p>", head[..], "<label class=\"settings-label\" style=\"margin-top:8px\">", tx("max_picks_label")[..], "</label><input id=\"rm-max-picks\" class=\"settings-text-input\" type=\"number\" min=\"0\" max=\"20\" value=\"", if menu >= 0 { core::gi(md, menu, "maxPicks") } else { 0 }, "\" style=\"max-width:6rem\"><small class=\"settings-hint\">", tx("max_picks_hint")[..], "</small><div class=\"rm-roles\">", rows[..], "</div></div><div class=\"tool-modal-actions\"><button class=\"btn-sm tool-cancel\" type=\"button\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button class=\"btn-sm btn-accent tool-confirm\" type=\"button\">", if menu >= 0 { vfmt::e(page::tr("modals.common.save")[..]) } else { tx("post") }, "</button></div></div>")
+	cty::pop("role-menu-overlay", o[..])
+save(s core::Srv&):
+	ov := page::el("role-menu-overlay"); l int[>..] ~= []; list byte[>..] ~= []
+	modal::all(ov, "rm-row", l)
+	for r l:
+		b := view::classed(r, "rm-role"); id, ok := parse_int(dom::attrv(b, "value"))
+		if ok && dom::hasattr(b, "checked"): list.append(str(if list.len > 0 { "," } else { "" }, "{\"roleId\":", id, ",\"emoji\":", core::jq(dom::attrv(view::classed(r, "rm-emoji-btn"), "data-emoji"))[..], "}")[..])
+	if list.len == 0: panels::toast(page::tr("settings.admin.role_menu.pick_one")[..], "error"); return
+	v, ok := parse_int(hin::value(page::el("rm-max-picks"))[..])
+	tail := str("\"roles\":[", list[..], "],\"maxPicks\":", if ok { max(v as int, 0) } else { 0 }, "}")
+	PQ = if EDITS > 0 { net::sio_call(s.ss[0], "update-role-menu", str("{\"messageId\":", EDITS, ",\"content\":", core::jq(vfmt::trim(hin::value(page::el("rm-content"))[..])[..])[..], ",", tail[..])[..]) } else { net::sio_call(s.ss[0], "create-role-menu", str("{\"code\":", core::jq(hin::value(page::el("rm-channel"))[..])[..], ",\"title\":", core::jq(vfmt::trim(hin::value(page::el("rm-title"))[..])[..])[..], ",", tail[..])[..]) }
+	modal::close("role-menu-overlay")
+click(s core::Srv&, n int) bool:
+	ov := page::el("role-menu-overlay")
+	if ov == 0 || !modal::inside(ov, n): return false
+	b := dom::up_cls(n, "rm-emoji-btn")
+	if b != 0: rpick::choose(s, b); return true
+	if dom::up_cls(n, "tool-cancel") != 0: modal::close("role-menu-overlay"); return true
+	if dom::up_cls(n, "tool-confirm") != 0: save(s); return true
+	false
+step(s core::Srv&):
+	if s.ss.len == 0 || (RQ < 0 && MQ < 0 && PQ < 0): return
+	b byte[>..] ~= []; d json::Doc ~= json::Doc{}
+	if MQ >= 0 && net::sio_ack(s.ss[0], MQ, b):
+		MQ = -1; r, e := json::parse(b[..], d); r0 := json::element(d, r, 0); bad := core::gs(d, r0, "error")
+		msg := if bad.len > 0 { str(bad[..]) } else { page::tr("settings.admin.role_menu.gone") }
+		if !core::obj(d, r0) || bad.len > 0: panels::toast(msg[..], "error"); return
+		SAVED = core::node(d, r0); RQ = net::sio_call(s.ss[0], "get-roles", "{}"); return
+	if RQ >= 0 && net::sio_ack(s.ss[0], RQ, b):
+		RQ = -1; r, e := json::parse(b[..], d); r0 := json::element(d, r, 0); bad := core::gs(d, r0, "error")
+		if bad.len > 0: panels::toast(bad[..], "error")
+		else: build(s, d, r0)
+		return
+	if PQ >= 0 && net::sio_ack(s.ss[0], PQ, b):
+		PQ = -1; r, e := json::parse(b[..], d); bad := core::gs(d, json::element(d, r, 0), "error"); done := page::tr(if EDITS > 0 { "settings.admin.role_menu.updated" } else { "settings.admin.role_menu.posted" })
+		panels::toast(if bad.len > 0 { bad[..] } else { done[..] }, if bad.len > 0 { "error" } else { "success" })
+```

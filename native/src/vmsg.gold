@@ -4,7 +4,10 @@ namespace vmsg
 use std, json, os
 
 ```he
+use bpart
 use lprev
+use mx
+use safe
 use xlat
 use prefs
 use core
@@ -146,11 +149,12 @@ toolbar(m core::Msg&, w Me&, r Room&, nsfw bool) byte[>..]:
 		o.append("</div></div>")
 	o.append("</div>")
 	o
-reactions(m core::Msg&) byte[>..]:
+reactions(m core::Msg&, hides const byte[:] = "") byte[>..]:
 	o byte[>..] ~= []
 	if m.re.len == 0: return o
 	o.append("<div class=\"reactions-row\">")
 	for i m.re.len:
+		if hides.len > 0 && find(hides, str("\n", m.re[i].emoji[..], "\n")[..]) >= 0: continue
 		names byte[>..] ~= []
 		json_ byte[>..] ~= []
 		json_.push('[')
@@ -324,22 +328,21 @@ tags(d json::Doc&, n int) byte[>..]:
 		c = d.nodes[c].next
 	o.append("</div>")
 	o
-groups(d json::Doc&, n int, m core::Msg&, p core::Msg&) bool:
+groups(s core::Srv&, d json::Doc&, n int, m core::Msg&, p core::Msg&, plain bool = false) bool:
 	pd json::Doc ~= json::Doc{}
 	pr, perr := json::parse(p.js[..], pd)
 	if pr < 0 || n < 0: return false
 	kind := core::gs(pd, pr, "type")
-	if kind[..] == "notice" || kind[..] == "missed_call" || kind[..] == "welcome": return false
-	for key ["persona_id", "persona_username", "webhook_username", "imported_from"]:
+	if kind[..] == "notice" || kind[..] == "missed_call" || kind[..] == "welcome" || m.uid == 0: return false
+	for key ["persona_id", "persona_username", "webhook_username", "imported_from", "is_webhook"]:
 		if core::node(d, json::member(d, n, key))[..] != core::node(pd, json::member(pd, pr, key))[..]: return false
 	if m.uid != p.uid || m.user[..] != p.user[..]: return false
-	if core::gi(d, n, "break_chain") != 0 || m.reply != 0: return false
-	if (core::gs(d, n, "highlight").len > 0) != (core::gs(pd, pr, "highlight").len > 0): return false
-	m.at - p.at < 300 && tstamp::floordiv(tstamp::localsecs(m.at), 86400) == tstamp::floordiv(tstamp::localsecs(p.at), 86400)
+	if mx::yes(d, n, "break_chain") || mx::yes(pd, pr, "break_chain") || (m.reply != 0 && !plain) || !mx::chained(s, d, n, pd, pr): return false
+	abs(m.at - p.at) < 300 && tstamp::floordiv(tstamp::localsecs(m.at), 86400) == tstamp::floordiv(tstamp::localsecs(p.at), 86400)
 body(m core::Msg&, copylabel const byte[:], spoiler const byte[:]) byte[>..]:
 	if m.burned: return str("<span class=\"muted-text burn-complete-label\" style=\"font-style:italic\">🔥 ", vfmt::e(lang::t("messages.burn_done"))[..], "</span>")
 	vfmt::format(m.text[..], copylabel, spoiler)
-system(kind const byte[:], d json::Doc&, n int, m core::Msg&, w Me&) byte[>..]:
+system(s core::Srv&, kind const byte[:], d json::Doc&, n int, m core::Msg&, w Me&) byte[>..]:
 	id := if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }
 	if kind == "welcome":
 		name := core::gs(d, n, "welcomeName")
@@ -351,43 +354,37 @@ system(kind const byte[:], d json::Doc&, n int, m core::Msg&, w Me&) byte[>..]:
 		del := if m.id > 0 && (w.admin || has(w, "delete_message")) { str("<button type=\"button\" class=\"welcome-delete-btn\" title=\"", tr("app.messages.delete_welcome")[..], "\" aria-label=\"", tr("app.messages.delete_welcome")[..], "\">✕</button>") } else { str("") }
 		return str("<div class=\"welcome-message\" data-type=\"welcome\"", id[..], ">", text[..], del[..], "</div>")
 	if kind == "missed_call":
-		who := if m.uid == w.id { page::tr("calls.missed_own") } else { page::t1("calls.missed", "name", m.user[..]) }
+		legal := core::gs(d, n, "real_username"); nm := usr::nick(s, m.uid, if legal.len > 0 { legal[..] } else { m.user[..] })
+		who := if m.uid == w.id { page::tr("calls.missed_own") } else { page::t1("calls.missed", "name", nm[..]) }
 		return str("<div class=\"system-message missed-call-notice\" data-type=\"missed_call\"", id[..], ">", vfmt::e(who[..])[..], " · ", vfmt::e(stamp(m.at)[..])[..], "</div>")
 	str("<div class=\"system-message group-notice\" data-type=\"notice\"", id[..], ">", vfmt::e(m.text[..])[..], "</div>")
-namecolor(s core::Srv&, uid int, name const byte[:]) byte[>..]:
-	k := member(s, uid)
-	ud json::Doc ~= json::Doc{}
-	uroot, uerr := json::parse(if k >= 0 { s.users[k].js[..] } else { "" }, ud)
-	role := json::member(ud, uroot, "role")
-	rc := if core::obj(ud, role) { core::gs(ud, role, "color") } else { str("") }
-	tone := tint(name)
-	if rc.len > 0: return safecolor(rc[..], tone)
-	vfmt::cp(tone)
 message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler const byte[:]) byte[>..]:
 	let m .= s.msgs[i]
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(m.js[..], d)
 	kind := core::gs(d, root, "type")
-	if kind[..] == "welcome" || kind[..] == "notice" || kind[..] == "missed_call": return system(kind[..], d, root, m, w)
-	compact := i > 0 && !r.forum && groups(d, root, m, s.msgs[i - 1])
+	if kind[..] == "welcome" || kind[..] == "notice" || kind[..] == "missed_call": return system(s, kind[..], d, root, m, w)
+	compact := i > 0 && !r.forum && groups(s, d, root, m, s.msgs[i - 1])
 	iso := core::gs(d, root, "created_at")
 	e2e := starts_with(core::gs(d, root, "content")[..], "{\"v\":") || m.raw.len > 0
-	nsfw := core::gi(d, root, "nsfw") != 0
+	nsfw := mx::yes(d, root, "nsfw")
 	edited := if m.edited { str("<span class=\"edited-tag\" title=\"", vfmt::e(page::t1("app.messages.edited_at", "date", datetext(m.at)[..])[..])[..], "\">", tr("app.messages.edited")[..], "</span>") } else { str("") }
 	pinned := if m.pinned { str("<span class=\"pinned-tag\" title=\"", tr("app.messages.pinned")[..], "\">📌</span>") } else { str("") }
 	archived := if m.arch { str("<span class=\"archived-tag\" title=\"", tr("app.messages.protected")[..], "\">🛡️</span>") } else { str("") }
-	status := if e2e { str("<span class=\"message-inline-status\"><span class=\"e2e-tag\" title=\"", tr("app.messages.e2e_encrypted")[..], "\">🔒</span></span>") } else { str("") }
+	status := mx::slot(d, root, m, e2e); hush := mx::hushed(d, root); ghost := mx::ghost(d, root); mark := mx::badge(d, root)
 	alt5 := if m.id > 0 { str(" data-msg-id=\"", m.id, "\"") } else { str("") }
-	data := str(" data-user-id=\"", m.uid, "\" data-username=\"", vfmt::e(m.user[..])[..], "\" data-time=\"", vfmt::e(iso[..])[..], "\" data-time-short=\"", timetext(m.at)[..], "\"", alt5[..], " data-raw-content=\"", vfmt::e(m.text[..])[..], "\"", if m.pinned { " data-pinned=\"1\"" } else { "" }, if m.arch { " data-archived=\"1\"" } else { "" }, if e2e { " data-e2e=\"1\"" } else { "" })
-	fmtb := if m.burned { body(m, copylabel, spoiler) } else { xlat::body(s, m, copylabel, spoiler) }
-	content := lprev::dress(s, fmtb[..])
+	data := str(" data-user-id=\"", m.uid, "\" data-username=\"", vfmt::e(m.user[..])[..], "\" data-time=\"", vfmt::e(iso[..])[..], "\" data-time-short=\"", timetext(m.at)[..], "\"", alt5[..], " data-raw-content=\"", vfmt::e(m.text[..])[..], "\"", if m.pinned { " data-pinned=\"1\"" } else { "" }, if m.arch { " data-archived=\"1\"" } else { "" }, if e2e { " data-e2e=\"1\"" } else { "" }, mx::traits(d, root, m.id, compact)[..], mx::fuse(d, root, m)[..], if m.poll.len > 0 && find(m.poll[..], "\"anonymous\":true") >= 0 { " data-poll-anonymous=\"1\"" } else { "" }, mx::lit(d, root)[..], mx::cover(s, d, root, m.id)[..])
+	hides := mx::menuset(d, root)
+	fmtb := if m.burned { body(m, copylabel, spoiler) } else if hides.len > 0 { vfmt::format(mx::menutext(d, root, m.text[..])[..], copylabel, spoiler) } else { xlat::body(s, m, copylabel, spoiler) }
+	dressed := lprev::dress(s, fmtb[..]); content := if r.dm { safe::inert(s, m.uid, dressed[..]) } else { dressed }
 	xpill := xlat::pill(s, m)
-	tail := str(poll(m, w)[..], reactions(m)[..], tags(d, root)[..], thread(m, r)[..])
+	tail := str(poll(m, w)[..], mx::menu(d, root, m.id)[..], if m.parts.len > 0 { bpart::html(s, m.id, m.parts[..]) } else { str("") }, mx::destruct(d, root)[..], reactions(m, hides[..])[..], tags(d, root)[..], thread(m, r)[..])
+	glow := str(if mark.len > 0 { " message-highlighted" } else { "" }, if m.burned { " message-burned" } else if mx::fused(d, root, m) { " message-burn-pending" } else { "" })
 	flags := str(if status.len > 0 { " message-has-status" } else { "" }, if m.pinned { " pinned" } else { "" }, if m.arch { " archived" } else { "" })
 	tools := toolbar(m, w, r, nsfw)
 	dots := str("<button class=\"msg-dots-btn\" aria-label=\"", tr("app.actions.message_actions")[..], "\">⋯</button>")
-	extra := str(if r.ann { " announcement" } else { "" }, if nsfw { " nsfw-message" } else { "" })
-	if compact: return str("<div class=\"message-compact", flags[..], extra[..], "\"", data[..], "><span class=\"compact-time\">", timetext(m.at)[..], "</span><div class=\"message-body\"><div class=\"message-content\">", pinned[..], archived[..], content[..], edited[..], status[..], "</div>", xpill[..], tail[..], "</div>", tools[..], dots[..], "</div>")
+	extra := str(if r.ann { " announcement" } else { "" }, glow[..])
+	if compact: return str("<div class=\"message-compact", flags[..], extra[..], "\"", data[..], "><span class=\"compact-time\">", timetext(m.at)[..], "</span><div class=\"message-body\"><div class=\"message-content\">", mark[..], if mark.len > 0 { " " } else { "" }, mx::inner(s, d, root, m, str(pinned[..], archived[..], ghost[..], content[..], edited[..], hush[..], status[..])[..])[..], "</div>", xpill[..], tail[..], "</div>", tools[..], dots[..], "</div>")
 	k := member(s, m.uid)
 	ud json::Doc ~= json::Doc{}
 	uroot, uerr := json::parse(if k >= 0 { s.users[k].js[..] } else { "" }, ud)
@@ -402,13 +399,14 @@ message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler co
 	imported := core::gs(d, root, "imported_from")
 	if imported[..] == "discord": pic = core::gs(d, root, "webhook_avatar")
 	letter := initial(m.user[..])
-	avatar := if pic.len > 0 { str("<img class=\"message-avatar message-avatar-img ", cls[..], "\" data-animate=\"trigger\" src=\"", vfmt::e(pic[..])[..], "\" alt=\"", letter[..], "\"><div class=\"message-avatar ", cls[..], "\" style=\"background-color:", tone, ";display:none\">", letter[..], "</div>") } else { str("<div class=\"message-avatar ", cls[..], if imported[..] == "discord" { " discord-import-avatar" } else { "" }, "\" style=\"background-color:", if imported[..] == "discord" { "#5865f2" } else { tone }, "\">", letter[..], "</div>") }
-	color ~= namecolor(s, m.uid, m.user[..])
-	shown := usr::nick(s, m.uid, m.user[..])
+	still := core::gs(d, root, "animateProfile")[..] == "disabled"
+	avatar := if pic.len > 0 { str("<img class=\"message-avatar message-avatar-img ", cls[..], "\" data-animate=\"", if still { "disabled" } else { "trigger" }, "\" src=\"", vfmt::e(pic[..])[..], "\" alt=\"", letter[..], "\"><div class=\"message-avatar ", cls[..], "\" style=\"background-color:", tone, ";display:none\">", letter[..], "</div>") } else { str("<div class=\"message-avatar ", cls[..], if imported[..] == "discord" { " discord-import-avatar" } else { "" }, "\" style=\"background-color:", if imported[..] == "discord" { "#5865f2" } else { tone }, "\">", letter[..], "</div>") }
+	pers := core::gi(d, root, "persona_id") != 0; ink := if mx::tinted(s) { mx::looks(ud, role, false) } else { mx::Look{} }; color := if ink.a.len > 0 { str(ink.a[..]) } else { str(tone) }
+	shown := if pers { copy(m.user) } else { usr::nick(s, m.uid, m.user[..]) }
 	badge byte[>..] ~= []
 	glyph byte[>..] ~= []
 	if core::obj(ud, role):
-		rc := core::gs(ud, role, "color")
+		own := mx::looks(ud, role, true); rn := core::gs(ud, role, "name")
 		roles := json::member(ud, uroot, "roles")
 		count := if roles >= 0 { json::count(ud, roles) } else { 1 }
 		title byte[>..] ~= []
@@ -419,17 +417,18 @@ message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler co
 			x = ud.nodes[x].next
 		if count <= 1 || title.len == 0: title = core::gs(ud, role, "name")
 		alt6 := if count > 1 { str(" <span class=\"msg-role-extra-count\">+", count - 1, "</span>") } else { str("") }
-		badge = str("<span class=\"user-role-badge msg-role-badge\" style=\"color:", safecolor(rc[..], "var(--text-muted)")[..], "\" title=\"", vfmt::e(title[..])[..], "\">", vfmt::e(core::gs(ud, role, "name")[..])[..], alt6[..], "</span>")
+		badge = str("<span class=\"user-role-badge msg-role-badge\" style=\"color:", if own.a.len > 0 { str(own.a[..]) } else { str("var(--text-muted)") }, "\" title=\"", vfmt::e(title[..])[..], "\">", mx::named(own, rn[..])[..], alt6[..], "</span>")
 		art := core::gs(ud, role, "icon")
 		if w.icons && art.len > 0: glyph = str("<img class=\"role-icon\" src=\"", vfmt::e(art[..])[..], "\" alt=\"\" title=\"", vfmt::e(title[..])[..], "\">")
 	bot := if imported[..] == "discord" { str("<span class=\"discord-badge\">DISCORD</span>") } else if m.hook || core::gb(d, root, "bot") || core::gi(d, root, "is_webhook") != 0 { str("<span class=\"bot-badge\">BOT</span>") } else { str("") }
-	persona := if core::gi(d, root, "persona_id") != 0 { str("<span class=\"persona-msg-badge\" title=\"", vfmt::e(page::t1("app.messages.via_persona", "name", core::gs(d, root, "real_username")[..])[..])[..], "\">", tr("app.messages.persona_badge")[..], "</span>") } else { str("") }
+	legal := core::gs(d, root, "real_username"); whose := if legal.len > 0 { copy(legal) } else { page::tr("app.messages.real_account") }
+	persona := if pers { str("<span class=\"persona-msg-badge\" title=\"", vfmt::e(page::t1("app.messages.via_persona", "name", whose[..])[..])[..], "\">", tr("app.messages.persona_badge")[..], "</span>") } else { str("") }
 	guest := if core::gb(ud, uroot, "isGuest") { str("<span class=\"guest-msg-badge\" style=\"background:rgba(136,136,136,0.18);color:#aaa;font-size:0.62rem;padding:1px 5px;border-radius:3px;margin-left:4px;letter-spacing:0.04em\" title=\"", tr("app.messages.temporary_guest")[..], "\">", tr("app.messages.guest_badge")[..], "</span>") } else { str("") }
 	sep := i > 0 && (s.msgs[i - 1].uid != m.uid || personaof(s.msgs[i - 1]) != core::gi(d, root, "persona_id"))
 	image := picture(vfmt::trim(m.text[..])) && (vfmt::uploadimage(vfmt::trim(m.text[..])) || vfmt::remoteimage(vfmt::trim(m.text[..])))
 	alt7 := if w.after { glyph } else { str("") }
 	alt8 := if w.after { str("") } else { glyph }
-	str("<div class=\"message", if status.len > 0 { " message-has-status" } else { "" }, if image { " message-has-image" } else { "" }, if m.pinned { " pinned" } else { "" }, if m.arch { " archived" } else { "" }, if m.hook { " webhook-message" } else { "" }, if imported.len > 0 { " imported-message" } else { "" }, extra[..], if sep { " message-user-sep" } else { "" }, "\"", data[..], "><div class=\"message-row\">", avatar[..], "<div class=\"message-body\">", banner(s, m, replyuid(d, root))[..], "<div class=\"message-header\">", alt8[..], "<span class=\"message-author\" style=\"color:", color[..], "\">", vfmt::e(shown[..])[..], "</span>", alt7[..], bot[..], persona[..], guest[..], badge[..], "<span class=\"message-time\" data-ftime=\"", vfmt::e(iso[..])[..], "\">", vfmt::e(stamp(m.at)[..])[..], "</span>", if w.relative && m.at > 0 { str("<span class=\"msg-relative-time\" style=\"color:var(--text-muted);margin-left:0.4rem;opacity:0.7\">", tstamp::relative(m.at, time() as int), "</span>") } else { str("") }, pinned[..], archived[..], status[..], "<span class=\"message-header-spacer\"></span></div><div class=\"message-content\">", content[..], edited[..], "</div>", xpill[..], tail[..], "</div>", tools[..], dots[..], "</div></div>")
+	str("<div class=\"message", if status.len > 0 { " message-has-status" } else { "" }, if image { " message-has-image" } else { "" }, if m.pinned { " pinned" } else { "" }, if m.arch { " archived" } else { "" }, if m.hook { " webhook-message" } else { "" }, if imported.len > 0 { " imported-message" } else { "" }, extra[..], if sep { " message-user-sep" } else { "" }, "\"", data[..], "><div class=\"message-row\">", mx::rim(d, root, avatar[..], true)[..], "<div class=\"message-body\">", banner(s, m, replyuid(d, root))[..], "<div class=\"message-header\">", alt8[..], mx::cake(d, root, ud, uroot)[..], "<span class=\"message-author\" style=\"color:", color[..], "\"", if !pers && shown[..] != m.user[..] { str(" title=\"", vfmt::e(m.user[..])[..], "\"") } else { str("") }, ">", mx::named(ink, shown[..])[..], "</span>", alt7[..], bot[..], persona[..], mx::ferry(d, root)[..], guest[..], badge[..], mark[..], "<span class=\"message-time\" data-ftime=\"", vfmt::e(iso[..])[..], "\">", vfmt::e(stamp(m.at)[..])[..], "</span>", if w.relative && m.at > 0 { str("<span class=\"msg-relative-time\" style=\"color:var(--text-muted);margin-left:0.4rem;opacity:0.7\">", tstamp::relative(m.at, time() as int), "</span>") } else { str("") }, pinned[..], archived[..], ghost[..], status[..], "<span class=\"message-header-spacer\"></span></div><div class=\"message-content\">", mx::inner(s, d, root, m, str(content[..], edited[..], hush[..])[..])[..], "</div>", xpill[..], tail[..], "</div>", tools[..], dots[..], "</div></div>")
 replyuid(d json::Doc&, n int) int: core::gi(d, json::member(d, n, "replyContext"), "user_id")
 personaof(m core::Msg&) int:
 	d json::Doc ~= json::Doc{}
@@ -441,6 +440,7 @@ list(s core::Srv&) byte[>..]:
 	r ~= room(s, w)
 	copylabel := tr("common.copy")
 	spoiler := tr("app.messages.spoiler")
-	for i s.msgs.len: o.append(message(s, i, w, r, copylabel[..], spoiler[..])[..])
+	if r.dm: o.append(safe::notices(s)[..])
+	for i s.msgs.len: o.append(mx::line(s, s.msgs[i].id)[..]); o.append(message(s, i, w, r, copylabel[..], spoiler[..])[..])
 	o
 ```

@@ -19,8 +19,6 @@ SEL int[>..] ~= []
 SELON ~= false
 PIPPIN ~= false
 PIPFULL ~= false
-SEENQ ~= -1
-SEENID ~= 0
 SFP_MODE byte[>..] ~= []
 LAST_BURNDM ~= -1
 PIPCNT ~= -1
@@ -167,37 +165,9 @@ sfp_apply(s core::Srv&, token const byte[:]):
 	hin::setvalue(box, nxt[..])
 	show("search-filter-popover", false)
 	panels::run(s, 1)
-open_seen_by(s core::Srv&, mid int):
-	if mid <= 0: return
-	SEENID = mid
-	SEENQ = net::sio_call(s.ss[0], "get-message-readers", str("{\"messageId\":", mid, ",\"channelCode\":", core::jq(s.cur[..])[..], "}")[..])
 close_pop(id const byte[:]):
 	m := page::el(id)
 	if m != 0: dom::detach(m); dom::release(m); dom::DIRTY = 1
-show_seen_pop(b const byte[:]):
-	close_pop("seen-by-popover")
-	d json::Doc ~= json::Doc{}
-	r, e := json::parse(b, d)
-	root := if r >= 0 && json::kind(d, r) == json::K_ARR { d.nodes[r].first as int } else { r }
-	c ~= core::kids(d, json::member(d, root, "readers"))
-	o byte[>..] ~= []
-	o.append(str("<div class=\"modal\" style=\"max-width:320px\"><h3 style=\"margin-top:0\">👁 ", vfmt::e(page::tr("receipts.seen_by")[..])[..], "</h3><div class=\"seen-by-list\">")[..])
-	cnt ~= 0
-	while c >= 0:
-		un := core::gs(d, c, "username")
-		at := core::gs(d, c, "read_at")
-		o.append(str("<div class=\"seen-by-row\"><strong>", vfmt::e(un[..])[..], "</strong><span class=\"muted-text\"> ", vfmt::e(at[0..min(at.len, 16)])[..], "</span></div>")[..])
-		cnt += 1
-		c = d.nodes[c].next
-	if cnt == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("receipts.no_readers")[..])[..], "</p>")[..])
-	o.append(str("</div><div class=\"modal-actions\" style=\"margin-top:10px\"><button type=\"button\" class=\"btn-sm\" data-pop-close=\"seen-by-popover\">", vfmt::e(page::tr("modals.common.close")[..])[..], "</button></div></div>")[..])
-	ov := dom::element("div")
-	page::attr(ov, "id", "seen-by-popover")
-	page::attr(ov, "class", "modal-overlay")
-	page::attr(ov, "style", "display:flex;z-index:100020")
-	dom::before(page::ROOT, ov, 0)
-	page::fill(ov, o[..])
-	dom::DIRTY = 1
 sync_sch_date():
 	raw := hin::value(page::el("sch-cal-input"))
 	if raw.len >= 10 && raw[4] == '-' && raw[7] == '-':
@@ -318,11 +288,6 @@ click_s(s core::Srv&, n int) bool:
 		show("desktop-app-banner", false); modal::close("desktop-promo-modal"); thm::save(s, "desktop_banner_seen", "true"); return true
 	if modal::named(n, "android-beta-dismiss") || modal::named(n, "android-beta-later"):
 		show("android-beta-banner", false); modal::close("android-beta-modal"); thm::save(s, "android_banner_seen", "true"); return true
-	sb := modal::owner(n, "data-seen-by")
-	if sb != 0:
-		id, ok := parse_int(dom::attrv(sb, "data-seen-by"))
-		if ok && id > 0: open_seen_by(s, id)
-		return true
 	false
 changed(s core::Srv&, n int) bool:
 	if modal::named(n, "sfp-filter-input"):
@@ -337,9 +302,4 @@ step(s core::Srv&):
 	if bd != LAST_BURNDM:
 		LAST_BURNDM = bd
 		show("burn-btn", bd == 1, "")
-	if SEENQ >= 0:
-		b byte[>..] ~= []
-		if net::sio_ack(s.ss[0], SEENQ, b):
-			SEENQ = -1
-			show_seen_pop(b[..])
 	if PIPPIN && s.rev != PIPCNT: sync_pins_pip(s)

@@ -1,7 +1,7 @@
 layout(std430, set = 0, binding = 0) readonly buffer Insts { vec4 d[]; };
 layout(set = 1, binding = 0) uniform View { vec4 vp; };
 layout(location = 0) out vec2 v_p;
-layout(location = 1) out vec2 v_s;
+layout(location = 1) out vec3 v_t;
 layout(location = 2) flat out vec4 f_szex;
 layout(location = 3) flat out vec4 f_clip;
 layout(location = 4) flat out vec4 f_rclip;
@@ -29,8 +29,10 @@ void main() {
 		s = clamp(s, cl.xy - vec2(1.0), max(cl.zw + vec2(1.0), cl.xy - vec2(1.0)));
 		local = s - ex.xy - rect.xy;
 	}
+	vec2 far = ex.z > 7.5 && ex.z < 8.5 ? d[k + 6].zw : vec2(0.0);
+	float w = dot(far, p) + 1.0;
 	v_p = local;
-	v_s = s;
+	v_t = vec3(s, w);
 	f_szex = vec4(rect.zw, ex.zw);
 	f_clip = d[k + 1];
 	f_rclip = d[k + 2];
@@ -47,5 +49,5 @@ void main() {
 	f_p1 = poly > 0 ? d[q + 1] : vec4(0.0);
 	f_p2 = poly > 0 ? d[q + 2] : vec4(0.0);
 	f_p3 = poly > 0 ? d[q + 3] : vec4(0.0);
-	gl_Position = vec4(s.x * vp.z - 1.0, 1.0 - s.y * vp.w, 0.0, 1.0);
+	gl_Position = vec4(s.x * vp.z - w, w - s.y * vp.w, 0.0, w);
 }

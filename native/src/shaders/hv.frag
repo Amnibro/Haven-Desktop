@@ -1,5 +1,5 @@
 layout(location = 0) in vec2 v_p;
-layout(location = 1) in vec2 v_s;
+layout(location = 1) in vec3 v_t;
 layout(location = 2) flat in vec4 f_szex;
 layout(location = 3) flat in vec4 f_clip;
 layout(location = 4) flat in vec4 f_rclip;
@@ -90,7 +90,7 @@ float dashes(vec2 p, vec2 size, vec4 r, float bw, int side) {
 void main() {
 	int kind = int(f_szex.z + 0.5);
 	int flags = int(f_szex.w + 0.5);
-	vec2 size = f_szex.xy;
+	vec2 size = f_szex.xy, v_s = v_t.xy / v_t.z;
 	float clip = clamp(v_s.x - f_clip.x + 0.5, 0.0, 1.0) * clamp(v_s.y - f_clip.y + 0.5, 0.0, 1.0) * clamp(f_clip.z - v_s.x + 0.5, 0.0, 1.0) * clamp(f_clip.w - v_s.y + 0.5, 0.0, 1.0);
 	if (max(max(f_cradii.x, f_cradii.y), max(f_cradii.z, f_cradii.w)) > 0.0) clip *= cover(rbox(v_s - f_rclip.xy, f_rclip.zw - f_rclip.xy, f_cradii));
 	if (f_p3.z > 0.5) clip *= cover(poly(v_s, int(f_p3.z + 0.5)));

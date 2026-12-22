@@ -12,6 +12,7 @@ use tstamp
 use suggest
 use hv_layout
 use usr
+use mlg
 use json
 use gfx
 OPEN int[>..] ~= []
@@ -31,6 +32,11 @@ PICKN ~= 0
 MMSG ~= 0
 MNODE ~= 0
 MFIX ~= false
+MX ~= 0
+MY ~= 0
+MHREF byte[>..] ~= []
+TOOLS int[>..] ~= []
+PICKB ~= 0
 STON ~= false
 SCHEDIT ~= 0
 SLIST ~= -1
@@ -188,7 +194,7 @@ dismiss(t int, n int) bool:
 		m = dom::NODES[m].up as int
 	false
 menu_close():
-	if MENU != 0: dom::detach(MENU); MENU = 0; MUID = 0; dom::DIRTY = 1
+	if MENU != 0: dom::detach(MENU); MENU = 0; MUID = 0; MMSG = 0; dom::DIRTY = 1
 menu_button(label const byte[:], act const byte[:], danger bool = false) byte[>..]:
 	str("<button class=\"user-ctx-btn", if danger { " user-ctx-danger" } else { "" }, "\" data-ctx=\"", act, "\">", vfmt::e(label)[..], "</button>")
 user_menu(s core::Srv&, uid int, at float2):
@@ -249,10 +255,10 @@ user_menu(s core::Srv&, uid int, at float2):
 	page::fill(MENU, body[..])
 	MFIX = true
 	dom::DIRTY = 1
-recursive gather(n int, out byte[>..][>..]&):
+recursive gather(n int, out int[>..]&):
 	c ~= dom::NODES[n].first as int
 	while c != 0:
-		if dom::NODES[c].tag != 0 && dom::hasattr(c, "data-action") && !dom::hasattr(c, "hidden"): out.push(str(dom::attrv(c, "data-action")))
+		if dom::NODES[c].tag != 0 && (dom::hasattr(c, "data-action") || dom::hasattr(c, "data-thread-action")) && !dom::hasattr(c, "hidden"): out.push(c)
 		gather(c, out)
 		c = dom::NODES[c].next as int
 owner(n int, attr const byte[:]) int:
@@ -261,40 +267,75 @@ owner(n int, attr const byte[:]) int:
 	b
 ctx_item(emoji const byte[:], act const byte[:], key const byte[:], danger bool = false) byte[>..]:
 	str("<button class=\"channel-ctx-item", if danger { " danger" } else { "" }, "\" data-action=\"", act, "\">", emoji, " <span>", vfmt::e(page::tr(key)[..])[..], "</span></button>")
-listed(acts const byte[>..][>..]&, a const byte[:]) bool:
-	for i acts.len: if acts[i][..] == a: return true
-	false
+SEP := "<hr class=\"channel-ctx-sep\">"
+acted(b int) byte[>..]: if dom::hasattr(b, "data-action") { str(dom::attrv(b, "data-action")) } else { str(dom::attrv(b, "data-thread-action")) }
+rank(act const byte[:]) int:
+	order := ["edit", "reply", "quote", "pin", "unpin", "react", "thread", "copy-link", "archive", "unarchive", "nsfw", "unnsfw", "delete"]
+	for i order.len: if order[i] == act: return i
+	-1
+tray(bar int) byte[>..]:
+	raw int[>..] ~= []; o byte[>..] ~= []; last ~= -1
+	gather(bar, raw)
+	TOOLS.clear()
+	for t raw:
+		at ~= TOOLS.len
+		while at > 0 && rank(acted(TOOLS[at - 1])[..]) > rank(acted(t)[..]): at -= 1
+		insert_at(TOOLS, at, t)
+	for i TOOLS.len:
+		b := TOOLS[i]; act := acted(b); set := if act[..] == "delete" { 2 } else if rank(act[..]) < 5 { 0 } else { 1 }
+		face := view::classed(b, "tb-icon-emoji"); name := if dom::attrv(b, "title").len > 0 { str(dom::attrv(b, "title")) } else if dom::attrv(b, "aria-label").len > 0 { str(dom::attrv(b, "aria-label")) } else { str(act[..]) }
+		icon byte[>..] ~= []
+		if face != 0: dom::content(face, icon)
+		o.append(str(if i > 0 && set != last { SEP } else { "" }, "<button class=\"channel-ctx-item", if set == 2 { " danger" } else { "" }, "\" data-action=\"", act[..], "\" data-tool=\"", i, "\">", vfmt::e(icon[..])[..], " <span>", vfmt::e(name[..])[..], "</span></button>")[..])
+		last = set
+	o
+channel_items(s core::Srv&, holder int, id int) byte[>..]:
+	w := vmsg::me(s); r := vmsg::room(s, w); own := dom::attrv(holder, "data-user-id") == str(s.uid)[..]; o byte[>..] ~= []
+	pinned := dom::attrv(holder, "data-pinned") == "1" || dom::iscls(holder, "pinned"); arch := dom::attrv(holder, "data-archived") == "1" || dom::iscls(holder, "archived")
+	mod := w.admin || w.level >= 25; del := own || mod || vmsg::has(w, "delete_message"); lit := dom::attrv(holder, "data-highlighted") == "1"; k := core::find_msg(s, id)
+	up := k >= 0 && find(s.msgs[k].text[..], "/uploads/") >= 0
+	if own && !arch: o.append(ctx_item("✏️", "edit", "msg_toolbar.edit")[..])
+	if !r.blocked: o.append(ctx_item("↩️", "reply", "msg_toolbar.reply")[..]); o.append(ctx_item("💬", "quote", "msg_toolbar.quote")[..])
+	if vmsg::has(w, "pin_message"): o.append(ctx_item("📌", if pinned { "unpin" } else { "pin" }, if pinned { "msg_toolbar.unpin" } else { "msg_toolbar.pin" })[..])
+	o.append(SEP)
+	o.append(ctx_item("😀", "react", "msg_toolbar.react")[..])
+	if !r.dm && !r.blocked: o.append(ctx_item("🧵", "thread", "msg_toolbar.thread")[..])
+	if !r.dm && r.share: o.append(ctx_item("🔗", "copy-link", "msg_toolbar.copy_link")[..])
+	if vmsg::has(w, "archive_messages"): o.append(ctx_item("🛡️", if arch { "unarchive" } else { "archive" }, if arch { "app.messages.unprotect_btn" } else { "app.messages.protect_btn" })[..])
+	if view::classed(holder, "role-menu-widget") != 0 && (vmsg::has(w, "manage_roles") || vmsg::has(w, "promote_user")): o.append(ctx_item("🎭", "edit-role-menu", "settings.admin.role_menu.edit")[..])
+	if !r.dm && up && (own || vmsg::has(w, "manage_tags")): o.append(ctx_item("🏷️", "edit-tags", "tags.edit")[..])
+	hot := dom::attrv(holder, "data-nsfw") == "1"
+	if own || (!r.dm && del): o.append(ctx_item("🔞", if hot { "unnsfw" } else { "nsfw" }, if hot { "msg_toolbar.unmark_nsfw" } else { "msg_toolbar.mark_nsfw" })[..])
+	if !r.dm && (mod || vmsg::has(w, "move_messages")): o.append(ctx_item("☑️", "select-messages", "header.select_messages_to_move")[..])
+	if !r.dm && !lit && own && dom::attrv(holder, "data-persona-id").len == 0 && !dom::iscls(holder, "webhook-message") && vmsg::has(w, "highlight_messages"): o.append(ctx_item("📣", "highlight-on", "msg_toolbar.highlight_on")[..])
+	else if !r.dm && lit && del: o.append(ctx_item("📣", "highlight-off", "msg_toolbar.highlight_off")[..])
+	if del && !arch: o.append(SEP); o.append(ctx_item("🗑️", "delete", "msg_toolbar.delete", true)[..])
+	o
 msg_menu(s core::Srv&, n int, x int, y int):
 	menu_close()
 	holder := owner(n, "data-msg-id")
 	if holder == 0: return
 	id, idok := parse_int(dom::attrv(holder, "data-msg-id"))
 	if !idok || id <= 0: return
-	bar := view::classed(holder, "msg-toolbar")
-	acts byte[>..][>..] ~= []
-	if bar != 0: gather(bar, acts)
-	arch := listed(acts, "unarchive")
-	body byte[>..] ~= []
-	if listed(acts, "edit") && !arch: body.append(ctx_item("✏️", "edit", "msg_toolbar.edit")[..])
-	if listed(acts, "reply"):
-		body.append(ctx_item("↩️", "reply", "msg_toolbar.reply")[..])
-		body.append(ctx_item("💬", "quote", "msg_toolbar.quote")[..])
-	if listed(acts, "pin"): body.append(ctx_item("📌", "pin", "msg_toolbar.pin")[..])
-	if listed(acts, "unpin"): body.append(ctx_item("📌", "unpin", "msg_toolbar.unpin")[..])
-	body.append("<hr class=\"channel-ctx-sep\">")
-	body.append(ctx_item("😀", "react", "msg_toolbar.react")[..])
-	if listed(acts, "thread"): body.append(ctx_item("🧵", "thread", "msg_toolbar.thread")[..])
-	body.append(ctx_item("📋", "copy-text", "common.copy")[..])
-	if listed(acts, "copy-link"): body.append(ctx_item("🔗", "copy-link", "msg_toolbar.copy_link")[..])
-	if listed(acts, "archive"): body.append(ctx_item("🛡️", "archive", "app.messages.protect_btn")[..])
-	if listed(acts, "unarchive"): body.append(ctx_item("🛡️", "unarchive", "app.messages.unprotect_btn")[..])
-	if listed(acts, "nsfw"): body.append(ctx_item("🔞", "nsfw", "msg_toolbar.mark_nsfw")[..])
-	if listed(acts, "unnsfw"): body.append(ctx_item("🔞", "unnsfw", "msg_toolbar.unmark_nsfw")[..])
-	if listed(acts, "delete") && !arch:
-		body.append("<hr class=\"channel-ctx-sep\">")
-		body.append(ctx_item("🗑️", "delete", "msg_toolbar.delete", true)[..])
+	body byte[>..] ~= []; a ~= n
+	MHREF.clear()
+	while a != 0 && a != holder && !(dom::NODES[a].tag != 0 && dom::tagname(a) == "a" && dom::hasattr(a, "href")): a = dom::NODES[a].up as int
+	if a != 0 && a != holder:
+		h := dom::attrv(a, "href"); full := if h.len > 0 && h[0] == '/' { str(s.base[..], h) } else { str(h) }
+		if starts_with(full[..], "http://") || starts_with(full[..], "https://"): MHREF = full; body.append(ctx_item("🔗", "copy-href", "msg_toolbar.copy_link_address")[..]); body.append(SEP)
+	side := dom::upid(holder, "thread-messages") != 0 || dom::upid(holder, "dm-pip-messages") != 0
+	bar ~= if side { view::classed(holder, "msg-toolbar") } else { 0 }
+	if side && bar == 0: bar = view::classed(holder, "thread-msg-toolbar")
+	rows := if bar != 0 { tray(bar) } else { channel_items(s, holder, id) }
+	body.append(rows[..])
+	if !side && dom::attrv(holder, "data-user-id") == str(s.uid)[..]:
+		pd json::Doc ~= json::Doc{}; cd json::Doc ~= json::Doc{}; pr, pe := json::parse(s.pref[..], pd); k := core::find_chan(s, s.cur[..])
+		if k >= 0 && pr >= 0:
+			cr, ce := json::parse(s.chans[k].js[..], cd)
+			group := cr >= 0 && (core::gb(cd, cr, "is_group") || core::gi(cd, cr, "is_group") != 0)
+			if (s.chans[k].dm && group && core::gs(pd, pr, "read_receipts")[..] == "on") || (!s.chans[k].dm && core::gs(pd, pr, "channel_read_receipts")[..] == "on"): body.append(ctx_item("👁", "seen-by", "dm_receipts.seen_by")[..])
 	MENU = dom::element("div")
-	MMSG = id; MNODE = n; MFIX = true
+	MMSG = id; MNODE = n; MFIX = true; MX = x; MY = y
 	page::attr(MENU, "id", "message-context-menu")
 	page::attr(MENU, "class", "channel-ctx-menu")
 	page::attr(MENU, "style", str("left:", x, "px;top:", y, "px")[..])
@@ -317,6 +358,8 @@ menu_click(s core::Srv&, n int) bool:
 	while b != 0 && dom::attrv(b, "data-ctx").len == 0 && dom::attrv(b, "data-action").len == 0: b = dom::NODES[b].up as int
 	if b == 0: return true
 	if dom::attrv(b, "data-action").len > 0:
+		ti, tk := parse_int(dom::attrv(b, "data-tool"))
+		if tk && ti >= 0 && ti < TOOLS.len: PICKB = TOOLS[ti]; menu_close(); return true
 		PICKA.clear(); PICKA.append(dom::attrv(b, "data-action")); PICKI = MMSG; PICKN = MNODE
 		menu_close()
 		return true
@@ -939,6 +982,9 @@ settle(s core::Srv&):
 	if s.fuseask:
 		s.fuseask = false
 		fuse_open()
+		days := mlg::days(s)
+		if days > 0: page::text(page::el("sd-logging"), page::t1("message_logs.notice_timer", "days", str(days)[..])[..])
+		shows("sd-logging", days > 0)
 	t := top()
 	if t != 0 && t == page::el("time-modal"):
 		sig byte[>..] ~= []

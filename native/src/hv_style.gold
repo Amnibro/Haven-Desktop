@@ -11,7 +11,7 @@ use hv_font
 struct Stop { color u32, pct f32, px f32, auto bool }
 struct Layer { kind byte, shape byte, angle f32, at i32, n i32, url i32, size byte, repeat byte, ok bool, sx value::Len, sy value::Len, posx value::Len, posy value::Len }
 struct Shadow { x f32, y f32, blur f32, spread f32, color u32, inset bool }
-struct Xform { tx value::Len, ty value::Len, sx f32, sy f32, rot f32, ox value::Len, oy value::Len }
+struct Xform { tx value::Len, ty value::Len, sx f32, sy f32, rot f32, ox value::Len, oy value::Len, quad i32 = 0 }
 struct Track { kind byte, bk byte, a f32, b f32 }
 struct Style {
 	display byte, position byte, boxs byte, appear byte, swidth byte, scheme byte, sthumb u32, strack u32, vis byte, ovx byte, ovy byte, fdir byte, fwrap byte,
@@ -67,6 +67,7 @@ ANIMS Anim[>..] ~= []
 FRAMES Frame[>..] ~= []
 KSTYLES Style[>..<] ~= []
 CLIPS value::Len[>..][>..] ~= []
+QUADS real[>..] ~= []
 TRACKS Track[>..] ~= []
 SCOPE_UP i32[>..] ~= []
 MKEY int[>..<] ~= []
@@ -257,8 +258,19 @@ stop(t const byte[:], fs real, cur u32):
 		got += 1
 	if got == 0: STOPS.push(Stop{c, 0.0, 0.0, true})
 polygon(v const byte[:], fs real) int:
-	if !starts_with(v, "polygon("): return 0
 	o value::Len[>..] ~= []
+	if starts_with(v, "inset("):
+		e byte[>..][>..] ~= []
+		for t split(trim(v[6..max(v.len - 1, 6)]), ' '): if t.len > 0 && e.len < 4: e.push(str(t))
+		if e.len == 0: return 0
+		while e.len < 4: e.push(str(e[if e.len == 3 { 1 } else { 0 }][..]))
+		far := str("calc(100% - ", e[1][..], ")"); low := str("calc(100% - ", e[2][..], ")")
+		for k 4:
+			o.push(value::length(if k == 0 || k == 3 { e[3][..] } else { far[..] }, fs))
+			o.push(value::length(if k < 2 { e[0][..] } else { low[..] }, fs))
+		CLIPS.push(o)
+		return CLIPS.len
+	if !starts_with(v, "polygon("): return 0
 	for pt split(v[8..max(v.len - 1, 8)], ','):
 		t := trim(pt)
 		sp := find(t, " ")
@@ -587,6 +599,13 @@ transform(s Style&, v const byte[:], fs real):
 			n, ok := value::number(first)
 			X.sy = n as f32
 		else if fname == "rotate": X.rot = value::argnum(first, 360.0) as f32
+		else if fname == "quad":
+			X.ox = value::px(0.0); X.oy = value::px(0.0); base := QUADS.len
+			for p split(args, ','):
+				n, ok := value::number(trim(p))
+				QUADS.push(if ok { n } else { 0.0 })
+			while QUADS.len < base + 8: QUADS.push(0.0)
+			X.quad = (base + 1) as i32
 	XFORMS.push(X)
 	s.xform = XFORMS.len
 origin(s Style&, v const byte[:], fs real):
@@ -609,10 +628,11 @@ filters(s Style&, v const byte[:], fs real, back bool):
 		if fname == "blur":
 			l := value::solve(value::length(args, fs), 0.0)
 			if back: s.bblur = l as f32
-			else: s.fblur = l as f32
+			else: s.fblur = l as f32; BLURS = BLURS || l > 0.0
 		else if back && fname == "saturate": s.bsat = value::argnum(args, 1.0) as f32
 		else if !back && fname == "brightness": s.bright = value::argnum(args, 1.0) as f32
 		else if !back && fname == "grayscale": s.gray = value::argnum(args, 1.0) as f32
+BLURS ~= false
 contents(s Style&, v const byte[:], n int):
 	if v == "none" || v == "normal": s.content = -1; return
 	out byte[>..] ~= []
@@ -1284,7 +1304,7 @@ recursive walk(n int, parent int):
 		c = dom::NODES[c].next
 restyle(root int):
 	value::EXPRS.clear(); value::EARGS.clear()
-	PST.clear(); LAYERS.clear(); STOPS.clear(); SHADOWS.clear(); XFORMS.clear(); CLIPS.clear(); ANIMS.clear(); FRAMES.clear(); KSTYLES.clear(); TRACKS.clear(); SCOPE_UP.clear()
+	PST.clear(); LAYERS.clear(); STOPS.clear(); SHADOWS.clear(); XFORMS.clear(); CLIPS.clear(); QUADS.clear(); ANIMS.clear(); FRAMES.clear(); KSTYLES.clear(); TRACKS.clear(); SCOPE_UP.clear()
 	SCOPE_UP.push(0)
 	VARS = dictionary<int, dom::Sp>{}
 	STY.resize(dom::NODES.len, initial())

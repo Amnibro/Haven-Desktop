@@ -1,0 +1,127 @@
+namespace rcpt
+use core
+use hv_dom
+use hv_layout
+use modals
+use page
+use panels
+use tstamp
+use usr
+use vfmt
+use view
+use vmsg
+use json
+use net.sio
+struct Rec { code byte[>..] = [], read int = 0, got int = 0, at byte[>..] = [], asked int = 0, off bool = false, ack int = -1 }
+RECS Rec[>..] ~= []
+TAGM ~= 0
+TAGP ~= 0
+WANTS byte[>..] ~= []
+SQ ~= -1
+SX ~= 0
+SY ~= 0
+BOX ~= 0
+FIT ~= false
+when(iso const byte[:]) byte[>..]:
+	t := tstamp::parse_iso(iso)
+	if t < 0: return str("")
+	c := vmsg::timetext(t)
+	if tstamp::floordiv(tstamp::localsecs(t), 86400) == tstamp::floordiv(tstamp::localsecs(time() as int), 86400): return c
+	str(vmsg::datetext(t)[..], " ", c[..])
+at(code const byte[:]) int:
+	for i RECS.len: if RECS[i].code[..] == code: return i
+	-1
+take(k int, d json::Doc&, r int):
+	if json::member(d, r, "read") >= 0: RECS[k].read = core::gi(d, r, "read")
+	if json::member(d, r, "delivered") >= 0: RECS[k].got = core::gi(d, r, "delivered")
+	RECS[k].at = core::gs(d, r, "readAt")
+event(nm const byte[:], raw const byte[:]) bool:
+	if nm != "dm-receipt": return false
+	d json::Doc ~= json::Doc{}; r, e := json::parse(raw, d); root := if r >= 0 && json::kind(d, r) == json::K_ARR { json::element(d, r, 0) } else { r }
+	code := core::gs(d, root, "code")
+	if code.len == 0: return true
+	k ~= at(code[..])
+	if k < 0: RECS.push(Rec{code: copy(code)}); k = RECS.len - 1
+	RECS[k].off = false
+	take(k, d, root)
+	true
+wipe(tag int):
+	if tag == 0 || !dom::valid(tag) || dom::NODES[tag].tag == 0 || !dom::iscls(tag, "dm-receipt"): return
+	dom::detach(tag); dom::release(tag); dom::DIRTY = 1
+paint(s core::Srv&, was int, boxid const byte[:], code const byte[:]) int:
+	box := if code.len > 0 { page::el(boxid) } else { 0 }
+	el ~= if box != 0 { dom::NODES[box].last as int } else { 0 }
+	while el != 0 && (dom::NODES[el].tag == 0 || !dom::hasattr(el, "data-msg-id") || !dom::hasattr(el, "data-user-id")): el = dom::NODES[el].prev as int
+	uid, uok := parse_int(if el != 0 { dom::attrv(el, "data-user-id") } else { "" })
+	id, iok := parse_int(if el != 0 { dom::attrv(el, "data-msg-id") } else { "" })
+	if !uok || !iok || uid != s.uid || id <= 0: wipe(was); return 0
+	k ~= at(code)
+	if k < 0 || (!RECS[k].off && RECS[k].asked != id):
+		if k < 0: RECS.push(Rec{code: str(code)}); k = RECS.len - 1
+		RECS[k].asked = id
+		RECS[k].ack = net::sio_call(s.ss[0], "get-dm-receipt", str("{\"code\":", core::jq(code)[..], "}")[..])
+	if RECS[k].off: wipe(was); return 0
+	txt := if RECS[k].read >= id && RECS[k].at.len > 0 { page::t1("dm_receipts.seen_at", "time", when(RECS[k].at[..])[..]) } else { page::tr(if RECS[k].read >= id { "dm_receipts.seen" } else if RECS[k].got >= id { "dm_receipts.delivered" } else { "dm_receipts.sent" }) }
+	if was != 0 && dom::valid(was) && dom::NODES[was].tag != 0 && dom::iscls(was, "dm-receipt") && dom::NODES[el].last as int == was && dom::attrv(was, "data-t") == txt[..]: return was
+	wipe(was)
+	n := dom::element("div")
+	page::attr(n, "class", "dm-receipt"); page::attr(n, "data-t", txt[..])
+	dom::before(el, n, 0)
+	page::text(n, txt[..])
+	dom::DIRTY = 1
+	n
+readers(s core::Srv&, id int, x int, y int):
+	if id <= 0 || s.ss.len == 0: return
+	SX = x; SY = y; SQ = net::sio_call(s.ss[0], "get-message-readers", str("{\"messageId\":", id, "}")[..])
+shut() bool:
+	if BOX == 0: return false
+	if dom::valid(BOX) && dom::NODES[BOX].tag != 0 && dom::attrv(BOX, "id") == "seen-by-menu": dom::detach(BOX); dom::release(BOX)
+	BOX = 0; dom::DIRTY = 1
+	true
+row(inner const byte[:]) byte[>..]: str("<div class=\"channel-ctx-item seen-by-name\">", inner, "</div>")
+shown(s core::Srv&, raw const byte[:]):
+	d json::Doc ~= json::Doc{}; r, e := json::parse(raw, d); root := json::element(d, r, 0); bad := core::gs(d, root, "error")
+	if !core::obj(d, root) || bad.len > 0 || core::gb(d, root, "off"):
+		msg := if bad.len > 0 { str(bad[..]) } else { page::tr("dm_receipts.seen_by_failed") }
+		panels::toast(msg[..], "error")
+		return
+	shut()
+	o byte[>..] ~= []; n ~= 0; more := core::gb(d, root, "more"); c ~= core::kids(d, json::member(d, root, "readers"))
+	while c >= 0:
+		full := core::gs(d, c, "displayName"); user := core::gs(d, c, "username"); nm := usr::nick(s, core::gi(d, c, "id"), if full.len > 0 { full[..] } else { user[..] }); iso := core::gs(d, c, "readAt"); secs := tstamp::parse_iso(iso[..])
+		t := if iso.len > 0 { str("<span class=\"seen-by-time\" title=\"", vfmt::e(vmsg::stamp(secs)[..])[..], "\">", vfmt::e(when(iso[..])[..])[..], "</span>") } else { str("") }
+		o.append(row(str("<span>", vfmt::e(nm[..])[..], "</span>", t[..])[..])[..])
+		n += 1; c = d.nodes[c].next
+	if n == 0: o.append(row(view::tr("dm_receipts.seen_by_none")[..])[..])
+	if more: o.append(row(view::tr("dm_receipts.seen_by_more")[..])[..])
+	count := if n > 0 { str(" (", n, if more { "+" } else { "" }, ")") } else { str("") }
+	BOX = dom::element("div")
+	page::attr(BOX, "id", "seen-by-menu"); page::attr(BOX, "class", "channel-ctx-menu"); page::attr(BOX, "style", str("left:", SX, "px;top:", SY, "px")[..])
+	dom::before(view::body(), BOX, 0)
+	page::fill(BOX, str("<div class=\"channel-ctx-item seen-by-head\">👁 ", view::tr("dm_receipts.seen_by")[..], count[..], "</div>", o[..])[..])
+	FIT = true; dom::DIRTY = 1
+reset(): RECS.clear(); TAGM = 0; TAGP = 0; BOX = 0; SQ = -1; WANTS.clear()
+step(s core::Srv&):
+	if s.st != core::S_LIVE || s.ss.len == 0: RECS.clear(); return
+	if WANTS[..] != s.pref[..]:
+		WANTS = copy(s.pref); RECS.clear()
+	for i RECS.len:
+		b byte[>..] ~= []
+		if RECS[i].ack >= 0 && net::sio_ack(s.ss[0], RECS[i].ack, b):
+			d json::Doc ~= json::Doc{}; r, e := json::parse(b[..], d); r0 := json::element(d, r, 0)
+			RECS[i].ack = -1
+			if core::obj(d, r0) && core::gs(d, r0, "error").len == 0:
+				RECS[i].off = core::gb(d, r0, "off")
+				take(i, d, r0)
+	k := core::find_chan(s, s.cur[..]); cur := if k >= 0 && s.chans[k].dm { copy(s.cur) } else { str("") }; pip := copy(s.pip)
+	TAGM = paint(s, TAGM, "messages", cur[..])
+	TAGP = paint(s, TAGP, "dm-pip-messages", pip[..])
+	w byte[>..] ~= []
+	if SQ >= 0 && net::sio_ack(s.ss[0], SQ, w): SQ = -1; shown(s, w[..])
+	if FIT && BOX != 0:
+		r := modal::rectof(BOX)
+		if r[2] > r[0]:
+			FIT = false
+			if r[2] > layout::VW: page::setstyle(BOX, "left", str((layout::VW - (r[2] - r[0]) - 8.0) as int, "px")[..])
+			if r[3] > layout::VH: page::setstyle(BOX, "top", str((layout::VH - (r[3] - r[1]) - 8.0) as int, "px")[..])
+			dom::DIRTY = 1

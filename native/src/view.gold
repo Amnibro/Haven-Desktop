@@ -15,6 +15,7 @@ use hv_style
 use alg
 use look
 use lprev
+use mx
 use hv_input
 use prefs
 use cty
@@ -24,7 +25,9 @@ use modals
 use dmm
 use frm
 use org
+use safe
 PROBE ~= 0
+MIX byte[>..] ~= []
 FOLD byte[>..][>..] ~= []
 LAST byte[>..][>..] ~= []
 SHOWN byte[>..] ~= []
@@ -55,7 +58,7 @@ redo(slot int):
 reset():
 	forget()
 	CAT.clear()
-	PROBE = 0
+	PROBE = 0; MIX.clear()
 recursive seek(n int, key const byte[:], val const byte[:]) int:
 	if n == 0 || dom::NODES[n].tag == 0: return 0
 	if dom::attrv(n, key) == val: return n
@@ -292,7 +295,7 @@ rowfor(s core::Srv&, u int, w vmsg::Me&, icons bool, after bool) byte[>..]:
 	badgescore := if showscore { str("<span class=\"user-score-badge\" title=\"", vfmt::e(page::t1("users.flappy_score_title", "score", str(score)[..])[..])[..], "\">🚢", score, "</span>") } else { str("") }
 	gear := p.id != w.id && (w.admin || w.level >= 25 || vmsg::has(w, "promote_user") || vmsg::has(w, "ban_user"))
 	o byte[>..] ~= []
-	o.append(str("<div class=\"user-item", if online { "" } else { " offline" }, if subline.len > 0 { " has-sub" } else { "" }, "\" data-user-id=\"", p.id, "\"><div class=\"user-avatar-wrapper\">", pic[..], "<span class=\"user-status-dot", dot, "\"></span></div><div class=\"user-item-text\"><div class=\"user-item-line\">")[..])
+	o.append(str("<div class=\"user-item", if online { "" } else { " offline" }, if subline.len > 0 { " has-sub" } else { "" }, "\" data-user-id=\"", p.id, "\"><div class=\"user-avatar-wrapper\">", mx::rim(d, root, pic[..], false)[..], "<span class=\"user-status-dot", dot, "\"></span></div><div class=\"user-item-text\"><div class=\"user-item-line\">")[..])
 	if !after: o.append(art[..])
 	o.append(str("<span class=\"user-item-name\"", if color.len > 0 { str(" style=\"color:", color, "\"") } else { str("") }, ">", vfmt::e(shown[..])[..], "</span>")[..])
 	if after: o.append(art[..])
@@ -348,8 +351,8 @@ higher(a Who&, b Who&) bool:
 title(s core::Srv&, k int) byte[>..]:
 	if k < 0: return page::tr("header.select_channel")
 	let c .= s.chans[k]
-	if c.dm: return str(if c.group { "👥 " } else { "@ " }, c.name)
-	str(if c.enc { "🛡️ " } else { "# " }, c.name)
+	if c.dm: return str(if c.group { "👥 " } else { "@ " }, safe::partner(s, k)[..])
+	str("# ", c.name)
 show(id const byte[:], on bool, display const byte[:]):
 	n := page::el(id)
 	if n != 0: page::setstyle(n, "display", if on { display } else { "none" })
@@ -359,17 +362,17 @@ header(s core::Srv&, w vmsg::Me&):
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(if k >= 0 { s.chans[k].js[..] } else { "" }, d)
 	dm := k >= 0 && s.chans[k].dm
-	enc := k >= 0 && s.chans[k].enc && !dm
 	say("channel-header-name", title(s, k)[..])
+	page::cls(body(), "viewing-dm", dm); show("dm-private-tag", dm, ""); safe::cleanup(s, dm)
 	shown ~= core::gs(d, root, "display_code")
 	if shown.len == 0: shown = vfmt::cp(s.cur[..])
 	masked := shown[..] == "••••••••"
 	say("channel-code-display", if dm || k < 0 { "" } else { shown[..] })
 	show("copy-code-btn", !dm && !masked && k >= 0, "inline-flex")
 	show("channel-code-settings-btn", !dm && k >= 0 && (w.admin || core::gb(d, root, "canManageSettings")), "inline-flex")
-	show("search-toggle-btn", !enc, "")
-	show("gallery-toggle-btn", !dm && !enc, "")
-	show("threads-toggle-btn", !dm && !enc, "")
+	show("search-toggle-btn", true, "")
+	show("gallery-toggle-btn", !dm, "")
+	show("threads-toggle-btn", !dm, "")
 	show("move-select-btn", !dm && (w.admin || w.level >= 25 || vmsg::has(w, "move_messages")), "inline-flex")
 	show("burn-btn", dm, "inline-flex")
 	show("burn-divider", dm, "inline-block")
@@ -381,10 +384,11 @@ header(s core::Srv&, w vmsg::Me&):
 	box := page::el("message-input")
 	if box != 0:
 		forum := k >= 0 && s.chans[k].forum
-		hint := if forum { page::tr("app.messages.placeholder_forum") } else if dm && !s.chans[k].group { page::t1("app.messages.placeholder_dm", "name", s.chans[k].name[..]) } else if dm { page::tr("app.messages.placeholder_dm_group") } else { page::tr("header.message_placeholder_commands") }
+		hint := if forum { page::tr("app.messages.placeholder_forum") } else if dm && !s.chans[k].group { page::t1("app.messages.placeholder_dm", "name", safe::partner(s, k)[..]) } else if dm { page::tr("app.messages.placeholder_dm_group") } else { page::tr("header.message_placeholder_commands") }
 		page::attr(box, "placeholder", hint[..])
 		page::attr(box, "data-submit", "1")
-	say("status-channel", if k < 0 { "—" } else { s.chans[k].name[..] })
+	spot := if k < 0 { str("—") } else if dm && !s.chans[k].group { page::t1("channels.dm_status", "name", s.chans[k].name[..]) } else { str(s.chans[k].name[..]) }
+	say("status-channel", spot[..])
 topic(s core::Srv&, k int, dm bool, w vmsg::Me&):
 	bar ~= page::el("channel-topic-bar")
 	if bar == 0:
@@ -512,6 +516,7 @@ names(s core::Srv&):
 	while x >= 0:
 		vfmt::EMOTES.push(vfmt::Names{name: core::gs(ed, x, "name"), to: core::gs(ed, x, "url"), id: 0})
 		x = ed.nodes[x].next
+	for i pick::CN.len: vfmt::EMOTES.push(vfmt::Names{name: copy(pick::CN[i]), to: copy(pick::CU[i]), id: -7})
 htmlel() int:
 	c ~= dom::NODES[page::ROOT].first as int
 	while c != 0:
@@ -1678,6 +1683,8 @@ scheme():
 	c := style::STY[PROBE].color as int
 	if ((c >> 24) & 255) < 128: return
 	lum := 0.2126 * linear((c & 255) as real / 255.0) + 0.7152 * linear(((c >> 8) & 255) as real / 255.0) + 0.0722 * linear(((c >> 16) & 255) as real / 255.0)
+	mix := if lum > 0.4 { "38%" } else { "60%" }
+	if MIX[..] != mix: MIX = str(mix); page::setstyle(htmlel(), "--hl-text-mix", mix); dom::DIRTY = 1
 	want := if (lum + 0.05) / 0.05 > 1.05 / (lum + 0.05) { "light" } else { "dark" }
 	if dom::attrv(htmlel(), "data-color-scheme") != want:
 		page::attr(htmlel(), "data-color-scheme", want)
@@ -1755,16 +1762,7 @@ extras(s core::Srv&, w vmsg::Me&):
 	if k >= 0: composer(s, k, w)
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(s.info[..], d)
-	can := !dm && vmsg::has(w, "highlight_messages")
-	show("highlight-btn", can, "")
-	show("highlight-divider", can, "")
-	armed := can && core::gb(d, root, "officialMode")
-	area := page::el("message-input-area")
-	if area != 0:
-		page::cls(area, "official-armed", armed)
-		page::attr(area, "data-official-label", page::tr("app.input_bar.official_label")[..])
-	hb := page::el("highlight-btn")
-	if hb != 0: page::cls(hb, "active", armed)
+	mx::arm(s, w, dm)
 	pins ~= false
 	for i s.msgs.len: if s.msgs[i].pinned: pins = true
 	pb := page::el("pinned-toggle-btn")
