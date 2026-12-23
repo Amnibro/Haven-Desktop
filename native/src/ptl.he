@@ -1,0 +1,103 @@
+namespace ptl
+use ffi
+use crypto.rand
+extern "libdbus-1.so.3?" {
+	d_get(t i32, err uint) uint = "dbus_bus_get_private";
+	d_exit(c uint, on u32) = "dbus_connection_set_exit_on_disconnect";
+	d_name(c uint) uint = "dbus_bus_get_unique_name";
+	d_match(c uint, rule uint, err uint) = "dbus_bus_add_match";
+	d_new(dest uint, path uint, iface uint, m uint) uint = "dbus_message_new_method_call";
+	d_init(m uint, it uint) = "dbus_message_iter_init_append";
+	d_put(it uint, t i32, v uint) u32 = "dbus_message_iter_append_basic";
+	d_open(it uint, t i32, sig uint, sub uint) u32 = "dbus_message_iter_open_container";
+	d_shut(it uint, sub uint) u32 = "dbus_message_iter_close_container";
+	d_send(c uint, m uint, ser uint) u32 = "dbus_connection_send";
+	d_call(c uint, m uint, ms i32, err uint) uint = "dbus_connection_send_with_reply_and_block";
+	d_rw(c uint, ms i32) u32 = "dbus_connection_read_write";
+	d_pop(c uint) uint = "dbus_connection_pop_message";
+	d_unref(m uint) = "dbus_message_unref";
+	d_read(m uint, it uint) u32 = "dbus_message_iter_init";
+	d_type(it uint) i32 = "dbus_message_iter_get_arg_type";
+	d_val(it uint, v uint) = "dbus_message_iter_get_basic";
+	d_sub(it uint, sub uint) = "dbus_message_iter_recurse";
+	d_next(it uint) u32 = "dbus_message_iter_next";
+	d_is(m uint, iface uint, name uint) u32 = "dbus_message_is_signal";
+	d_path(m uint) uint = "dbus_message_get_path";
+	d_flush(c uint) = "dbus_connection_flush";
+	d_close(c uint) = "dbus_connection_close";
+	d_drop(c uint) = "dbus_connection_unref";
+}
+CONN uint ~= 0; WAIT byte[>..] ~= []; SESS byte[>..] ~= []; STEP ~= 0; ME byte[>..] ~= []; NODE ~= 0; FD ~= -1; KIND ~= 0; CUR ~= true; WHY byte[>..] ~= []
+DEST := "org.freedesktop.portal.Desktop"; ROOM := "/org/freedesktop/portal/desktop"; CAST := "org.freedesktop.portal.ScreenCast"
+cz(s const byte[:]) byte[>..]: r byte[>..] ~= []; r.append(s); r.push(0); r
+it() byte[>..]: b byte[>..] ~= []; b.resize(128, 0); b
+cell(v uint) byte[>..]: o byte[>..] ~= []; for i 8 { o.push(((v >> ((i * 8) as uint)) & 255 as uint) as! byte) }; o
+lift(b const byte[:]) uint: v uint ~= 0; for i 8 { v = v | ((b[i] as uint) << ((i * 8) as uint)) }; v
+text(i byte[>..]&, ty int, s const byte[:]): z := cz(s); c := cell(ffi::ptr(z[..])); d_put(ffi::ptr(i[..]), ty as i32, ffi::ptr(c[..]))
+flat(i byte[>..]&, ty int, v int): c := cell(v as uint); d_put(ffi::ptr(i[..]), ty as i32, ffi::ptr(c[..]))
+opt(a byte[>..]&, key const byte[:], ty int, s const byte[:], v int):
+	e ~= it(); w ~= it(); g byte[>..] ~= []; g.push(ty as! byte); g.push(0)
+	d_open(ffi::ptr(a[..]), 101 as i32, 0 as uint, ffi::ptr(e[..])); text(e, 115, key); d_open(ffi::ptr(e[..]), 118 as i32, ffi::ptr(g[..]), ffi::ptr(w[..]))
+	if ty == 115 { text(w, ty, s) } else { flat(w, ty, v) }
+	d_shut(ffi::ptr(e[..]), ffi::ptr(w[..])); d_shut(ffi::ptr(a[..]), ffi::ptr(e[..]))
+begin(m const byte[:]) uint: a := cz(DEST); b := cz(ROOM); c := cz(CAST); d := cz(m); d_new(ffi::ptr(a[..]), ffi::ptr(b[..]), ffi::ptr(c[..]), ffi::ptr(d[..]))
+fail(why const byte[:]): STEP = -1; WHY = str(why)
+ticket() byte[>..]:
+	b := crypto::random_bytes(4); t := str("haven", b[0] as int, "_", b[1] as int, "_", b[2] as int, "_", b[3] as int); WAIT = str("/org/freedesktop/portal/desktop/request/", ME, "/", t); t
+post(m uint, next int):
+	if (d_send(CONN, m, 0 as uint) as int) == 0: fail("send"); d_unref(m); return
+	d_flush(CONN); d_unref(m); STEP = next
+open(kind int) bool:
+	rule := cz("type='signal',interface='org.freedesktop.portal.Request',member='Response'"); sg := cz("{sv}"); KIND = kind; NODE = 0; FD = -1; SESS.clear(); WHY.clear(); STEP = 0
+	if CONN == 0: CONN = d_get(0 as i32, 0 as uint)
+	if CONN == 0 || CONN == 0xffffffffffffffff: CONN = 0 as uint; fail("bus"); return false
+	d_exit(CONN, 0 as u32); d_match(CONN, ffi::ptr(rule[..]), 0 as uint); ME.clear(); nm := ffi::cstr(d_name(CONN))
+	for i 1..nm.len { ME.push(if nm[i] == '.' { '_' as byte } else { nm[i] }) }
+	m := begin("CreateSession"); i ~= it(); a ~= it(); t := ticket(); d_init(m, ffi::ptr(i[..])); d_open(ffi::ptr(i[..]), 97 as i32, ffi::ptr(sg[..]), ffi::ptr(a[..])); opt(a, "handle_token", 115, t[..], 0); opt(a, "session_handle_token", 115, t[..], 0); d_shut(ffi::ptr(i[..]), ffi::ptr(a[..])); post(m, 1)
+	STEP > 0
+choose():
+	sg := cz("{sv}"); m := begin("SelectSources"); i ~= it(); a ~= it(); t := ticket(); d_init(m, ffi::ptr(i[..])); text(i, 111, SESS[..]); d_open(ffi::ptr(i[..]), 97 as i32, ffi::ptr(sg[..]), ffi::ptr(a[..])); opt(a, "handle_token", 115, t[..], 0); opt(a, "types", 117, "", if KIND == 0 { 3 } else { KIND }); opt(a, "multiple", 98, "", 0)
+	if CUR: opt(a, "cursor_mode", 117, "", 2)
+	d_shut(ffi::ptr(i[..]), ffi::ptr(a[..])); post(m, 2)
+start(): sg := cz("{sv}"); m := begin("Start"); i ~= it(); a ~= it(); t := ticket(); d_init(m, ffi::ptr(i[..])); text(i, 111, SESS[..]); text(i, 115, ""); d_open(ffi::ptr(i[..]), 97 as i32, ffi::ptr(sg[..]), ffi::ptr(a[..])); opt(a, "handle_token", 115, t[..], 0); d_shut(ffi::ptr(i[..]), ffi::ptr(a[..])); post(m, 3)
+remote():
+	sg := cz("{sv}"); m := begin("OpenPipeWireRemote"); i ~= it(); a ~= it(); d_init(m, ffi::ptr(i[..])); text(i, 111, SESS[..]); d_open(ffi::ptr(i[..]), 97 as i32, ffi::ptr(sg[..]), ffi::ptr(a[..])); d_shut(ffi::ptr(i[..]), ffi::ptr(a[..]))
+	r := d_call(CONN, m, 7000 as i32, 0 as uint); d_unref(m)
+	if r == 0: fail("remote"); return
+	k ~= it(); c ~= cell(0 as uint)
+	if (d_read(r, ffi::ptr(k[..])) as int) != 0 && (d_type(ffi::ptr(k[..])) as int) == 104: d_val(ffi::ptr(k[..]), ffi::ptr(c[..])); FD = (lift(c[..]) & 0xffffffff as uint) as int; STEP = 4
+	else: fail("remote")
+	d_unref(r)
+kind_of(i byte[>..]&) int: d_type(ffi::ptr(i[..])) as int
+word(i byte[>..]&) uint: c ~= cell(0 as uint); d_val(ffi::ptr(i[..]), ffi::ptr(c[..])); lift(c[..])
+down(i byte[>..]&) byte[>..]: s ~= it(); d_sub(ffi::ptr(i[..]), ffi::ptr(s[..])); s
+answer(m uint):
+	i ~= it(); d_read(m, ffi::ptr(i[..])); code := word(i) as int; d_next(ffi::ptr(i[..]))
+	if code != 0:
+		if STEP == 2 && CUR && code == 2: CUR = false; choose(); return
+		fail(if code == 1 { "cancelled" } else { "refused" }); return
+	a ~= down(i)
+	while kind_of(a) == 101:
+		e ~= down(a); key := ffi::cstr(word(e)); d_next(ffi::ptr(e[..])); v ~= down(e)
+		if key[..] == "session_handle" && (kind_of(v) == 115 || kind_of(v) == 111): SESS = ffi::cstr(word(v))
+		if key[..] == "streams" && kind_of(v) == 97:
+			l ~= down(v)
+			if kind_of(l) == 114: st ~= down(l); NODE = (word(st) & 0xffffffff as uint) as int
+		d_next(ffi::ptr(a[..]))
+	if STEP == 1: if SESS.len > 0 { choose() } else { fail("session") }; return
+	if STEP == 2: start(); return
+	if STEP == 3: if NODE > 0 { remote() } else { fail("streams") }
+poll() int:
+	if CONN == 0 || STEP < 0: return STEP
+	f1 := cz("org.freedesktop.portal.Request"); n1 := cz("Response"); f2 := cz("org.freedesktop.portal.Session"); n2 := cz("Closed"); d_rw(CONN, 0 as i32)
+	for _ 32:
+		m := d_pop(CONN)
+		if m == 0: break
+		pa := if d_path(m) == 0 { str("") } else { ffi::cstr(d_path(m)) }
+		if (d_is(m, ffi::ptr(f1[..]), ffi::ptr(n1[..])) as int) != 0 && pa[..] == WAIT[..]: answer(m)
+		if (d_is(m, ffi::ptr(f2[..]), ffi::ptr(n2[..])) as int) != 0 && pa[..] == SESS[..]: fail("ended")
+		d_unref(m)
+	STEP
+shut():
+	if CONN != 0: d_close(CONN); d_drop(CONN)
+	CONN = 0 as uint; STEP = 0; SESS.clear(); NODE = 0; FD = -1

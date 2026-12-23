@@ -1,0 +1,128 @@
+into cap.he
+lang he
+namespace cap
+use std, os, ffi, codec.opus
+
+```he
+use os
+use ffi
+use math
+use codec.opus
+use vpx
+use pwc
+use ptl
+extern "libc.so.6?" {
+	c_read(fd i32, p uint, n uint) int = "read";
+	c_write(fd i32, p uint, n uint) int = "write";
+	c_fcntl(fd i32, c i32, v i32) i32 = "fcntl";
+	c_parent() i32 = "getppid";
+	c_errno() uint = "__errno_location";
+}
+extern "libopus.so.0?" {
+	o_ctl(st uint, req i32, v i32) i32 = "opus_encoder_ctl";
+}
+BK ~= 0; HOW ~= 0; RES ~= 1080; FPS ~= 30; KBPS ~= 8000; CAP ~= 0; VIEW ~= 0; KEY ~= true; FRESH ~= false; IN byte[>..] ~= []; OPEN ~= true
+ENC vpx::Enc[>..] ~= []; AENC codec::OpusEnc[>..] ~= []; BUF byte[>..] ~= []; PIC byte[>..] ~= []; PAT ~= 0; PW ~= 0; PH ~= 0; OUT byte[>..] ~= []; SENTO ~= 0; NOISE f32[>..] ~= []; TEST byte[>..] ~= []
+DUEV ~= 0.0; DUEA ~= 0.0; SENT ~= 0.0; SEEN ~= 0.0; MOVED ~= 0.0; STILL ~= 0; HUSH ~= 0; TN ~= 0; T0 ~= 0.0; WAS_W ~= 0; WAS_H ~= 0
+le(o byte[>..]&, v int): for i 4 { o.push(((v >> (i * 8)) & 255) as! byte) }
+flush():
+	while SENTO < OUT.len && OPEN:
+		n := c_write(1 as i32, ffi::ptr(OUT[SENTO..OUT.len]), (OUT.len - SENTO) as uint)
+		if n == 0 || (n < 0 && !later()): OPEN = false
+		if n <= 0: return
+		SENTO += n
+	OUT.clear(); SENTO = 0
+later() bool: e byte[>..] ~= []; e.resize(4, 0); ffi::read(c_errno(), e[..]); n := le4(e[..]); n == 11 || n == 35 || n == 4
+le4(b const byte[:]) int: (b[0] as int) | ((b[1] as int) << 8)
+tell(kind byte, a int, b int, body const byte[:]):
+	OUT.push(kind); le(OUT, body.len + 8); le(OUT, a); le(OUT, b); OUT.append(body); flush()
+peek():
+	while PAT < PIC.len && OUT.len == 0 && OPEN: n := min(49152, PIC.len - PAT); tell('P', PW | (PH << 16), PAT, PIC[PAT..PAT + n]); PAT += n
+word(s const byte[:]): tell('E', 0, 0, s)
+size(sw int, sh int) int, int:
+	mw := if RES == 720 { 1280 } else if RES == 1080 { 1920 } else if RES == 1440 { 2560 } else { sw }; mh := if RES == 0 { sh } else { RES }
+	f := min(1.0, min((mw as real) / (max(sw, 1) as real), (mh as real) / (max(sh, 1) as real)))
+	return max(16, ((sw as real) * f + 0.5) as int / 2 * 2), max(16, ((sh as real) * f + 0.5) as int / 2 * 2)
+want(w int, h int) int: free := min(20000, max(2500, w * h / 1000 * FPS / 10)); top := if KBPS == 0 { free } else { KBPS }; if CAP > 0 { min(CAP, top) } else { top }
+shape(sw int, sh int):
+	w, h := size(sw, sh)
+	if ENC.len > 0 && ENC[0].w == w && ENC[0].h == h: return
+	if ENC.len > 0: vpx::eclose(ENC[0])
+	ENC.clear(); ENC.push(vpx::Enc{}); vpx::eopen(ENC[0], w, h, want(w, h), true); KEY = true
+take(p uint, sw int, sh int, stride int, fmt int, now real):
+	shape(sw, sh)
+	if !vpx::load(ENC[0], p, sw, sh, stride, fmt): return
+	FRESH = true; STILL = 7
+	if VIEW == 0 || PAT < PIC.len || now - SEEN < 0.05: return
+	f := min(1.0, (VIEW as real) / (max(sw, 1) as real)); w := max(2, ((sw as real) * f) as int / 2 * 2); h := max(2, ((sh as real) * f) as int / 2 * 2)
+	if vpx::scale(p, sw, sh, stride, fmt, PIC, w, h, vpx::RGBA): SEEN = now; PAT = 0; PW = w; PH = h
+bars(now real):
+	w := 1920; h := 1080; TN += 1
+	if TEST.len == 0: TEST.resize(w * h * 4, 90)
+	for y 70 { for x 70 { o := ((y + 200) * w + (x + TN * 7) % w) * 4; TEST[o] = (TN * 7 % 256) as! byte; TEST[o + 1] = 200; TEST[o + 2] = 40 } }
+	take(ffi::ptr(TEST[..]), w, h, w * 4, vpx::BGRX, now)
+grab(now real):
+	if BK == 5: bars(now); return
+	if BK == 1 && pwc::frame(): take(pwc::V.ptr + ((pwc::V.y * pwc::V.stride + pwc::V.x * 4) as uint), pwc::V.cw, pwc::V.ch, pwc::V.stride, tint(pwc::V.fmt), now)
+tint(f int) int: if f == 7 { 374740996 } else if f == 11 { vpx::RGBA } else if f == 12 { 372645892 } else { vpx::BGRX }
+video(now real):
+	if now < DUEV: return
+	step := 1.0 / (FPS as real); DUEV = if now - DUEV > step * 3.0 { now + step } else { DUEV + step }; grab(now)
+	if ENC.len == 0: return
+	vpx::rate(ENC[0], want(ENC[0].w, ENC[0].h)); gap := now - SENT
+	if !FRESH && !KEY && !(STILL > 0 && gap > step * 2.5) && gap < 1.0: return
+	STILL = if FRESH { STILL } else { max(0, STILL - 1) }
+	if !vpx::send(ENC[0], ((now - T0) * 1000.0) as int, KEY, BUF, (step * 1000.0) as int): return
+	k := ((BUF[0] as int) & 1) == 0; KEY = false; FRESH = false; SENT = now; body byte[>..] ~= []; le(body, ENC[0].w); le(body, ENC[0].h); body.append(BUF[..]); tell('V', (((now - T0) * 90000.0) as int) & 0xffffffff, if k { 1 } else { 0 }, body[..])
+sound(now real):
+	n ~= 0
+	if DUEA == 0.0 || now - DUEA > 0.3: DUEA = now
+	while now >= DUEA && n < 7:
+		DUEA += 0.02; n += 1; some := pwc::mix(NOISE); HUSH = if some { 0 } else { HUSH + 1 }
+		if HUSH > 25: continue
+		if AENC.len == 0: e, ok := codec::opus_enc_open(48000, 2, 2049); AENC.push(e); if ok: o_ctl(e.ptr, 4002 as i32, 128000 as i32)
+		op, ok2 := codec::opus_encode_f32(AENC[0], NOISE[..], 960, 1200)
+		if ok2: tell('S', ((DUEA - T0) * 50.0 + 0.5) as int, 0, op[..])
+num(p const byte[:][:], i int, d int) int:
+	if i >= p.len: return d
+	v, ok := parse_int(p[i]); if ok { v } else { d }
+info():
+	b byte[>..] ~= []; wl byte[>..] ~= []; env("WAYLAND_DISPLAY", wl); ok := os_kind() == 0 && pwc::online(); b.append(if os_kind() == 0 && wl.len > 0 { "portal" } else { "grid" }); b.append(if ok { "\t1\n" } else { "\t0\n" })
+	if ok: b.append(pwc::apps()[..])
+	tell('I', 0, 0, b[..])
+order(l const byte[:]):
+	p := split(l, '\t' as byte); c := p[0]
+	if c == "quit": OPEN = false
+	if c == "key": KEY = true
+	if c == "rate": CAP = num(p, 1, 0)
+	if c == "view": VIEW = num(p, 1, 0)
+	if c == "probe": info()
+	if c == "cfg" || c == "go": RES = num(p, 1, 1080); FPS = max(1, min(120, num(p, 2, 30))); KBPS = num(p, 3, 8000)
+	if c == "go": HOW = 3; KEY = true; DUEV = clock(); DUEA = 0.0; pwc::hear(num(p, 4, 0), if p.len > 5 { p[5] } else { "" }, c_parent() as int)
+	if c == "open" && p.len > 1:
+		BK = if p[1] == "bars" { 5 } else { 1 }; HOW = if BK == 5 { 2 } else { 1 }
+		if BK == 5: tell('O', 1920, 1080, "")
+		if BK == 1 && !ptl::open(0): HOW = 0; word(ptl::WHY[..])
+inbox():
+	b byte[>..] ~= []; b.resize(4096, 0); n := c_read(0 as i32, ffi::ptr(b[..]), 4096 as uint)
+	if n == 0: OPEN = false; return
+	if n > 0: IN.append(b[..n])
+	at ~= find(IN[..], "\n")
+	while at >= 0: l := str(IN[..at]); rest := copy(IN); IN.clear(); IN.append(rest[at + 1..rest.len]); order(l[..]); at = find(IN[..], "\n")
+portal(now real):
+	s := ptl::poll()
+	if s < 0: HOW = 0; BK = 0; word(ptl::WHY[..]); pwc::shut(); ptl::shut(); return
+	if HOW == 1 && s == 4 && pwc::V.st == 0 && !pwc::see(ptl::FD, ptl::NODE, 60): HOW = 0; word("stream"); return
+	if HOW == 1 && pwc::V.w > 0 && pwc::frame(): HOW = 2; MOVED = now; tell('O', pwc::V.cw, pwc::V.ch, "")
+	if HOW > 1 && pwc::broken(): HOW = 0; BK = 0; word("ended")
+run():
+	T0 = clock(); for f 2 { c_fcntl(f as i32, 4 as i32, (if os_kind() == 1 { 4 } else { 2048 }) as i32) }
+	if os_kind() == 0: c_fcntl(1 as i32, 1031 as i32, 1048576 as i32)
+	while OPEN:
+		now := clock(); inbox(); flush(); peek()
+		if BK == 1: portal(now)
+		if HOW == 3: pwc::drain(); sound(now); video(now)
+		t := clock(); left := if HOW == 3 { min(DUEV, if DUEA > 0.0 { DUEA } else { t }) - t } else { 0.02 }; ms := max(0, min(if OUT.len > 0 || PAT < PIC.len { 2 } else { 10 }, (left * 1000.0) as int))
+		if pwc::LOOP != 0 { pwc::pump(ms) } else { sleep_ms(max(1, ms)) }
+	pwc::shut(); ptl::shut()
+```

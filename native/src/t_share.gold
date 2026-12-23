@@ -1,0 +1,45 @@
+into t_share.he
+lang he
+use std, os, codec.opus
+
+```he
+use os
+use math
+use codec.opus
+use shr
+use cap
+use vpx
+FAILED ~= false
+tone(a const f32[:], hz real) real:
+	sum ~= 0.0; blocks := a.len / 9600
+	for b blocks:
+		re ~= 0.0; im ~= 0.0
+		for i 4800 { t := 6.283185307179586 * hz * (i as real) / 48000.0; v := a[b * 9600 + i * 2] as real; re += v * cos(t); im += v * sin(t) }
+		sum += sqrt(re * re + im * im) / 2400.0
+	floor(sum / (max(blocks, 1) as real) * 1000.0 + 0.5) / 1000.0
+ok(t bool, what const byte[:]): FAILED = FAILED || !t; print(if t { "PASS " } else { "FAIL " }, what); flush_stdout()
+turn(c shr::Cast&, st int, secs real):
+	t := clock() + secs
+	while clock() < t && c.st != st && c.st >= 0: shr::poll(c); sleep_ms(2)
+main():
+	for a args(): if a == "--share": cap::run(); return
+	src byte[>..] ~= []; env("T_SRC", src); app byte[>..] ~= []; env("T_APP", app); md byte[>..] ~= []; env("T_MODE", md); c shr::Cast ~= shr::Cast{}; from := if src.len > 0 { copy(src) } else { str("bars") }
+	ok(shr::begin(c), "the share helper starts"); t0 := clock() + 7.0
+	while clock() < t0 && !c.told: shr::poll(c); sleep_ms(2)
+	ok(c.told, str("it reports its picker: ", if c.grid { "grid" } else { "system" }, ", sound ", if c.sound { "yes" } else { "no" })[..]); print("apps: ", c.apps[..])
+	shr::open(c, from[..]); turn(c, 2, 20.0); ok(c.st == 2, str("the source opens at ", c.w, "x", c.h, " ", c.err)[..])
+	if c.st != 2: shr::stop(c); exit(1)
+	fv byte[>..] ~= []; env("T_FPS", fv); fps, fo := parse_int(fv[..]); rv byte[>..] ~= []; env("T_VIEW", rv); vw, vo := parse_int(rv[..]); mode, _ := parse_int(md[..]); shr::look(c, if vo { vw } else { 640 }); shr::go(c, 720, if fo { fps } else { 30 }, 4000, mode, app[..]); d vpx::Dec ~= vpx::Dec{}; vpx::open(d); px byte[>..] ~= []; good ~= 0; bad ~= 0; w ~= 0; h ~= 0; big ~= 0; sum ~= 0; t1 := clock(); snd ~= 0; loud ~= 0; od, _ := codec::opus_dec_open(48000, 2); all f32[>..] ~= []
+	while clock() - t1 < 4.0 && c.st >= 0:
+		shr::poll(c)
+		for p c.q:
+			if p.kind == 1: snd += 1; pc, k2 := codec::opus_decode_f32(od, p.data[..]); loud += if p.data.len > 40 { 1 } else { 0 }; if k2 && snd > 25 { all.append(pc[..]) }; continue
+			ww, hh, k := vpx::decode(d, p.data[..], px); sum += p.data.len; big = max(big, p.data.len)
+			if k { good += 1; w = ww; h = hh } else { bad += 1 }
+		c.q.clear(); sleep_ms(2)
+	ok(good > 7 && bad == 0, str(good, " frames decode at ", w, "x", h, ", ", bad, " broken, ", sum * 8 / 4000, " kbit/s, largest ", big)[..]); ok(c.pn > 7, str(c.pn, " preview pictures at ", c.pw, "x", c.ph)[..]); write_file("/tmp/hvn-pw/share.f32", bytes_of(all[..])); print("sound packets ", snd, " loud ", loud, " tones 440:", tone(all[..], 440.0), " 1000:", tone(all[..], 1000.0), " 1700:", tone(all[..], 1700.0))
+	shr::cfg(c, 1080, 30, 8000); t2 := clock()
+	while clock() - t2 < 1.5 { shr::poll(c); for p c.q { if p.kind == 0 { ww, hh, k := vpx::decode(d, p.data[..], px); if k { w = ww; h = hh } } }; c.q.clear(); sleep_ms(2) }
+	ok(h == min(1080, c.h), str("changing the size mid-share works: ", w, "x", h)[..]); shr::stop(c); ok(c.p == 0, "it stops")
+	if FAILED: exit(1)
+```

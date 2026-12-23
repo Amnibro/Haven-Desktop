@@ -1,0 +1,223 @@
+into pwc.he
+lang he
+namespace pwc
+use std, ffi, os
+
+```he
+use ffi
+use os
+use proc
+extern "libpipewire-0.3.so.0?" {
+	p_init(a uint, b uint) = "pw_init";
+	p_main(props uint) uint = "pw_main_loop_new";
+	p_loop(m uint) uint = "pw_main_loop_get_loop";
+	p_ctx(l uint, props uint, ud uint) uint = "pw_context_new";
+	p_fd(c uint, fd i32, props uint, ud uint) uint = "pw_context_connect_fd";
+	p_conn(c uint, props uint, ud uint) uint = "pw_context_connect";
+	p_props(s uint) uint = "pw_properties_new_string";
+	p_new(core uint, name uint, props uint) uint = "pw_stream_new";
+	p_listen(s uint, hook uint, ev uint, data uint) = "pw_stream_add_listener";
+	p_link(s uint, dir i32, target u32, flags u32, params uint, n u32) i32 = "pw_stream_connect";
+	p_take(s uint) uint = "pw_stream_dequeue_buffer";
+	p_give(s uint, b uint) i32 = "pw_stream_queue_buffer";
+	p_tell(s uint, params uint, n u32) i32 = "pw_stream_update_params";
+	p_state(s uint, err uint) i32 = "pw_stream_get_state";
+	p_kill(s uint) = "pw_stream_destroy";
+	p_drop(p uint) = "pw_proxy_destroy";
+}
+extern "libc.so.6?" {
+	c_calloc(n uint, sz uint) uint = "calloc";
+	c_copy(d uint, s uint, n uint) uint = "memcpy";
+	c_free(p uint) = "free";
+}
+struct Node { id int = 0, serial int = 0, cid int = 0, pid int = 0, name byte[>..] = [], proxy uint = 0, hook uint = 0, st uint = 0, sth uint = 0, buf f32[>..] = [], fed bool = false }
+struct Client { id int = 0, pid int = 0, name byte[>..] = [] }
+struct View { st uint = 0, hook uint = 0, w int = 0, h int = 0, fmt int = 0, held uint = 0, ptr uint = 0, stride int = 0, x int = 0, y int = 0, cw int = 0, ch int = 0, n int = 0 }
+MAINL uint ~= 0; LOOP uint ~= 0; CTX uint ~= 0; CORE uint ~= 0; REG uint ~= 0; VCTX uint ~= 0; VCORE uint ~= 0
+NODES Node[>..] ~= []; CLIENTS Client[>..] ~= []; V View ~= View{}; EVV uint ~= 0; EVA uint ~= 0; EVN uint ~= 0; EVR uint ~= 0; HREG uint ~= 0
+ROOT ~= 0; MODE ~= 0; APP byte[>..] ~= []; NEXT ~= 0.0
+NONE := 0xffffffffffffffff
+r4(p uint) int: b byte[>..] ~= []; b.resize(4, 0); ffi::read(p, b[..]); (b[0] as int) | ((b[1] as int) << 8) | ((b[2] as int) << 16) | ((b[3] as int) << 24)
+s4(p uint) int: v := r4(p); if v >= 0x80000000 { v - 0x100000000 } else { v }
+r8(p uint) uint: ((r4(p) as uint) & 0xffffffff as uint) | ((r4(p + 4) as uint) << 32 as uint)
+u4(o byte[>..]&, v int): for i 4 { o.push(((v >> (i * 8)) & 255) as! byte) }
+u8p(o byte[>..]&, v uint): for i 8 { o.push(((v >> ((i * 8) as uint)) & 255 as uint) as! byte) }
+evn(o byte[>..]&):
+	while o.len % 8 != 0: o.push(0)
+cz(s const byte[:]) byte[>..]: o := str(s); r byte[>..] ~= []; r.append(o[..]); r.push(0); r
+good(p uint) bool: p != 0 && p != NONE
+prop(o byte[>..]&, key int, ty int, vals const int[:]): u4(o, key); u4(o, 0); u4(o, vals.len * 4); u4(o, ty); for v vals { u4(o, v) }; evn(o)
+pick(o byte[>..]&, key int, how int, ty int, size int, vals const int[:]): u4(o, key); u4(o, 0); u4(o, 16 + vals.len * 4); u4(o, 19); u4(o, how); u4(o, 0); u4(o, size); u4(o, ty); for v vals { u4(o, v) }; evn(o)
+object(ty int, id int, body const byte[:]) byte[>..]: o byte[>..] ~= []; u4(o, 8 + body.len); u4(o, 15); u4(o, ty); u4(o, id); o.append(body); o
+offer(fps int) byte[>..]:
+	b byte[>..] ~= []
+	prop(b, 1, 3, [2]); prop(b, 2, 3, [1]); pick(b, 131073, 3, 3, 4, [8, 8, 12, 7, 11]); pick(b, 131075, 1, 10, 8, [1920, 1080, 1, 1, 16384, 16384]); pick(b, 131076, 1, 11, 8, [fps, 1, 0, 1, 240, 1])
+	object(262147, 3, b[..])
+tune() byte[>..]:
+	b byte[>..] ~= []
+	prop(b, 1, 3, [1]); prop(b, 2, 3, [1]); prop(b, 65537, 3, [283]); prop(b, 65539, 4, [48000]); prop(b, 65540, 4, [2]); u4(b, 65541); u4(b, 0); u4(b, 16); u4(b, 13); u4(b, 4); u4(b, 3); u4(b, 3); u4(b, 4); evn(b)
+	object(262147, 3, b[..])
+on_tone(data uint, id u32, param uint):
+	if (id as int) != 4 || param == 0: return
+	a byte[>..] ~= []; list byte[>..] ~= []; pick(a, 1, 1, 4, 4, [32, 8, 64]); p1 := object(262148, 5, a[..]); u8p(list, ffi::ptr(p1[..]))
+	for k NODES.len { if NODES[k].id == (data as int) && NODES[k].st != 0 { p_tell(NODES[k].st, ffi::ptr(list[..]), 1 as u32) } }
+on_form(data uint, id u32, param uint):
+	if (id as int) != 4 || param == 0: return
+	n := r4(param); at ~= 16; two uint[>..] ~= []; list byte[>..] ~= []; a byte[>..] ~= []; b byte[>..] ~= []
+	while at + 16 <= n + 8:
+		key := r4(param + (at as uint)); size := r4(param + ((at + 8) as uint)); ty := r4(param + ((at + 12) as uint)); v := param + ((at + 16 + (if ty == 19 { 16 } else { 0 })) as uint)
+		if key == 131073: V.fmt = r4(v)
+		if key == 131075: V.w = r4(v); V.h = r4(v + 4)
+		at += 16 + (size + 7) / 8 * 8
+	pick(a, 1, 1, 4, 4, [4, 2, 16]); pick(a, 6, 4, 4, 4, [6, 6]); prop(b, 1, 3, [2]); prop(b, 2, 4, [16])
+	p1 := object(262148, 5, a[..]); p2 := object(262149, 6, b[..]); two.push(ffi::ptr(p1[..])); two.push(ffi::ptr(p2[..]))
+	for v two { u8p(list, v) }
+	p_tell(V.st, ffi::ptr(list[..]), 2 as u32)
+entry(d uint, key const byte[:]) byte[>..]:
+	o byte[>..] ~= []; n := if d == 0 { 0 } else { r4(d + 4) }; items := if n > 0 { r8(d + 8) } else { 0 as uint }
+	for i n:
+		if o.len > 0: break
+		k := ffi::cstr(r8(items + ((i * 16) as uint)))
+		if k[..] == key: o = ffi::cstr(r8(items + ((i * 16 + 8) as uint)))
+	o
+num(t const byte[:]) int: v, ok := parse_int(t); if ok { v } else { 0 }
+on_node(data uint, info uint):
+	id := data as int; d := r8(info + 48); nm := entry(d, "application.name"); alt := entry(d, "node.name"); pd := entry(d, "application.process.id")
+	for i NODES.len:
+		if NODES[i].id != id: continue
+		if nm.len > 0 || NODES[i].name.len == 0: NODES[i].name = if nm.len > 0 { copy(nm) } else { copy(alt) }
+		if pd.len > 0: NODES[i].pid = num(pd[..])
+on_new(data uint, id u32, perm u32, ty uint, ver u32, d uint):
+	t := ffi::cstr(ty)
+	if t[..] == "PipeWire:Interface:Client": sp := entry(d, "pipewire.sec.pid"); ap := entry(d, "application.name"); CLIENTS.push(Client{id: id as int, pid: num(sp[..]), name: ap}); return
+	if t[..] != "PipeWire:Interface:Node": return
+	cls := entry(d, "media.class")
+	if cls[..] != "Stream/Output/Audio": return
+	ser := entry(d, "object.serial"); cid := entry(d, "client.id"); nm := entry(d, "application.name"); m := r8(REG + 16); t2 := cz("PipeWire:Interface:Node")
+	px := c_call<uint>(r8(m + 16), r8(REG + 24), id, ffi::ptr(t2[..]), 3 as u32, 0 as uint)
+	nd ~= Node{id: id as int, serial: num(ser[..]), cid: num(cid[..]), name: nm, proxy: px, hook: c_calloc(1 as uint, 64 as uint)}
+	NODES.push(nd)
+	if px != 0: m2 := r8(px + 16); c_call<i32>(r8(m2 + 8), r8(px + 24), nd.hook, EVN, id as uint)
+mute(k int):
+	if NODES[k].st != 0: p_kill(NODES[k].st); c_free(NODES[k].sth)
+	NODES[k].st = 0 as uint; NODES[k].sth = 0 as uint; NODES[k].buf.clear(); NODES[k].fed = false
+on_gone(data uint, id u32):
+	for i CLIENTS.len: if CLIENTS[i].id == (id as int): remove_at(CLIENTS, i); return
+	for i NODES.len:
+		if NODES[i].id != (id as int): continue
+		mute(i)
+		if NODES[i].proxy != 0: p_drop(NODES[i].proxy)
+		c_free(NODES[i].hook); remove_at(NODES, i); return
+table(n int, at const int[:], fns const uint[:]) uint:
+	o byte[>..] ~= []; u8p(o, 0 as uint)
+	while o.len < n { o.push(0) }
+	for k, i at: b byte[>..] ~= []; u8p(b, fns[i]); for j 8 { o[k + j] = b[j] }
+	p := c_calloc(1 as uint, n as uint); ffi::write(p, o[..]); p
+ctl(k int) uint, uint: it := r8(LOOP + 16); return r8(r8(it + 16) + (k as uint)), r8(it + 24)
+boot() bool:
+	if LOOP != 0: return true
+	p_init(0 as uint, 0 as uint); MAINL = p_main(0 as uint)
+	if !good(MAINL): MAINL = 0 as uint; return false
+	LOOP = p_loop(MAINL); EVV = table(96, [40], [c_callback(on_form)]); EVA = table(96, [40], [c_callback(on_tone)]); EVN = table(24, [8], [c_callback(on_node)]); EVR = table(24, [8, 16], [c_callback(on_new), c_callback(on_gone)])
+	f, d := ctl(24); c_call(f, d); true
+pump(ms int):
+	if LOOP == 0: return
+	f, d := ctl(40); c_call<i32>(f, d, ms as i32)
+online() bool:
+	if CORE != 0: return true
+	if !boot(): return false
+	CTX = p_ctx(LOOP, 0 as uint, 0 as uint)
+	if !good(CTX): return false
+	CORE = p_conn(CTX, 0 as uint, 0 as uint)
+	if !good(CORE): CORE = 0 as uint; return false
+	m := r8(CORE + 16); REG = c_call<uint>(r8(m + 48), r8(CORE + 24), 3 as u32, 0 as uint); HREG = c_calloc(1 as uint, 64 as uint)
+	if REG == 0: return false
+	m2 := r8(REG + 16); c_call<i32>(r8(m2 + 8), r8(REG + 24), HREG, EVR, 0 as uint)
+	for i 14 { pump(10) }
+	true
+owner(k int) int:
+	if NODES[k].pid > 0: return NODES[k].pid
+	for c CLIENTS { if c.id == NODES[k].cid { return c.pid } }
+	0
+label(k int) byte[>..]:
+	if NODES[k].name.len > 0: return copy(NODES[k].name)
+	for c CLIENTS { if c.id == NODES[k].cid { return copy(c.name) } }
+	str("")
+ours(k int) bool: n := label(k); n[..] == "Haven" || proc::in_tree(owner(k), ROOT)
+apps() byte[>..]:
+	o byte[>..] ~= []
+	for k NODES.len:
+		n := label(k); line := str(n, "\n"); if n.len == 0 || ours(k) || starts_with(o[..], line[..]) || find(o[..], str("\n", line)[..]) >= 0: continue
+		o.append(line[..])
+	o
+stream(core uint, title const byte[:], props const byte[:]) uint: t := cz(title); p := cz(props); p_new(core, ffi::ptr(t[..]), p_props(ffi::ptr(p[..])))
+join(k int):
+	s := stream(CORE, "Haven share sound", str("media.type=Audio media.category=Capture media.role=Screen node.name=haven-share-sound application.name=Haven node.latency=960/48000 node.dont-reconnect=true target.object=", NODES[k].serial)[..]); fm := tune(); one byte[>..] ~= []; u8p(one, ffi::ptr(fm[..]))
+	if s == 0: return
+	h := c_calloc(1 as uint, 64 as uint); p_listen(s, h, EVA, NODES[k].id as uint); NODES[k].st = s; NODES[k].sth = h; NODES[k].buf.clear()
+	if (p_link(s, 0 as i32, 4294967295 as! u32, 133 as u32, ffi::ptr(one[..]), 1 as u32) as int) < 0: mute(k)
+hear(mode int, app const byte[:], root int) bool:
+	MODE = mode; APP = str(app); ROOT = root; ok := mode == 0 || online()
+	for k NODES.len { mute(k) }
+	ok
+pull(k int):
+	for _ 32:
+		b := p_take(NODES[k].st)
+		if b == 0: return
+		sb := r8(b); d := r8(sb + 16); mem := r8(d + 24); ch := r8(d + 32); off := r4(ch); n := r4(ch + 4) / 8 * 8
+		if mem != 0 && n > 0 && n < 1048576: z := NODES[k].buf.len; NODES[k].buf.resize(z + n / 4, 0.0); c_copy(ffi::ptr(bytes_of(NODES[k].buf[z..z + n / 4])), mem + (off as uint), n as uint)
+		p_give(NODES[k].st, b)
+drain(): for k NODES.len { if NODES[k].st != 0 { pull(k) } }
+mix(o f32[>..]&) bool:
+	any ~= false; o.clear(); o.resize(1920, 0.0)
+	if MODE == 0: return false
+	for k NODES.len:
+		n := label(k); want := !ours(k) && (MODE == 1 || n[..] == APP[..])
+		if want && NODES[k].st == 0: join(k)
+		if !want && NODES[k].st != 0: mute(k)
+		if NODES[k].st == 0: continue
+		pull(k); have := NODES[k].buf.len
+		if have > 14400: rest := copy(NODES[k].buf); NODES[k].buf.clear(); NODES[k].buf.append(rest[have - 3840..have])
+		if !NODES[k].fed && NODES[k].buf.len < 3840: continue
+		m := min(1920, NODES[k].buf.len); NODES[k].fed = m == 1920; any = any || m > 0
+		for i m { o[i] += NODES[k].buf[i] }
+		left := copy(NODES[k].buf); NODES[k].buf.clear(); NODES[k].buf.append(left[m..left.len])
+	any
+see(fd int, node int, fps int) bool:
+	if !boot(): return false
+	if VCTX == 0: VCTX = p_ctx(LOOP, 0 as uint, 0 as uint)
+	VCORE = p_fd(VCTX, fd as i32, 0 as uint, 0 as uint)
+	if !good(VCORE): VCORE = 0 as uint; return false
+	V = View{}; V.st = stream(VCORE, "Haven share", "media.type=Video media.category=Capture media.role=Screen node.name=haven-share")
+	if V.st == 0: return false
+	V.hook = c_calloc(1 as uint, 64 as uint); p_listen(V.st, V.hook, EVV, 0 as uint); fm := offer(fps); one byte[>..] ~= []; u8p(one, ffi::ptr(fm[..]))
+	(p_link(V.st, 0 as i32, node as! u32, 133 as u32, ffi::ptr(one[..]), 1 as u32) as int) >= 0
+done():
+	if V.held != 0: p_give(V.st, V.held)
+	V.held = 0 as uint; V.ptr = 0 as uint
+frame() bool:
+	if V.st == 0 || V.w == 0: return false
+	last uint ~= 0
+	for _ 32:
+		b := p_take(V.st)
+		if b == 0: break
+		if last != 0: p_give(V.st, last)
+		last = b
+	if last == 0: return false
+	sb := r8(last); d := r8(sb + 16); ch := r8(d + 32); mem := r8(d + 24); size := r4(ch + 4)
+	if mem == 0 || size == 0 || (r4(ch + 12) & 1) != 0: p_give(V.st, last); return false
+	done(); V.held = last; V.ptr = mem + (r4(ch) as uint); V.stride = s4(ch + 8); V.x = 0; V.y = 0; V.cw = V.w; V.ch = V.h; V.n += 1
+	if V.stride <= 0: V.stride = V.w * 4
+	for i r4(sb):
+		mt := r8(sb + 8) + ((i * 16) as uint)
+		if r4(mt) != 2: continue
+		q := r8(mt + 8); cw := r4(q + 8); chh := r4(q + 12)
+		if cw > 1 && chh > 1 && s4(q) >= 0 && s4(q + 4) >= 0 && s4(q) + cw <= V.w && s4(q + 4) + chh <= V.h: V.x = s4(q); V.y = s4(q + 4); V.cw = cw; V.ch = chh
+	true
+broken() bool: V.st != 0 && (p_state(V.st, 0 as uint) as int) <= 0 && V.n > 0
+shut():
+	done()
+	if V.st != 0: p_kill(V.st); c_free(V.hook); V = View{}
+	for k NODES.len { mute(k) }
+	MODE = 0
+```
