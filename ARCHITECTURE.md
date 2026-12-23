@@ -98,6 +98,7 @@ A feature module usually has the same shape: `click(s, node)` returns true when 
 2. Staged files go through `core::flush_att` and the upload queue (`core::up_run`). The destination channel, thread and reply are captured when the send starts, so changing channels cannot redirect it.
 3. Encrypted conversations seal text and files in `core` through `e2e` or `grp` first.
 4. GIFs and stickers use the same reply target as text: `core::say` in a channel, `thr::post_reply` in a thread, `dmpip::quick` in a pop-out. The bar closes after the send.
+5. A chat opened by the server lands in `Srv.dmgo`. `ctl::landing` picks it up and `ctl::dm_open` chooses the pop-out or the full view. Sidebar clicks and channel links use the same function.
 5. The server's echo adds the message. `core::caught` marks what has been read.
 
 ## Sharing a screen

@@ -1791,12 +1791,13 @@ chat(s core::Srv&):
 	else: put(3, "messages", vmsg::list(s)[..],same)
 LIT int[>..] ~= []
 LITEND real[>..] ~= []
-center(box int, m int, top bool = false) bool:
+center(box int, m int, top bool = false, near bool = false) bool:
 	if m == 0 || box == 0 || layout::boxof(m) == 0: return false
 	pos real[>..] ~= []; seen int[>..] ~= []
 	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
 	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
 	mx, my := layout::reach(layout::boxof(box)); x, y := layout::scrolled(layout::boxof(box))
+	if near && pos[m * 4 + 1] >= pos[box * 4 + 1] && pos[m * 4 + 3] <= pos[box * 4 + 3]: return true
 	layout::scroll(box, x, clamp(if top || pos[m * 4 + 3] - pos[m * 4 + 1] > (pos[box * 4 + 3] - pos[box * 4 + 1]) * 0.9 { y + pos[m * 4 + 1] - pos[box * 4 + 1] } else { y + (pos[m * 4 + 1] + pos[m * 4 + 3]) / 2.0 - (pos[box * 4 + 1] + pos[box * 4 + 3]) / 2.0 }, 0.0, my))
 	dom::DIRTY = 1; true
 flash(m int, secs real = 2.0): dom::cls(m, "highlight-flash", true); LIT.push(m); LITEND.push(clock() + secs); dom::DIRTY = 1

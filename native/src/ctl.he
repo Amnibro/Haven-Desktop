@@ -727,6 +727,15 @@ landing(a app::App&):
 		else if clock() > LANDED + 1.0: LANDED = 0.0
 	evt::step()
 	if evt::GO.len > 0 && core::find_chan(a.srv[a.at], evt::GO[..]) >= 0: code := copy(evt::GO); evt::GO.clear(); enter(a, code[..])
+	if DMSEE.len > 0:
+		row := view::seek(page::el("dm-list"), "data-code", DMSEE[..])
+		pane, sb := hin::scroller(row)
+		if row != 0 && layout::boxof(row) != 0: view::center(pane, row, false, true); DMSEE.clear()
+	for i a.srv.len: if i != a.at: a.srv[i].dmgo.clear()
+	if a.srv[a.at].dmgo.len > 0:
+		code := copy(a.srv[a.at].dmgo); a.srv[a.at].dmgo.clear(); dmm::release_dm()
+		if prefs::get(a.srv[a.at], "haven_dm_collapsed", "")[..] == "true": prefs::set(a.srv[a.at], "haven_dm_collapsed", "false"); modm::fold(a.srv[a.at], true, false)
+		dm_open(a, code[..]); DMSEE = copy(code)
 	if evt::RING > 0.0 && clock() > evt::RING:
 		evt::RING = 0.0
 		if !core::in_call(a.srv[a.at]): a.ring = 1
@@ -847,14 +856,14 @@ dock(a app::App&, n int) bool:
 		code byte[>..] ~= []; code.append(a.srv[a.at].pip[..]); dmpip::close(a.srv[a.at]); enter(a, code[..]); return true
 	if dom::upid(n,"dm-pip-send") != 0: pip_send(a.srv[a.at]); return true
 	dmpip::click(a.srv[a.at], n)
-dm_open(a app::App&, row int, twice bool):
-	code byte[>..] ~= []; code.append(dom::attrv(row, "data-code"))
-	isdm := dom::iscls(row, "dm-item")
+DMSEE byte[>..] ~= []
+dm_open(a app::App&, code const byte[:], twice bool = false):
+	k := core::find_chan(a.srv[a.at], code); isdm := k >= 0 && a.srv[a.at].chans[k].dm
 	full := prefs::get(a.srv[a.at], "ctl.dm-fullscreen-default", "0")[..] == "1"
-	if isdm && full == twice: dmpip::open(a.srv[a.at], code[..]); return
+	if isdm && full == twice: dmpip::open(a.srv[a.at], code); return
 	if !isdm && twice: return
 	if isdm: dmpip::close(a.srv[a.at])
-	enter(a, code[..])
+	enter(a, code)
 	if composer() != 0: hin::focus(composer(), false)
 recursive click(a app::App&, n int):
 	if rcpt::BOX != 0 && !modal::inside(rcpt::BOX, n): rcpt::shut()
@@ -1047,6 +1056,8 @@ recursive click(a app::App&, n int):
 		core::react(a.srv[a.at], msgof(r), dom::attrv(r, "data-emoji"), !dom::iscls(r, "own")); return
 	hop := upto(n, "reply-banner")
 	if hop != 0: leap(a, n, dom::attrv(hop, "data-reply-msg-id")); return
+	room := upto(n, "channel-link")
+	if room != 0: to := str(dom::attrv(room, "data-channel-code")); dm_open(a, to[..]); return
 	sp := upto(n, "spoiler")
 	if sp != 0: dom::cls(sp, "revealed", !dom::iscls(sp, "revealed")); dom::DIRTY = 1; return
 	if upto(n, "edit-save-btn") != 0: save_edit(a.srv[a.at], view::classed(editrow(EDITID), "edit-textarea")); return
@@ -1095,7 +1106,7 @@ recursive click(a app::App&, n int):
 		return
 	if row != 0 && upto(n, "channel-more-btn") != 0: rowmenu(a, row, upto(n, "channel-more-btn")); return
 	if row != 0 && upto(n, "channel-more-btn") == 0:
-		dm_open(a, row, false); return
+		dm_open(a, str(dom::attrv(row, "data-code"))[..]); return
 escape(a app::App&):
 	if calls::escape(a.srv[a.at]): return
 	if mobile_close(): return
@@ -1178,7 +1189,7 @@ events(a app::App&):
 		else if (o.kind == hin::CHANGE && calls::changed(a.srv[a.at], n)) || ((o.kind == hin::BLUR || o.kind == hin::SUBMIT) && calls::commit(a.srv[a.at], n)): FIX = 3
 		else if o.kind == hin::CHANGE && qsw::changed(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::CONTEXT && qsw::context(a, n, o.x as int, o.y as int): FIX = 3
-		else if o.kind == hin::DOUBLE && upto(n, "dm-item") != 0: dm_open(a, upto(n, "dm-item"), true)
+		else if o.kind == hin::DOUBLE && upto(n, "dm-item") != 0: dm_open(a, str(dom::attrv(upto(n, "dm-item"), "data-code"))[..], true)
 		else if o.kind == hin::DOUBLE && org::double(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::DOUBLE && vcui::double(a, n): FIX = 3
 		else if o.kind == hin::CONTEXT && vcui::context(a.srv[a.at], n): FIX = 3
