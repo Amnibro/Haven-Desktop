@@ -15,6 +15,7 @@ use prefs
 use vmsg
 use modals
 use look
+use panels
 use json
 EL net::Http[>..] ~= []
 SL net::Http[>..] ~= []
@@ -23,7 +24,7 @@ OPS net::Http[>..] ~= []
 STK byte[>..] ~= []
 PKS byte[>..] ~= []
 OPNOTE byte[>..] ~= []
-WAIT ~= 0
+OPBAD byte[>..] ~= []
 COUNT ~= -1
 NL net::Http[>..] ~= []
 UL net::Http[>..] ~= []
@@ -49,10 +50,10 @@ pairs() const byte[:]: "assign-msg-sound|notif-msg-sound\nassign-sent-sound|noti
 get(s core::Srv&, path const byte[:], out net::Http[>..]&):
 	out.clear()
 	out.push(net::http_start("GET", str(s.base[..], path)[..], abk::hdr(s, false)[..], ""))
-send(s core::Srv&, method const byte[:], path const byte[:], body const byte[:], done const byte[:]):
+send(s core::Srv&, method const byte[:], path const byte[:], body const byte[:], done const byte[:], bad const byte[:] = ""):
 	OPS.clear()
 	OPNOTE.clear()
-	OPNOTE.append(done)
+	OPNOTE.append(done); OPBAD = str(bad)
 	OPS.push(net::http_start(method, str(s.base[..], path)[..], abk::hdr(s, body.len > 0)[..], body))
 limit(s core::Srv&, key const byte[:], def int) int:
 	d json::Doc ~= json::Doc{}
@@ -108,7 +109,8 @@ stickerlist():
 		still := core::gs(d, c, "still")
 		url := if still.len > 0 { str(still[..]) } else { core::gs(d, c, "url") }
 		nm := vfmt::e(name[..])
-		rows[k].append(str("<div class=\"sticker-admin-tile\" title=\":", nm[..], ":\"><img src=\"", vfmt::e(url[..])[..], "\" alt=\":", nm[..], ":\"><span class=\"sticker-admin-name\">", nm[..], "</span>", bin("sticker-delete-btn")[..], nm[..], "\">&#x1F5D1;</button></div>")[..])
+		if page::el("sticker-packs-admin") == 0: rows[k].append(str("<div class=\"custom-sound-item\"><img src=\"", vfmt::e(url[..])[..], "\" alt=\":", nm[..], ":\" style=\"width:48px;height:48px;vertical-align:middle;margin-right:8px;object-fit:contain;border-radius:4px;background:var(--bg-secondary)\"><span class=\"custom-sound-name\">:", nm[..], ":</span>", bin("sticker-delete-btn")[..], nm[..], "\">&#x1F5D1;</button></div>")[..])
+		else: rows[k].append(str("<div class=\"sticker-admin-tile\" title=\":", nm[..], ":\"><img src=\"", vfmt::e(url[..])[..], "\" alt=\":", nm[..], ":\"><span class=\"sticker-admin-name\">", nm[..], "</span>", bin("sticker-delete-btn")[..], nm[..], "\">&#x1F5D1;</button></div>")[..])
 		counts[k] += 1
 		c = d.nodes[c].next
 	o byte[>..] ~= []
@@ -129,7 +131,8 @@ stickerlist():
 		if !seen: used.push(i)
 	for u used.len:
 		i := used[u]
-		o.append(str("<div class=\"sticker-pack-group\" style=\"margin-top:10px\"><div style=\"font-size:0.75rem;font-weight:600;margin-bottom:4px;color:var(--text-secondary)\">", vfmt::e(names[i][..])[..], " <span class=\"muted-text\" style=\"font-weight:400\">· ", counts[i], "</span></div><div class=\"sticker-admin-grid\">", rows[i][..], "</div></div>")[..])
+		if page::el("sticker-packs-admin") == 0: o.append(str("<div class=\"sticker-pack-group\" style=\"margin-top:8px\"><div style=\"font-size:0.75rem;font-weight:600;margin-bottom:4px;color:var(--text-secondary)\">", vfmt::e(names[i][..])[..], "</div>", rows[i][..], "</div>")[..])
+		else: o.append(str("<div class=\"sticker-pack-group\" style=\"margin-top:10px\"><div style=\"font-size:0.75rem;font-weight:600;margin-bottom:4px;color:var(--text-secondary)\">", vfmt::e(names[i][..])[..], " <span class=\"muted-text\" style=\"font-weight:400\">· ", counts[i], "</span></div><div class=\"sticker-admin-grid\">", rows[i][..], "</div></div>")[..])
 	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("modals.sticker_mgmt.no_stickers")[..])[..], "</p>")[..])
 	page::fill(host, o[..])
 packlist():
@@ -181,59 +184,45 @@ base(path const byte[:]) byte[>..]:
 	while c > 0 && (path[c - 1] as int) != 47: c -= 1
 	str(path[c..path.len])
 fits(s core::Srv&, path const byte[:], key const byte[:], def int, over const byte[:]) bool:
-	f byte[>..] ~= []
-	if !read_file(path, f): return false
-	max := limit(s, key, def)
-	if f.len <= max * 1024: return true
-	core::note(s, page::t1(over, "max", str(max)[..])[..])
+	if !heavy(s, path, key, def): return true
+	most := limit(s, key, def)
+	cap := if find(over, "sound") < 0 { str(most) } else if most >= 1024 { str(if most % 1024 == 0 { str(most / 1024) } else { str(most as real / 1024.0) }, " MB") } else { str(most, " KB") }
+	panels::toast(page::t1(over, "max", cap[..])[..], "error")
 	false
+emojiname(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < t.len:
+		at := i; c := vfmt::codepoint(t, i)
+		good := if c < 128 { vfmt::word(c as byte) || c == '-' } else { c >= 0xaa && c != 0xab && c != 0xd7 && c != 0xf7 && !(c >= 0xac && c <= 0xb4) && !(c >= 0xb6 && c <= 0xb9) && !(c >= 0xbb && c <= 0xbf) && !(c >= 0x2000 && c <= 0x206f) && !(c >= 0x20a0 && c <= 0x20cf) && !(c >= 0x2200 && c <= 0x23ff) && !(c >= 0x2500 && c <= 0x27bf) && !(c >= 0x3000 && c <= 0x3004) && !(c >= 0x3008 && c <= 0x3020) && !(c >= 0xff01 && c <= 0xff0f) && !vfmt::emojiish(c) }
+		if good: o.append(t[at..i])
+	vfmt::lower(o[..])
 emojiup(s core::Srv&):
-	p := picked(s, "6")
-	nv := hin::value(page::el("emoji-name-input"))
-	name := vfmt::trim(nv[..])
-	if p.len == 0: core::note(s, page::tr("media_runtime.emoji.choose_file")[..]); return
-	if name.len == 0: core::note(s, page::tr("media_runtime.emoji.enter_name")[..]); return
+	p := picked(s, "6"); name := emojiname(hin::value(page::el("emoji-name-input"))[..])
+	if p.len == 0: panels::toast(page::tr("media_runtime.emoji.select_file")[..], "error"); return
+	if modal::marks(name[..]) < 2 || modal::marks(name[..]) > 32: panels::toast(page::tr("media_runtime.emoji.enter_name")[..], "error"); return
 	if !fits(s, p[..], "max_emoji_kb", 256, "media_runtime.emoji.too_large"): return
-	core::upload_as(s, p[..], str("/api/upload-emoji\tname=", name[..])[..])
-	forget(s, "6")
-	adc::files(s)
-	hin::setvalue(page::el("emoji-name-input"), "")
-	WAIT = 1
+	panels::toast(page::tr("media_runtime.emoji.uploading")[..], "info"); ship(s, "emoji", p[..], name[..], str("name=", name[..])[..], 0)
 stickerup(s core::Srv&):
-	p := picked(s, "7")
-	nv := hin::value(page::el("sticker-name-input"))
-	name := vfmt::trim(nv[..])
-	pv := hin::value(page::el("sticker-pack-input"))
-	pack := vfmt::trim(pv[..])
-	if p.len == 0: core::note(s, page::tr("media_runtime.sticker.choose_file")[..]); return
+	p := picked(s, "7"); name := vfmt::cp(vfmt::trim(hin::value(page::el("sticker-name-input"))[..])); pack := vfmt::cp(vfmt::trim(hin::value(page::el("sticker-pack-input"))[..]))
+	if p.len == 0: panels::toast(page::tr("media_runtime.sticker.choose_file")[..], "error"); return
 	if !fits(s, p[..], "max_sticker_kb", 1024, "media_runtime.sticker.too_large"): return
-	route byte[>..] ~= []
-	route.append("/api/upload-sticker")
-	if name.len > 0: route.append(str("\tname=", name[..])[..])
-	if pack.len > 0: route.append(str("\tpack_name=", pack[..])[..])
-	core::upload_as(s, p[..], route[..])
-	forget(s, "7")
-	adc::files(s)
-	hin::setvalue(page::el("sticker-name-input"), "")
-	WAIT = 2
+	ship(s, "sticker", p[..], name[..], str(if name.len > 0 { str("name=", name[..]) } else { str("") }, if pack.len > 0 { str("\tpack_name=", pack[..]) } else { str("") })[..], 0)
 bulk(s core::Srv&):
-	pv := hin::value(page::el("sticker-pack-input"))
-	pack := vfmt::trim(pv[..])
-	for i s.fpick.len:
-		k := find(s.fpick[i][..], "|")
-		if k <= 0: continue
-		kind byte[>..] ~= []
-		kind.append(s.fpick[i][0..k])
-		if kind[..] != "9" && kind[..] != "10": continue
-		p byte[>..] ~= []
-		p.append(s.fpick[i][k + 1..s.fpick[i].len])
-		s.fpick[i].clear()
-		if kind[..] == "9":
-			if fits(s, p[..], "max_emoji_kb", 256, "media_runtime.all_files_too_large"): core::upload_as(s, p[..], "/api/upload-emojis"); WAIT = 1
-		else if fits(s, p[..], "max_sticker_kb", 1024, "media_runtime.all_files_too_large"):
-			tail := if pack.len > 0 { str("\tpack_name=", pack[..]) } else { str("") }
-			core::upload_as(s, p[..], str("/api/upload-stickers", tail[..])[..])
-			WAIT = 2
+	pack := vfmt::cp(vfmt::trim(hin::value(page::el("sticker-pack-input"))[..]))
+	for kind ["emojis", "stickers"]:
+		slot := if kind == "emojis" { "9" } else { "10" }; key := if kind == "emojis" { "max_emoji_kb" } else { "max_sticker_kb" }; def := if kind == "emojis" { 256 } else { 1024 }
+		paths byte[>..] ~= []; n ~= 0; lost ~= 0
+		for i s.fpick.len:
+			k := find(s.fpick[i][..], "|")
+			if k <= 0 || s.fpick[i][0..k] != slot: continue
+			p := str(s.fpick[i][k + 1..s.fpick[i].len]); s.fpick[i].clear()
+			if heavy(s, p[..], key, def): lost += 1; continue
+			if n > 0: paths.push('\n')
+			paths.append(p[..]); n += 1
+		if n + lost == 0: continue
+		if n == 0: panels::toast(page::t1("media_runtime.all_files_too_large", "max", str(limit(s, key, def))[..])[..], "error"); continue
+		panels::toast(page::t1(str("media_runtime.", kind[0..kind.len - 1], if n == 1 { ".uploading_one" } else { ".uploading_other" })[..], "count", str(n)[..])[..], "info")
+		ship(s, kind, paths[..], "", if kind == "stickers" && pack.len > 0 { str("pack_name=", pack[..]) } else { str("") }, lost)
 click(s core::Srv&, n int) bool:
 	b := dom::up_cls(n, "btn-sm")
 	x := dom::up_cls(n, "btn-xs")
@@ -246,7 +235,7 @@ click(s core::Srv&, n int) bool:
 	if adl::hit(n, b, "sticker-upload-btn"): stickerup(s); return true
 	if x == 0: return false
 	if dom::iscls(x, "emoji-delete-btn"): send(s, "DELETE", str("/api/emojis/", abk::enc(dom::attrv(x, "data-name"))[..])[..], "", page::t1("media_runtime.emoji.deleted", "name", dom::attrv(x, "data-name"))[..])
-	else if dom::iscls(x, "sticker-delete-btn"): send(s, "DELETE", str("/api/stickers/", abk::enc(dom::attrv(x, "data-name"))[..])[..], "", "")
+	else if dom::iscls(x, "sticker-delete-btn"): send(s, "DELETE", str("/api/stickers/", abk::enc(dom::attrv(x, "data-name"))[..])[..], "", page::t1("media_runtime.sticker.deleted", "name", dom::attrv(x, "data-name"))[..])
 	else if dom::iscls(x, "sticker-pack-restore"): send(s, "POST", str("/api/sticker-packs/", abk::enc(dom::attrv(x, "data-pack"))[..], "/restore")[..], "", "")
 	else: return false
 	true
@@ -269,14 +258,14 @@ changed(s core::Srv&, n int):
 			if dom::NODES[m].tag != 0 && dom::tagname(m) == "output": o.push(m)
 			m = dom::step(m, row)
 		if o.len > 0: page::text(o[0], str(v[..], "%")[..])
-		if hin::SLIDE == 0: send(s, "PUT", str("/api/sounds/", abk::enc(dom::attrv(n, "data-name"))[..], "/volume")[..], str("{\"volume\":", v[..], "}")[..], "")
+		if hin::SLIDE == 0: send(s, "PUT", str("/api/sounds/", abk::enc(dom::attrv(n, "data-name"))[..], "/volume")[..], str("{\"volume\":", v[..], "}")[..], "", "modals.sound_manager.volume_failed")
 		return
 	if dom::iscls(n, "custom-sound-name-input"):
 		row := dom::up_cls(n, "custom-sound-item")
 		v := hin::value(n)
 		fresh := vfmt::trim(v[..])
 		old := dom::attrv(row, "data-name")
-		if fresh.len > 0 && fresh[..] != old: send(s, "PATCH", str("/api/sounds/", abk::enc(old)[..])[..], str("{\"newName\":", core::jq(fresh[..])[..], "}")[..], "")
+		if fresh.len > 0 && fresh[..] != old: send(s, "PATCH", str("/api/sounds/", abk::enc(old)[..])[..], str("{\"newName\":", core::jq(fresh[..])[..], "}")[..], page::t1("media_runtime.sound.renamed", "name", fresh[..])[..], "media_runtime.sound.rename_failed")
 		else: soundlist()
 		return
 	if !dom::iscls(n, "sticker-pack-toggle"): return
@@ -453,17 +442,11 @@ play(s core::Srv&, url const byte[:]):
 	s.sbreq.clear()
 	s.sbreq.push(u)
 soundup(s core::Srv&):
-	p := picked(s, "8")
-	nv := hin::value(page::el("sound-name-input"))
-	name := vfmt::trim(nv[..])
-	if p.len == 0: core::note(s, page::tr("media_runtime.sound.choose_file")[..]); return
-	if name.len == 0: core::note(s, page::tr("media_runtime.sound.enter_name")[..]); return
+	p := picked(s, "8"); name := vfmt::cp(vfmt::trim(hin::value(page::el("sound-name-input"))[..]))
+	if p.len == 0: panels::toast(page::tr("media_runtime.sound.select_file")[..], "error"); return
+	if name.len == 0: panels::toast(page::tr("media_runtime.sound.enter_name")[..], "error"); return
 	if !fits(s, p[..], "max_sound_kb", 1024, "media_runtime.sound.too_large"): return
-	core::upload_as(s, p[..], str("/api/upload-sound\tname=", name[..])[..])
-	forget(s, "8")
-	adc::files(s)
-	hin::setvalue(page::el("sound-name-input"), "")
-	WAIT = 3
+	panels::toast(page::tr("media_runtime.sound.uploading")[..], "info"); ship(s, "sound", p[..], name[..], str("name=", name[..])[..], 0)
 entry(d json::Doc&, at int, k const byte[:], seq byte[>..][>..]&, flip const byte[:], o byte[>..]&):
 	hid ~= at >= 0 && core::gb(d, at, "hidden")
 	if k == flip: hid = !hid
@@ -538,7 +521,7 @@ urlof(name const byte[:]) byte[>..]:
 record(s core::Srv&, name const byte[:]):
 	REC.clear()
 	REC.append(name)
-	core::note(s, page::t1("media_runtime.sound.press_hotkey", "name", name)[..])
+	panels::toast(page::t1("media_runtime.sound.press_hotkey", "name", name)[..], "info")
 	grid(s)
 key(s core::Srv&, kn const byte[:], ctrl bool, alt bool, shift bool) bool:
 	hk := sbx::combo(kn, ctrl, alt, shift)
@@ -550,7 +533,7 @@ key(s core::Srv&, kn const byte[:], ctrl bool, alt bool, shift bool) bool:
 		if kn != "Escape":
 			sbx::bind(s, hk[..], nm[..])
 			told := page::t1("media_runtime.sound.hotkey_set", "hotkey", hk[..])
-			core::note(s, page::sub(told[..], "name", nm[..])[..])
+			panels::toast(page::sub(told[..], "name", nm[..])[..], "success")
 		grid(s)
 		return true
 	f := hin::FOCUSED
@@ -651,7 +634,7 @@ soundclick(s core::Srv&, n int) bool:
 	clr := dom::up_cls(n, "sb-hotkey-clear")
 	if clr != 0:
 		sbx::bind(s, "", dom::attrv(clr, "data-sound"))
-		core::note(s, page::t1("media_runtime.sound.hotkey_removed", "name", dom::attrv(clr, "data-sound"))[..])
+		panels::toast(page::t1("media_runtime.sound.hotkey_removed", "name", dom::attrv(clr, "data-sound"))[..], "info")
 		grid(s)
 		return true
 	pb := dom::up_cls(n, "music-pip-btn")
@@ -755,15 +738,40 @@ step(s core::Srv&):
 		packlist()
 		stickerlist()
 	if OPS.len > 0 && net::http_pump(OPS[0]) != net::HTTP_PENDING:
-		ok := OPS[0].status == 200
+		ok := OPS[0].status > 199 && OPS[0].status < 300; d json::Doc ~= json::Doc{}; root, e := json::parse(OPS[0].body[..], d); said := if root >= 0 && OPBAD.len > 0 { str(core::gs(d, root, "error")) } else { str("") }
 		OPS.clear()
-		if !ok: core::note(s, page::tr("media_runtime.delete_failed")[..])
-		else if OPNOTE.len > 0: core::note(s, OPNOTE[..])
+		why := if said.len > 0 { said } else { page::tr(if OPBAD.len > 0 { OPBAD[..] } else { "media_runtime.delete_failed" }) }
+		if !ok: panels::toast(why[..], "error")
+		else if OPNOTE.len > 0: panels::toast(OPNOTE[..], "success")
 		if page::el("custom-emojis-list") != 0: emojis(s)
 		stickers(s)
 		if SND.len > 0: get(s, "/api/sounds", NL)
-	if WAIT > 0 && s.upq.len == 0 && s.up.len == 0:
-		if WAIT == 1: emojis(s)
-		else if WAIT == 2: stickers(s)
+	delivered(s)
+SEND net::Http[>..] ~= []
+SENT byte[>..][>..] ~= []
+heavy(s core::Srv&, path const byte[:], key const byte[:], def int) bool: f byte[>..] ~= []; !read_file(path, f) || f.len > limit(s, key, def) * 1024
+ship(s core::Srv&, kind const byte[:], paths const byte[:], name const byte[:], more const byte[:], skipped int):
+	SEND.push(abk::form(s, str("/api/upload-", kind)[..], kind, paths, more)); SENT.push(str(kind, "\t", skipped, "\t", name))
+delivered(s core::Srv&):
+	i ~= 0
+	while i < SEND.len:
+		if net::http_pump(SEND[i]) == net::HTTP_PENDING: i += 1; continue
+		st := SEND[i].status; body := str(SEND[i].body[..]); line := str(SENT[i][..]); part := split(line[..], '\t'); kind := str(part[0]); lost, ok := parse_int(part[1], 10); remove_at(SEND, i); remove_at(SENT, i)
+		many := kind[..] == "emojis" || kind[..] == "stickers"; base := if starts_with(kind[..], "emoji") { "emoji" } else if starts_with(kind[..], "sticker") { "sticker" } else { "sound" }
+		d json::Doc ~= json::Doc{}; root, e := json::parse(body[..], d); said := if root >= 0 { core::gs(d, root, "error") } else { str("") }
+		if st <= 0: panels::toast(page::tr(if many { "media_runtime.bulk_upload_failed" } else { "toasts.upload_failed" })[..], "error"); continue
+		if st < 200 || st > 299:
+			why := if said.len > 0 { said } else { page::t1("toasts.upload_failed_status", "status", str(st)[..]) }
+			panels::toast(why[..], "error"); continue
+		if many:
+			n := json::count(d, json::member(d, root, "uploaded")); off := json::count(d, json::member(d, root, "errors")) + lost
+			t ~= page::t1(str("media_runtime.", base, if n == 1 { ".uploaded_one" } else { ".uploaded_other" })[..], "count", str(n)[..])
+			if off > 0: t.append(str(" ", page::t1("media_runtime.skipped", "count", str(off)[..])[..])[..])
+			panels::toast(t[..], if n > 0 { "success" } else { "error" })
+		else:
+			name := if base == "sticker" { core::gs(d, root, "name") } else { str(part[2]) }
+			panels::toast(page::t1(str("media_runtime.", base, ".uploaded")[..], "name", name[..])[..], "success")
+			forget(s, if base == "emoji" { "6" } else if base == "sticker" { "7" } else { "8" }); adc::files(s); hin::setvalue(page::el(str(base, "-name-input")[..]), "")
+		if base == "emoji": emojis(s)
+		else if base == "sticker": stickers(s)
 		else: sounds(s)
-		WAIT = 0

@@ -43,9 +43,12 @@ Signed-out screens take the `ctl::front` path, which hands the frame to `gate`.
 | `hv_input`, `input_hook` | Pointer, focus, selection, editing, IME; global shortcuts on Linux |
 | `hv_keep`, `wfill` | Hold the scroll position while content above it changes size; fit panels to a resized window |
 | `page` | Downloads and caches the page, styles, fonts and pictures; `el`, `tr`, `lift`, `trunk`, `render` |
+| `crop` | Picture editors for avatars, borders, banners and emoji. Border edits stay a list of steps (crop, move, resize, rotate, opacity, distort) with undo and history. Cropped files go to `crop/` in the data folder |
 | `clips`, `aplay` | Video through an `ffmpeg` child process, voice notes and audio files |
 
 Floating panels attach to `page::trunk()` (the `<body>` node) so they inherit theme colors.
+
+Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the center of the box and `shaders/hv.vert` applies it, so a warped border draws the same anywhere in the window.
 
 ## Network and security
 
@@ -87,6 +90,13 @@ A feature module usually has the same shape: `click(s, node)` returns true when 
 3. Encrypted conversations seal text and files in `core` through `e2e` or `grp` first.
 4. GIFs and stickers use the same reply target as text: `core::say` in a channel, `thr::post_reply` in a thread, `dmpip::quick` in a pop-out. The bar closes after the send.
 5. The server's echo adds the message. `core::caught` marks what has been read.
+
+## Uploading pictures and sounds
+
+1. `app::pick_file` opens the system dialog and queues each path in `Srv.fpick` with the number of the field that asked for it.
+2. `crop` takes still pictures first. Animated files skip the editor.
+3. `avt` saves avatar, border and banner one request at a time. `mgr::ship` sends emoji, stickers and sounds, several files in one request, and `mgr::delivered` reports the result.
+4. `abk::form` builds the request body. A path list separated by newlines becomes one part per file.
 
 ## Files on disk
 

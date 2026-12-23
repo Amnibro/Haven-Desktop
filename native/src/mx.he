@@ -153,26 +153,34 @@ num(d json::Doc&, n int, k const byte[:]) real: v, ok := json::as_f64(d, json::m
 pair(d json::Doc&, n int, k const byte[:], i int) real: v, ok := json::as_f64(d, json::element(d, json::member(d, n, k), i)); if ok { v } else { 0.0 }
 pct(v real) byte[>..]: str(round(v * 10000.0) / 100.0, "%")
 dec(v real) byte[>..]: str(round(v * 10000.0) / 10000.0)
+struct Box { l real = 0.0, t real = 0.0, r real = 1.0, b real = 1.0 }
+wrap(d json::Doc&, x int, q Box&) byte[>..]:
+	ty := core::gs(d, x, "type"); w := q.r - q.l; h := q.b - q.t; css byte[>..] ~= []
+	if ty[..] == "crop":
+		css = str("clip-path: inset(", pct(q.t + num(d, x, "top") * h)[..], " ", pct(1.0 - q.r + num(d, x, "right") * w)[..], " ", pct(1.0 - q.b + num(d, x, "bottom") * h)[..], " ", pct(q.l + num(d, x, "left") * w)[..], ");")
+		q.l += num(d, x, "left") * w; q.r -= num(d, x, "right") * w; q.t += num(d, x, "top") * h; q.b -= num(d, x, "bottom") * h
+	else if ty[..] == "move":
+		css = str("transform: translate(", pct(num(d, x, "x"))[..], ", ", pct(num(d, x, "y"))[..], ");"); q.l += num(d, x, "x"); q.r += num(d, x, "x"); q.t += num(d, x, "y"); q.b += num(d, x, "y")
+	else if ty[..] == "resize":
+		corner := core::gs(d, x, "anchor")[..] == "corner"; k := num(d, x, "scale"); ox := if !corner { 0.5 } else if (q.l + q.r) / 2.0 < 0.5 { q.l } else { q.r }; oy := if !corner { 0.5 } else if (q.t + q.b) / 2.0 < 0.5 { q.t } else { q.b }
+		css = str("transform: scale(", dec(k)[..], "); transform-origin: ", pct(ox)[..], " ", pct(oy)[..], ";"); q.l = ox + (q.l - ox) * k; q.r = ox + (q.r - ox) * k; q.t = oy + (q.t - oy) * k; q.b = oy + (q.b - oy) * k
+	else if ty[..] == "rotate": css = str("transform: rotate(", dec(num(d, x, "deg"))[..], "deg); transform-origin: center;")
+	else if ty[..] == "opacity": css = str("opacity: ", dec(num(d, x, "value"))[..], ";")
+	else if ty[..] == "distort": css = str("transform: quad(", dec(pair(d, x, "tl", 0))[..], ",", dec(pair(d, x, "tl", 1))[..], ",", dec(1.0 + pair(d, x, "tr", 0))[..], ",", dec(pair(d, x, "tr", 1))[..], ",", dec(pair(d, x, "bl", 0))[..], ",", dec(1.0 + pair(d, x, "bl", 1))[..], ",", dec(1.0 + pair(d, x, "br", 0))[..], ",", dec(1.0 + pair(d, x, "br", 1))[..], "); transform-origin: 0 0;")
+	css
+fold(d json::Doc&, ops int, html const byte[:], q Box&, skip const byte[:] = "") byte[>..]:
+	o ~= str(html); x ~= if json::kind(d, ops) == json::K_ARR { core::kids(d, ops) } else { -1 }
+	while x >= 0:
+		css := wrap(d, x, q); hid := skip.len > 0 && core::gs(d, x, "type")[..] == skip
+		if !hid: o = str("<div class=\"bce-op\" style=\"", css[..], "\">", o[..], "</div>")
+		x = d.nodes[x].next
+	o
 rim(d json::Doc&, n int, html const byte[:], host bool) byte[>..]:
 	src := core::gs(d, n, "border"); an := core::gs(d, n, "animateProfile")
 	if src.len == 0: return str(html)
 	mode := if an[..] == "disabled" { "disabled" } else { "trigger" }; ops := json::member(d, n, "borderTransform"); raw := if json::kind(d, ops) == json::K_ARR { core::node(d, ops) } else { str("[]") }
-	o ~= str("<img class=\"pfp-border-img\" data-animate=\"", mode, "\" src=\"", vfmt::e(src[..])[..], "\" alt=\"\">"); l ~= 0.0; t ~= 0.0; r ~= 1.0; b ~= 1.0
-	x ~= if json::kind(d, ops) == json::K_ARR { core::kids(d, ops) } else { -1 }
-	while x >= 0:
-		ty := core::gs(d, x, "type"); w := r - l; h := b - t; css byte[>..] ~= []
-		if ty[..] == "crop":
-			css = str("clip-path: inset(", pct(t + num(d, x, "top") * h)[..], " ", pct(1.0 - r + num(d, x, "right") * w)[..], " ", pct(1.0 - b + num(d, x, "bottom") * h)[..], " ", pct(l + num(d, x, "left") * w)[..], ");")
-			l += num(d, x, "left") * w; r -= num(d, x, "right") * w; t += num(d, x, "top") * h; b -= num(d, x, "bottom") * h
-		else if ty[..] == "move":
-			css = str("transform: translate(", pct(num(d, x, "x"))[..], ", ", pct(num(d, x, "y"))[..], ");"); l += num(d, x, "x"); r += num(d, x, "x"); t += num(d, x, "y"); b += num(d, x, "y")
-		else if ty[..] == "resize":
-			corner := core::gs(d, x, "anchor")[..] == "corner"; k := num(d, x, "scale"); ox := if !corner { 0.5 } else if (l + r) / 2.0 < 0.5 { l } else { r }; oy := if !corner { 0.5 } else if (t + b) / 2.0 < 0.5 { t } else { b }
-			css = str("transform: scale(", dec(k)[..], "); transform-origin: ", pct(ox)[..], " ", pct(oy)[..], ";"); l = ox + (l - ox) * k; r = ox + (r - ox) * k; t = oy + (t - oy) * k; b = oy + (b - oy) * k
-		else if ty[..] == "rotate": css = str("transform: rotate(", dec(num(d, x, "deg"))[..], "deg); transform-origin: center;")
-		else if ty[..] == "opacity": css = str("opacity: ", dec(num(d, x, "value"))[..], ";")
-		else if ty[..] == "distort": css = str("transform: quad(", dec(pair(d, x, "tl", 0))[..], ",", dec(pair(d, x, "tl", 1))[..], ",", dec(1.0 + pair(d, x, "tr", 0))[..], ",", dec(pair(d, x, "tr", 1))[..], ",", dec(pair(d, x, "bl", 0))[..], ",", dec(1.0 + pair(d, x, "bl", 1))[..], ",", dec(1.0 + pair(d, x, "br", 0))[..], ",", dec(1.0 + pair(d, x, "br", 1))[..], "); transform-origin: 0 0;")
-		o = str("<div class=\"bce-op\" style=\"", css[..], "\">", o[..], "</div>"); x = d.nodes[x].next
+	o ~= str("<img class=\"pfp-border-img\" data-animate=\"", mode, "\" src=\"", vfmt::e(src[..])[..], "\" alt=\"\">"); q Box ~= Box{}
+	o = fold(d, ops, o[..], q)
 	str(if host { "<span class=\"pfp-host\">" } else { "" }, html, "<span class=\"pfp-border\" data-border=\"", vfmt::e(src[..])[..], "\" data-bt=\"", vfmt::e(raw[..])[..], "\" data-animate=\"", mode, "\" data-pfp-done=\"1\">", o[..], "</span>", if host { "</span>" } else { "" })
 squeeze(t const byte[:]) byte[>..]:
 	o byte[>..] ~= []

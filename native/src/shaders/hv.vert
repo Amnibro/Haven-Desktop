@@ -24,13 +24,13 @@ void main() {
 	vec2 local = mix(vec2(-1.0), rect.zw + vec2(1.0), corner);
 	vec2 p = rect.xy + local;
 	vec2 s = vec2(xf.x * p.x + xf.z * p.y + ex.x, xf.y * p.x + xf.w * p.y + ex.y);
-	if (xf == vec4(1.0, 0.0, 0.0, 1.0)) {
+	vec4 far = ex.z > 7.5 && ex.z < 8.5 ? d[k + 6] : vec4(0.0);
+	if (xf == vec4(1.0, 0.0, 0.0, 1.0) && far.y < 0.5) {
 		vec4 cl = d[k + 1];
 		s = clamp(s, cl.xy - vec2(1.0), max(cl.zw + vec2(1.0), cl.xy - vec2(1.0)));
 		local = s - ex.xy - rect.xy;
 	}
-	vec2 far = ex.z > 7.5 && ex.z < 8.5 ? d[k + 6].zw : vec2(0.0);
-	float w = dot(far, p) + 1.0;
+	float w = far.y > 0.5 ? dot(far.zw, p) + far.x : 1.0;
 	v_p = local;
 	v_t = vec3(s, w);
 	f_szex = vec4(rect.zw, ex.zw);

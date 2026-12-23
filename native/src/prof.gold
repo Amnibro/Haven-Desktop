@@ -22,17 +22,14 @@ use chm
 use thm
 use look
 use rail
+use crop
 use proc
 use mdef
+use avt
 RMEMQ ~= -1
 PERSQ ~= -1
 DONR net::Http[>..] ~= []
 DONS byte[>..] ~= []
-BZOOM ~= 100
-BZROT ~= 0
-BZOP ~= 100
-BZLOCK ~= false
-EZOOM ~= 100
 ACT_AT ~= 0.0
 LAST_ACT byte[>..] ~= []
 show(id const byte[:], on bool, d const byte[:] = ""):
@@ -157,15 +154,6 @@ open_activities(s core::Srv&):
 	page::fill(page::el("activities-grid"), "")
 	FLKIND = 1
 	ask(FLR, s, "GET", "/api/flash-rom-status")
-border_save(s core::Srv&):
-	anc := hin::value(page::el("border-resize-anchor"))
-	op := num(hin::value(page::el("border-opacity-slider"))[..])
-	BZOP = if op > 0 { clamp(op, 1, 100) } else { 100 }
-	tb := str("{\"rotation\":", BZROT, ",\"opacity\":", BZOP, ",\"anchor\":", core::jq(if anc.len > 0 { anc[..] } else { "center" })[..], ",\"lockSides\":", if BZLOCK { "true" } else { "false" }, "}")
-	net::sio_emit(s.ss[0], "set-border-transform", tb[..])
-	s.cpq.push(net::http_start("POST", str(s.base, "/api/set-border-transform")[..], str("Content-Type: application/json\r\nAuthorization: Bearer ", s.token, "\r\n")[..], str("{\"transform\":", tb[..], "}")[..]))
-	modal::close("border-crop-modal")
-	panels::toast(page::tr("modals.border_crop.saved")[..], "success")
 save_oidc(s core::Srv&):
 	set_srv(s, "oidc_enabled", if checked("oidc-enabled") { "true" } else { "false" })
 	set_srv(s, "oidc_create_users", if checked("oidc-create-users") { "true" } else { "false" })
@@ -202,25 +190,6 @@ click_s(s core::Srv&, n int) bool:
 		if s.cur.len > 0: gfx::set_clipboard(s.cur[..]); panels::toast(page::tr("toasts.code_copied")[..], "success")
 		return true
 	if modal::named(n, "new-group-dm-btn"): modal::open("new-group-dm-modal"); return true
-	if modal::named(n, "banner-edit-btn"): modal::open("banner-crop-modal"); return true
-	if modal::named(n, "banner-crop-cancel"): modal::close("banner-crop-modal"); return true
-	if modal::named(n, "banner-crop-done"):
-		net::sio_emit(s.ss[0], "set-banner-zoom", str("{\"zoom\":", BZOOM, "}")[..])
-		modal::close("banner-crop-modal")
-		return true
-	if modal::named(n, "border-remove-btn"):
-		net::sio_emit(s.ss[0], "set-border", "{\"border\":\"\"}")
-		panels::toast(page::tr("modals.edit_profile.border_removed")[..], "success")
-		return true
-	if modal::named(n, "border-crop-autocrop-btn"): panels::toast(page::tr("modals.border_crop.autocrop")[..], "info"); return true
-	if modal::named(n, "border-crop-lock-btn"):
-		BZLOCK = !BZLOCK
-		page::attr(page::el("border-crop-lock-btn"), "aria-pressed", if BZLOCK { "true" } else { "false" })
-		return true
-	if modal::named(n, "border-rotate-ccw"): BZROT = (BZROT + 270) % 360; return true
-	if modal::named(n, "border-rotate-cw"): BZROT = (BZROT + 90) % 360; return true
-	if modal::named(n, "border-crop-reset-btn"): BZROT = 0; BZOP = 100; modal::close("border-crop-modal"); return true
-	if modal::named(n, "border-crop-done-btn"): border_save(s); return true
 	if modal::named(n, "animate-learn-more-toggle"):
 		el := page::el("animate-learn-more-body")
 		if el != 0:
@@ -247,9 +216,6 @@ click_s(s core::Srv&, n int) bool:
 		set_srv(s, "giphy_api_key", "")
 		panels::toast(page::tr("settings.admin.giphy_removed")[..], "success")
 		return true
-	if modal::named(n, "emoji-recrop-btn"): modal::open("emoji-crop-modal"); return true
-	if modal::named(n, "emoji-crop-cancel-btn"): modal::close("emoji-crop-modal"); return true
-	if modal::named(n, "emoji-crop-confirm-btn"): modal::close("emoji-crop-modal"); return true
 	if modal::named(n, "extension-reset-btn"):
 		thm::save(s, "custom_theme", "")
 		show("extension-safe-mode-notice", false)
@@ -300,15 +266,9 @@ changed(s core::Srv&, n int) bool:
 	id := dom::attrv(n, "id")
 	if id == "role-members-search":
 		v := hin::value(n); render_role_members(RMEM_DATA[..], v[..]); return true
-	if id == "banner-crop-zoom":
-		BZOOM = clamp(num(hin::value(n)[..]), 100, 400); return true
-	if id == "border-opacity-slider":
-		BZOP = clamp(num(hin::value(n)[..]), 1, 100)
-		el := page::el("border-opacity-value")
-		if el != 0: page::text(el, str(BZOP, "%")[..])
-		return true
-	if id == "border-resize-anchor" || id == "assign-role-scope" || id == "channel-roles-role-select" || id == "channel-roles-scope-select" || id == "perm-user-search" || id == "webhook-name-input" || id == "create-sub-name" || id == "create-sub-tag" || id == "create-sub-private" || id == "create-sub-temporary" || id == "create-sub-duration": return true
-	if id == "emoji-crop-zoom": EZOOM = clamp(num(hin::value(n)[..]), 100, 500); return true
+	if crop::changes(s, n): return true
+	if id == "animate-profile-select": avt::unsure(); return true
+	if id == "assign-role-scope" || id == "channel-roles-role-select" || id == "channel-roles-scope-select" || id == "perm-user-search" || id == "webhook-name-input" || id == "create-sub-name" || id == "create-sub-tag" || id == "create-sub-private" || id == "create-sub-temporary" || id == "create-sub-duration": return true
 	if id == "game-volume-slider":
 		v := clamp(num(hin::value(n)[..]), 0, 100)
 		el := page::el("game-volume-pct")

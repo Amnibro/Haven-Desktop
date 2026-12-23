@@ -18,7 +18,6 @@ use hv_value
 use org
 use adm
 use avt
-use hv_img
 use hv_svg
 use look
 use tstamp
@@ -39,6 +38,9 @@ use mtools
 use pics
 use tiles
 use e2e
+use crop
+use mgr
+use mx
 use net.sio
 use gfx
 check(ok bool, name const byte[:]):
@@ -235,6 +237,7 @@ test_bundles():
 	check(n == 3 && find(sent[..],"album") == rfind(sent[..],"album"[..]) && find(sent[..],"\"bundled\":true") >= 0 && s.posts.len == 0,"large selections split at ten with caption and reply once")
 	e2e::drop(receiver); core::clear_account(s)
 main():
+	test_crop()
 	test_bundles()
 	test_motion()
 	test_groups()
@@ -537,3 +540,18 @@ main():
 		page::safe_update(); page::safe_update()
 		check(page::RESHEETS == count + 1 && page::SAFECSS.len == 0, "clear old safe area rules once")
 		gfx::close()
+test_crop():
+	px byte[>..] ~= []; for i 12: for v [(i * 20) as byte, 7 as byte, (255 - i * 9) as byte, (if i == 5 { 77 } else { 255 }) as byte]: px.push(v)
+	raw byte[>..] ~= []; back byte[>..] ~= []; crop::png(px[..], 4, 3, raw)
+	w, h, ok := img::decode(raw[..], back)
+	check(ok && w == 4 && h == 3 && back[..] == px[..] && !crop::moving(raw[..]), "cropped pictures survive the trip through PNG")
+	out byte[>..] ~= []; crop::draw(px[..], 4, 3, 1.0, 0.0, 2.0, 2.0, 2, 2, out)
+	check(out.len == 16 && out[0] == 20 && out[4] == 40 && out[8] == 100, "an unscaled crop copies the chosen pixels")
+	d json::Doc ~= json::Doc{}; root, e := json::parse("[{\"type\":\"crop\",\"top\":0.25,\"right\":0,\"bottom\":0.25,\"left\":0.5},{\"type\":\"resize\",\"scale\":2,\"anchor\":\"center\"},{\"type\":\"move\",\"x\":0.1,\"y\":0}]", d)
+	q mx::Box ~= mx::Box{}; html := mx::fold(d, root, "<img>", q)
+	check(abs(q.l - 0.6) < 0.001 && abs(q.r - 1.6) < 0.001 && abs(q.t) < 0.001 && abs(q.b - 1.0) < 0.001 && ends_with(html[..], "<img></div></div></div>"), "border edits stack in the order they were made")
+	at := style::QUADS.len; for v [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.75, 0.75]: style::QUADS.push(v)
+	t := paint::homog(at, 136.0, 136.0); z := t[6] * 136.0 + t[7] * 136.0 + 1.0
+	check(abs((t[0] * 136.0 + t[1] * 136.0 + t[2]) / z - 102.0) < 0.01 && abs((t[3] * 136.0 + t[4] * 136.0 + t[5]) / z - 102.0) < 0.01, "a pulled corner lands where it was dropped")
+	style::QUADS.resize(at, 0.0)
+	check(mgr::emojiname("Pink Blöb! 😀7_-")[..] == "pinkblöb7_-", "emoji names keep letters of any script and drop the rest")

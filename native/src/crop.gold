@@ -1,0 +1,585 @@
+into crop.he
+lang he
+namespace crop
+use std, gfx, os, json, math, codec.deflate, gfx.codec_jpeg_enc, gfx.codec_png
+
+```he
+use page
+use core
+use vfmt
+use vmsg
+use mx
+use thc
+use look
+use modals
+use mgr
+use panels
+use hv_dom
+use hv_paint
+use hv_layout
+use hv_input
+use hv_img
+struct Op { kind int = 0, v real[8] = [0.0; 8], corner bool = false }
+struct Pic { src byte[>..] = [], file bool = false, anim int = -1 }
+struct View { cx real = 0.5, cy real = 0.5, z real = 1.0, on bool = false }
+NAMES := "|crop|move|resize|rotate|opacity|distort"
+SPOTS := "|crop-top,crop-right,crop-bottom,crop-left||scale-handle|rotate-handle||corner-tl,corner-tr,corner-bl,corner-br"
+FACE byte[>..] ~= []
+RING byte[>..] ~= []
+SHAPE byte[>..] ~= []
+FIT byte[>..] ~= []
+MADE byte[>..][>..] ~= []
+FRESH ~= false
+A Pic ~= Pic{}
+B Pic ~= Pic{}
+AUTO ~= false
+BAKED ~= false
+KEPT Op ~= Op{}
+AVA ~= false
+TOOL ~= 1
+D Op ~= Op{}
+OPS Op[>..] ~= []
+CORNER ~= false
+LOCK ~= false
+GRAB ~= 0
+GI ~= 0
+GX real ~= 0.0
+GY real ~= 0.0
+G Op ~= Op{}
+SEQ ~= 0
+PX byte[>..] ~= []
+PW ~= 0
+PH ~= 0
+BPICK byte[>..] ~= []
+BV View ~= View{}
+BC View ~= View{}
+BSEEN real ~= 0.0
+EPICK byte[>..] ~= []
+ETHUMB byte[>..] ~= []
+ETW ~= 0
+ETH ~= 0
+ELOW real ~= 1.0
+ESC real ~= 1.0
+EOX real ~= 0.0
+EOY real ~= 0.0
+EDIRTY ~= false
+taps(len int, from real, step real, n int, at int[>..]&, ws f32[>..]&) int:
+	wide := if step > 1.0 { ceil(step) as int + 2 } else { 3 }; top := len as real
+	for i n:
+		lo := from + i as real * step; hi := lo + step; mid := (lo + hi) / 2.0
+		cov := max(0.0, min(hi, top) - max(lo, 0.0)) / step
+		first := floor(if step > 1.0 { lo } else { mid - 0.5 }) as int
+		at.push(first); sum ~= 0.0; base := ws.len
+		for j wide:
+			p := (first + j) as real
+			w := if step <= 1.0 { max(0.0, 1.0 - abs(p + 0.5 - mid)) } else if p < 0.0 || p >= top { 0.0 } else { max(0.0, min(hi, p + 1.0) - max(lo, p)) }
+			ws.push(w as f32); sum += w
+		for j wide: ws[base + j] = if sum > 0.0 { (ws[base + j] as real / sum * cov) as f32 } else { 0.0 as f32 }
+	wide
+draw(px const byte[:], sw int, sh int, sx real, sy real, w real, h real, dw int, dh int, out byte[>..]&):
+	ax int[>..] ~= []; ay int[>..] ~= []; wx f32[>..] ~= []; wy f32[>..] ~= []
+	nx := taps(sw, sx, w / dw as real, dw, ax, wx); ny := taps(sh, sy, h / dh as real, dh, ay, wy)
+	row f32[>..] ~= []; acc f32[>..] ~= []; row.resize(dw * 4, 0.0 as f32); acc.resize(dw * 4, 0.0 as f32); held ~= -1
+	out.clear(); out.resize(dw * dh * 4, 0 as byte)
+	for y dh:
+		for i dw * 4: acc[i] = 0.0 as f32
+		for j ny:
+			k := wy[y * ny + j]; r := clamp(ay[y] + j, 0, sh - 1)
+			if k <= 0.0 as f32: continue
+			if r != held:
+				held = r
+				for x dw:
+					cr f32 ~= 0.0 as f32; cg f32 ~= 0.0 as f32; cb f32 ~= 0.0 as f32; ca f32 ~= 0.0 as f32
+					for t nx:
+						q := wx[x * nx + t]
+						if q <= 0.0 as f32: continue
+						p := (r * sw + clamp(ax[x] + t, 0, sw - 1)) * 4; al := px[p + 3] as f32 * q
+						cr += px[p] as f32 * al; cg += px[p + 1] as f32 * al; cb += px[p + 2] as f32 * al; ca += al
+					row[x * 4] = cr; row[x * 4 + 1] = cg; row[x * 4 + 2] = cb; row[x * 4 + 3] = ca
+			for i dw * 4: acc[i] += row[i] * k
+		for x dw:
+			al := acc[x * 4 + 3]; o := (y * dw + x) * 4
+			if al <= 0.0 as f32: continue
+			for c 3: out[o + c] = clamp((acc[x * 4 + c] / al + 0.5 as f32) as int, 0, 255) as byte
+			out[o + 3] = clamp((al + 0.5 as f32) as int, 0, 255) as byte
+solid(px const byte[:]) bool:
+	for i px.len / 4: if px[i * 4 + 3] != 255: return false
+	true
+png(px const byte[:], w int, h int, out byte[>..]&):
+	n := if solid(px) { 3 } else { 4 }; raw byte[>..] ~= []; line byte[>..] ~= []; prev byte[>..] ~= []; best byte[>..] ~= []; tryst byte[>..] ~= []
+	line.resize(w * n, 0 as byte); prev.resize(w * n, 0 as byte); tryst.resize(w * n, 0 as byte)
+	for y h:
+		for x w: for c n: line[x * n + c] = px[(y * w + x) * 4 + c]
+		low ~= -1; kind ~= 0
+		for f [1, 2, 4]:
+			cost ~= 0
+			for i w * n:
+				a := if i >= n { line[i - n] as int } else { 0 }; b := prev[i] as int; c := if i >= n { prev[i - n] as int } else { 0 }
+				pa := abs(b - c); pb := abs(a - c); pc := abs(a + b - 2 * c)
+				guess := if f == 1 { a } else if f == 2 { b } else if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+				v := (line[i] as int - guess) & 255; tryst[i] = v as byte; cost += if v < 128 { v } else { 256 - v }
+			if low < 0 || cost < low: low = cost; kind = f; best = copy(tryst)
+		raw.push(kind as byte); raw.append(best[..]); prev = copy(line)
+	head byte[>..] ~= []; body byte[>..] ~= []; none byte[>..] ~= []
+	codec_png::put_be32(head, w as u32); codec_png::put_be32(head, h as u32); head.push(8 as byte); head.push((if n == 3 { 2 } else { 6 }) as byte); head.push(0 as byte); head.push(0 as byte); head.push(0 as byte)
+	codec::zlib_compress(raw[..], body, 5)
+	out.clear()
+	for c [137, 80, 78, 71, 13, 10, 26, 10]: out.push(c as byte)
+	codec_png::put_chunk(out, "IHDR", head[..]); codec_png::put_chunk(out, "IDAT", body[..]); codec_png::put_chunk(out, "IEND", none[..])
+mine(path const byte[:]) bool:
+	for p MADE: if p[..] == path: return true
+	false
+tidy(name const byte[:]):
+	i ~= 0; tag := str("/crop/", name, "-")
+	while i < MADE.len:
+		if find(MADE[i][..], tag[..]) >= 0: delete_file(MADE[i][..]); remove_at(MADE, i)
+		else: i += 1
+keep(s core::Srv&, name const byte[:], data const byte[:], ext const byte[:]) byte[>..]:
+	dir := str(if s.kdir.len > 0 { s.kdir[..] } else { "/tmp" }, "/crop"); make_dir(dir[..]); SEQ += 1
+	path := str(dir[..], "/", name, "-", SEQ, ".", ext)
+	if !write_file_atomic(path[..], data): return str("")
+	MADE.push(copy(path)); page::allow(path[..])
+	path
+swap(s core::Srv&, kind const byte[:], path const byte[:]): mgr::forget(s, kind); s.fpick.push(str(kind, "|", path)); FRESH = true
+pack(px byte[>..]&, wide int, high int, jpeg bool, quality int, cap int, squeeze bool, out byte[>..]&) byte[>..]:
+	w ~= wide; h ~= high
+	while true:
+		out.clear()
+		if jpeg: codec_jpeg_enc::encode(px[..], w, h, quality, out)
+		else: png(px[..], w, h, out)
+		if !squeeze || out.len <= cap || w < 128 || h < 128: break
+		nw := w * 4 / 5; nh := h * 4 / 5; less byte[>..] ~= []
+		draw(px[..], w, h, 0.0, 0.0, w as real, h as real, nw, nh, less); px = less; w = nw; h = nh
+	str(if jpeg { "jpg" } else { "png" })
+moving(b const byte[:]) bool:
+	if b.len < 32: return false
+	if b[0..3] == "GIF":
+		p ~= 13; frames ~= 0
+		if (b[10] & 128) != 0: p += 3 * (1 << (((b[10] & 7) as int) + 1))
+		while p < b.len:
+			if b[p] == 44:
+				frames += 1
+				if frames > 1: return true
+				if p + 9 >= b.len: return false
+				held := b[p + 9] as int; p += 11
+				if (held & 128) != 0: p += 3 * (1 << ((held & 7) + 1))
+			else if b[p] == 33: p += 2
+			else: return false
+			while p < b.len && b[p] != 0: p += b[p] as int + 1
+			p += 1
+		return false
+	if b[0] == 137 && b[1..4] == "PNG":
+		p ~= 8
+		while p + 8 <= b.len:
+			n := ((b[p] as int) << 24) + ((b[p + 1] as int) << 16) + ((b[p + 2] as int) << 8) + b[p + 3] as int; tag := b[p + 4..p + 8]
+			if tag == "acTL": return true
+			if tag == "IDAT": return false
+			p += 12 + n
+		return false
+	b[0..4] == "RIFF" && b[8..12] == "WEBP" && b[12..16] == "VP8X" && (b[20] & 2) != 0
+load(u const byte[:], out byte[>..]&) bool:
+	if starts_with(u, "file:"): return read_file(u[5..u.len], out)
+	url := page::resolve(u, "/"); out.append(page::body(url[..]))
+	if out.len == 0 && page::done(url[..]) && !page::local(): read_file(page::cachefile(url[..])[..], out)
+	out.len > 0
+shade(path const byte[:]) byte[>..]:
+	f byte[>..] ~= []; px byte[>..] ~= []; small byte[>..] ~= []
+	if !read_file(path, f): return str("")
+	w, h, ok := img::decode(f[..], px)
+	if !ok || w < 1 || h < 1: return str("")
+	draw(px[..], w, h, 0.0, 0.0, w as real, h as real, 32, 32, small)
+	bins int[>..] ~= []; bins.resize(2048, 0); order int[>..] ~= []
+	for i 1024:
+		if small[i * 4 + 3] < 128: continue
+		k := (small[i * 4] as int / 32 * 64 + small[i * 4 + 1] as int / 32 * 8 + small[i * 4 + 2] as int / 32) * 4
+		if bins[k] == 0: order.push(k)
+		bins[k] += 1
+		for c 3: bins[k + c + 1] += small[i * 4 + c] as int
+	if order.len == 0: return str("")
+	best ~= order[0]
+	for k order: if bins[k] > bins[best]: best = k
+	hex ~= str("#")
+	for c 3: v := round(bins[best + c + 1] as real / bins[best] as real) as int; hex.push("0123456789abcdef"[v / 16]); hex.push("0123456789abcdef"[v % 16])
+	hex
+six(v real) byte[>..]: str(round(v * 1000000.0) / 1000000.0)
+duo(o Op&, i int) byte[>..]: str("[", six(o.v[i])[..], ",", six(o.v[i + 1])[..], "]")
+js(o Op&) byte[>..]:
+	body := if o.kind == 1 { str("\"top\":", six(o.v[0])[..], ",\"right\":", six(o.v[1])[..], ",\"bottom\":", six(o.v[2])[..], ",\"left\":", six(o.v[3])[..]) } else if o.kind == 2 { str("\"x\":", six(o.v[0])[..], ",\"y\":", six(o.v[1])[..]) } else if o.kind == 3 { str("\"scale\":", six(o.v[0])[..], ",\"anchor\":\"", if o.corner { "corner" } else { "center" }, "\"") } else if o.kind == 4 { str("\"deg\":", six(o.v[0])[..]) } else if o.kind == 5 { str("\"value\":", six(o.v[0])[..]) } else { str("\"tl\":", duo(o, 0)[..], ",\"tr\":", duo(o, 2)[..], ",\"bl\":", duo(o, 4)[..], ",\"br\":", duo(o, 6)[..]) }
+	str("{\"type\":\"", look::fld(NAMES, o.kind), "\",", body[..], "}")
+parsed(d json::Doc&, x int) Op:
+	o Op ~= Op{}; ty := core::gs(d, x, "type")
+	for k 7: if k > 0 && look::fld(NAMES, k) == ty[..]: o.kind = k
+	keys := look::fld("|top,right,bottom,left|x,y|scale|deg|value|tl,tr,bl,br", o.kind); i ~= 0
+	o.corner = core::gs(d, x, "anchor")[..] == "corner"
+	if o.kind == 0: return o
+	for k split(keys, ','):
+		if o.kind == 6: o.v[i * 2] = mx::pair(d, x, k, 0); o.v[i * 2 + 1] = mx::pair(d, x, k, 1)
+		else: o.v[i] = mx::num(d, x, k)
+		i += 1
+	o
+packed() byte[>..]:
+	o ~= str("[")
+	for i OPS.len:
+		if i > 0: o.push(',')
+		o.append(js(OPS[i])[..])
+	o.push(']')
+	o
+fresh(kind int) Op: o Op ~= Op{}; o.kind = kind; o.corner = kind == 3 && CORNER; o.v[0] = if kind == 3 || kind == 5 { 1.0 } else { 0.0 }; o
+changed(o Op&) bool:
+	e := 0.0005
+	if o.kind == 0: return false
+	if o.kind == 3 || o.kind == 5: return abs(o.v[0] - 1.0) > e
+	for i 8: if (if o.kind == 1 { o.v[i] } else { abs(o.v[i]) }) > e: return true
+	false
+frame() mx::Box:
+	q mx::Box ~= mx::Box{}
+	if AVA: return q
+	d json::Doc ~= json::Doc{}; ops := packed(); root, e := json::parse(ops[..], d); mx::fold(d, root, "", q)
+	q
+wrapped(o Op&, q mx::Box&) byte[>..]:
+	if o.kind == 0: return str("")
+	d json::Doc ~= json::Doc{}; j := js(o); root, e := json::parse(j[..], d)
+	mx::wrap(d, root, q)
+side() real, real, real, real:
+	x, y, w, h := thc::frame("border-crop-preview")
+	return x, y, if w > 0.0 { w } else { 230.0 }, if h > 0.0 { h } else { 230.0 }
+spare() real: x, y, w, h := side(); 28.8 / w
+spot(q mx::Box&, i int) real, real:
+	o := if D.kind == TOOL { copy(D) } else { fresh(TOOL) }; w := q.r - q.l; h := q.b - q.t
+	if TOOL == 1: return if i == 3 { q.l + o.v[3] * w } else if i == 1 { q.r - o.v[1] * w } else { 0.5 }, if i == 0 { q.t + o.v[0] * h } else if i == 2 { q.b - o.v[2] * h } else { 0.5 }
+	if TOOL == 6: return (i % 2) as real + o.v[i * 2], (i / 2) as real + o.v[i * 2 + 1]
+	if TOOL == 3: k := min(1.0, 0.5 + 0.5 * o.v[0]); return k, k
+	a := o.v[0] * 3.14159265358979 / 180.0
+	return 0.5 + 0.6 * sin(a), 0.5 - 0.6 * cos(a)
+one(root int, cls const byte[:]) int: found int[>..] ~= []; modal::all(root, cls, found); if found.len > 0 { found[0] } else { 0 }
+cropped() bool:
+	if !AVA: for i OPS.len: if OPS[i].kind == 1: return true
+	D.kind == 1 && changed(D)
+arrange():
+	stage := page::el("border-crop-preview"); x, y, w, h := side(); q := frame(); q2 mx::Box ~= frame()
+	if stage == 0: return
+	draft := one(stage, "bce-draft")
+	if draft != 0: page::attr(draft, "style", wrapped(D, q2)[..])
+	i ~= 0; list := look::fld(SPOTS, TOOL)
+	if list.len > 0:
+		for cls split(list, ','):
+			fx, fy := spot(q, i); n := one(stage, cls); i += 1
+			page::setstyle(n, "left", str(fx * w, "px")[..]); page::setstyle(n, "top", str(fy * h, "px")[..])
+	auto := page::el("border-crop-autocrop-btn")
+	if auto != 0 && cropped(): dom::setattr(auto, "disabled", "")
+	else if auto != 0: dom::unset(auto, "disabled")
+	dom::DIRTY = 1
+show(id const byte[:], on bool, how const byte[:]): page::setstyle(page::el(id), "display", if on { how } else { "none" })
+redraw(s core::Srv&):
+	layers := page::el("border-crop-layers"); src := if AVA { copy(A.src) } else { copy(RING) }; any := src.len > 0
+	if layers == 0: return
+	page::setstyle(page::el("border-crop-modes"), "display", if AVA { "none" } else { "" })
+	page::setstyle(one(page::el("border-crop-modal"), "border-crop-side"), "display", if AVA { "none" } else { "" })
+	who := modal::info(s, "username"); shape := str("border-crop-avatar avatar-", vfmt::e(SHAPE[..])[..])
+	under := if AVA { if any { str("<img class=\"border-crop-border bce-ghost\" src=\"", vfmt::e(src[..])[..], "\" alt=\"\">") } else { str("") } } else if FACE.len > 0 { str("<img class=\"", shape[..], "\" src=\"", vfmt::e(FACE[..])[..], "\" alt=\"", vfmt::e(page::tr("media_runtime.avatar.alt")[..])[..], "\">") } else { str("<div class=\"", shape[..], "\" style=\"background-color:", vmsg::tint(who[..])[..], "\">", vmsg::initial(who[..])[..], "</div>") }
+	html ~= copy(under)
+	if any:
+		art := str("<img class=\"border-crop-border\" src=\"", vfmt::e(src[..])[..], "\" alt=\"", vfmt::e(page::tr(if AVA { "media_runtime.avatar.alt" } else { "media_runtime.avatar.border_alt" })[..])[..], "\">")
+		q mx::Box ~= mx::Box{}; d json::Doc ~= json::Doc{}; ops := if AVA { str("[]") } else { packed() }; root, e := json::parse(ops[..], d)
+		pile := mx::fold(d, root, art[..], q, if D.kind == 5 { "opacity" } else { "" })
+		html.append(str("<div class=\"bce-op bce-draft\">", pile[..], "</div>")[..])
+	page::fill(layers, html[..])
+	arrange()
+	rows byte[>..] ~= []; glyphs := "|▣|✥|⤢|⟳|◐|◇"; tip := vfmt::e(page::tr("modals.border_crop.undo")[..])
+	if !AVA: for i OPS.len: rows.append(str("<div class=\"bce-hist-row\"><span class=\"bce-hist-label\">", look::fld(glyphs, OPS[i].kind), " ", vfmt::e(page::tr(str("modals.border_crop.mode_", look::fld(NAMES, OPS[i].kind))[..])[..])[..], "</span><button type=\"button\" class=\"bce-hist-undo\" data-index=\"", i, "\" title=\"", tip[..], "\">↶</button></div>")[..])
+	if rows.len == 0: rows = str("<div class=\"bce-hist-empty\">", vfmt::e(page::tr("modals.border_crop.no_edits")[..])[..], "</div>")
+	page::fill(page::el("border-crop-history"), rows[..])
+	show("border-crop-autocrop-btn", TOOL == 1 && any, "block"); show("border-crop-lock-btn", AVA && any, "block")
+	show("border-crop-rotate-actions", TOOL == 4 && any, "flex"); show("border-crop-resize-actions", TOOL == 3 && any, "flex"); show("border-crop-opacity-actions", TOOL == 5 && any, "flex")
+	lock := page::el("border-crop-lock-btn"); page::cls(lock, "active", LOCK); page::attr(lock, "aria-pressed", if LOCK { "true" } else { "false" })
+	hin::setvalue(page::el("border-resize-anchor"), if CORNER { "corner" } else { "center" })
+	share := if D.kind == 5 { round(D.v[0] * 100.0) as int } else { 100 }
+	hin::setvalue(page::el("border-opacity-slider"), str(share)[..]); page::text(page::el("border-opacity-value"), str(share, "%")[..])
+beyond(o Op&) bool: q mx::Box ~= frame(); wrapped(o, q); lim := 2.0 * spare(); q.l < -lim || q.t < -lim || q.r > 1.0 + lim || q.b > 1.0 + lim
+settle():
+	if AVA: return
+	o := copy(D); D = Op{}
+	if o.kind == 5:
+		i ~= 0
+		while i < OPS.len:
+			if OPS[i].kind == 5: remove_at(OPS, i)
+			else: i += 1
+		if changed(o): OPS.push(o)
+		return
+	if !changed(o): return
+	if beyond(o): panels::toast(page::tr("modals.border_crop.exceeds_frame")[..], "error"); return
+	OPS.push(o)
+choose(s core::Srv&, tool int):
+	settle(); TOOL = tool
+	if tool == 5:
+		D = fresh(5)
+		for i OPS.len: if OPS[i].kind == 5: D.v[0] *= OPS[i].v[0]
+	found int[>..] ~= []; modal::all(page::el("border-crop-modes"), "border-crop-mode-btn", found)
+	for n found: page::cls(n, "active", dom::attrv(n, "data-mode") == look::fld(NAMES, tool))
+	page::attr(page::el("border-crop-preview"), "class", str("border-crop-preview mode-", look::fld(NAMES, tool))[..])
+	redraw(s)
+edit(s core::Srv&, avatar bool):
+	AVA = avatar; D = Op{}; CORNER = false; LOCK = false; GRAB = 0
+	modal::open("border-crop-modal"); choose(s, 1)
+	if avatar && KEPT.kind != 0: D = copy(KEPT); redraw(s)
+autocrop(s core::Srv&):
+	f byte[>..] ~= []; px byte[>..] ~= []; seen byte[>..] ~= []; src := if AVA { copy(A.src) } else { copy(RING) }
+	if cropped() || !load(src[..], f): return
+	w, h, ok := img::decode(f[..], px)
+	if !ok || w < 1 || h < 1: return
+	m := max(w, h) as real; draw(px[..], w, h, (w as real - m) / 2.0, (h as real - m) / 2.0, m, m, 400, 400, seen)
+	top ~= -1; bottom ~= -1; left ~= 400; right ~= -1
+	for y 400:
+		for x 400:
+			if seen[(y * 400 + x) * 4 + 3] <= 10: continue
+			if top < 0: top = y
+			bottom = y; left = min(left, x); right = max(right, x)
+	if top < 0: return
+	q := frame(); cw := q.r - q.l; ch := q.b - q.t; D = fresh(1)
+	D.v[0] = clamp((top as real / 400.0 - q.t) / ch, 0.0, 0.49); D.v[1] = clamp((q.r - (right + 1) as real / 400.0) / cw, 0.0, 0.49)
+	D.v[2] = clamp((q.b - (bottom + 1) as real / 400.0) / ch, 0.0, 0.49); D.v[3] = clamp((left as real / 400.0 - q.l) / cw, 0.0, 0.49)
+	redraw(s)
+source(u const byte[:], picked bool, open bool): A = Pic{src: str(u), file: picked}; KEPT = Op{}; BAKED = false; AUTO = open; buttons()
+backing(u const byte[:], picked bool, anim int): B = Pic{src: str(u), file: picked, anim: anim}; BC = View{}; buttons()
+buttons():
+	cut := page::el("avatar-crop-btn"); tweak := page::el("banner-edit-btn"); clear := page::el("banner-remove-btn"); fit := page::el("border-crop-btn")
+	page::attr(cut, "disabled", ""); page::attr(tweak, "disabled", ""); page::attr(clear, "disabled", ""); page::attr(fit, "disabled", "")
+	if A.src.len > 0 && A.anim == 0: dom::unset(cut, "disabled")
+	if B.src.len > 0 && B.anim == 0: dom::unset(tweak, "disabled")
+	if B.src.len > 0: dom::unset(clear, "disabled")
+	if RING.len > 0: dom::unset(fit, "disabled")
+	show("avatar-edit-note", A.src.len > 0 && A.anim == 1, "block"); show("banner-edit-note", B.src.len > 0 && B.anim == 1, "block")
+	dom::DIRTY = 1
+reset(s core::Srv&):
+	OPS.clear(); D = Op{}; d json::Doc ~= json::Doc{}; root, e := json::parse(s.info[..], d); list := json::member(d, root, "borderTransform")
+	x ~= if json::kind(d, list) == json::K_ARR { core::kids(d, list) } else { -1 }
+	while x >= 0:
+		o := parsed(d, x)
+		if o.kind != 0: OPS.push(o)
+		x = d.nodes[x].next
+	FIT = packed(); face := modal::info(s, "avatar"); art := modal::info(s, "banner")
+	source(if face[..] == "null" { "" } else { face[..] }, false, false); backing(if art[..] == "null" { "" } else { art[..] }, false, -1)
+capped(s core::Srv&, key const byte[:], def int, most int) int: n := core::setint(s, key, def); if n >= 1 && n <= most { n } else { def }
+heavy(max int): panels::toast(page::t1("toasts.image_too_large", "max", str(max)[..])[..], "error")
+bake(s core::Srv&):
+	KEPT = if changed(D) { copy(D) } else { Op{} }; D = Op{}
+	if KEPT.kind == 0:
+		if BAKED: BAKED = false; swap(s, "11", if A.file { A.src[5..A.src.len] } else { "" })
+		return
+	f byte[>..] ~= []; px byte[>..] ~= []; cut byte[>..] ~= []; got := load(A.src[..], f); w, h, ok := img::decode(f[..], px)
+	if !got || !ok: panels::toast(page::tr("media_runtime.avatar.edit_failed")[..], "error"); return
+	m := max(w, h) as real; x := (KEPT.v[3] - (1.0 - w as real / m) / 2.0) * m; y := (KEPT.v[0] - (1.0 - h as real / m) / 2.0) * m
+	cw := (1.0 - KEPT.v[1] - KEPT.v[3]) * m; ch := (1.0 - KEPT.v[0] - KEPT.v[2]) * m; k := min(1.0, 1024.0 / max(cw, ch))
+	dw := max(1, round(cw * k) as int); dh := max(1, round(ch * k) as int); draw(px[..], w, h, x, y, cw, ch, dw, dh, cut)
+	out byte[>..] ~= []; max := capped(s, "max_avatar_mb", 2, 10); web := f[0] == 'R'; ext := pack(cut, dw, dh, (f[0] == 255 || web) && solid(cut[..]), 92, max * 1048576, web, out)
+	if out.len > max * 1048576: heavy(max); return
+	path := keep(s, "avatar", out[..], ext[..])
+	if path.len == 0: panels::toast(page::tr("media_runtime.avatar.edit_failed")[..], "error"); return
+	BAKED = true; swap(s, "11", path[..])
+frameup(s core::Srv&, pick const byte[:]):
+	f byte[>..] ~= []; src := if pick.len > 0 { str("file:", pick) } else { copy(B.src) }; got := load(src[..], f); w, h, ok := img::decode(f[..], PX)
+	if !got || !ok: PX.clear(); panels::toast(page::tr("media_runtime.avatar.edit_failed")[..], "error"); return
+	PW = w; PH = h; BPICK = str(pick); BV = if pick.len == 0 && BC.on { copy(BC) } else { View{} }; BV.on = true; BSEEN = 0.0; GRAB = 0
+	page::attr(page::el("banner-crop-img"), "src", src[..]); modal::open("banner-crop-modal"); hin::focus(page::el("banner-crop-frame"), false)
+aim():
+	x, y, bw, bh := thc::frame("banner-crop-frame"); w := bw - 2.0; h := bh - 2.0; art := page::el("banner-crop-img")
+	if !BV.on || w < 1.0 || h < 1.0: return
+	BSEEN = bw; k := max(w / PW as real, h / PH as real) * BV.z; dw := PW as real * k; dh := PH as real * k; hx := w / (2.0 * dw); hy := h / (2.0 * dh)
+	BV.cx = min(1.0 - hx, max(hx, BV.cx)); BV.cy = min(1.0 - hy, max(hy, BV.cy))
+	page::attr(art, "style", str("width:", dw, "px;height:", dh, "px;left:", w / 2.0 - BV.cx * dw, "px;top:", h / 2.0 - BV.cy * dh, "px")[..])
+	hin::setvalue(page::el("banner-crop-zoom"), str(round(BV.z * 100.0) as int)[..]); dom::DIRTY = 1
+pan(dx real, dy real):
+	x, y, w, h := thc::frame("banner-crop-img")
+	if w > 0.0 && h > 0.0: BV.cx -= dx / w; BV.cy -= dy / h; aim()
+zoom(z real): BV.z = clamp(z, 1.0, 4.0); aim()
+unframe(s core::Srv&, apply bool):
+	x, y, bw, bh := thc::frame("banner-crop-frame"); w := bw - 2.0; h := bh - 2.0
+	if apply && BV.on && w > 1.0 && h > 1.0:
+		k := max(w / PW as real, h / PH as real) * BV.z; sw := w / k; sh := sw * 0.4; dw := max(1, round(min(1500.0, sw)) as int); dh := max(1, round(dw as real * 0.4) as int)
+		cut byte[>..] ~= []; out byte[>..] ~= []; draw(PX[..], PW, PH, BV.cx * PW as real - sw / 2.0, BV.cy * PH as real - sh / 2.0, sw, sh, dw, dh, cut)
+		max := capped(s, "max_banner_mb", 5, 20); flat := solid(cut[..]); ext := pack(cut, dw, dh, flat, 90, max * 1048576, !flat, out); path := if out.len > max * 1048576 { str("") } else { keep(s, "banner", out[..], ext[..]) }
+		if out.len > max * 1048576: heavy(max)
+		else if path.len == 0: panels::toast(page::tr("media_runtime.avatar.edit_failed")[..], "error")
+		else:
+			if BPICK.len > 0: backing(str("file:", BPICK[..])[..], true, 0)
+			BC = copy(BV); swap(s, "13", path[..])
+	BV = View{}; BPICK.clear(); PX = []; GRAB = 0; modal::close("banner-crop-modal")
+banner(s core::Srv&, path const byte[:]) bool:
+	kind := core::mime(path); f byte[>..] ~= []; got := read_file(path, f); max := capped(s, "max_banner_mb", 5, 20)
+	if !got || kind[..] != "image/jpeg" && kind[..] != "image/png" && kind[..] != "image/gif" && kind[..] != "image/webp": panels::toast(page::tr("toasts.not_an_image")[..], "error"); return false
+	if f.len > 20 * 1048576: heavy(20); return false
+	if !moving(f[..]): frameup(s, path); return false
+	if f.len > max * 1048576: heavy(max); return false
+	backing(str("file:", path)[..], true, 1)
+	true
+paintcut():
+	px byte[>..] ~= []; k := ESC * PW as real / ETW as real; draw(ETHUMB[..], ETW, ETH, -EOX / k, -EOY / k, 256.0 / k, 256.0 / k, 256, 256, px); el := page::el("emoji-crop-canvas")
+	for i 52:
+		t := i % 13 + 1; c := i / 13; right := c % 2 == 1; low := c >= 2
+		for flip [false, true]:
+			x := if flip { t } else { 0 }; y := if flip { 0 } else { t }; at := ((if low { 255 - y } else { y }) * 256 + (if right { 255 - x } else { x })) * 4
+			for j 4: px[at + j] = (px[at + j] as int / 4 + 191) as byte
+	paint::image(dom::atom("emojicrop"), px[..], 256, 256); page::attr(el, "data-hv-frame", "emojicrop"); dom::DIRTY = 1
+hold():
+	w := PW as real * ESC; h := PH as real * ESC
+	EOX = if w <= 256.0 { (256.0 - w) / 2.0 } else { min(0.0, max(256.0 - w, EOX)) }; EOY = if h <= 256.0 { (256.0 - h) / 2.0 } else { min(0.0, max(256.0 - h, EOY)) }; EDIRTY = true
+grow(v int): k := ELOW * v as real / 100.0; EOX = 128.0 - (128.0 - EOX) * (k / ESC); EOY = 128.0 - (128.0 - EOY) * (k / ESC); ESC = k; hold()
+emoji(path const byte[:]):
+	f byte[>..] ~= []; EPICK = str(path)
+	if path.len == 0 || !mine(path): show("emoji-crop-preview-row", false, "flex")
+	if path.len == 0 || !read_file(path, f) || f.len > 3 && f[0..3] == "GIF" || moving(f[..]): return
+	w, h, ok := img::decode(f[..], PX)
+	if !ok || w < 1 || h < 1: PX = []; return
+	PW = w; PH = h; fit := min(1.0, 640.0 / min(w, h) as real); ETW = max(1, round(w as real * fit) as int); ETH = max(1, round(h as real * fit) as int)
+	draw(PX[..], w, h, 0.0, 0.0, w as real, h as real, ETW, ETH, ETHUMB)
+	full := max(256.0 / w as real, 256.0 / h as real); ELOW = min(256.0 / w as real, 256.0 / h as real); ESC = full; EOX = (256.0 - w as real * full) / 2.0; EOY = (256.0 - h as real * full) / 2.0; v := round(100.0 * full / ELOW) as int; GRAB = 0
+	bar := page::el("emoji-crop-zoom"); page::attr(bar, "max", str(v * 5)[..]); hin::setvalue(bar, str(v)[..]); hold(); modal::open("emoji-crop-modal")
+useemoji(s core::Srv&):
+	if PX.len == 0: modal::close("emoji-crop-modal"); return
+	if s.up.len == 0 && s.upq.len == 0: tidy("emoji")
+	cut byte[>..] ~= []; out byte[>..] ~= []; draw(PX[..], PW, PH, -EOX / ESC, -EOY / ESC, 256.0 / ESC, 256.0 / ESC, 128, 128, cut); png(cut[..], 128, 128, out); PX = []; ETHUMB = []; modal::close("emoji-crop-modal")
+	path := keep(s, "emoji", out[..], "png"); page::attr(page::el("emoji-crop-thumb"), "src", str("file:", path[..])[..]); show("emoji-crop-preview-row", path.len > 0, "flex")
+	if path.len > 0: swap(s, "6", path[..])
+tilt(by real):
+	if TOOL != 4: return
+	if D.kind != 4: D = fresh(4)
+	D.v[0] = wrap360(D.v[0] + by); arrange()
+wrap360(v real) real: v - floor(v / 360.0) * 360.0
+click(s core::Srv&, n int) bool:
+	if modal::named(n, "avatar-crop-btn") || modal::named(n, "border-crop-btn"):
+		face := modal::named(n, "avatar-crop-btn")
+		if !dom::hasattr(page::el(if face { "avatar-crop-btn" } else { "border-crop-btn" }), "disabled"): edit(s, face)
+		return true
+	if modal::named(n, "banner-edit-btn"):
+		if B.src.len > 0 && B.anim == 0: frameup(s, "")
+		return true
+	if modal::named(n, "banner-crop-cancel") || modal::named(n, "banner-crop-done"): unframe(s, modal::named(n, "banner-crop-done")); return true
+	if modal::named(n, "emoji-crop-confirm-btn"): useemoji(s); return true
+	if modal::named(n, "emoji-crop-cancel-btn"): PX = []; ETHUMB = []; EPICK.clear(); mgr::forget(s, "6"); modal::close("emoji-crop-modal"); return true
+	if modal::named(n, "emoji-recrop-btn"): held := copy(EPICK); emoji(held[..]); return true
+	if modal::named(n, "border-crop-done-btn"):
+		if AVA: bake(s)
+		else: settle(); FRESH = true
+		modal::close("border-crop-modal"); return true
+	if modal::named(n, "border-crop-reset-btn"): D = Op{}; redraw(s); return true
+	if modal::named(n, "border-crop-autocrop-btn"): autocrop(s); return true
+	if modal::named(n, "border-crop-lock-btn"): LOCK = !LOCK; redraw(s); return true
+	if modal::named(n, "border-rotate-ccw"): tilt(-90.0); return true
+	if modal::named(n, "border-rotate-cw"): tilt(90.0); return true
+	tab := dom::up_cls(n, "border-crop-mode-btn"); undo := dom::up_cls(n, "bce-hist-undo")
+	if tab != 0:
+		for k 7: if k > 0 && look::fld(NAMES, k) == dom::attrv(tab, "data-mode"): choose(s, k); break
+		return true
+	if undo != 0:
+		at, ok := parse_int(dom::attrv(undo, "data-index"), 10); D = Op{}
+		while ok && at >= 0 && OPS.len > at: remove_at(OPS, OPS.len - 1)
+		redraw(s); return true
+	false
+changes(s core::Srv&, n int) bool:
+	id := dom::attrv(n, "id"); raw := hin::value(n); v, ok := parse_int(raw[..], 10)
+	if id == "banner-crop-zoom": zoom(v as real / 100.0); return true
+	if id == "emoji-crop-zoom": grow(v); return true
+	if id == "border-resize-anchor":
+		CORNER = raw[..] == "corner"
+		if D.kind == 3: D.corner = CORNER; redraw(s)
+		return true
+	if id != "border-opacity-slider": return false
+	if TOOL == 5: D = fresh(5); D.v[0] = clamp((if v > 0 { v } else { 100 }) as real / 100.0, 0.01, 1.0); page::text(page::el("border-opacity-value"), str(v, "%")[..]); arrange()
+	true
+within(id const byte[:], px real, py real) bool: x, y, w, h := thc::frame(id); w > 0.0 && px >= x && py >= y && px < x + w && py < y + h
+seize(px real, py real) bool:
+	x, y, w, h := side(); q := frame(); list := look::fld(SPOTS, TOOL); hit ~= -1; i ~= 0; stage := page::el("border-crop-preview")
+	if list.len > 0:
+		for cls split(list, ','):
+			fx, fy := spot(q, i); b := layout::boxof(one(stage, cls)); r := if b != 0 { layout::BOXES[b].w as real / 2.0 + 2.0 } else { 9.0 }; dx := px - x - fx * w; dy := py - y - fy * h
+			if dx * dx + dy * dy <= r * r: hit = i
+			i += 1
+	if TOOL == 2 && within("border-crop-preview", px, py): hit = 0
+	if hit < 0: return false
+	if D.kind != TOOL: D = fresh(TOOL)
+	G = copy(D); GI = hit; GX = px; GY = py; GRAB = 1
+	true
+convex() bool:
+	xs := [D.v[0], 1.0 + D.v[2], 1.0 + D.v[6], D.v[4]]; ys := [D.v[1], D.v[3], 1.0 + D.v[7], 1.0 + D.v[5]]; sign ~= 0
+	for i 4:
+		b := (i + 1) % 4; c := (i + 2) % 4; z := (xs[b] - xs[i]) * (ys[c] - ys[b]) - (ys[b] - ys[i]) * (xs[c] - xs[b]); k := if z > 0.0 { 1 } else { -1 }
+		if z == 0.0: continue
+		if sign != 0 && k != sign: return false
+		sign = k
+	ax := xs[1] - xs[2]; bx := xs[3] - xs[2]; cx := xs[0] - xs[1] + xs[2] - xs[3]; ay := ys[1] - ys[2]; by := ys[3] - ys[2]; cy := ys[0] - ys[1] + ys[2] - ys[3]; den := ax * by - bx * ay
+	if den == 0.0: return false
+	g := (cx * by - bx * cy) / den; h := (ax * cy - cx * ay) / den
+	for u [0.0 - 0.5, 1.5]:
+		for v [0.0 - 0.5, 1.5]: if 1.0 + g * u + h * v <= 0.4: return false
+	true
+tug(px real, py real):
+	x, y, w, h := side(); dx := (px - GX) / w; dy := (py - GY) / h; mx0 := x + w / 2.0; my0 := y + h / 2.0; q := frame(); of := spare()
+	if TOOL == 2: D.v[0] = min(max(0.0, 1.0 + of - q.r), max(min(0.0, -of - q.l), G.v[0] + dx)); D.v[1] = min(max(0.0, 1.0 + of - q.b), max(min(0.0, -of - q.t), G.v[1] + dy))
+	else if TOOL == 6:
+		bx := (GI % 2) as real; by := (GI / 2) as real; ox := D.v[GI * 2]; oy := D.v[GI * 2 + 1]
+		D.v[GI * 2] = min(1.0 + of - bx, max(-of - bx, G.v[GI * 2] + dx)); D.v[GI * 2 + 1] = min(1.0 + of - by, max(-of - by, G.v[GI * 2 + 1] + dy))
+		if !convex(): D.v[GI * 2] = ox; D.v[GI * 2 + 1] = oy
+	else if TOOL == 3:
+		far := sqrt((px - mx0) * (px - mx0) + (py - my0) * (py - my0)); from := max(1.0, sqrt((GX - mx0) * (GX - mx0) + (GY - my0) * (GY - my0))); most := max(0.1, (1.0 + 2.0 * of) / max(max(q.r - q.l, q.b - q.t), 0.0001))
+		D.v[0] = min(most, max(0.1, G.v[0] * far / from))
+	else if TOOL == 4: D.v[0] = wrap360(G.v[0] + (atan2(py - my0, px - mx0) - atan2(GY - my0, GX - mx0)) * 180.0 / 3.14159265358979)
+	else:
+		fx := (px - x) / w; fy := (py - y) / h; cw := q.r - q.l; ch := q.b - q.t
+		v := clamp(if GI == 0 { (fy - q.t) / ch } else if GI == 1 { (q.r - fx) / cw } else if GI == 2 { (q.b - fy) / ch } else { (fx - q.l) / cw }, 0.0, 0.49)
+		for i 4: if i == GI || AVA && LOCK: D.v[i] = v
+	arrange()
+grip(on bool):
+	page::cls(page::el("banner-crop-frame"), "dragging", on && GRAB == 2)
+	if GRAB == 3 || !on: page::setstyle(page::el("emoji-crop-canvas"), "cursor", if on { "grabbing" } else { "grab" })
+pointer(s core::Srv&, e gfx::Event) bool:
+	fit := modal::isopen("border-crop-modal"); wide := BV.on; cut := modal::isopen("emoji-crop-modal")
+	if !fit && !wide && !cut: GRAB = 0; return false
+	if e.kind == gfx::EVENT_FOCUS_LOST: GRAB = 0; grip(false); return false
+	if e.kind == gfx::EVENT_MOUSE_WHEEL:
+		at := gfx::mouse_pos(); x := at.x as real / hin::SC; y := at.y as real / hin::SC
+		if wide && within("banner-crop-frame", x, y): zoom(BV.z * (if e.y > 0 { 1.1 } else { 1.0 / 1.1 })); return true
+		if !cut || !within("emoji-crop-canvas", x, y): return false
+		bar := page::el("emoji-crop-zoom"); now, a := parse_int(hin::value(bar)[..], 10); top, b := parse_int(dom::attrv(bar, "max"), 10); next := clamp(now + (if e.y > 0 { 15 } else { -15 }), 100, if b { top } else { 500 })
+		hin::setvalue(bar, str(next)[..]); grow(next); return true
+	if e.kind != gfx::EVENT_MOUSE_MOTION && (e.kind != gfx::EVENT_MOUSE_BUTTON || e.button as int != 1): return false
+	x := e.x as real / hin::SC; y := e.y as real / hin::SC
+	if e.kind == gfx::EVENT_MOUSE_MOTION:
+		if GRAB == 1: tug(x, y)
+		else if GRAB == 2: pan(x - GX, y - GY)
+		else if GRAB == 3: EOX += x - GX; EOY += y - GY; hold()
+		if GRAB > 1: GX = x; GY = y
+		return GRAB != 0
+	if !e.down:
+		was := GRAB != 0; GRAB = 0
+		if was: grip(false)
+		return was
+	if cut && within("emoji-crop-canvas", x, y): GRAB = 3
+	else if wide && within("banner-crop-frame", x, y): GRAB = 2; hin::focus(page::el("banner-crop-frame"), false)
+	else if fit && seize(x, y): return true
+	if GRAB > 1: GX = x; GY = y; grip(true)
+	GRAB > 1
+key(name const byte[:]) bool:
+	if !BV.on || hin::FOCUSED != page::el("banner-crop-frame"): return false
+	x, y, w, h := thc::frame("banner-crop-frame"); step := (w - 2.0) / 20.0
+	if name == "Left" || name == "Right": pan(if name == "Left" { step } else { -step }, 0.0); return true
+	if name == "Up" || name == "Down": pan(0.0, if name == "Up" { step } else { -step }); return true
+	if name == "+" || name == "=" || name == "Keypad +": zoom(BV.z * 1.1); return true
+	if name == "-" || name == "Keypad -": zoom(BV.z / 1.1); return true
+	false
+watch(p Pic&) bool:
+	f byte[>..] ~= []
+	if p.src.len == 0 || p.anim >= 0 || !load(p.src[..], f): return false
+	p.anim = if moving(f[..]) { 1 } else { 0 }
+	true
+step(s core::Srv&, shown bool):
+	if shown:
+		a := watch(A); b := watch(B)
+		if a || b: buttons()
+		if a && AUTO && A.anim == 0: edit(s, true)
+		if a: AUTO = false
+	if BV.on && !modal::isopen("banner-crop-modal"): unframe(s, false)
+	if BV.on:
+		x, y, w, h := thc::frame("banner-crop-frame")
+		if w > 0.0 && w != BSEEN: aim()
+	if EDIRTY && ETHUMB.len > 0: EDIRTY = false; paintcut()
+```

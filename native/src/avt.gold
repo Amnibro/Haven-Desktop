@@ -19,7 +19,16 @@ use colorpop
 use hv_value
 use panels
 use view
+use abk
+use crop
 RQ net::Http[>..] ~= []
+JOBS byte[>..][>..] ~= []
+HOME byte[>..] ~= []
+BUSY ~= false
+WIPE real ~= 0.0
+TINTP byte[>..] ~= []
+TINT byte[>..] ~= []
+EMO byte[>..] ~= []
 GONE ~= 0
 SEEN ~= 0
 OPEN ~= false
@@ -52,20 +61,28 @@ preview(s core::Srv&):
 		p := mgr::picked(s, look::fld(ln, 0))
 		saved := if gone(look::fld(ln, 3)) { str("") } else { modal::info(s, name) }
 		url := if p.len > 0 { str("file:", p[..]) } else { saved }
-		if name == "border": enable("border-crop-btn", url.len > 0)
+		if name == "border": crop::RING = if url[..] == "null" { str("") } else { copy(url) }
+		if name == "avatar": crop::FACE = if url[..] == "null" { str("") } else { copy(url) }
 		if name == "banner":
 			dom::cls(box, "has-banner-image", url.len > 0)
 			html := if url.len > 0 { str("<img class=\"profile-banner-img\" alt=\"\" src=\"", vfmt::e(url[..])[..], "\">") } else { str("") }
 			page::fill(box, html[..])
-			clear := page::el("banner-remove-btn")
-			if clear != 0 && url.len > 0: dom::unset(clear, "disabled")
-			else if clear != 0: dom::setattr(clear, "disabled", "")
 		else if url.len > 0: page::fill(box, str("<img src=\"", vfmt::e(url[..])[..], "\" alt=\"", vfmt::e(page::tr(if name == "border" { "media_runtime.avatar.border_alt" } else { "media_runtime.avatar.alt" })[..])[..], "\">")[..])
 		else if name == "border": page::fill(box, str("<div style=\"width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:0.7rem;color:var(--text-muted)\">", vfmt::e(page::tr("media_runtime.none")[..])[..], "</div>")[..])
 		else:
 			who := modal::info(s, "username")
 			page::fill(box, str("<div style=\"background-color:", vmsg::tint(who[..])[..], ";width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.125rem;color:white\">", vmsg::initial(who[..])[..], "</div>")[..])
+	shaped(); crop::buttons()
 	dom::DIRTY = 1
+shaped():
+	crop::SHAPE = str(if SHAPE.len > 0 { SHAPE[..] } else { "circle" })
+	page::attr(page::el("avatar-upload-preview"), "class", str("avatar-upload-preview avatar-", crop::SHAPE[..])[..])
+color(s core::Srv&) byte[>..]:
+	p := mgr::picked(s, "11"); face := modal::info(s, "avatar"); held := modal::info(s, "avatarColor")
+	if gone("1") || p.len == 0 && (face.len == 0 || face[..] == "null"): return str("")
+	if p.len == 0: return held
+	if TINTP[..] != p[..]: TINTP = copy(p); TINT = crop::shade(p[..])
+	str(TINT[..])
 darker(h const byte[:]) byte[>..]:
 	c, ok := ptheme::color(h)
 	o byte[>..] ~= []
@@ -131,8 +148,8 @@ saved(s core::Srv&, key const byte[:]) byte[>..]:
 looks(s core::Srv&):
 	box := page::el("banner-color-preview")
 	if box == 0: return
-	ac := modal::info(s, "avatarColor"); col, valid := ptheme::color(ac[..])
-	fall := if valid && !gone("1") && modal::info(s, "avatar").len > 0 { copy(ac) } else { str(vmsg::tint(modal::info(s, "username")[..])) }
+	ac := color(s); col, valid := ptheme::color(ac[..])
+	fall := if valid { copy(ac) } else { str(vmsg::tint(modal::info(s, "username")[..])) }
 	shown := if TONE.len > 0 { str(TONE[..]) } else { fall }
 	page::setstyle(box, "--profile-banner", vmsg::safecolor(shown[..], "#000000")[..])
 	SHOWN.clear(); SHOWN.append(shown[..])
@@ -256,7 +273,7 @@ linkclick(s core::Srv&, n int) bool:
 		if r.len > 0: hin::focus(view::seek(r[r.len - 1], "class", "profile-link-label-input"), false)
 	true
 click(s core::Srv&, n int) bool:
-	if linkclick(s, n): return true
+	if linkclick(s, n) || crop::click(s, n): return true
 	sb := dom::up_cls(n, "avatar-shape-btn")
 	if sb != 0:
 		sp := dom::attrv(sb, "data-shape")
@@ -266,7 +283,7 @@ click(s core::Srv&, n int) bool:
 			if pk != 0:
 				bs int[>..] ~= []; modal::all(pk, "avatar-shape-btn", bs)
 				for i bs.len: page::cls(bs[i], "active", dom::attrv(bs[i], "data-shape") == SHAPE[..])
-			unsure()
+			shaped(); unsure()
 		return true
 	if modal::named(n, "profile-theme-avatar-btn"): sample_avatar(s); return true
 	for id ["banner-color-auto-btn", "banner-color-custom-btn", "profile-theme-off-btn", "profile-theme-on-btn"]:
@@ -283,13 +300,78 @@ click(s core::Srv&, n int) bool:
 		mgr::forget(s, look::fld(ln, 0))
 		v, ok := parse_int(look::fld(ln, 3), 10)
 		GONE = GONE | v
-		preview(s)
+		if v == 1: crop::source("", false, false)
+		else if v == 2: crop::OPS.clear(); crop::D = crop::Op{}
+		else: crop::backing("", false, -1)
+		preview(s); looks(s)
 		unsure()
 		return true
 	false
-post(s core::Srv&, route const byte[:], body const byte[:]):
-	head := str("Authorization: Bearer ", s.token[..], "\r\n", if body.len > 0 { "Content-Type: application/json\r\n" } else { "" })
-	RQ.push(net::http_start("POST", str(s.base[..], route)[..], head[..], body))
+fine(path const byte[:]) bool:
+	f byte[>..] ~= []; kind := core::mime(path); got := read_file(path, f)
+	if f.len > 5 * 1048576: crop::heavy(5); return false
+	if !got || !starts_with(kind[..], "image/"): panels::toast(page::tr("toasts.not_an_image")[..], "error"); return false
+	true
+chosen(s core::Srv&):
+	for i SEEN..s.fpick.len:
+		at := find(s.fpick[i][..], "|")
+		if at < 1: continue
+		kind := str(s.fpick[i][0..at]); path := str(s.fpick[i][at + 1..s.fpick[i].len])
+		if crop::mine(path[..]): continue
+		page::allow(path[..])
+		if kind[..] == "13" && !crop::banner(s, path[..]) || (kind[..] == "11" || kind[..] == "12") && !fine(path[..]): s.fpick[i].clear()
+		else if kind[..] == "11": crop::source(str("file:", path[..])[..], true, true)
+		else if kind[..] == "12": crop::OPS.clear(); crop::D = crop::Op{}
+	SEEN = s.fpick.len
+	for ln split(slots(), '\n'):
+		bit, ok := parse_int(look::fld(ln, 3), 10)
+		if mgr::picked(s, look::fld(ln, 0)).len > 0 && (GONE & bit) != 0: GONE -= bit
+	preview(s); looks(s); unsure()
+flat(raw const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}; root, e := json::parse(raw, d)
+	if root < 0: return str("")
+	str(core::gs(d, root, "url"))
+launch(s core::Srv&):
+	job := split(JOBS[0][..], '\t'); kind := str(job[0]); data := str(if job.len > 1 { job[1] } else { "" })
+	if kind[..] == "avatar" || kind[..] == "border" || kind[..] == "banner":
+		more := if job.len > 2 && job[2].len > 0 { str("avatarColor=", job[2]) } else { str("") }
+		RQ.push(abk::form(s, str("/api/upload-", kind[..])[..], kind[..], data[..], more[..])); return
+	route := if starts_with(kind[..], "remove-") { str("/api/", kind[..]) } else { str("/api/set-", kind[..]) }
+	RQ.push(net::http_start("POST", str(s.base[..], route[..])[..], str("Authorization: Bearer ", s.token[..], "\r\nContent-Type: application/json\r\n")[..], if data.len > 0 { data[..] } else { "{}" }))
+landed(s core::Srv&, body const byte[:]):
+	job := split(JOBS[0][..], '\t'); kind := str(job[0]); data := str(if job.len > 1 { job[1] } else { "" }); extra := str(if job.len > 2 { job[2] } else { "" })
+	d json::Doc ~= json::Doc{}; root, e := json::parse(body, d); cut := starts_with(kind[..], "remove-"); name := str(if cut { kind[7..kind.len] } else { kind[..] }); pair ~= str(data[..])
+	if name[..] == "avatar" || name[..] == "border" || name[..] == "banner":
+		url := if cut { str("") } else { flat(body) }
+		core::patchs(s, name[..], url[..])
+		if name[..] == "avatar": core::patchs(s, "avatarColor", extra[..])
+		if name[..] == "border": core::patch(s, "borderTransform", "null")
+		pair = str("{\"url\":", core::jq(url[..])[..], "}")
+	else if name[..] == "border-transform":
+		list := json::member(d, root, "transform"); raw := if json::kind(d, list) == json::K_ARR { core::node(d, list) } else { str("[]") }
+		core::patch(s, "borderTransform", if raw.len > 2 { raw[..] } else { "null" }); pair = str("{\"transform\":", raw[..], "}")
+	else: core::patchs(s, if name[..] == "avatar-shape" { "avatarShape" } else { "animateProfile" }, extra[..])
+	if name[..] != "banner" && s.ss.len > 0: net::sio_emit(s.ss[0], str("set-", name[..])[..], pair[..])
+finish(s core::Srv&, trouble const byte[:]):
+	JOBS.clear(); RQ.clear(); BUSY = false; s.rev += 1; WIPE = if trouble.len == 0 { clock() + 3.0 } else { 0.0 }
+	n := page::el("avatar-save-status")
+	if trouble.len == 0: unsaved("media_runtime.avatar.saved", "var(--success, #6f6)"); panels::toast(page::tr("media_runtime.avatar.saved_toast")[..], "success")
+	else: panels::toast(page::t1("media_runtime.avatar.save_failed", "error", trouble)[..], "error"); page::text(n, str("❌ ", trouble)[..]); page::setstyle(n, "color", "var(--danger, red)")
+	if !OPEN: crop::tidy("avatar"); crop::tidy("banner")
+relay(s core::Srv&):
+	if !BUSY || HOME[..] != s.base[..]: return
+	if RQ.len == 0:
+		if JOBS.len == 0: finish(s, "")
+		else: launch(s)
+		return
+	if net::http_pump(RQ[0]) == net::HTTP_PENDING: return
+	st := RQ[0].status; body := str(RQ[0].body[..]); RQ.clear()
+	if st >= 200 && st < 300: landed(s, body[..]); remove_at(JOBS, 0); return
+	d json::Doc ~= json::Doc{}; root, e := json::parse(body[..], d); said := if root >= 0 { str(core::gs(d, root, "error")) } else { str("") }; kind := str(split(JOBS[0][..], '\t')[0])
+	why := if kind[..] == "remove-avatar" { "media_runtime.avatar.remove_failed" } else if kind[..] == "remove-border" { "media_runtime.avatar.border_remove_failed" } else if kind[..] == "border-transform" { "media_runtime.avatar.border_fit_failed" } else if kind[..] == "remove-banner" { "media_runtime.banner.remove_failed" } else if kind[..] == "avatar-shape" { "media_runtime.avatar.shape_failed" } else if kind[..] == "animate-profile" { "media_runtime.avatar.animation_failed" } else { "toasts.upload_failed" }
+	upload := kind[..] == "avatar" || kind[..] == "border" || kind[..] == "banner"
+	tell := if upload && said.len > 0 { said } else { page::tr(why) }
+	finish(s, tell[..])
 commit(s core::Srv&) bool:
 	sync()
 	for i LL.len:
@@ -302,16 +384,14 @@ commit(s core::Srv&) bool:
 		if now[..] != was[..]:
 			if s.ss.len > 0: net::sio_emit(s.ss[0], "set-profile-links", str("{\"links\":", now[..], "}")[..])
 			core::patch(s, "profileLinks", now[..])
+	if BUSY && HOME[..] == s.base[..]: panels::toast(page::tr("media_runtime.avatar.saving")[..], "info"); return false
+	JOBS.clear(); RQ.clear(); HOME = str(s.base[..]); BUSY = true; WIPE = 0.0; tint := color(s); crop::settle(); ring := mgr::picked(s, "12").len > 0; fit := crop::packed(); base := if ring { str("[]") } else { copy(crop::FIT) }
 	for ln split(slots(), '\n'):
-		name := look::fld(ln, 1)
-		p := mgr::picked(s, look::fld(ln, 0))
-		if p.len > 0:
-			core::upload_as(s, p[..], str("/api/upload-", name)[..])
-			mgr::forget(s, look::fld(ln, 0))
-		else if gone(look::fld(ln, 3)):
-			post(s, str("/api/remove-", name)[..], "")
-			core::patchs(s, name, "")
-			if name != "banner" && s.ss.len > 0: net::sio_emit(s.ss[0], str("set-", name)[..], "{\"url\":\"\"}")
+		name := look::fld(ln, 1); p := mgr::picked(s, look::fld(ln, 0)); was := modal::info(s, name); off := gone(look::fld(ln, 3))
+		if name == "banner":
+			if (ring || !gone("2") && was_border(s)) && fit[..] != base[..]: JOBS.push(str("border-transform\t{\"transform\":", fit[..], "}"))
+		if p.len > 0: JOBS.push(str(name, "\t", p[..], "\t", if name == "avatar" { tint[..] } else { "" })); mgr::forget(s, look::fld(ln, 0))
+		else if off: JOBS.push(str("remove-", name))
 	GONE = 0
 	tone := modal::info(s, "bannerColor")
 	if TONE[..] != tone[..]:
@@ -325,24 +405,16 @@ commit(s core::Srv&) bool:
 		held := if TOP.len > 0 { str(pair[..]) } else { str("null") }
 		core::patch(s, "profileTheme", held[..])
 	s.rev += 1
-	box := page::el("animate-profile-select")
+	box := page::el("animate-profile-select"); moved ~= false
 	if box != 0:
 		v := hin::value(box)
 		if v[..] != ANIM[..]:
-			body := str("{\"mode\":", core::jq(v[..])[..], "}")
-			post(s, "/api/set-animate-profile", body[..])
-			core::patchs(s, "animateProfile", v[..])
-			if s.ss.len > 0: net::sio_emit(s.ss[0], "set-animate-profile", body[..])
-			ANIM.clear()
-			ANIM.append(v[..])
-	if SHAPE.len > 0 && SHAPE[..] != SHP0[..]:
-		sb := str("{\"shape\":", core::jq(SHAPE[..])[..], "}")
-		post(s, "/api/set-avatar-shape", sb[..])
-		core::patchs(s, "avatarShape", SHAPE[..])
-		if s.ss.len > 0: net::sio_emit(s.ss[0], "set-avatar-shape", sb[..])
-		SHP0.clear(); SHP0.append(SHAPE[..])
-	unsaved("media_runtime.avatar.saved", "var(--success, #6f6)")
+			ANIM = copy(v); moved = true
+	if SHAPE.len > 0 && SHAPE[..] != SHP0[..]: JOBS.push(str("avatar-shape\t{\"shape\":", core::jq(SHAPE[..])[..], "}\t", SHAPE[..])); SHP0 = copy(SHAPE)
+	if moved: JOBS.push(str("animate-profile\t{\"mode\":", core::jq(ANIM[..])[..], "}\t", ANIM[..]))
+	unsaved("media_runtime.avatar.saving", "var(--text-secondary)")
 	true
+was_border(s core::Srv&) bool: v := modal::info(s, "border"); v.len > 0 && v[..] != "null"
 step(s core::Srv&):
 	m := page::el("rename-modal")
 	shown := m != 0 && find(dom::attrv(m, "style"), "none") < 0
@@ -350,6 +422,7 @@ step(s core::Srv&):
 		OPEN = true
 		GONE = 0
 		SEEN = s.fpick.len
+		crop::reset(s)
 		unsaved("", "")
 		v := hin::value(page::el("animate-profile-select"))
 		ANIM.clear()
@@ -361,13 +434,12 @@ step(s core::Srv&):
 		if pk != 0:
 			bs int[>..] ~= []; modal::all(pk, "avatar-shape-btn", bs)
 			for i bs.len: page::cls(bs[i], "active", dom::attrv(bs[i], "data-shape") == SHAPE[..])
-		preview(s)
 		TONE.clear(); TOP.clear(); LOW.clear()
 		tone := modal::info(s, "bannerColor")
 		if tone[..] != "null": TONE.append(tone[..])
 		was := saved(s, "top"); under := saved(s, "bottom")
 		TOP.append(was[..]); LOW.append(under[..])
-		looks(s)
+		preview(s); looks(s)
 		group := page::el("edit-profile-links-group")
 		has := links(s)
 		if group != 0: page::setstyle(group, "display", if has { "" } else { "none" })
@@ -387,12 +459,12 @@ step(s core::Srv&):
 		OPEN = false
 		GONE = 0
 		for ln split(slots(), '\n'): mgr::forget(s, look::fld(ln, 0))
-	if shown && s.fpick.len != SEEN:
-		SEEN = s.fpick.len
-		preview(s)
-		unsaved("media_runtime.avatar.unsaved", "var(--warning, orange)")
-	i ~= 0
-	while i < RQ.len:
-		if net::http_pump(RQ[i]) == net::HTTP_PENDING: i += 1
-		else: remove_at(RQ, i)
+		if !BUSY: crop::tidy("avatar"); crop::tidy("banner")
+	if shown && (s.fpick.len != SEEN || crop::FRESH): crop::FRESH = false; chosen(s)
+	crop::step(s, shown); relay(s)
+	if WIPE > 0.0 && clock() > WIPE: WIPE = 0.0; page::text(page::el("avatar-save-status"), "")
+	face := mgr::picked(s, "6")
+	if face[..] != EMO[..]:
+		EMO = copy(face)
+		if !crop::mine(face[..]): page::allow(face[..]); crop::emoji(face[..])
 ```

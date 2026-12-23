@@ -71,6 +71,7 @@ use packs
 use rac
 use gifs
 use rail
+use crop
 use gate
 use pickers
 use suggest
@@ -1112,7 +1113,7 @@ keys(a app::App&, e gfx::Event) bool:
 	if e.kind != gfx::EVENT_KEY || !e.down: return false
 	kn := gfx::key_name(e.scancode as int)
 	if kn[..] == "Escape" && pics::shut(): return true
-	if lbox::key(kn[..]): return true
+	if crop::key(kn[..]) || lbox::key(kn[..]): return true
 	ctrl := ((e.mods as int) & ((gfx::MOD_CTRL | gfx::MOD_GUI) as int)) != 0
 	if ctrl && (kn[..] == "C" || kn[..] == "Insert" || kn[..] == "A" || kn[..] == "X") && (hin::field(hin::FOCUSED) || hin::COPIED.len > 0): return false
 	if ((e.mods as int) & (gfx::MOD_ALT as int)) != 0 && !ctrl:
@@ -1351,7 +1352,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		if ready && ev[i].kind == gfx::EVENT_KEY && hin::field(hin::FOCUSED) && (gfx::IME_TEXT.len > 0 || (ev[i].mods & (gfx::MOD_CTRL | gfx::MOD_ALT)) == (gfx::MOD_CTRL | gfx::MOD_ALT)): continue
 		if ev[i].kind == gfx::EVENT_MOUSE_WHEEL: wheeled = true
 		if ready && dtop::REC < 0 && dsk::event(a, ev[i]): continue
-		if ready && lbox::pointer(ev[i]): continue
+		if ready && (crop::pointer(a.srv[a.at], ev[i]) || lbox::pointer(ev[i])): continue
 		if ready && dtop::capture(a, ev[i]): continue
 		if ready && thm::nav(ev[i]): continue
 		if ready: thm::typed(ev[i])

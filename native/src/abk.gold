@@ -32,12 +32,14 @@ form(s core::Srv&, route const byte[:], field const byte[:], path const byte[:],
 	for kv split(more, '\t'):
 		k := find(kv, "=")
 		if k > 0: b.append(str("--hvn7r\r\nContent-Disposition: form-data; name=\"", kv[0..k], "\"\r\n\r\n", kv[k + 1..kv.len], "\r\n")[..])
-	cut ~= path.len as int
-	while cut > 0 && path[cut - 1] != '/' && path[cut - 1] != '\\': cut -= 1
-	got := read_file(path, f)
-	b.append(str("--hvn7r\r\nContent-Disposition: form-data; name=\"", field, "\"; filename=\"", path[cut..path.len], "\"\r\nContent-Type: ", core::mime(path)[..], "\r\n\r\n")[..])
-	if got: b.append(f[..])
-	b.append("\r\n--hvn7r--\r\n")
+	for one split(path, '\n'):
+		cut ~= one.len as int
+		while cut > 0 && one[cut - 1] != '/' && one[cut - 1] != '\\': cut -= 1
+		f.clear(); got := read_file(one, f)
+		b.append(str("--hvn7r\r\nContent-Disposition: form-data; name=\"", field, "\"; filename=\"", one[cut..one.len], "\"\r\nContent-Type: ", core::mime(one)[..], "\r\n\r\n")[..])
+		if got: b.append(f[..])
+		b.append("\r\n")
+	b.append("--hvn7r--\r\n")
 	net::http_start("POST", str(s.base[..], route)[..], str(hdr(s, false)[..], "Content-Type: multipart/form-data; boundary=hvn7r\r\n")[..], b[..])
 avatar_mb(s core::Srv&) int: n := core::setint(s, "max_avatar_mb", 2); if n >= 1 && n <= 10 { n } else { 2 }
 hdr(s core::Srv&, js bool) byte[>..]: str("Authorization: Bearer ", s.token[..], "\r\n", if js { "Content-Type: application/json\r\n" } else { "" })
