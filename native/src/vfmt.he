@@ -766,3 +766,35 @@ recursive format(src const byte[:], copylabel const byte[:], spoilerlabel const 
 	r := restore(h[..])
 	if big: return str("<span class=\"emoji-only-msg\">", r[..], "</span>")
 	r
+MARKS := " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~"
+BASES := "aaaaaaaceeeeiiiidnooooo*ouuuuytsaaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllllnnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs"
+weigh(c int) int:
+	if c < 128:
+		if (c >= 97 && c <= 122) || (c >= 65 && c <= 90): return 300000 + small(c)
+		if c >= 48 && c <= 57: return 200000 + c
+		if c == 36: return 190000
+		for i MARKS.len: if MARKS[i] as int == c: return 100 + i
+		return 0
+	if joiner(c): return 0
+	if c >= 0xc0 && c <= 0x17f && c != 0xd7 && c != 0xf7: return 300000 + (if c == 0xff { 121 as byte } else if c < 0x100 { BASES[(c - 0xc0) & 31] } else { BASES[c - 0xe0] }) as int
+	if c >= 0x2010 && c <= 0x205e: return 200 + c - 0x2010
+	if c < 0xc0 || c == 0xd7 || c == 0xf7 || emojiish(c) || (c >= 0x20a0 && c <= 0x2bff): return 1000 + c
+	300000 + small(c)
+collate(a const byte[:], b const byte[:]) int:
+	i ~= 0; j ~= 0; mark ~= 0; size ~= 0
+	while true:
+		x ~= 0; y ~= 0; p ~= 0; q ~= 0
+		while x == 0 && i < a.len: p = codepoint(a, i); x = weigh(p)
+		while y == 0 && j < b.len: q = codepoint(b, j); y = weigh(q)
+		if x != y: return if x < y { -1 } else { 1 }
+		if x == 0: return if mark != 0 { mark } else { size }
+		if mark == 0 && small(p) != small(q): mark = if (if (p < 128) != (q < 128) { p < 128 } else { small(p) < small(q) }) { -1 } else { 1 }
+		if size == 0 && p != q: size = if p > q { -1 } else { 1 }
+	0
+before(a const byte[:], b const byte[:]) bool: collate(a, b) < 0
+small(c int) int:
+	if c < 128: return if c >= 65 && c <= 90 { c + 32 } else { c }
+	if (c >= 0xc0 && c <= 0xde && c != 0xd7) || (c >= 0x391 && c <= 0x3a9) || (c >= 0x410 && c <= 0x42f): return c + 32
+	if c >= 0x400 && c <= 0x40f: return c + 80
+	if c < 0x100 || c > 0x17e || c == 0x178: return c
+	if (c >= 0x139 && c <= 0x148) || c >= 0x179 { c + (c & 1) } else { c | 1 }

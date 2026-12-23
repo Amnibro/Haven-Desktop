@@ -30,6 +30,7 @@ use vmsg
 use vfmt
 use vcui
 use rail
+use chord
 use thr
 use rtc
 use cmenu
@@ -245,6 +246,7 @@ main():
 	test_motion()
 	test_groups()
 	test_images()
+	test_chord()
 	test_dm_order()
 	test_channel_menu()
 	test_people()
@@ -558,4 +560,44 @@ test_crop():
 	check(abs((t[0] * 136.0 + t[1] * 136.0 + t[2]) / z - 102.0) < 0.01 && abs((t[3] * 136.0 + t[4] * 136.0 + t[5]) / z - 102.0) < 0.01, "a pulled corner lands where it was dropped")
 	style::QUADS.resize(at, 0.0)
 	check(mgr::emojiname("Pink Blöb! 😀7_-")[..] == "pinkblöb7_-", "emoji names keep letters of any script and drop the rest")
+ORDERED := "_admin|-dash|#hash|★ star|😀 fun|$cash|10th|1st|2nd|a b|a-b|ab|angst|Ångström|apfel|Apfel|Äpfel|cafe|Cafe|café|éclair|eclairs|general|General|l'ete|l’été|naive|naïve|naivety|off topic|off-topic|offtopic|v1-2|v1.2|v12|zebra|Zebra|zz merge|zz-merge|zzmerge|привет|Привет|日本"
+row(cat const byte[:], name const byte[:], pos int, id int, latest int) core::Chan: core::Chan{id: id, name: str(name), code: str(name), cat: str(cat), pos: pos, latest: latest}
+shown(s core::Srv&, code const byte[:]) byte[>..]:
+	p ~= chord::plan(s, code); rows chord::Row[>..] ~= []; o ~= str(""); up := if code.len > 0 { s.chans[core::find_chan(s, code)].id } else { 0 }
+	for i s.chans.len: if s.chans[i].parent == up: rows.push(chord::row(s, i))
+	chord::arrange(rows, p); own ~= chord::own(s)
+	if up == 0: chord::mine(s, rows, own)
+	for i rows.len: o.append(str(if i > 0 { "," } else { "" }, rows[i].name)[..])
+	o
+test_chord():
+	names byte[>..][>..] ~= []; got ~= str("")
+	for w split(ORDERED, '|'): names.push(str(w))
+	for i names.len / 2: swap(names[i], names[names.len - 1 - i])
+	sort(names[..]) { a,b => vfmt::before(a[..], b[..]) }
+	for i names.len: got.append(str(if i > 0 { "|" } else { "" }, names[i])[..])
+	if got[..] != ORDERED: print(got[..]); print(ORDERED)
+	check(got[..] == ORDERED, "names sort in the browser's order")
+	s ~= core::Srv{base: str("https://chord.test"), uid: 1, kdir: str("/tmp")}
+	s.ss.push(net::Sio{st: 3, poll: true})
+	s.chans.push(row("", "beta", 3, 11, 5)); s.chans.push(row("Games", "chess", 2, 12, 9)); s.chans.push(row("games", "go", 1, 13, 1)); s.chans.push(row("Art", "ink", 4, 14, 7)); s.chans.push(row("", "alpha", 5, 15, 2))
+	s.settings = str("{}")
+	check(shown(s, "")[..] == "ink,go,chess,beta,alpha", "tagged groups first, position order inside")
+	s.settings = str("{\"channel_sort_mode\":\"alpha\",\"channel_cat_sort\":\"za\"}")
+	check(shown(s, "")[..] == "chess,go,ink,alpha,beta", "server modes")
+	s.settings = str("{\"channel_sort_mode\":\"alpha\",\"channel_cat_sort\":\"manual\",\"channel_cat_order\":\"[\\\"__untagged__\\\",\\\"Art\\\"]\",\"channel_tag_sorts\":\"{\\\"Games\\\":\\\"dynamic\\\",\\\"__untagged__\\\":\\\"created\\\"}\"}")
+	check(shown(s, "")[..] == "alpha,beta,ink,chess,go", "manual group order with a mode per group")
+	s.pref = str("{}"); look::prefpatch(s, "channel_order", "{\"cats\":[\"art\"],\"ch\":{\"games\":[\"go\"]}}")
+	own := chord::own(s)
+	check(own.on && own.codes.len == 1 && own.cats.len == 1, "personal order reads back")
+	list byte[>..][>..] ~= []
+	for w ["a", "b", "c", "d"]: list.push(str(w))
+	chord::slide(list, 0, 2, true); check(chord::jlist(list)[..] == "[\"b\",\"c\",\"a\",\"d\"]", "slide down past a row")
+	chord::slide(list, 3, 0, false); check(chord::jlist(list)[..] == "[\"d\",\"b\",\"c\",\"a\"]", "slide up before a row")
+	a ~= app::App{}
+	for w ["https://a.test", "https://b.test", "https://c.test", "https://d.test"]: a.srv.push(core::Srv{base: str(w)})
+	a.at = 1; perm int[>..] ~= []
+	for i [3, 0, 2]: perm.push(i)
+	rail::shift(a, perm)
+	check(a.srv[0].base[..] == "https://d.test" && a.srv[1].base[..] == "https://b.test" && a.srv[2].base[..] == "https://a.test" && a.srv[3].base[..] == "https://c.test" && a.at == 1, "server order keeps the current server's slot")
+	print("chord ok")
 ```

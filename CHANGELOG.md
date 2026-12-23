@@ -8,6 +8,8 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 
 - **Reply with a GIF or sticker.** The GIF buttons in threads and pop-out chats open the picker again. A GIF or sticker answers the message you chose, then the reply bar closes. The reply bar names pictures and files. Reply bars, quotes and channel banners show private nicknames and role colors.
 - **Picture editors.** Crop an avatar, frame a banner, and crop, move, resize, rotate, fade or warp an avatar border with undo and a step history. Warped borders draw correctly on every avatar. New emoji can be cropped before upload.
+- **Channel organizing.** Drag channels, categories, sub-channels and direct messages into place. Arrange mode keeps an order of your own. The organize windows have group order, a sort mode per group, tags with suggestions and a sub-channel view on double-click. Names sort in the browser's order.
+- **Server bar.** Drag servers into any order, this one included. The order syncs with your account.
 - **Emoji, sticker and sound uploads.** Bulk uploads send several files together, skip files over the size limit and report how many arrived.
 - **Sign-in page.** Login, registration, account recovery, two-step codes, forced password changes, ban appeals and guest access use the web client's layout, themes and language picker. Invites, robot checks, single sign-on, linked servers, avatar upload, terms and server branding are included.
 - **Forums, threads, search and pins.** Rebuilt to match the original, including message selection, reply banner jumps and reactions inside threads. Lines wrap where Chrome wraps them.

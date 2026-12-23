@@ -87,6 +87,8 @@ use cview
 use ssrv
 use frm
 use org
+use dnd
+use chord
 use vcui
 use e2ui
 use mtools
@@ -382,6 +384,7 @@ answer(s core::Srv&):
 	if kind == 81: tagp::apply(s, true)
 	if kind == 30: sdat::forget(s, id)
 	if kind == 78 || kind == 79: mdef::confirmed(s, kind)
+	if kind == 74 || kind == 75: org::confirmed(s, kind)
 	if kind == 80: org::del_template(s)
 	if kind == 40: mem::confirmed(s, code[..], typed[..])
 	if kind == 41: cat_save(s, code[..], typed[..])
@@ -645,8 +648,8 @@ enter(a app::App&, code const byte[:]):
 	unreply(a); unedit()
 	core::enter(a.srv[a.at], code)
 LANDED ~= 0.0
-fold(key const byte[:]):
-	view::fold(key)
+fold(a app::App&, key const byte[:]):
+	view::fold(a.srv[a.at], key)
 	REV = -1
 etarget() int: if ETARGET != 0 { ETARGET } else { composer() }
 emojis(a app::App&, n int) bool:
@@ -1050,10 +1053,10 @@ recursive click(a app::App&, n int):
 	if emojis(a, n): return
 	if named(n, "logout-btn"): core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1; return
 	if panel(a, n): return
-	if upto(n, "channel-topic-toggle") != 0: fold("topic"); return
+	if upto(n, "channel-topic-toggle") != 0: fold(a, "topic"); return
 	if upto(n, "channel-topic-bar") != 0:
 		bar := upto(n, "channel-topic-bar")
-		if dom::iscls(bar, "collapsed"): fold("topic")
+		if dom::iscls(bar, "collapsed"): fold(a, "topic")
 		return
 	link := holding(n, "href")
 	bq := upto(n, "chat-blockquote"); qo := holding(n, "data-quote-of")
@@ -1073,13 +1076,13 @@ recursive click(a app::App&, n int):
 		if core::in_call(a.srv[a.at]) && a.srv[a.at].call[0].code[..] == cc: a.ring = 2; return
 		enter(a,cc); a.ring = 1; return
 	cat := upto(n, "category-label")
-	if cat != 0: fold(str("cat:", vfmt::lower(dom::attrv(cat, "data-category")))[..]); return
+	if cat != 0: fold(a, str("cat:", vfmt::lower(dom::attrv(cat, "data-category")))[..]); return
 	tag := upto(n, "sub-tag-label")
-	if tag != 0: fold(str("tag:", dom::attrv(tag, "data-parent-code"), ":", dom::attrv(tag, "data-tag-name"))[..]); return
+	if tag != 0: fold(a, str("tag:", dom::attrv(tag, "data-parent-code"), ":", dom::attrv(tag, "data-tag-name"))[..]); return
 	if upto(n, "hidden-channels-bar") != 0: org::open_hidden(a.srv[a.at]); return
 	if upto(n, "temp-channel-create-btn") != 0: org::tempform(); return
-	arrow := upto(n, "sub-collapse-arrow")
-	if arrow != 0: fold(str("sub:", dom::attrv(upto(arrow, "channel-item"), "data-code"))[..]); return
+	arrow := upto(n, "channel-collapse-arrow")
+	if arrow != 0: fold(a, str("sub:", dom::attrv(upto(arrow, "channel-item"), "data-code"))[..]); return
 	row := upto(n, "channel-item")
 	if row != 0 && upto(n, "thread-mention-badge") != 0:
 		code := str(dom::attrv(row, "data-code")); thn::newest(a.srv[a.at], code[..])
@@ -1168,6 +1171,7 @@ events(a app::App&):
 		else if o.kind == hin::CHANGE && qsw::changed(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::CONTEXT && qsw::context(a, n, o.x as int, o.y as int): FIX = 3
 		else if o.kind == hin::DOUBLE && upto(n, "dm-item") != 0: dm_open(a, upto(n, "dm-item"), true)
+		else if o.kind == hin::DOUBLE && org::double(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::DOUBLE && vcui::double(a, n): FIX = 3
 		else if o.kind == hin::CONTEXT && vcui::context(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::SUBMIT && bpart::submitted(a.srv[a.at], n): FIX = 3
@@ -1260,7 +1264,7 @@ open_page(a app::App&):
 	modal::OPEN.clear(); modal::MENU = 0; modal::MNODE = 0; dmm::reset()
 	panels::reset(); pinp::reset(); srch::reset(); wfill::reset(); qsw::reset(); rpick::reset(); rcpt::reset()
 	pick::reset()
-	suggest::reset(); fry::reset(); pers::reset(); ugrp::reset(); impd::reset(a.srv[a.at]); botm::reset(); bdg::reset(); sadm::reset(); extu::reset(); wiz::reset(); modm::reset(); frm::reset(); mvm::reset()
+	suggest::reset(); fry::reset(); pers::reset(); ugrp::reset(); impd::reset(a.srv[a.at]); botm::reset(); bdg::reset(); sadm::reset(); extu::reset(); wiz::reset(); modm::reset(); dnd::ARM = 0; chord::ARRANGE = false; frm::reset(); mvm::reset()
 	view::reset()
 sync(a app::App&):
 	slot := (time() as int) / 30
@@ -1389,6 +1393,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		cview::step(a.srv[a.at])
 		frm::step(a.srv[a.at])
 		org::step(a.srv[a.at])
+		dnd::step(a)
 		vcui::step(a)
 		e2ui::step(a.srv[a.at]); pend()
 		mtools::step(a.srv[a.at])

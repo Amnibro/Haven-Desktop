@@ -14,6 +14,9 @@ use thm
 use cty
 use cmenu
 use dmm
+use chord
+use tzm
+use view
 use json
 use net.http
 SEL byte[>..] ~= []
@@ -21,7 +24,6 @@ DMSEL byte[>..] ~= []
 PCODE byte[>..] ~= []
 CSCODE byte[>..] ~= []
 SRVL ~= true
-CSORT byte[>..] ~= []
 TPLGEN ~= -1
 DMOPEN ~= false
 ANNOUNCE ~= false
@@ -68,76 +70,64 @@ dm_tag_set(s core::Srv&, code const byte[:], tag const byte[:]):
 	o.push('}')
 	prefs::set(s, "dm.tags", o[..])
 open_org(s core::Srv&, parent const byte[:], srv bool):
-	SRVL = srv
-	PCODE = vfmt::cp(parent)
-	SEL.clear()
-	d json::Doc ~= json::Doc{}
-	r, e := json::parse(s.settings[..], d)
-	gs := if r >= 0 { core::gs(d, r, "channel_sort_mode") } else { str("manual") }
-	cs := if r >= 0 { core::gs(d, r, "channel_cat_sort") } else { str("az") }
-	CSORT = if cs.len > 0 { cs } else { str("az") }
-	page::text(page::el("organize-modal-title"), str("📋 ", page::tr(if srv { "channels.organize_channels" } else { "channels.organize_subs" })[..])[..])
-	page::text(page::el("organize-modal-parent-name"), page::tr(if srv { "channels.organize_desc" } else { "channels.organize_subs_desc" })[..])
+	k := core::find_chan(s, parent)
+	if !srv && k < 0: return
+	SRVL = srv; PCODE = if srv { str("") } else { vfmt::cp(parent) }
+	SEL.clear(); SELTAG.clear()
+	p ~= chord::plan(s, PCODE[..]); own := prefs::get(s, "org.mode", "")
+	page::text(page::el("organize-modal-title"), str("📋 ", page::tr(if srv { "channels.organize_channels" } else { "channels.organize_sub_channels" })[..])[..])
+	page::text(page::el("organize-modal-parent-name"), (if srv { page::tr("channels.organize_desc") } else { str("# ", s.chans[k].name) })[..])
 	page::setstyle(page::el("organize-back-btn"), "display", if srv { "none" } else { "" })
-	page::setstyle(page::el("organize-cat-toolbar"), "display", if srv { "flex" } else { "none" })
-	hin::setvalue(page::el("organize-global-sort"), if gs.len > 0 { gs[..] } else { "manual" })
-	hin::setvalue(page::el("organize-cat-sort"), CSORT[..])
+	page::setstyle(dom::firstcls(page::el("organize-modal"), "organize-controls"), "display", if srv && !chord::sorter(s) { "none" } else { "" })
+	hin::setvalue(page::el("organize-global-sort"), if !srv { chord::modename(p.mode) } else if own.len > 0 { own[..] } else { "server_default" })
+	hin::setvalue(page::el("organize-cat-sort"), p.sort[..])
 	hin::setvalue(page::el("organize-tag-input"), "")
 	render_org(s)
-	modal::open("organize-modal")
+	if !modal::isopen("organize-modal"): modal::open("organize-modal")
 org_list(s core::Srv&) int[>..]:
 	o int[>..] ~= []
-	pid := if !SRVL && PCODE.len > 0 { k := core::find_chan(s, PCODE[..]); if k >= 0 { s.chans[k].id } else { -1 } } else { 0 }
-	for i s.chans.len:
-		if s.chans[i].dm: continue
-		if SRVL && s.chans[i].parent == 0: o.push(i)
-		if !SRVL && pid > 0 && s.chans[i].parent == pid: o.push(i)
-	for i 1..o.len:
-		j ~= i
-		while j > 0 && s.chans[o[j]].pos < s.chans[o[j - 1]].pos:
-			t := o[j]; o[j] = o[j - 1]; o[j - 1] = t; j -= 1
+	k := if SRVL { -1 } else { core::find_chan(s, PCODE[..]) }
+	pid := if k >= 0 { s.chans[k].id } else { 0 }
+	if !SRVL && pid == 0: return o
+	for i s.chans.len: if !s.chans[i].dm && s.chans[i].parent == pid: o.push(i)
 	o
 render_org(s core::Srv&):
-	list := org_list(s)
-	o byte[>..] ~= []
-	for k list:
-		let c .= s.chans[k]
-		sel := c.code[..] == SEL[..]
-		o.append(str("<div class=\"organize-item", if sel { " selected" } else { "" }, "\" data-org-code=\"", vfmt::e(c.code[..])[..], "\"><span class=\"organize-item-name\">", if c.priv { "🔒 " } else { "# " }, vfmt::e(c.name[..])[..], "</span>", if c.cat.len > 0 { str("<span class=\"organize-tag-badge\">", vfmt::e(c.cat[..])[..], "</span>") } else { str("") }, "</div>")[..])
-	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("channels.no_channels")[..])[..], "</p>")[..])
+	p ~= chord::plan(s, PCODE[..]); rows ~= org_rows(s, p); cats ~= org_cats(rows, p); some := chord::tagged(rows)
+	o ~= str("")
+	page::setstyle(page::el("organize-cat-toolbar"), "display", if some { "flex" } else { "none" })
+	for c cats.len:
+		loose := cats[c][..] == chord::LOOSE
+		if some:
+			key := vfmt::e(cats[c][..]); now := chord::modefor(p, cats[c][..])
+			o.append(str("<div class=\"organize-tag-header", if SELTAG[..] == cats[c][..] { " selected" } else { "" }, "\" data-tag-key=\"", key[..], "\" draggable=\"true\"><span class=\"organize-tag-drag\" title=\"", vmsg::tr("channels.drag_to_reorder"), "\">⋮⋮</span><span>", if loose { vmsg::tr("channels.untagged") } else { copy(key) }, "</span><select class=\"tag-sort-select\" data-tag=\"", key[..], "\" title=\"", vmsg::tr("channels.sort_group"), "\" draggable=\"false\">")[..])
+			for m 5: o.append(opt(chord::modename(m), page::tr(if m == 0 { "channels.sort.manual" } else if m == 1 { "channels.sort.alpha" } else if m == 2 { "channels.sort.newest" } else if m == 3 { "channels.sort.oldest" } else { "channels.sort.dynamic" })[..], m == now)[..])
+			o.append("</select></div>")
+		for i rows.len:
+			if !chord::same(rows[i].cat[..], if loose { "" } else { cats[c][..] }): continue
+			let q .= s.chans[rows[i].k]
+			subs ~= false
+			if SRVL: for x s.chans.len: subs = subs || (!s.chans[x].dm && s.chans[x].parent == rows[i].id)
+			o.append(str("<div class=\"organize-item", if q.code[..] == SEL[..] { " selected" } else { "" }, if subs { " organize-has-subs" } else { "" }, "\" data-code=\"", vfmt::e(q.code[..])[..], "\"><span style=\"opacity:0.5\">", if SRVL { "#" } else if q.priv { "🔒" } else { "↳" }, "</span><span style=\"flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap\">", vfmt::e(q.name[..])[..], "</span>", if q.cat.len > 0 { str("<span class=\"organize-tag-badge\">", vfmt::e(q.cat[..])[..], "</span>") } else { str("") }, if subs { str("<span class=\"organize-drill-hint\" title=\"", vmsg::tr("channels.drill_hint"), "\">▶</span>") } else { str("") }, "</div>")[..])
+	if rows.len == 0: o = str("<div style=\"padding:24px;text-align:center;opacity:0.4;font-size:0.9rem\">", vmsg::tr(if SRVL { "channels.no_channels_yet" } else { "channels.no_sub_channels_yet" }), "</div>")
 	page::fill(page::el("organize-channel-list"), o[..])
-	org_btns()
-org_btns():
-	off := SEL.len == 0
-	for id ["organize-move-up", "organize-move-down", "organize-set-tag", "organize-remove-tag"]:
-		el := page::el(id)
-		if el != 0:
-			if off: dom::setattr(el, "disabled", "")
-			else: dom::unset(el, "disabled")
-	dom::DIRTY = 1
+	suggest(s, "organize-tag-input", "organize-tag-suggestions")
+	at, n := org_at(s, rows, cats)
+	for id ["organize-move-up", "organize-move-down", "organize-set-tag", "organize-remove-tag"]: able(id, if id == "organize-move-up" { at > 0 } else if id == "organize-move-down" { at >= 0 && at < n - 1 } else { SEL.len > 0 })
 org_move(s core::Srv&, dir int):
-	if SEL.len == 0: return
-	list := org_list(s)
-	at ~= -1
-	for i list.len: if s.chans[list[i]].code[..] == SEL[..]: at = i
-	to := at + dir
-	if at < 0 || to < 0 || to >= list.len: return
-	t := list[at]; list[at] = list[to]; list[to] = t
-	arr byte[>..] ~= []
-	for i list.len:
-		s.chans[list[i]].pos = i
-		arr.append(str(if i > 0 { "," } else { "" }, core::jq(s.chans[list[i]].code[..])[..])[..])
-	if SRVL: net::sio_emit(s.ss[0], "reorder-channels", str("{\"order\":[", arr[..], "]}")[..])
-	else: net::sio_emit(s.ss[0], "reorder-sub-channels", str("{\"parentCode\":", core::jq(PCODE[..])[..], ",\"order\":[", arr[..], "]}")[..])
-	render_org(s)
-	s.rev += 1
-org_tag(s core::Srv&, tag const byte[:]):
-	if SEL.len == 0: return
-	net::sio_emit(s.ss[0], "set-channel-category", str("{\"code\":", core::jq(SEL[..])[..], ",\"category\":", core::jq(tag)[..], "}")[..])
-	k := core::find_chan(s, SEL[..])
-	if k >= 0: s.chans[k].cat = vfmt::cp(tag)
-	render_org(s)
-	s.rev += 1
+	p ~= chord::plan(s, PCODE[..]); rows ~= org_rows(s, p); cats ~= org_cats(rows, p)
+	at, n := org_at(s, rows, cats); to := at + dir
+	if at < 0 || to < 0 || to >= n: return
+	if SELTAG.len > 0: swap(cats[at], cats[to]); org_cat(s, p, cats); return
+	x ~= 0; ks int[>..] ~= []; ps int[>..] ~= []; every int[>..] ~= []
+	for i rows.len: if s.chans[rows[i].k].code[..] == SEL[..]: x = i
+	for i rows.len:
+		every.push(rows[i].k)
+		if chord::same(rows[i].cat[..], rows[x].cat[..]): ks.push(rows[i].k); ps.push(rows[i].pos)
+	swap(ks[at], ks[to]); sort(ps[..]) { a,b => a < b }
+	for i 1..ps.len: if ps[i] <= ps[i - 1]: ps[i] = ps[i - 1] + 1
+	for i ks.len: s.chans[ks[i]].pos = ps[i]
+	chord::places(s, every[..]); render_org(s)
+org_tag(s core::Srv&, tag const byte[:]): if SEL.len > 0: chord::retag(s, SEL[..], tag); render_org(s)
 open_dm_org(s core::Srv&):
 	DMSEL.clear()
 	hin::setvalue(page::el("dm-organize-sort"), dm_sort_mode(s)[..])
@@ -196,30 +186,24 @@ dm_mode_set(s core::Srv&, choice const byte[:]):
 dm_fold_key(tag const byte[:]) byte[>..]: str("dm.fold.",hash(tag))
 dm_folded(s core::Srv&, tag const byte[:]) bool: prefs::get(s,dm_fold_key(tag)[..],"0")[..] == "1"
 render_dm_org(s core::Srv&):
-	list := dm_list(s)
-	o byte[>..] ~= []
-	for k list:
-		let c .= s.chans[k]
-		sel := c.code[..] == DMSEL[..]
-		tg := dm_tag_of(s, c.code[..])
-		o.append(str("<div class=\"organize-item", if sel { " selected" } else { "" }, "\" data-dmorg-code=\"", vfmt::e(c.code[..])[..], "\"><span class=\"organize-item-name\">", if c.group { "👥 " } else { "@ " }, vfmt::e(dmm::named(s,k)[..])[..], "</span>", if tg.len > 0 { str("<span class=\"organize-tag-badge\">", vfmt::e(tg[..])[..], "</span>") } else { str("") }, "</div>")[..])
-	if o.len == 0: o.append(str("<p class=\"muted-text\">", vfmt::e(page::tr("channels.no_dms_to_organize")[..])[..], "</p>")[..])
+	list := dm_list(s); tags byte[>..][>..] ~= []; o ~= str("")
+	for k list: t := dm_tag_of(s, s.chans[k].code[..]); if t.len > 0 && !chord::has(tags, t[..]): tags.push(copy(t))
+	sort(tags[..]) { a,b => a[..] < b[..] }
+	some := tags.len > 0; tags.push(str(""))
+	for g tags.len:
+		head ~= some
+		for k list:
+			let c .= s.chans[k]
+			tg := dm_tag_of(s, c.code[..])
+			if tg[..] != tags[g][..]: continue
+			if head: o.append((if tg.len > 0 { str("<div class=\"organize-tag-header\"><span class=\"organize-tag-icon\" aria-hidden=\"true\">🏷️</span> ", vfmt::e(tg[..]), "</div>") } else { str("<div class=\"organize-tag-header\" style=\"opacity:0.5\">", vmsg::tr("channels.uncategorized"), "</div>") })[..]); head = false
+			o.append(str("<div class=\"organize-item", if c.code[..] == DMSEL[..] { " selected" } else { "" }, "\" data-code=\"", vfmt::e(c.code[..])[..], "\"><span class=\"organize-item-name\">", if c.group { "👥 " } else { "@ " }, vfmt::e(dmm::named(s,k)[..])[..], "</span>", if tg.len > 0 { str("<span class=\"organize-tag-badge\">", vfmt::e(tg[..])[..], "</span>") } else { str("") }, "</div>")[..])
+	if list.len == 0: o = str("<p class=\"muted-text\">", vmsg::tr("channels.no_dms_to_organize"), "</p>")
 	page::fill(page::el("dm-organize-list"), o[..])
-	dm_btns(s)
-dm_btns(s core::Srv&):
-	man := dm_sort_mode(s)[..] == "manual"
-	off := DMSEL.len == 0
-	for id ["dm-organize-move-up", "dm-organize-move-down"]:
-		el := page::el(id)
-		if el != 0:
-			if off || !man: dom::setattr(el, "disabled", "")
-			else: dom::unset(el, "disabled")
-	for id ["dm-organize-set-tag", "dm-organize-remove-tag"]:
-		el := page::el(id)
-		if el != 0:
-			if off: dom::setattr(el, "disabled", "")
-			else: dom::unset(el, "disabled")
-	dom::DIRTY = 1
+	suggest(s, "dm-organize-tag-input", "dm-organize-tag-suggestions")
+	man := dm_sort_mode(s)[..] == "manual" && DMSEL.len > 0
+	for id ["dm-organize-move-up", "dm-organize-move-down"]: able(id, man)
+	for id ["dm-organize-set-tag", "dm-organize-remove-tag"]: able(id, DMSEL.len > 0)
 dm_move(s core::Srv&, dir int):
 	if DMSEL.len == 0: return
 	list := dm_list(s)
@@ -249,19 +233,25 @@ open_sub_panel(s core::Srv&):
 	render_sub_panel(s)
 	modal::open("sub-panel-modal")
 render_sub_panel(s core::Srv&):
-	o byte[>..] ~= []
+	o ~= str(""); tops chord::Row[>..] ~= []
 	for i s.chans.len:
 		if s.chans[i].dm || s.chans[i].parent != 0: continue
-		subs int[>..] ~= []
-		for j s.chans.len: if !s.chans[j].dm && s.chans[j].parent == s.chans[i].id: subs.push(j)
-		if subs.len == 0: continue
-		o.append(str("<div class=\"sub-panel-parent-section\"><h4 class=\"sub-panel-parent-header\"># ", vfmt::e(s.chans[i].name[..])[..], "</h4><div class=\"sub-panel-grid\">")[..])
-		for k subs:
-			let ch .= s.chans[k]
-			subbed := !core::coded(s, 0, ch.code[..])
-			o.append(str("<div class=\"sub-panel-tile", if subbed { " subbed" } else { " unsubbed" }, "\" data-subp-code=\"", vfmt::e(ch.code[..])[..], "\"><label class=\"sub-panel-toggle\"><input type=\"checkbox\" class=\"subp-cb\" data-subp-code=\"", vfmt::e(ch.code[..])[..], "\"", if subbed { " checked" } else { "" }, "><span class=\"sub-panel-toggle-label\">", if subbed { "🔔" } else { "🔕" }, "</span></label><span class=\"sub-panel-tile-name\">", if ch.priv { "🔒 " } else { "" }, vfmt::e(ch.name[..])[..], "</span></div>")[..])
-		o.append("</div></div>")
-	if o.len == 0: o.append(str("<p style=\"text-align:center;opacity:0.5;padding:24px\">", vfmt::e(page::tr("channels.no_sub_channels")[..])[..], "</p>")[..])
+		any ~= false
+		for j s.chans.len: any = any || (!s.chans[j].dm && s.chans[j].parent == s.chans[i].id)
+		if any: r ~= chord::row(s, i); r.cat.clear(); r.i = i; tops.push(r)
+	p ~= chord::Plan{}
+	chord::arrange(tops, p)
+	for t tops.len:
+		o.append(str("<div class=\"sub-panel-parent-section\"><h4 class=\"sub-panel-parent-header\"># ", vfmt::e(tops[t].name[..])[..], "</h4>")[..])
+		for part 2:
+			grid ~= str("")
+			for k s.chans.len:
+				let ch .= s.chans[k]
+				if ch.dm || ch.parent != tops[t].id || core::coded(s, 0, ch.code[..]) != (part == 1): continue
+				grid.append(str("<div class=\"sub-panel-tile", if part == 0 { " subbed" } else { " unsubbed" }, "\" data-code=\"", vfmt::e(ch.code[..])[..], "\"><label class=\"sub-panel-toggle\" title=\"", vmsg::tr(if part == 0 { "channels.unsubscribe_hint" } else { "channels.subscribe_hint" }), "\"><input type=\"checkbox\" class=\"subp-cb\"", if part == 0 { " checked" } else { "" }, "><span class=\"sub-panel-toggle-label\">", if part == 0 { "🔔" } else { "🔕" }, "</span></label><span class=\"sub-panel-tile-name\">", if ch.priv { "🔒 " } else { "" }, vfmt::e(ch.name[..])[..], "</span>", if ch.unread > 0 { str("<span class=\"sub-panel-badge\">", if ch.unread > 99 { str("99+") } else { str(ch.unread) }, "</span>") } else { str("") }, "</div>")[..])
+			if grid.len > 0: o.append(str("<div class=\"sub-panel-group-label", if part == 0 { "" } else { " unsubbed" }, "\">", vmsg::tr(if part == 0 { "channels.subscribed" } else { "channels.unsubscribed" }), "</div><div class=\"sub-panel-grid\">", grid[..], "</div>")[..])
+		o.append("</div>")
+	if o.len == 0: o = str("<p style=\"text-align:center;opacity:0.5;padding:24px\">", vmsg::tr("channels.no_sub_channels"), "</p>")
 	page::fill(page::el("sub-panel-content"), o[..])
 open_hidden(s core::Srv&):
 	render_hidden(s)
@@ -420,8 +410,13 @@ click(s core::Srv&, n int) bool:
 		tag := str(dom::attrv(header,"data-category"))
 		prefs::set(s,dm_fold_key(tag[..])[..],if dm_folded(s,tag[..]) { "0" } else { "1" })
 		s.rev += 1; return true
-	if modal::named(n, "organize-channels-btn"): cm_open(s, ""); return true
-	if modal::named(n, "arrange-channels-btn"): open_org(s, "", true); return true
+	if modal::named(n, "organize-channels-btn"): entry(s); return true
+	if modal::named(n, "arrange-channels-btn"): arrange(s, !chord::ARRANGE); return true
+	ab := modal::owner(n, "data-arrange")
+	if ab != 0:
+		if dom::attrv(ab, "data-arrange") == "done": arrange(s, false)
+		else if !dom::hasattr(ab, "disabled"): ctl::ask(74, 0, page::tr("channels.arrange.reset_confirm")[..], "", page::tr("modals.common.confirm")[..], false)
+		return true
 	if modal::named(n, "organize-dms-btn"): open_dm_org(s); return true
 	if modal::named(n, "dm-sort-btn"): toggle_dm_sort(s, page::el("dm-sort-btn")); return true
 	if modal::named(n, "sub-channel-panel-btn"): open_sub_panel(s); return true
@@ -434,19 +429,15 @@ click(s core::Srv&, n int) bool:
 		return true
 	if modal::named(n, "sub-panel-modal"):
 		if modal::named(n, "sub-panel-close-btn"): modal::close("sub-panel-modal"); return true
-		cb := dom::up_cls(n, "subp-cb")
-		if cb != 0:
-			cc := dom::attrv(cb, "data-subp-code")
-			muted := !dom::hasattr(cb, "checked")
-			if core::coded(s, 0, cc) != muted: core::codeflip(s, 0, cc)
-			render_sub_panel(s); s.rev += 1
-			return true
 		tile := dom::up_cls(n, "sub-panel-tile")
-		if tile != 0 && dom::up_cls(n, "sub-panel-toggle") == 0:
-			cc := vfmt::cp(dom::attrv(tile, "data-subp-code"))
-			modal::close("sub-panel-modal")
-			core::enter(s, cc[..])
-			return true
+		if n == page::el("sub-panel-modal"): modal::close("sub-panel-modal"); return true
+		if tile == 0: return true
+		cc := str(dom::attrv(tile, "data-code")); k := core::find_chan(s, cc[..])
+		if k < 0: return true
+		if dom::up_cls(n, "sub-panel-toggle") == 0: modal::close("sub-panel-modal"); core::enter(s, cc[..]); return true
+		if dom::up_cls(n, "subp-cb") == 0: return true
+		panels::toast(page::t1(if core::coded(s, 0, cc[..]) { "channels.subscribed_to" } else { "channels.unsubscribed_from" }, "name", s.chans[k].name[..])[..], "success")
+		core::codeflip(s, 0, cc[..]); render_sub_panel(s); s.rev += 1
 		return true
 	if modal::named(n, "hidden-channels-modal"):
 		if modal::named(n, "hidden-channels-close-btn"): modal::close("hidden-channels-modal"); return true
@@ -462,45 +453,49 @@ click(s core::Srv&, n int) bool:
 			return true
 		return true
 	if modal::named(n, "organize-modal"):
-		if modal::named(n, "organize-done-btn") || modal::named(n, "organize-back-btn"): modal::close("organize-modal"); return true
+		if modal::named(n, "organize-done-btn") || n == page::el("organize-modal"): modal::close("organize-modal"); s.rev += 1; return true
+		if modal::named(n, "organize-back-btn"): open_org(s, "", true); return true
 		if modal::named(n, "organize-move-up"): org_move(s, -1); return true
 		if modal::named(n, "organize-move-down"): org_move(s, 1); return true
 		if modal::named(n, "organize-set-tag"):
-			traw := hin::value(page::el("organize-tag-input"))
-			org_tag(s, vfmt::trim(traw[..]))
+			traw := hin::value(page::el("organize-tag-input")); tag := vfmt::trim(traw[..])
+			if tag.len > 0: org_tag(s, tag)
 			return true
-		if modal::named(n, "organize-remove-tag"): org_tag(s, ""); return true
-		it := modal::owner(n, "data-org-code")
+		if modal::named(n, "organize-remove-tag"): hin::setvalue(page::el("organize-tag-input"), ""); org_tag(s, ""); return true
+		it := dom::up_cls(n, "organize-item"); head := dom::up_cls(n, "organize-tag-header")
 		if it != 0:
-			SEL = vfmt::cp(dom::attrv(it, "data-org-code"))
+			SEL = vfmt::cp(dom::attrv(it, "data-code")); SELTAG.clear()
 			k := core::find_chan(s, SEL[..])
 			hin::setvalue(page::el("organize-tag-input"), if k >= 0 { s.chans[k].cat[..] } else { "" })
 			render_org(s)
-			return true
+		else if head != 0 && dom::up_cls(n, "tag-sort-select") == 0:
+			SELTAG = vfmt::cp(dom::attrv(head, "data-tag-key")); SEL.clear()
+			hin::setvalue(page::el("organize-tag-input"), "")
+			render_org(s)
 		return true
 	if modal::named(n, "dm-organize-modal"):
-		if modal::named(n, "dm-organize-done-btn"): modal::close("dm-organize-modal"); return true
+		if modal::named(n, "dm-organize-done-btn") || n == page::el("dm-organize-modal"): modal::close("dm-organize-modal"); s.rev += 1; return true
 		if modal::named(n, "dm-organize-move-up"): dm_move(s, -1); return true
 		if modal::named(n, "dm-organize-move-down"): dm_move(s, 1); return true
 		if modal::named(n, "dm-organize-set-tag"):
 			traw := hin::value(page::el("dm-organize-tag-input"))
-			if DMSEL.len > 0: dm_tag_set(s, DMSEL[..], vfmt::trim(traw[..])); render_dm_org(s); s.rev += 1
+			if DMSEL.len > 0 && vfmt::trim(traw[..]).len > 0: dm_tag_set(s, DMSEL[..], vfmt::trim(traw[..])); render_dm_org(s); s.rev += 1
 			return true
 		if modal::named(n, "dm-organize-remove-tag"):
-			if DMSEL.len > 0: dm_tag_set(s, DMSEL[..], ""); render_dm_org(s); s.rev += 1
+			if DMSEL.len > 0: dm_tag_set(s, DMSEL[..], ""); hin::setvalue(page::el("dm-organize-tag-input"), ""); render_dm_org(s); s.rev += 1
 			return true
-		it := modal::owner(n, "data-dmorg-code")
+		it := dom::up_cls(n, "organize-item")
 		if it != 0:
-			DMSEL = vfmt::cp(dom::attrv(it, "data-dmorg-code"))
+			DMSEL = vfmt::cp(dom::attrv(it, "data-code"))
 			hin::setvalue(page::el("dm-organize-tag-input"), dm_tag_of(s, DMSEL[..])[..])
 			render_dm_org(s)
 			return true
 		return true
 	if modal::named(n, "channel-manager-modal"):
 		if ACK >= 0 || OWNER[..] != cm_owner(s)[..]: return true
-		if modal::named(n, "cm-cancel"): modal::close("channel-manager-modal"); return true
+		if modal::named(n, "cm-cancel") || n == page::el("channel-manager-modal"): cm_close(); return true
 		if modal::named(n, "cm-save"): cm_save(s); render_cm(s); return true
-		if modal::named(n, "cm-sorting"): modal::close("channel-manager-modal"); open_org(s, "", true); return true
+		if modal::named(n, "cm-sorting"): cm_sort(s); return true
 		if modal::named(n, "cm-select-shown"): cm_all(vfmt::lower(vfmt::trim(hin::value(page::el("cm-filter"))[..]))[..]); render_cm(s); return true
 		if modal::named(n, "cm-clear"): CMSEL.clear(); render_cm(s); return true
 		if modal::named(n, "cm-tag-apply") || modal::named(n, "cm-tag-remove"):
@@ -701,14 +696,12 @@ changed(s core::Srv&, n int) bool:
 	if id == "new-channel-forum" || id == "new-channel-calendar":
 		if dom::hasattr(n, "checked"): page::noattr(page::el(if id == "new-channel-forum" { "new-channel-calendar" } else { "new-channel-forum" }), "checked")
 		return true
-	if id == "organize-global-sort":
-		v := hin::value(n)
-		net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"channel_sort_mode\",\"value\":", core::jq(v[..])[..], "}")[..])
-		render_org(s); s.rev += 1; return true
-	if id == "organize-cat-sort":
-		CSORT = hin::value(n)
-		net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"channel_cat_sort\",\"value\":", core::jq(CSORT[..])[..], "}")[..])
-		render_org(s); s.rev += 1; return true
+	if id == "organize-global-sort": v := hin::value(n); chord::setmode(s, PCODE[..], v[..]); render_org(s); return true
+	if id == "organize-cat-sort" || dom::iscls(n, "tag-sort-select"):
+		v := hin::value(n); p ~= chord::plan(s, PCODE[..])
+		if id.len > 0: chord::keep(s, p, "sort", v[..]); s.rev += 1
+		else: chord::settag(s, p, str(dom::attrv(n, "data-tag"))[..], chord::modeof(v[..]))
+		render_org(s); return true
 	if id == "dm-organize-sort":
 		v := hin::value(n)
 		dm_mode_set(s,v[..]); render_dm_org(s); return true
@@ -730,3 +723,67 @@ tagset(s core::Srv&, id const byte[:], parent const byte[:], out byte[>..][>..]&
 		seen.push(l); out.push(vfmt::cp(t[..]))
 		j ~= out.len - 1
 		while j > 0 && vfmt::lower(out[j][..])[..] < vfmt::lower(out[j - 1][..])[..]: swap(out[j], out[j - 1]); j -= 1
+SELTAG byte[>..] ~= []
+org_rows(s core::Srv&, p chord::Plan&) chord::Row[>..]:
+	o chord::Row[>..] ~= []
+	for k org_list(s): o.push(chord::row(s, k))
+	chord::arrange(o, p)
+	o
+org_cats(rows chord::Row[>..]&, p chord::Plan&) byte[>..][>..]:
+	o ~= chord::heads(rows, p, false)
+	for i o.len: if o[i].len == 0: o[i] = str(chord::LOOSE)
+	o
+able(id const byte[:], on bool):
+	el := page::el(id)
+	if el == 0: return
+	if on: dom::unset(el, "disabled")
+	else: dom::setattr(el, "disabled", "")
+	dom::DIRTY = 1
+suggest(s core::Srv&, id const byte[:], list const byte[:]):
+	tags byte[>..][>..] ~= []; o ~= str("")
+	tagset(s, id, "", tags)
+	for i tags.len: o.append(str("<option value=\"", vfmt::e(tags[i][..])[..], "\"></option>")[..])
+	page::fill(page::el(list), o[..])
+org_at(s core::Srv&, rows chord::Row[>..]&, cats byte[>..][>..]&) int, int:
+	if SELTAG.len > 0: at := chord::spot(cats, SELTAG[..]); return at, cats.len
+	x ~= -1; n ~= 0; at ~= -1
+	for i rows.len: if s.chans[rows[i].k].code[..] == SEL[..]: x = i
+	if x < 0 || rows[x].m != 0: return -1, 0
+	for i rows.len:
+		if !chord::same(rows[i].cat[..], rows[x].cat[..]): continue
+		if i == x: at = n
+		n += 1
+	return at, n
+org_cat(s core::Srv&, p chord::Plan&, cats byte[>..][>..]&): chord::catorder(s, p, cats); hin::setvalue(page::el("organize-cat-sort"), "manual"); render_org(s)
+org_drag(s core::Srv&, from const byte[:], over const byte[:], low bool):
+	p ~= chord::plan(s, PCODE[..]); rows ~= org_rows(s, p); cats ~= org_cats(rows, p)
+	x := chord::spot(cats, from); y := chord::spot(cats, over)
+	if x < 0 || y < 0 || x == y: return
+	chord::slide(cats, x, y, low); org_cat(s, p, cats)
+double(s core::Srv&, n int) bool:
+	it := dom::up_cls(n, "organize-item")
+	if it == 0 || !SRVL || !dom::iscls(it, "organize-has-subs") || !modal::named(n, "organize-modal"): return false
+	open_org(s, str(dom::attrv(it, "data-code"))[..], false); true
+entry(s core::Srv&):
+	w ~= vmsg::me(s); may ~= vmsg::has(w, "create_channel")
+	for i s.chans.len: if !may && !s.chans[i].dm && find(s.chans[i].js[..], "canManageSubs") >= 0: d json::Doc ~= json::Doc{}; r, e := json::parse(s.chans[i].js[..], d); may = r >= 0 && (core::gb(d, r, "canManageSubs") || core::gi(d, r, "canManageSubs") == 1)
+	if may: cm_open(s, "")
+	else: open_org(s, "", true)
+arrange(s core::Srv&, on bool): chord::ARRANGE = on; view::redo(0); s.rev += 1
+cm_close():
+	n ~= 0
+	for i ROWS.len: if dirty(i): n += 1
+	if n == 0: modal::close("channel-manager-modal"); return
+	ctl::ask(75, 0, page::tr("modals.common.confirm")[..], page::tr("channel_manager.discard_confirm")[..], page::tr("modals.common.confirm")[..], false)
+cm_sort(s core::Srv&):
+	up ~= -1; many ~= false
+	for i ROWS.len:
+		if dirty(i): ERR = page::tr("channel_manager.save_first"); render_cm(s); return
+		if picked(i): many = many || (up >= 0 && up != ROWS[i].parent); up = ROWS[i].parent
+	modal::close("channel-manager-modal")
+	k ~= -1
+	if !many && up > 0: for i s.chans.len: if s.chans[i].id == up: k = i
+	open_org(s, (if k >= 0 { copy(s.chans[k].code) } else { str("") })[..], k < 0)
+confirmed(s core::Srv&, kind int):
+	if kind == 75: ROWS.clear(); modal::close("channel-manager-modal"); return
+	tzm::put(s, "channel_order", ""); s.rev += 1

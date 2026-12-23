@@ -9,6 +9,9 @@ use modals
 use vmsg
 use panels
 use md
+use ctl
+use gate
+use dnd
 use json
 SIG byte[>..] ~= []
 REMOVE ~= -1
@@ -37,11 +40,11 @@ html(a app::App&) byte[>..]:
 		if i == a.at || a.srv[i].base.len == 0: continue
 		nm := label(a.srv[i])
 		up := vmsg::initial(nm[..])
-		o.append(str("<div class=\"server-icon remote\" data-idx=\"", i, "\" data-haven-base=\"", hash(a.srv[i].base[..]) as int, "\" title=\"", vfmt::e(nm[..])[..], "\"><span class=\"server-icon-text\">", vfmt::e(up[..])[..], "</span><span class=\"server-status-dot ", tone(a.srv[i])[..], "\"></span><button class=\"server-remove\" title=\"", vfmt::e(page::tr("servers.remove")[..])[..], "\">&times;</button></div>")[..])
+		o.append(str("<div class=\"server-icon remote\" draggable=\"true\" data-url=\"", vfmt::e(a.srv[i].base[..])[..], "\" data-idx=\"", i, "\" data-haven-base=\"", hash(a.srv[i].base[..]) as int, "\" title=\"", vfmt::e(nm[..])[..], "\"><span class=\"server-icon-text\">", vfmt::e(up[..])[..], "</span><span class=\"server-status-dot ", tone(a.srv[i])[..], "\"></span><button class=\"server-remove\" title=\"", vfmt::e(page::tr("servers.remove")[..])[..], "\">&times;</button></div>")[..])
 	o
 draw(a app::App&):
 	list := page::el("server-list")
-	if list == 0: return
+	if list == 0 || dnd::held(): return
 	k ~= a.at * 1000003 + a.srv.len
 	for i a.srv.len:
 		let sv .= a.srv[i]
@@ -58,7 +61,9 @@ draw(a app::App&):
 		SIG.clear()
 	if SIG[..] == h[..]: return
 	SIG = h
+	if page::el("home-server") != 0 && dom::inside(page::el("home-server"), w): dom::detach(page::el("home-server"))
 	page::fill(w, h[..])
+	seat(a)
 	dom::DIRTY = 1
 add(a app::App&):
 	if EDIT >= 0 && EDIT < a.srv.len:
@@ -167,3 +172,35 @@ known(a app::App&, n int) bool:
 	v := hin::value(n)
 	for i a.srv.len: if a.srv[i].base.len > 0 && a.srv[i].base[..] == v[..] && modal::val("add-server-name-input").len == 0: modal::put("add-server-name-input", label(a.srv[i])[..])
 	true
+seat(a app::App&):
+	home := page::el("home-server"); w := page::el("native-remote-servers"); bar := page::el("server-bar"); line := if bar != 0 { dom::firstcls(bar, "server-separator") } else { 0 }
+	if home == 0 || w == 0 || line == 0: return
+	dom::detach(home)
+	if a.srv[a.at].base.len == 0:
+		dom::before(dom::NODES[line].up as int, home, line); page::noattr(line, "hidden"); page::noattr(home, "data-url"); page::noattr(home, "draggable"); return
+	at ~= dom::NODES[w].first as int
+	while at != 0:
+		k, ok := parse_int(dom::attrv(at, "data-idx"))
+		if ok && k > a.at: break
+		at = dom::NODES[at].next as int
+	dom::before(w, home, at)
+	page::attr(line, "hidden", ""); page::attr(home, "data-url", a.srv[a.at].base[..]); page::attr(home, "draggable", "true"); page::attr(home, "data-idx", str(a.at)[..])
+shift(a app::App&, want int[>..]&) bool:
+	slots ~= copy(want); perm int[>..] ~= []; same ~= true; here := a.at
+	if slots.len < 2: return false
+	sort(slots[..]) { x,y => x < y }
+	for i slots.len: if slots[i] < 0 || slots[i] >= a.srv.len || (i > 0 && slots[i] == slots[i - 1]): return false
+	for i a.srv.len: perm.push(i)
+	for i want.len: perm[slots[i]] = want[i]; same = same && slots[i] == want[i]
+	if same: return false
+	for i perm.len:
+		j ~= perm[i]
+		while j < i: j = perm[j]
+		if j != i: swap(a.srv[i], a.srv[j])
+	for i perm.len: if perm[i] == here: a.at = i
+	true
+reorder(a app::App&, want int[>..]&):
+	if !shift(a, want): return
+	ctl::SERVER = a.at; LAST_P = -1; SIG.clear()
+	app::save(a); gate::SYNC.clear(); gate::SSTEP = 0; gate::FORCE = true; gate::sync(a, false)
+	if modal::isopen("manage-servers-modal"): manage(a)

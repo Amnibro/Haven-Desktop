@@ -28,24 +28,19 @@ use modals
 use dmm
 use frm
 use org
+use chord
+use dnd
 use safe
 use thn
 PROBE ~= 0
 MIX byte[>..] ~= []
-FOLD byte[>..][>..] ~= []
 LAST byte[>..][>..] ~= []
 SHOWN byte[>..] ~= []
 CAT byte[>..] ~= []
-folded(key const byte[:]) bool:
-	for i FOLD.len: if FOLD[i][..] == key: return true
-	false
-fold(key const byte[:]):
-	for i FOLD.len:
-		if FOLD[i][..] == key:
-			remove_at(FOLD, i)
-			return
-	FOLD.push(vfmt::cp(key))
+folded(s core::Srv&, key const byte[:]) bool: prefs::get(s, str("fold.", hash(key))[..], "0")[..] == "1"
+fold(s core::Srv&, key const byte[:]): prefs::set(s, str("fold.", hash(key))[..], if folded(s, key) { "0" } else { "1" }); s.rev += 1
 put(slot int, id const byte[:], html const byte[:], extend bool = false) bool:
+	if slot < 2 && dnd::held(): return false
 	while LAST.len <= slot: LAST.push(vfmt::cp(""))
 	if LAST[slot][..] == html: return false
 	n := page::el(id); size := LAST[slot].len
@@ -76,46 +71,12 @@ message(id int) int:
 	if id <= 0 { 0 } else { seek(page::el("messages"), "data-msg-id", str(id)[..]) }
 tr(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
 jn(d json::Doc&, n int, k const byte[:]) int: core::gi(d, n, k)
-before(a const byte[:], b const byte[:]) bool:
-	x := vfmt::lower(a)
-	y := vfmt::lower(b)
-	for i min(x.len, y.len): if x[i] != y[i]: return x[i] < y[i]
-	x.len < y.len
-struct Row { k int = 0, pos int = 0, id int = 0, latest int = 0, sort int = 0, cat byte[>..] = [], name byte[>..] = [] }
-row(s core::Srv&, k int) Row:
-	d json::Doc ~= json::Doc{}
-	root, err := json::parse(s.chans[k].js[..], d)
-	Row{k: k, pos: s.chans[k].pos, id: s.chans[k].id, latest: jn(d, root, "latestMessageId"), sort: jn(d, root, "sort_alphabetical"), cat: s.chans[k].cat, name: s.chans[k].name}
-rank(mode int, a Row&, b Row&) bool:
-	if mode == 1: return before(a.name[..], b.name[..])
-	if mode == 2: return a.id > b.id
-	if mode == 3: return a.id < b.id
-	if mode == 4: return a.latest > b.latest
-	if a.pos != b.pos: return a.pos < b.pos
-	before(a.name[..], b.name[..])
-modeof(name const byte[:]) int: if name == "alpha" { 1 } else if name == "created" { 2 } else if name == "oldest" { 3 } else if name == "dynamic" { 4 } else { 0 }
-order(list Row[>..]&, mode int, catsort const byte[:], untaggedlast bool):
-	for i 1..list.len:
-		j ~= i
-		while j > 0 && ahead(list[j], list[j - 1], mode, catsort, untaggedlast):
-			t := copy(list[j])
-			list[j] = copy(list[j - 1])
-			list[j - 1] = t
-			j -= 1
-ahead(a Row&, b Row&, mode int, catsort const byte[:], untaggedlast bool) bool:
-	x := vfmt::lower(a.cat[..])
-	y := vfmt::lower(b.cat[..])
-	if x[..] != y[..]:
-		if x.len == 0: return !untaggedlast
-		if y.len == 0: return untaggedlast
-		return if catsort == "za" { before(b.cat[..], a.cat[..]) } else { before(a.cat[..], b.cat[..]) }
-	rank(mode, a, b)
 mayvoice(s core::Srv&, w vmsg::Me&) bool: vmsg::has(w, "use_voice")
 shush(s core::Srv&) bool:
 	d json::Doc ~= json::Doc{}
 	r, e := json::parse(s.settings[..], d)
 	r >= 0 && core::gs(d, r, "hide_disabled_channel_badges")[..] == "true"
-item(s core::Srv&, k int, sub bool, parent int, w vmsg::Me&, kids bool, hide bool, tag const byte[:], cat const byte[:], pcode const byte[:]) byte[>..]:
+item(s core::Srv&, k int, sub bool, parent int, w vmsg::Me&, kids const int[:], hide bool, tag const byte[:], cat const byte[:], pcode const byte[:]) byte[>..]:
 	let c .= s.chans[k]
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(c.js[..], d)
@@ -139,10 +100,11 @@ item(s core::Srv&, k int, sub bool, parent int, w vmsg::Me&, kids bool, hide boo
 	if tag.len > 0: o.append(str(" data-sub-tag=\"", vfmt::e(tag)[..], "\"")[..])
 	if cat.len > 0: o.append(str(if sub { " data-cat-sub-group=\"" } else { " data-cat-group=\"" }, vfmt::e(cat)[..], "\"")[..])
 	o.append(" draggable=\"true\"")
-	if hide: o.append(" style=\"display:none\"")
+	if hide || (jn(d, root, "is_nsfw") != 0 && c.code[..] != s.cur[..] && prefs::get(s, "ctl.hide-nsfw-channels", "0")[..] == "1"): o.append(" style=\"display:none\"")
 	o.push('>')
-	o.append(str("<span class=\"channel-tree-slot\">", if kids { str("<span class=\"channel-collapse-arrow", if folded(str("sub:", c.code)[..]) { " collapsed" } else { "" }, "\" title=\"", tr("channels.expand_collapse")[..], "\">▾</span>") } else { str("") }, "</span>", if sub { str("<span class=\"channel-tree-indent tree-depth-", if tag.len > 0 { "2" } else { "1" }, "\"></span>") } else { str("") })[..])
-	o.append(str("<span class=\"channel-hash\">", mark, "</span><span class=\"channel-name\">", vfmt::e(c.name[..])[..], "</span>")[..])
+	shut := kids.len > 0 && folded(s, str("sub:", c.code)[..]); inner := chord::inner(s, kids, shut, 0); gone := core::gs(d, root, "expires_at")
+	o.append(str("<span class=\"channel-tree-slot\">", if kids.len > 0 { str("<span class=\"channel-collapse-arrow", if shut { " collapsed" } else { "" }, "\" title=\"", tr("channels.expand_collapse")[..], "\">▾</span>") } else { str("") }, "</span>", if sub { str("<span class=\"channel-tree-indent tree-depth-", if tag.len > 0 { "2" } else { "1" }, "\"></span>") } else { str("") })[..])
+	o.append(str("<span class=\"channel-hash\"", if gone.len > 0 { str(" title=\"", vfmt::e(page::t1("channels.temporary_expires", "date", tstamp::fmtdt(tstamp::parse_iso(gone[..]))[..])[..]), "\"") } else { str("") }, ">", mark, "</span><span class=\"channel-name\">", vfmt::e(c.name[..])[..], "</span>")[..])
 	if badges.len > 0: o.append(str("<span class=\"channel-indicators\" style=\"margin-left:auto;display:flex;gap:2px;align-items:center;flex-shrink:0\">", badges[..], "</span>")[..])
 	live := core::in_call(s) && s.call[0].code[..] == c.code[..]
 	if c.voice && laykey(s)[..] == "ChromeLayout" && mayvoice(s, w):
@@ -150,9 +112,10 @@ item(s core::Srv&, k int, sub bool, parent int, w vmsg::Me&, kids bool, hide boo
 		o.append(str("<button type=\"button\" class=\"channel-join-voice", if live { " is-live is-leave" } else { "" }, "\" data-join-voice=\"", vfmt::e(c.code[..])[..], "\" title=\"", label[..], "\" aria-label=\"", label[..], "\">", if live { "📞" } else { "🎤" }, "</button>")[..])
 	if c.vc > 0: o.append(str("<span class=\"channel-voice-indicator\"><span class=\"voice-icon\">🔊</span>", c.vc, "</span>")[..])
 	o.append(str("<button class=\"channel-more-btn\" title=\"", tr("channels.channel_options")[..], "\">⋯</button>")[..])
-	if c.unread > 0 && c.code[..] != s.cur[..]: o.append(str("<span class=\"channel-badge", if ann { " announcement-badge" } else { "" }, "\">", if c.unread > 99 { str("99+") } else { str(c.unread) }, "</span>")[..])
+	if c.unread > 0 && c.code[..] != s.cur[..]: o.append(str("<span class=\"channel-badge", if ann { " announcement-badge" } else { "" }, if c.ment > 0 { " mention-badge\">@" } else { "\">" }, if c.unread > 99 { str("99+") } else { str(c.unread) }, "</span>")[..])
+	if shut: o.append(inner[..])
 	if c.fu > 0 && c.forum && (c.unread <= 0 || c.code[..] == s.cur[..]) && !c.dm && !core::coded(s, 0, c.code[..]): o.append(str("<span class=\"channel-forum-dot\" title=\"", vmsg::tr("forum.sidebar_unread"), "\"></span>")[..])
-	o.append(str(thn::marks(s, c.code[..], c.forum), "</div>", invoice(s, k))[..])
+	o.append(str(thn::marks(s, c.code[..], c.forum), if shut { "" } else { inner[..] }, "</div>", invoice(s, k))[..])
 	o
 invoice(s core::Srv&, k int) byte[>..]:
 	let c .= s.chans[k]
@@ -167,70 +130,53 @@ channels(s core::Srv&) byte[>..]:
 	w ~= vmsg::me(s)
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(s.settings[..], d)
-	mode := modeof(core::gs(d, root, "channel_sort_mode")[..])
-	catsort := core::gs(d, root, "channel_cat_sort")
-	parents Row[>..] ~= []
-	subs Row[>..] ~= []
+	p ~= chord::plan(s, ""); mine ~= chord::own(s)
+	parents chord::Row[>..] ~= []
+	subs chord::Row[>..] ~= []
 	for i s.chans.len:
 		if s.chans[i].dm: continue
-		if s.chans[i].parent != 0: subs.push(row(s, i))
-		else if core::subshows(s, i): parents.push(row(s, i))
-	order(parents, mode, catsort[..], true)
-	cats byte[>..][>..] ~= []
-	for i parents.len:
-		seen ~= false
-		for k cats.len: if vfmt::lower(cats[k][..])[..] == vfmt::lower(parents[i].cat[..])[..]: seen = true
-		if !seen: cats.push(vfmt::cp(parents[i].cat[..]))
-	for i 1..cats.len:
-		j ~= i
-		while j > 0 && (cats[j].len == 0 || (cats[j - 1].len > 0 && (if catsort[..] == "za" { before(cats[j - 1][..], cats[j][..]) } else { before(cats[j][..], cats[j - 1][..]) }))):
-			t := copy(cats[j])
-			cats[j] = copy(cats[j - 1])
-			cats[j - 1] = t
-			j -= 1
-	mine := prefs::get(s, "ctl.category-layout-select", "")
-	tabs := mine[..] == "tabs" || (mine[..] != "list" && core::gs(d, root, "category_layout") == "tabs")
+		if s.chans[i].parent != 0: subs.push(chord::row(s, i))
+		else if core::subshows(s, i): parents.push(chord::row(s, i))
+	chord::arrange(parents, p); chord::mine(s, parents, mine)
+	cats ~= chord::heads(parents, p, true); chord::minecats(cats, mine)
+	layout := prefs::get(s, "ctl.category-layout-select", "")
+	tabs := layout[..] == "tabs" || (layout[..] != "list" && core::gs(d, root, "category_layout") == "tabs")
 	sj := str(core::gs(d, root, "category_short_names"))
 	sd json::Doc ~= json::Doc{}
 	sr, se := json::parse(sj[..], sd)
 	heads byte[>..] ~= []
-	o byte[>..] ~= []
+	o ~= if tabs { str("") } else { chord::bar(s) }
 	for c cats.len:
-		key := str("cat:", vfmt::lower(cats[c][..]))
-		shut := cats[c].len > 0 && folded(key[..])
+		shut := cats[c].len > 0 && folded(s, str("cat:", vfmt::lower(cats[c][..]))[..])
 		if cats[c].len > 0:
-			total ~= 0
+			all int[>..] ~= []
 			for i parents.len:
-				if vfmt::lower(parents[i].cat[..])[..] != vfmt::lower(cats[c][..])[..]: continue
-				total += s.chans[parents[i].k].unread
-				for x subs.len: if s.chans[subs[x].k].parent == parents[i].id: total += s.chans[subs[x].k].unread
-			bubble := if shut && total > 0 { str("<span class=\"channel-badge channel-badge-bubble cat-unread-badge\" style=\"margin-left:auto\">", if total > 99 { str("99+") } else { str(total) }, "</span>") } else { str("") }
+				if !chord::same(parents[i].cat[..], cats[c][..]): continue
+				all.push(parents[i].k)
+				for x subs.len: if s.chans[subs[x].k].parent == parents[i].id: all.push(subs[x].k)
 			short := if shut && sr >= 0 { str(core::gs(sd, sr, vfmt::lower(cats[c][..])[..])) } else { str("") }
 			shown := if short.len > 0 { vfmt::cp(short[..]) } else { vfmt::cp(cats[c][..]) }
 			title := if short.len > 0 { vfmt::e(cats[c][..]) } else { str("") }
-			head := str("<h5 class=\"section-label category-label cat-pill\" data-category=\"", vfmt::e(cats[c][..])[..], "\" title=\"", title[..], "\" style=\"padding:10px 12px 4px;font-size:0.7rem;text-transform:uppercase;letter-spacing:0.05em;opacity:0.5;user-select:none;cursor:pointer;display:flex;align-items:center;gap:4px\" data-short-name-menu=\"1\" draggable=\"true\"><span class=\"cat-collapse-arrow", if shut { " collapsed" } else { "" }, "\">▾</span><span class=\"cat-name\">", vfmt::e(shown[..])[..], "</span>", bubble[..], "</h5>")
+			head := str("<h5 class=\"section-label category-label cat-pill\" data-category=\"", vfmt::e(cats[c][..])[..], "\" title=\"", title[..], "\" style=\"padding:10px 12px 4px;font-size:0.7rem;text-transform:uppercase;letter-spacing:0.05em;opacity:0.5;user-select:none;cursor:pointer;display:flex;align-items:center;gap:4px\" data-short-name-menu=\"1\" draggable=\"true\"><span class=\"cat-collapse-arrow", if shut { " collapsed" } else { "" }, "\">▾</span><span class=\"cat-name\">", vfmt::e(shown[..])[..], "</span>", chord::inner(s, all[..], shut, 1), "</h5>")
 			if tabs: heads.append(head[..])
 			else: o.append(head[..])
 		for i parents.len:
-			if vfmt::lower(parents[i].cat[..])[..] != vfmt::lower(cats[c][..])[..]: continue
-			kids Row[>..] ~= []
-			for x subs.len: if s.chans[subs[x].k].parent == parents[i].id: kids.push(subs[x])
-			order(kids, parents[i].sort, "az", true)
-			let p .= s.chans[parents[i].k]
-			none byte[>..] ~= []
-			o.append(item(s, parents[i].k, false, 0, w, kids.len > 0, shut, none[..], cats[c][..], none[..])[..])
-			tagged ~= false
-			for x kids.len: if kids[x].cat.len > 0: tagged = true
-			last byte[>..] ~= []
+			if !chord::same(parents[i].cat[..], cats[c][..]): continue
+			kids chord::Row[>..] ~= []; under int[>..] ~= []
+			for x subs.len: if s.chans[subs[x].k].parent == parents[i].id: kids.push(copy(subs[x])); under.push(subs[x].k)
+			let q .= s.chans[parents[i].k]
+			o.append(item(s, parents[i].k, false, 0, w, under[..], shut, "", cats[c][..], "")[..])
+			if kids.len == 0: continue
+			kp ~= chord::plan(s, q.code[..]); chord::arrange(kids, kp)
+			tagged := chord::tagged(kids); buried := shut || folded(s, str("sub:", q.code)[..]); closed ~= false; tag ~= str("")
 			for x kids.len:
-				tag := if kids[x].cat.len > 0 { vfmt::cp(kids[x].cat[..]) } else { page::tr("channels.untagged") }
-				tkey := str("tag:", p.code, ":", tag)
-				gone := shut || folded(str("sub:", p.code)[..])
-				if tagged && (x == 0 || vfmt::lower(kids[x].cat[..])[..] != vfmt::lower(last[..])[..]):
-					o.append(str("<div class=\"sub-channel-item sub-tag-label\" data-parent-id=\"", parents[i].id, "\" data-parent-code=\"", vfmt::e(p.code[..])[..], "\" data-tag-name=\"", vfmt::e(tag[..])[..], "\"", if gone { " style=\"display:none\"" } else { "" }, "><span class=\"channel-tree-slot\"></span><span class=\"channel-tree-indent tree-depth-1\"></span><span class=\"cat-collapse-arrow", if folded(tkey[..]) { " collapsed" } else { "" }, "\">▾</span><span>", vfmt::e(tag[..])[..], "</span></div>")[..])
-				last = vfmt::cp(kids[x].cat[..])
-				o.append(item(s, kids[x].k, true, parents[i].id, w, false, gone || (tagged && folded(tkey[..])), if tagged { tag[..] } else { none[..] }, cats[c][..], p.code[..])[..])
-	if tabs && heads.len > 0: o = str("<div class=\"category-tabs\">", heads[..], "</div>", o[..])
+				if tagged && (x == 0 || !chord::same(kids[x].cat[..], kids[x - 1].cat[..])):
+					tag = if kids[x].cat.len > 0 { vfmt::cp(kids[x].cat[..]) } else { page::tr("channels.untagged") }
+					closed = folded(s, str("tag:", q.code, ":", tag)[..]); held int[>..] ~= []
+					for y kids.len: if chord::same(kids[y].cat[..], kids[x].cat[..]): held.push(kids[y].k)
+					o.append(str("<div class=\"sub-channel-item sub-tag-label\" data-parent-id=\"", parents[i].id, "\" data-parent-code=\"", vfmt::e(q.code[..])[..], "\" data-tag-name=\"", vfmt::e(tag[..])[..], "\"", if cats[c].len > 0 { str(" data-cat-sub-group=\"", vfmt::e(cats[c][..]), "\"") } else { str("") }, " draggable=\"true\"", if buried { " style=\"display:none\"" } else { "" }, "><span class=\"channel-tree-slot\"></span><span class=\"channel-tree-indent tree-depth-1\"></span><span class=\"cat-collapse-arrow", if closed { " collapsed" } else { "" }, "\">▾</span><span>", vfmt::e(tag[..])[..], "</span>", chord::inner(s, held[..], closed, 2), "</div>")[..])
+				o.append(item(s, kids[x].k, true, parents[i].id, w, [], buried || closed, tag[..], cats[c][..], q.code[..])[..])
+	if tabs: o = str(chord::bar(s), if heads.len > 0 { str("<div class=\"category-tabs\">", heads[..], "</div>") } else { str("") }, o[..])
 	line := "opacity:0.5;cursor:pointer;padding:4px 12px;font-size:0.8rem;display:flex;align-items:center;gap:6px"
 	if w.admin || vmsg::has(w, "create_temp_channel"): o.append(str("<div class=\"channel-item temp-channel-create-btn\" style=\"", line, "\" title=\"", tr("channels.create_temp_channel_title")[..], "\"><span style=\"font-size:0.9rem\">➕</span><span>", tr("channels.create_temp_channel")[..], "</span></div>")[..])
 	away ~= 0
@@ -249,11 +195,11 @@ dms(s core::Srv&) byte[>..]:
 			folded = org::dm_folded(s,tag[..])
 			o.append(str("<div class=\"dm-category-header\" data-category=\"",vfmt::e(tag[..]),"\" style=\"cursor:pointer",if prev.len == 0 { ";opacity:0.5" } else { "" },"\"><span class=\"dm-category-arrow",if folded { " collapsed" } else { "" },"\">▾</span> <span class=\"dm-category-name\">",vfmt::e(title[..]),"</span></div>")[..])
 		let c .= s.chans[row.k]
-		o.append(str("<div class=\"channel-item dm-item",if pinned { " dm-pinned" } else { "" },if c.code[..] == s.cur[..] { " active" } else { "" },"\" data-code=\"",vfmt::e(c.code[..]),"\" draggable=\"true\"",if row.tag.len > 0 { str(" data-dm-tag=\"",vfmt::e(row.tag[..]),"\"") } else { str("") },if folded { " style=\"display:none\"" } else { "" },"><span class=\"channel-hash\">",if c.group { "👥" } else { "@" },"</span><span class=\"channel-name\">",vfmt::e(row.label[..]),"</span>",if pinned { str("<span class=\"dm-pin-mark\" title=\"",tr("channels.dm_pinned_mark"),"\">📌</span>") } else { str("") },if c.vc > 0 { str("<span class=\"channel-voice-indicator\"><span class=\"voice-icon\">📞</span>", c.vc, "</span>") } else { str("") },if c.unread > 0 && c.code[..] != s.cur[..] { str("<span class=\"channel-badge\">",if c.unread > 99 { str("99+") } else { str(c.unread) },"</span>") } else { str("") },"<button class=\"channel-more-btn dm-more-btn\" title=\"",tr("channels.more_options"),"\">⋯</button></div>",invoice(s, row.k))[..])
+		o.append(str("<div class=\"channel-item dm-item",if pinned { " dm-pinned" } else { "" },if c.code[..] == s.cur[..] { " active" } else { "" },"\" data-code=\"",vfmt::e(c.code[..]),"\" draggable=\"true\"",if row.tag.len > 0 { str(" data-dm-tag=\"",vfmt::e(row.tag[..]),"\"") } else { str("") },if folded { " style=\"display:none\"" } else { "" },"><span class=\"channel-hash\">",if c.group { "👥" } else { "@" },"</span><span class=\"channel-name\">",vfmt::e(row.label[..]),"</span>",if pinned { str("<span class=\"dm-pin-mark\" title=\"",tr("channels.dm_pinned_mark"),"\">📌</span>") } else { str("") },if c.vc > 0 { str("<span class=\"channel-voice-indicator\"><span class=\"voice-icon\">📞</span>", c.vc, "</span>") } else { str("") },if c.unread > 0 && c.code[..] != s.cur[..] { str("<span class=\"channel-badge mention-badge\">",if c.unread > 99 { str("99+") } else { str(c.unread) },"</span>") } else { str("") },"<button class=\"channel-more-btn dm-more-btn\" title=\"",tr("channels.more_options"),"\">⋯</button></div>",invoice(s, row.k))[..])
 	o
 dmunread(s core::Srv&) int:
 	n ~= 0
-	for i s.chans.len: if s.chans[i].dm && s.chans[i].code[..] != s.cur[..]: n += s.chans[i].unread
+	for i s.chans.len: if s.chans[i].dm: n += chord::counted(s, i)
 	n
 struct Who { i int = 0, on bool = true, level int = 0, name byte[>..] = [] }
 rowfor(s core::Srv&, u int, w vmsg::Me&, icons bool, after bool) byte[>..]:
@@ -346,7 +292,7 @@ members(s core::Srv&) byte[>..]:
 higher(a Who&, b Who&) bool:
 	if a.on != b.on: return a.on
 	if a.level != b.level: return a.level > b.level
-	before(a.name[..], b.name[..])
+	vfmt::before(a.name[..], b.name[..])
 title(s core::Srv&, k int) byte[>..]:
 	if k < 0: return page::tr("header.select_channel")
 	let c .= s.chans[k]
@@ -410,14 +356,14 @@ topic(s core::Srv&, k int, dm bool, w vmsg::Me&):
 	inner := dom::NODES[bar].first as int
 	page::text(inner, (if text.len > 0 { copy(text) } else { page::tr("channels.topic_placeholder") })[..])
 	page::setstyle(bar, "color", if text.len > 0 { "" } else { "var(--text-muted)" })
-	page::cls(bar, "collapsed", folded("topic"))
+	page::cls(bar, "collapsed", folded(s, "topic"))
 	page::setstyle(bar, "cursor", if edit { "pointer" } else { "default" })
 	page::setstyle(bar, "opacity", if text.len > 0 { "1" } else { "" })
 	page::attr(bar, "title", (if text.len == 0 { vfmt::cp("") } else if edit { page::tr("channels.topic_edit_hint") } else { text })[..])
 	toggle := dom::NODES[inner].next as int
 	if toggle == 0: return
-	page::text(toggle, if folded("topic") { "▾" } else { "▴" })
-	label := page::tr(if folded("topic") { "channels.topic_bar_show" } else { "channels.topic_bar_hide" })
+	page::text(toggle, if folded(s, "topic") { "▾" } else { "▴" })
+	label := page::tr(if folded(s, "topic") { "channels.topic_bar_show" } else { "channels.topic_bar_hide" })
 	page::attr(toggle, "title", label[..])
 	page::attr(toggle, "aria-label", label[..])
 typing(s core::Srv&):
@@ -1863,7 +1809,7 @@ sync(s core::Srv&):
 		startup(s, w); RIGHTS.clear()
 	rights(s, w)
 	theme(s)
-	put(0, "channel-list", channels(s)[..])
+	put(0, "channel-list", channels(s)[..]); page::cls(page::el("channel-list"), "arranging", chord::ARRANGE); page::cls(page::el("arrange-channels-btn"), "active", chord::ARRANGE)
 	has ~= false
 	for i s.chans.len: if s.chans[i].parent != 0 && !s.chans[i].dm: has = true
 	show("sub-channel-panel-btn", has, "")

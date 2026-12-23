@@ -43,6 +43,8 @@ Signed-out screens take the `ctl::front` path, which hands the frame to `gate`.
 | `hv_input`, `input_hook` | Pointer, focus, selection, editing, IME; global shortcuts on Linux |
 | `hv_keep`, `wfill` | Hold the scroll position while content above it changes size; fit panels to a resized window |
 | `page` | Downloads and caches the page, styles, fonts and pictures; `el`, `tr`, `lift`, `trunk`, `render` |
+| `chord` | Channel order: server sort modes, manual group order, per-group modes, a member's own order and nested unread marks. `view`, `org` and `dnd` all sort through it |
+| `dnd` | Drag and drop for channels, categories, sub-channels, direct messages, organize headers and the server bar. `step` runs once a frame. Sidebar and server bar redraws wait until the drop |
 | `crop` | Picture editors for avatars, borders, banners and emoji. Border edits stay a list of steps (crop, move, resize, rotate, opacity, distort) with undo and history. Cropped files go to `crop/` in the data folder |
 | `clips`, `aplay` | Video through an `ffmpeg` child process, voice notes and audio files |
 
@@ -76,7 +78,7 @@ Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the ce
 | Voice | `vcui`, `tiles`, `musui`, `sbx` (soundboard), `snd` |
 | People | `usr`, `pcard`, `prof`, `avt`, `pers`, `bdg`, `ugrp`, `panels` |
 | Settings | `sett`, `sdat`, `look`, `ntf`, `tzm`, `locp` (language picker), `acct`, `modm`, `thm` and `thc` (themes), `ptheme`, `fx`, `fxp` |
-| Channel management | `org`, `chm`, `cfn`, `cmenu`, `ssrv`, `ivl`, `packs` |
+| Channel management | `org` (manage and organize windows), `chord`, `dnd`, `chm`, `cfn`, `cmenu`, `ssrv`, `ivl`, `packs` |
 | Administration | `adm`, `adl`, `adc`, `adt`, `mem`, `ctx` (member actions), `roles`, `perm`, `rac`, `rtool`, `alg`, `mlg`, `rpts`, `amx`, `mgr`, `sadm`, `abk`, `extu`, `impd`, `fry` |
 | Bots and plugins | `bots`, `botm`, `bpart` |
 | Plain interface | `app::tick` with `sheet` and `defs`, used by the phone preview and by `HN_OLD=1` |

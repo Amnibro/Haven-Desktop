@@ -1,0 +1,242 @@
+into dnd.he
+lang he
+namespace dnd
+use std, json, net.http
+
+```he
+use app
+use core
+use hv_dom
+use hv_input
+use page
+use modals
+use modm
+use chord
+use view
+use org
+use dmm
+use thm
+use prefs
+use rail
+use vfmt
+ARM ~= 0
+KIND ~= 0
+SRC ~= 0
+OVER ~= 0
+IND ~= 0
+PAGE ~= 0
+LOW ~= false
+MISS ~= false
+DX ~= 0.0
+DY ~= 0.0
+LX ~= -1.0
+LY ~= -1.0
+AT ~= 0.0
+held() bool:
+	if ARM > 0: MISS = true
+	ARM > 0
+wear() const byte[:]: if KIND == 4 { "org-dragging" } else if KIND == 5 { "dragging" } else if KIND == 6 { "server-dragging" } else { "ch-dragging" }
+sub(n int) bool: dom::iscls(n, "sub-channel-item")
+top(n int) bool: dom::iscls(n, "channel-item") && !sub(n)
+row(n int) int:
+	if KIND == 3: return dom::up_cls(n, "dm-item")
+	if KIND == 4: return dom::up_cls(n, "organize-tag-header")
+	if KIND == 5: return dom::up_cls(n, "manage-server-row")
+	if KIND == 6: return dom::up_cls(n, "server-icon")
+	t ~= dom::up_cls(n, "channel-item")
+	if t == 0: t = dom::up_cls(n, "category-label")
+	if t == 0 { dom::up_cls(n, "sub-tag-label") } else { t }
+home(kind int) int: page::el(if kind < 3 { "channel-list" } else if kind == 3 { "dm-list" } else if kind == 4 { "organize-channel-list" } else if kind == 5 { "manage-servers-list" } else { "server-list" })
+source(a app::App&, n int) int:
+	KIND = 0
+	if !dom::valid(n) || hin::field(n): return 0
+	for k 2..7: if home(k) != 0 && dom::inside(n, home(k)): KIND = k
+	if KIND == 0: return 0
+	if KIND == 2 && chord::ARRANGE: KIND = 1
+	else if KIND == 2 && !chord::sorter(a.srv[a.at]): return 0
+	t := row(n)
+	if t == 0 || (KIND < 4 && !dom::iscls(t, "category-label") && !dom::iscls(t, "sub-tag-label") && dom::attrv(t, "data-code").len == 0): return 0
+	if (KIND == 1 && sub(t)) || (KIND == 6 && dom::attrv(t, "data-url").len == 0): return 0
+	t
+fits(t int) bool:
+	if KIND == 1:
+		if dom::iscls(SRC, "category-label"): return dom::iscls(t, "category-label") || (top(t) && dom::attrv(t, "data-cat-group").len == 0)
+		return top(t) && chord::same(dom::attrv(t, "data-cat-group"), dom::attrv(SRC, "data-cat-group"))
+	if KIND == 6: return dom::attrv(t, "data-url").len > 0
+	if KIND != 2: return true
+	if dom::iscls(SRC, "category-label"): return dom::iscls(t, "category-label")
+	if dom::iscls(dom::NODES[t].up as int, "category-tabs"): return false
+	if dom::iscls(SRC, "sub-tag-label"): return dom::iscls(t, "sub-tag-label") && dom::attrv(t, "data-parent-code") == dom::attrv(SRC, "data-parent-code")
+	if sub(SRC): return sub(t) && dom::attrv(t, "data-parent-id") == dom::attrv(SRC, "data-parent-id")
+	top(t) || dom::iscls(t, "category-label")
+unmark():
+	if OVER != 0 && dom::valid(OVER): for c ["org-drop-above", "org-drop-below", "drag-over-above", "drag-over-below"]: if dom::iscls(OVER, c): page::cls(OVER, c, false); dom::DIRTY = 1
+	OVER = 0
+hover():
+	n, k := hin::under(hin::MX, hin::MY)
+	list := home(KIND)
+	t := if dom::valid(n) && dom::inside(n, list) { row(n) } else { 0 }
+	lined := KIND == 2 || KIND == 3 || KIND == 6
+	if t == 0 || t == SRC || !fits(t):
+		if !lined: unmark()
+		return
+	r := modal::rectof(t); low := hin::MY / hin::SC > (r[1] + r[3]) / 2.0
+	if t == OVER && low == LOW: return
+	unmark(); OVER = t; LOW = low
+	if KIND == 4 || KIND == 5: page::cls(t, if KIND == 4 { if low { "org-drop-below" } else { "org-drop-above" } } else if low { "drag-over-below" } else { "drag-over-above" }, true); dom::DIRTY = 1
+	if !lined: return
+	if IND == 0: IND = dom::element("div"); page::attr(IND, "class", if KIND == 6 { "server-drop-indicator" } else { "ch-drag-indicator" })
+	dom::detach(IND)
+	dom::before(dom::NODES[t].up as int, IND, if low { dom::NODES[t].next as int } else { t })
+	dom::DIRTY = 1
+edge():
+	now := clock(); gone := min(now - AT, 0.1); AT = now
+	if KIND != 2 && KIND != 3: return
+	n, b := hin::scroller(home(KIND))
+	if n == 0: return
+	r := modal::rectof(n); y := hin::MY / hin::SC
+	push := if y < r[1] + 48.0 { 0.0 - min((r[1] + 48.0 - y) / 48.0, 1.0) } else if y > r[3] - 48.0 { min((y - r[3] + 48.0) / 48.0, 1.0) } else { 0.0 }
+	if push != 0.0: hin::scrollby(n, b, push * 1080.0 * gone); LX = -1.0
+codes(list int, cls const byte[:]) byte[>..][>..]:
+	ns int[>..] ~= []; o byte[>..][>..] ~= []
+	modal::all(list, cls, ns)
+	for n ns: if dom::attrv(n, "data-code").len > 0 && (cls != "channel-item" || top(n)): o.push(str(dom::attrv(n, "data-code")))
+	o
+spots(s core::Srv&, list byte[>..][>..]&) int[>..]:
+	o int[>..] ~= []
+	for i list.len: k := core::find_chan(s, list[i][..]); if k >= 0: o.push(k)
+	o
+numbered(s core::Srv&, ks const int[:]):
+	for i ks.len: s.chans[ks[i]].pos = i
+	chord::places(s, ks)
+arranged(s core::Srv&):
+	o ~= chord::Own{on: true}; ns int[>..] ~= []
+	list := home(1); cat := dom::iscls(SRC, "category-label"); from ~= -1; to ~= -1
+	c ~= dom::NODES[list].first as int
+	while c != 0:
+		if dom::iscls(c, "category-tabs"): modal::all(c, "category-label", ns)
+		else: ns.push(c)
+		c = dom::NODES[c].next as int
+	for n ns:
+		label := dom::iscls(n, "category-label")
+		if !label && !top(n): continue
+		key := chord::catkey(dom::attrv(n, if label { "data-category" } else { "data-cat-group" }))
+		if chord::spot(o.cats, key[..]) < 0: o.cats.push(copy(key))
+		if !label: o.keys.push(copy(key)); o.codes.push(str(dom::attrv(n, "data-code")))
+		if !cat && n == SRC: from = o.codes.len - 1
+		if !cat && n == OVER: to = o.codes.len - 1
+	if cat:
+		from = chord::spot(o.cats, dom::attrv(SRC, "data-category"))
+		to = chord::spot(o.cats, if dom::iscls(OVER, "category-label") { dom::attrv(OVER, "data-category") } else { "" })
+	if from < 0 || to < 0 || from == to: return
+	if cat: chord::slide(o.cats, from, to, LOW)
+	else: chord::slide(o.keys, from, to, LOW); chord::slide(o.codes, from, to, LOW)
+	chord::keepown(s, o)
+grouped(s core::Srv&):
+	list := home(2); ns int[>..] ~= []; cats byte[>..][>..] ~= []
+	code := if dom::iscls(SRC, "sub-tag-label") { str(dom::attrv(SRC, "data-parent-code")) } else { str("") }
+	loose := page::tr("channels.untagged")
+	modal::all(list, if code.len > 0 { "sub-tag-label" } else { "category-label" }, ns)
+	for n ns:
+		if code.len == 0: cats.push(str(dom::attrv(n, "data-category"))); continue
+		if dom::attrv(n, "data-parent-code") != code[..]: continue
+		cats.push(if dom::attrv(n, "data-tag-name") == loose[..] { str("") } else { str(dom::attrv(n, "data-tag-name")) })
+	p ~= chord::plan(s, code[..])
+	chord::catorder(s, p, cats)
+nested(s core::Srv&):
+	pid := str(dom::attrv(SRC, "data-parent-id")); code := str(dom::attrv(SRC, "data-code")); up := str(dom::attrv(SRC, "data-parent-code"))
+	ns int[>..] ~= []; ks int[>..] ~= []; first ~= 0; near ~= 0; seen ~= false
+	modal::all(home(2), "sub-channel-item", ns)
+	for n ns:
+		if dom::attrv(n, "data-parent-id") != pid[..]: continue
+		if dom::iscls(n, "sub-tag-label"):
+			if first == 0: first = n
+			if !seen: near = n
+			continue
+		if n == SRC: seen = true
+		k := core::find_chan(s, dom::attrv(n, "data-code"))
+		if k >= 0: ks.push(k)
+	head := if near != 0 { near } else { first }
+	name := if head != 0 { str(dom::attrv(head, "data-tag-name")) } else { str("") }
+	loose := page::tr("channels.untagged")
+	tag := if name[..] == loose[..] { str("") } else { copy(name) }
+	at := core::find_chan(s, code[..]); over := core::find_chan(s, up[..])
+	if at < 0 || over < 0: return
+	if head != 0 && !chord::same(s.chans[at].cat[..], tag[..]): chord::retag(s, code[..], tag[..])
+	numbered(s, ks[..])
+	if chord::sorted(s, over) != 0: chord::setmode(s, up[..], "manual")
+	if head == 0: return
+	p ~= chord::plan(s, up[..]); chord::settag(s, p, tag[..], 0)
+moved(s core::Srv&):
+	list := home(2); code := str(dom::attrv(SRC, "data-code")); tabs := dom::firstcls(list, "category-tabs") != 0
+	near ~= 0; n ~= dom::NODES[SRC].prev as int
+	while n != 0 && near == 0:
+		if (tabs && top(n)) || (!tabs && dom::iscls(n, "category-label")): near = n
+		n = dom::NODES[n].prev as int
+	n = if tabs && near == 0 { dom::NODES[SRC].next as int } else { 0 }
+	while n != 0 && near == 0:
+		if top(n): near = n
+		n = dom::NODES[n].next as int
+	cat := if near == 0 { str("") } else { str(dom::attrv(near, if tabs { "data-cat-group" } else { "data-category" })) }
+	at := core::find_chan(s, code[..])
+	if at < 0: return
+	if !chord::same(s.chans[at].cat[..], cat[..]): chord::retag(s, code[..], cat[..])
+	list2 ~= codes(list, "channel-item")
+	numbered(s, spots(s, list2)[..])
+	prefs::set(s, "org.mode", "manual"); chord::share(s, "channel_sort_mode", "manual")
+	p ~= chord::plan(s, ""); chord::settag(s, p, cat[..], 0)
+chatted(s core::Srv&):
+	order ~= codes(home(3), "dm-item"); pins ~= dmm::codes(s); out byte[>..][>..] ~= []
+	org::store_order(s, spots(s, order)[..]); org::dm_mode_set(s, "manual")
+	for i order.len: if chord::has(pins, order[i][..]): out.push(copy(order[i]))
+	for i pins.len: if !chord::has(out, pins[i][..]): out.push(copy(pins[i]))
+	was := chord::jlist(pins); now := chord::jlist(out)
+	if was[..] != now[..]: thm::save(s, "pinned_dms", now[..])
+listed(cls const byte[:]) int[>..]:
+	ns int[>..] ~= []; o int[>..] ~= []
+	modal::all(home(KIND), cls, ns)
+	for n ns: v, ok := parse_int(dom::attrv(n, "data-idx")); if ok: o.push(v)
+	o
+finish(a app::App&):
+	if IND != 0:
+		dom::detach(SRC); dom::before(dom::NODES[IND].up as int, SRC, IND); dom::drop(IND); IND = 0
+		if KIND == 3: chatted(a.srv[a.at])
+		else if KIND == 6: want ~= listed("server-icon"); rail::reorder(a, want)
+		else if dom::iscls(SRC, "category-label") || dom::iscls(SRC, "sub-tag-label"): grouped(a.srv[a.at])
+		else if sub(SRC): nested(a.srv[a.at])
+		else: moved(a.srv[a.at])
+		return
+	if OVER == 0 || !dom::valid(OVER): return
+	if KIND == 1: arranged(a.srv[a.at])
+	else if KIND == 4: org::org_drag(a.srv[a.at], str(dom::attrv(SRC, "data-tag-key"))[..], str(dom::attrv(OVER, "data-tag-key"))[..], LOW)
+	else if KIND == 5:
+		want ~= listed("manage-server-row"); from, f := parse_int(dom::attrv(SRC, "data-idx")); to, t := parse_int(dom::attrv(OVER, "data-idx")); names byte[>..][>..] ~= []; x ~= -1; y ~= -1
+		for i want.len: names.push(str(want[i])); if want[i] == from: x = i
+		for i want.len: if want[i] == to: y = i
+		if !f || !t || x < 0 || y < 0: return
+		chord::slide(names, x, y, LOW)
+		for i names.len: v, ok := parse_int(names[i][..]); want[i] = v
+		rail::reorder(a, want)
+quit(a app::App&):
+	if PAGE == page::PAGES:
+		unmark()
+		if dom::valid(SRC) && dom::iscls(SRC, wear()): page::cls(SRC, wear(), false)
+		if IND != 0: dom::drop(IND)
+		if MISS || ARM == 2: view::redo(0); view::redo(1); rail::LAST_P = -1; a.srv[a.at].rev += 1; dom::DIRTY = 1
+	ARM = 0; IND = 0; SRC = 0; OVER = 0; MISS = false
+step(a app::App&):
+	if !hin::HELD || hin::panon():
+		if ARM == 2 && PAGE == page::PAGES && dom::valid(SRC): finish(a)
+		if ARM != 0: quit(a)
+		return
+	mx := hin::MX / hin::SC; my := hin::MY / hin::SC
+	if ARM == 0: DX = mx; DY = my; PAGE = page::PAGES; SRC = source(a, hin::DOWN); ARM = if SRC != 0 { 1 } else { -1 }; return
+	if ARM < 0: return
+	if PAGE != page::PAGES || !dom::valid(SRC): quit(a); ARM = -1; return
+	if ARM == 1:
+		if (mx - DX) * (mx - DX) + (my - DY) * (my - DY) < 49.0: return
+		modm::free(hin::DOWN); ARM = 2; AT = clock(); LX = -1.0; page::cls(SRC, wear(), true); dom::DIRTY = 1
+	edge()
+	if mx == LX && my == LY: return
+	LX = mx; LY = my; hover()
+```

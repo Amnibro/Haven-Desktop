@@ -1,0 +1,195 @@
+namespace chord
+use core
+use dmm
+use look
+use page
+use prefs
+use tzm
+use vfmt
+use vmsg
+use json
+use net.http
+struct Row { k int = 0, i int = 0, pos int = 0, id int = 0, latest int = 0, m int = 0, r int = 0, cat byte[>..] = [], name byte[>..] = [] }
+struct Plan { key byte[>..] = [], mode int = 0, sort byte[>..] = [], order byte[>..][>..] = [], tagk byte[>..][>..] = [], tagv int[>..] = [] }
+struct Own { on bool = false, cats byte[>..][>..] = [], keys byte[>..][>..] = [], codes byte[>..][>..] = [] }
+ARRANGE ~= false
+SERVER := "__server__"
+LOOSE := "__untagged__"
+modeof(name const byte[:]) int: if name == "alpha" { 1 } else if name == "created" { 2 } else if name == "oldest" { 3 } else if name == "dynamic" { 4 } else { 0 }
+modename(m int) const byte[:]: if m == 1 { "alpha" } else if m == 2 { "created" } else if m == 3 { "oldest" } else if m == 4 { "dynamic" } else { "manual" }
+same(a const byte[:], b const byte[:]) bool: vfmt::lower(a)[..] == vfmt::lower(b)[..]
+catkey(cat const byte[:]) byte[>..]: if cat.len > 0 { vfmt::lower(cat) } else { str(LOOSE) }
+spot(list byte[>..][>..]&, cat const byte[:]) int:
+	want := catkey(cat)
+	for i list.len: if vfmt::lower(list[i][..])[..] == want[..]: return i
+	-1
+rules(s core::Srv&) bool: w ~= vmsg::me(s); vmsg::has(w, "manage_server")
+sorter(s core::Srv&) bool: w ~= vmsg::me(s); vmsg::has(w, "manage_server") || vmsg::has(w, "create_channel")
+slot(what const byte[:], key const byte[:]) byte[>..]: str("org.", what, ".", key)
+row(s core::Srv&, k int) Row:
+	let c .= s.chans[k]
+	Row{k: k, pos: c.pos, id: c.id, latest: c.latest, cat: c.cat, name: c.name}
+plan(s core::Srv&, code const byte[:]) Plan:
+	top := code.len == 0; p Plan ~= Plan{}; p.key = str(if top { SERVER } else { code })
+	d json::Doc ~= json::Doc{}
+	raw := if top { copy(s.settings) } else { str("{}") }
+	r, e := json::parse(raw[..], d)
+	k := if top { -1 } else { core::find_chan(s, code) }
+	mine := if top { prefs::get(s, "org.mode", "") } else { str("") }
+	theirs := if top && mine.len == 0 { core::gs(d, r, "channel_sort_mode") } else { str("") }
+	p.mode = if top { modeof(if mine.len > 0 { mine[..] } else { theirs[..] }) } else if k >= 0 { sorted(s, k) } else { 0 }
+	p.sort = prefs::get(s, slot("sort", p.key[..])[..], "")
+	if p.sort.len == 0 && top: p.sort = core::gs(d, r, "channel_cat_sort")
+	if p.sort.len == 0: p.sort = str("az")
+	list ~= prefs::get(s, slot("cats", p.key[..])[..], "")
+	if list.len == 0 && top: list = core::gs(d, r, "channel_cat_order")
+	p.order = dmm::code_list(list[..])
+	tags ~= prefs::get(s, slot("tags", p.key[..])[..], "")
+	if tags.len == 0 && top: tags = core::gs(d, r, "channel_tag_sorts")
+	t json::Doc ~= json::Doc{}
+	tr, te := json::parse(tags[..], t)
+	c ~= if tr >= 0 { core::kids(t, tr) } else { -1 }
+	while c >= 0:
+		v, ok := json::as_string(t, c)
+		if ok: p.tagk.push(str(json::name_of(t, c))); p.tagv.push(modeof(v))
+		c = t.nodes[c].next
+	p
+sorted(s core::Srv&, k int) int:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(s.chans[k].js[..], d)
+	if r >= 0 { core::gi(d, r, "sort_alphabetical") } else { 0 }
+modefor(p Plan&, cat const byte[:]) int:
+	i := spot(p.tagk, cat)
+	if i >= 0 { p.tagv[i] } else { p.mode }
+group(p Plan&, a const byte[:], b const byte[:], first bool) bool:
+	if p.sort[..] == "manual":
+		x := spot(p.order, a); y := spot(p.order, b)
+		if x >= 0 || y >= 0: return x >= 0 && (y < 0 || x < y)
+	if a.len == 0 || b.len == 0: return a.len != b.len && (a.len == 0) == first
+	if p.sort[..] == "za" { vfmt::before(b, a) } else { vfmt::before(a, b) }
+ahead(p Plan&, a Row&, b Row&) bool:
+	if !same(a.cat[..], b.cat[..]): return group(p, a.cat[..], b.cat[..], false)
+	if a.m == 2 && a.id != b.id: return a.id > b.id
+	if a.m == 3 && a.id != b.id: return a.id < b.id
+	if a.m == 4 && a.latest != b.latest: return a.latest > b.latest
+	if a.m == 0 && a.pos != b.pos: return a.pos < b.pos
+	c := if a.m < 2 { vfmt::collate(a.name[..], b.name[..]) } else { 0 }
+	if c != 0 { c < 0 } else { a.i < b.i }
+tagged(rows Row[>..]&) bool:
+	for i rows.len: if rows[i].cat.len > 0: return true
+	false
+arrange(rows Row[>..]&, p Plan&):
+	some := tagged(rows)
+	for i rows.len: rows[i].i = i; rows[i].m = if some { modefor(p, rows[i].cat[..]) } else { p.mode }
+	if rows.len > 1: sort(rows[..]) { a,b => ahead(p, a, b) }
+heads(rows Row[>..]&, p Plan&, first bool) byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	for i rows.len: if spot(o, rows[i].cat[..]) < 0 && !(rows[i].cat.len == 0 && loose(o)): o.push(copy(rows[i].cat))
+	if o.len > 1: sort(o[..]) { a,b => group(p, a[..], b[..], first) }
+	o
+loose(list byte[>..][>..]&) bool:
+	for i list.len: if list[i].len == 0: return true
+	false
+own(s core::Srv&) Own:
+	o Own ~= Own{}
+	raw := look::prefstr(s, "channel_order")
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(raw[..], d)
+	if raw.len == 0 || r < 0: return o
+	o.on = true
+	cn := json::member(d, r, "cats"); hn := json::member(d, r, "ch")
+	if cn >= 0: o.cats = dmm::code_list(core::node(d, cn)[..])
+	c ~= if hn >= 0 { core::kids(d, hn) } else { -1 }
+	while c >= 0:
+		key := str(json::name_of(d, c))
+		for code dmm::code_list(core::node(d, c)[..]): o.keys.push(copy(key)); o.codes.push(copy(code))
+		c = d.nodes[c].next
+	o
+mine(s core::Srv&, rows Row[>..]&, o Own&):
+	if o.codes.len == 0: return
+	for i rows.len:
+		rows[i].i = i; rows[i].r = 0x7fffffff; key := catkey(rows[i].cat[..])
+		for j o.codes.len: if o.codes[j][..] == s.chans[rows[i].k].code[..] && o.keys[j][..] == key[..]: rows[i].r = j; break
+	if rows.len > 1: sort(rows[..]) { a,b => a.r < b.r || (a.r == b.r && a.i < b.i) }
+minecats(cats byte[>..][>..]&, o Own&):
+	if o.cats.len == 0: return
+	left byte[>..][>..] ~= []; out byte[>..][>..] ~= []
+	for w o.cats: for i cats.len: if catkey(cats[i][..])[..] == w[..]: out.push(copy(cats[i]))
+	for i cats.len: if spot(o.cats, cats[i][..]) < 0: left.push(copy(cats[i]))
+	for i left.len: out.push(copy(left[i]))
+	cats = out
+jlist(list byte[>..][>..]&) byte[>..]:
+	o ~= str("[")
+	for i list.len: o.append(str(if i > 0 { "," } else { "" }, core::jq(list[i][..]))[..])
+	o.push(']'); o
+keepown(s core::Srv&, o Own&):
+	v ~= str("{\"cats\":", jlist(o.cats), ",\"ch\":{"); seen byte[>..][>..] ~= []
+	for i o.keys.len:
+		if has(seen, o.keys[i][..]): continue
+		list byte[>..][>..] ~= []
+		for j i..o.keys.len: if o.keys[j][..] == o.keys[i][..]: list.push(copy(o.codes[j]))
+		v.append(str(if seen.len > 0 { "," } else { "" }, core::jq(o.keys[i][..]), ":", jlist(list))[..])
+		seen.push(copy(o.keys[i]))
+	v.append("}}")
+	tzm::put(s, "channel_order", v[..]); s.rev += 1
+has(list byte[>..][>..]&, want const byte[:]) bool:
+	for i list.len: if list[i][..] == want: return true
+	false
+share(s core::Srv&, key const byte[:], value const byte[:]):
+	if !rules(s): return
+	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":", core::jq(key), ",\"value\":", core::jq(value), "}")[..])
+	s.settings = core::jput(s.settings[..], key, core::jq(value)[..])
+keep(s core::Srv&, p Plan&, what const byte[:], value const byte[:]):
+	prefs::set(s, slot(what, p.key[..])[..], value)
+	if p.key[..] == SERVER: share(s, if what == "sort" { "channel_cat_sort" } else if what == "cats" { "channel_cat_order" } else { "channel_tag_sorts" }, value)
+catorder(s core::Srv&, p Plan&, cats byte[>..][>..]&):
+	p.order.clear(); p.sort = str("manual")
+	for i cats.len: p.order.push(if cats[i].len > 0 { copy(cats[i]) } else { str(LOOSE) })
+	keep(s, p, "cats", jlist(p.order)[..]); keep(s, p, "sort", "manual"); s.rev += 1
+settag(s core::Srv&, p Plan&, cat const byte[:], mode int):
+	i := spot(p.tagk, cat)
+	if i >= 0: p.tagv[i] = mode
+	else: p.tagk.push(str(if cat.len > 0 { cat } else { LOOSE })); p.tagv.push(mode)
+	v ~= str("{")
+	for j p.tagk.len: v.append(str(if j > 0 { "," } else { "" }, core::jq(p.tagk[j][..]), ":\"", modename(p.tagv[j]), "\"")[..])
+	v.push('}')
+	keep(s, p, "tags", v[..]); s.rev += 1
+setmode(s core::Srv&, code const byte[:], choice const byte[:]):
+	if code.len > 0:
+		net::sio_emit(s.ss[0], "set-sort-alphabetical", str("{\"code\":", core::jq(code), ",\"enabled\":", if choice == "alpha" { "true" } else { "false" }, ",\"mode\":", core::jq(choice), "}")[..])
+		setsub(s, code, modeof(choice)); return
+	shared := choice != "server_default" && rules(s)
+	if shared: share(s, "channel_sort_mode", choice)
+	prefs::set(s, "org.mode", if shared || choice == "server_default" { "" } else { choice }); s.rev += 1
+places(s core::Srv&, ks const int[:]):
+	o ~= str("{\"order\":[")
+	for i ks.len: o.append(str(if i > 0 { "," } else { "" }, "{\"code\":", core::jq(s.chans[ks[i]].code[..]), ",\"position\":", s.chans[ks[i]].pos, "}")[..])
+	o.append("]}")
+	net::sio_emit(s.ss[0], "reorder-channels", o[..]); s.rev += 1
+retag(s core::Srv&, code const byte[:], cat const byte[:]):
+	net::sio_emit(s.ss[0], "set-channel-category", str("{\"code\":", core::jq(code), ",\"category\":", core::jq(cat), "}")[..])
+	k := core::find_chan(s, code)
+	if k >= 0: s.chans[k].cat = vfmt::cp(cat)
+	s.rev += 1
+counted(s core::Srv&, k int) int: if s.chans[k].code[..] == s.cur[..] || core::coded(s, 0, s.chans[k].code[..]) { 0 } else { max(s.chans[k].unread, 0) }
+inner(s core::Srv&, ks const int[:], shut bool, kind int) byte[>..]:
+	n ~= 0; hot ~= false
+	for k ks: n += counted(s, k); hot = hot || (s.chans[k].ment > 0 && s.chans[k].code[..] != s.cur[..])
+	if n == 0: return str("")
+	if !shut: return str("<span class=\"channel-badge-nested-dot", if hot { " has-mention" } else { "" }, "\" title=\"", vmsg::tr("channels.nested_unread"), "\"></span>")
+	str("<span class=\"channel-badge channel-badge-bubble", if hot { " mention-badge" } else { "" }, if kind > 0 { "\" style=\"margin-left:auto\">" } else { "\">" }, if n > 99 { str("99+") } else { str(n) }, "</span>")
+setsub(s core::Srv&, code const byte[:], mode int):
+	k := core::find_chan(s, code)
+	if k >= 0: s.chans[k].js = core::jput(s.chans[k].js[..], "sort_alphabetical", str(mode)[..])
+	s.rev += 1
+place(list byte[>..][>..]&, from int, to int):
+	x := copy(list[from]); remove_at(list, from); list.push(x)
+	j ~= list.len - 1
+	while j > to: swap(list[j], list[j - 1]); j -= 1
+slide(list byte[>..][>..]&, from int, over int, low bool) int:
+	to := over + (if low { 1 } else { 0 }) - (if from < over + (if low { 1 } else { 0 }) { 1 } else { 0 })
+	place(list, from, to); to
+bar(s core::Srv&) byte[>..]:
+	if !ARRANGE: return str("")
+	o ~= own(s)
+	str("<div class=\"arrange-bar\"><div class=\"arrange-bar-text\">", vmsg::tr("channels.arrange.hint"), "</div><div class=\"arrange-bar-actions\"><button type=\"button\" class=\"btn-xs\" data-arrange=\"reset\"", if o.on { "" } else { " disabled" }, ">", vmsg::tr("channels.arrange.reset"), "</button><button type=\"button\" class=\"btn-xs btn-accent\" data-arrange=\"done\">", vmsg::tr("channels.arrange.done"), "</button></div></div>")
