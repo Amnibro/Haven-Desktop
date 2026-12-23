@@ -199,7 +199,7 @@ sync(a app::App&, loud bool):
 	if SSTEP != 0 || a.srv.len == 0: return
 	let s .= a.srv[a.at]
 	if s.token.len == 0 || s.wrap.len == 0:
-		if loud: panels::toast("Sign in with your password once to sync your server list.", "info")
+		if loud: SADD = 0; msg := sumsg(); panels::toast(msg[..], "success")
 		return
 	SYNC.clear(); SYNC.push(net::http_start("GET", str(s.base, "/api/auth/user-servers")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
 	SSTEP = 1; SLOUD = loud; SAT = a.at; SADD = 0; SBASE = copy(s.base); SUSER = s.uid
@@ -222,7 +222,7 @@ merge(a app::App&, body const byte[:]):
 			p, ok2 := crypto::aead_open(crypto::AES_GCM, key[..], raw[16..28], "", raw[28..raw.len])
 			if ok && ok2: pt.append(p[..]); good = true
 		if !good || pt.len == 0:
-			if SLOUD: panels::toast("This account's synced server list could not be read with this password.", "error")
+			if SLOUD: panels::toast(page::tr("servers.sync_failed")[..], "error")
 			return
 	rd json::Doc ~= json::Doc{}
 	rr, re := json::parse(if pt.len > 0 { pt[..] } else { "[]" }, rd)
@@ -320,6 +320,8 @@ synced(a app::App&):
 		if SIGNED: SIGNED = false; brw::shut(); if prefs::get(a.srv[a.at], "haven_eula_accepted", "")[..] != "2.0": prefs::set(a.srv[a.at], "haven_eula_accepted", "2.0")
 		if INVITE.len > 0 && a.srv[a.at].st == core::S_LIVE && same(IBASE[..], a.srv[a.at].base[..]): core::fire(a.srv[a.at], "join-channel", str("{\"code\":", core::jq(INVITE[..]), "}")[..]); INVITE.clear()
 	brw::step()
+	spin := page::el("sync-servers-btn")
+	if spin != 0: page::cls(spin, "spinning", SSTEP != 0 && SLOUD)
 	if a.srv.len > 0 && SSTEP == 0 && a.srv[a.at].uid > 0 && a.srv[a.at].token.len > 0 && a.srv[a.at].wrap.len > 0:
 		key := str(a.srv[a.at].base, "\n", a.srv[a.at].uid)
 		if among(SDONE, key[..]) < 0: SDONE.push(key); sync(a, false)

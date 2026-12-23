@@ -6,7 +6,7 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 
 ### Closer to the web client
 
-- **Reply with a GIF or sticker.** The GIF buttons in threads and pop-out chats open the picker again. A GIF or sticker answers the message you chose, then the reply bar closes. The reply bar names pictures and files.
+- **Reply with a GIF or sticker.** The GIF buttons in threads and pop-out chats open the picker again. A GIF or sticker answers the message you chose, then the reply bar closes. The reply bar names pictures and files. Reply bars, quotes and channel banners show private nicknames and role colors.
 - **Sign-in page.** Login, registration, account recovery, two-step codes, forced password changes, ban appeals and guest access use the web client's layout, themes and language picker. Invites, robot checks, single sign-on, linked servers, avatar upload, terms and server branding are included.
 - **Forums, threads, search and pins.** Rebuilt to match the original, including message selection, reply banner jumps and reactions inside threads. Lines wrap where Chrome wraps them.
 - **Direct messages.** Read receipts, friend preferences, pop-out chats and the conversation list follow the web client. Encryption dialogs cover key checks, recovery and passphrase changes.
@@ -14,6 +14,7 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - **Voice and music.** The voice panel, stream tiles, soundboard and music player use the web client's layout.
 - **Server management.** Added personas, user groups, badges, bot accounts, webhooks, Discord bridge and import, channel permissions, member defaults, server updates, restore, templates, the setup wizard and layout editing.
 - **Suggestion lists.** Fields that offer known servers, tags or members now show them while you type.
+- **Server sync.** Syncing the server list spins its button and reports the result.
 - Pickers and cards that float above the page keep the theme's colors.
 - Scroll position holds when messages above change size. State survives a page reload.
 

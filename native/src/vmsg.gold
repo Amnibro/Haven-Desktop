@@ -217,7 +217,8 @@ preview(content const byte[:]) byte[>..]:
 			bare := if starts_with(l, "spoiler-img:") { l[12..l.len] } else { l }
 			held := vfmt::filematch(bare, nm, u, z); sealed := starts_with(l, "e2e-file:")
 			if sealed: nm = e2e::field(l[9..l.len], "name")
-			if held || sealed: part = str("📎 ", if nm.len > 0 { nm[..] } else { page::tr("messages.preview_file")[..] })
+			if (held || sealed) && nm.len == 0: nm = page::tr("messages.preview_file")
+			if held || sealed: part = str("📎 ", nm[..])
 			else: part = vfmt::cp(l)
 			i += 1
 		if o.len > 0: o.push(' ')
@@ -232,13 +233,14 @@ cut(s const byte[:], units int) byte[>..]:
 		n += if c >= 0x10000 { 2 } else { 1 }
 		if n > units: return str(s[0..from], "…")
 	vfmt::cp(s)
-banner(s core::Srv&, m core::Msg&, replyuid int) byte[>..]:
+banner(s core::Srv&, m core::Msg&, d json::Doc&, root int) byte[>..]:
 	o byte[>..] ~= []
 	if m.reply == 0 || (m.rname.len == 0 && m.rtext.len == 0): return o
-	color ~= vfmt::cp(tint(m.rname[..]))
-	k := member(s, replyuid)
-	if k >= 0 && s.users[k].color != 0: color = hexcolor(s.users[k].color)
-	str("<div class=\"reply-banner\" data-reply-msg-id=\"", m.reply, "\"><span class=\"reply-line\" style=\"background:", color[..], "\"></span><span class=\"reply-author\" style=\"color:", color[..], "\">", vfmt::e(m.rname[..])[..], "</span><span class=\"reply-preview\">", vfmt::e(cut(preview(m.rtext[..])[..], 80)[..])[..], "</span></div>")
+	rc := json::member(d, root, "replyContext"); uid := replyuid(d, root)
+	own := core::gi(d, rc, "is_webhook") == 0 && core::gs(d, rc, "imported_from").len == 0 && core::gs(d, rc, "persona_username").len == 0
+	ink := if own { mx::chatlook(s, uid) } else { mx::Look{} }; shown := usr::nick(s, uid, m.rname[..])
+	color := if ink.a.len > 0 { str(ink.a[..]) } else { vfmt::cp(tint(m.rname[..])) }
+	str("<div class=\"reply-banner\" data-reply-msg-id=\"", m.reply, "\"><span class=\"reply-line\" style=\"background:", color[..], "\"></span><span class=\"reply-author\" style=\"color:", color[..], "\">", mx::named(ink, shown[..])[..], "</span><span class=\"reply-preview\">", vfmt::e(cut(preview(m.rtext[..])[..], 80)[..])[..], "</span></div>")
 hexcolor(v int) byte[>..]:
 	o byte[>..] ~= []
 	o.push('#')
@@ -444,8 +446,9 @@ message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler co
 	image := picture(vfmt::trim(m.text[..])) && (vfmt::uploadimage(vfmt::trim(m.text[..])) || vfmt::remoteimage(vfmt::trim(m.text[..])))
 	alt7 := if w.after { glyph } else { str("") }
 	alt8 := if w.after { str("") } else { glyph }
-	str("<div class=\"message", if status.len > 0 { " message-has-status" } else { "" }, if image { " message-has-image" } else { "" }, if m.pinned { " pinned" } else { "" }, if m.arch { " archived" } else { "" }, if m.hook { " webhook-message" } else { "" }, if imported.len > 0 { " imported-message" } else { "" }, extra[..], if sep { " message-user-sep" } else { "" }, "\"", data[..], "><div class=\"message-row\">", mx::rim(d, root, avatar[..], true)[..], "<div class=\"message-body\">", banner(s, m, replyuid(d, root))[..], "<div class=\"message-header\">", alt8[..], mx::cake(d, root, ud, uroot)[..], "<span class=\"message-author\" style=\"color:", color[..], "\"", if !pers && shown[..] != m.user[..] { str(" title=\"", vfmt::e(m.user[..])[..], "\"") } else { str("") }, ">", mx::named(ink, shown[..])[..], "</span>", alt7[..], bot[..], persona[..], mx::ferry(d, root)[..], guest[..], badge[..], mark[..], "<span class=\"message-time\" data-ftime=\"", vfmt::e(iso[..])[..], "\">", vfmt::e(stamp(m.at)[..])[..], "</span>", if w.relative && m.at > 0 { str("<span class=\"msg-relative-time\" style=\"color:var(--text-muted);margin-left:0.4rem;opacity:0.7\">", tstamp::relative(m.at, time() as int), "</span>") } else { str("") }, pinned[..], archived[..], ghost[..], status[..], "<span class=\"message-header-spacer\"></span></div><div class=\"message-content\">", mx::inner(s, d, root, m, str(content[..], edited[..], hush[..])[..])[..], "</div>", xpill[..], tail[..], "</div>", tools[..], dots[..], "</div></div>")
+	str("<div class=\"message", if status.len > 0 { " message-has-status" } else { "" }, if image { " message-has-image" } else { "" }, if m.pinned { " pinned" } else { "" }, if m.arch { " archived" } else { "" }, if m.hook { " webhook-message" } else { "" }, if imported.len > 0 { " imported-message" } else { "" }, extra[..], if sep { " message-user-sep" } else { "" }, "\"", data[..], "><div class=\"message-row\">", mx::rim(d, root, avatar[..], true)[..], "<div class=\"message-body\">", banner(s, m, d, root)[..], "<div class=\"message-header\">", alt8[..], mx::cake(d, root, ud, uroot)[..], "<span class=\"message-author\" style=\"color:", color[..], "\"", if !pers && shown[..] != m.user[..] { str(" title=\"", vfmt::e(m.user[..])[..], "\"") } else { str("") }, ">", mx::named(ink, shown[..])[..], "</span>", alt7[..], bot[..], persona[..], mx::ferry(d, root)[..], guest[..], badge[..], mark[..], "<span class=\"message-time\" data-ftime=\"", vfmt::e(iso[..])[..], "\">", vfmt::e(stamp(m.at)[..])[..], "</span>", if w.relative && m.at > 0 { str("<span class=\"msg-relative-time\" style=\"color:var(--text-muted);margin-left:0.4rem;opacity:0.7\">", tstamp::relative(m.at, time() as int), "</span>") } else { str("") }, pinned[..], archived[..], ghost[..], status[..], "<span class=\"message-header-spacer\"></span></div><div class=\"message-content\">", mx::inner(s, d, root, m, str(content[..], edited[..], hush[..])[..])[..], "</div>", xpill[..], tail[..], "</div>", tools[..], dots[..], "</div></div>")
 replyuid(d json::Doc&, n int) int: core::gi(d, json::member(d, n, "replyContext"), "user_id")
+called(s core::Srv&, m core::Msg&) byte[>..]: if personaof(m) != 0 { copy(m.user) } else { usr::nick(s, m.uid, m.user[..]) }
 personaof(m core::Msg&) int:
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(m.js[..], d)
