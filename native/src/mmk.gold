@@ -1,0 +1,59 @@
+into mmk.he
+lang he
+namespace mmk
+use std, ffi
+
+```he
+use ffi
+use mcc
+extern "/System/Library/Frameworks/Foundation.framework/Foundation?" {
+	n_real(o uint, s uint, v real) uint = "objc_msgSend";
+}
+NIL := 0 as uint
+YES := 1 as uint
+VERBS := ["play", "pause", "playpause", "next", "previous"]
+KNOBS := ["playCommand", "pauseCommand", "togglePlayPauseCommand", "nextTrackCommand", "previousTrackCommand"]
+ME uint ~= 0; HUB uint ~= 0; BOARD uint ~= 0; TRIED ~= false; ON ~= false; GOT ~= 0; SEEN byte[>..] ~= []; T0 ~= 0.0; WHERE ~= 0.0
+ring(me uint, b int) int: box := mcc::o_room(me); n := mcc::peek(box); mcc::poke(box + 8 as uint + (n & 7 as uint) * 8 as uint, b as uint); mcc::poke(box, n + YES); 0
+k_play(me uint, cmd uint, ev uint) int: ring(me, 0)
+k_pause(me uint, cmd uint, ev uint) int: ring(me, 1)
+k_both(me uint, cmd uint, ev uint) int: ring(me, 2)
+k_next(me uint, cmd uint, ev uint) int: ring(me, 3)
+k_back(me uint, cmd uint, ev uint) int: ring(me, 4)
+offer(i int, on bool): mcc::m1(mcc::get(HUB, KNOBS[i]), mcc::sel("setEnabled:"), if on { YES } else { NIL })
+start() bool:
+	if TRIED: return ME != NIL
+	TRIED = true; HUB = mcc::cls("MPRemoteCommandCenter"); BOARD = mcc::cls("MPNowPlayingInfoCenter")
+	if HUB == NIL || BOARD == NIL: return false
+	HUB = mcc::get(HUB, "sharedCommandCenter"); BOARD = mcc::get(BOARD, "defaultCenter"); n := mcc::z("HavenKeys"); kin := mcc::o_born(mcc::cls("NSObject"), ffi::ptr(n[..]), NIL)
+	if HUB == NIL || BOARD == NIL || kin == NIL: return false
+	t := mcc::z("q24@0:8@16"); f := [c_callback(k_play), c_callback(k_pause), c_callback(k_both), c_callback(k_next), c_callback(k_back)]
+	for i VERBS.len: mcc::o_skill(kin, mcc::sel(str(VERBS[i], ":")[..]), f[i], ffi::ptr(t[..]))
+	mcc::o_done(kin); ME = mcc::o_one(kin, 77 as uint)
+	for i VERBS.len: mcc::m2(mcc::get(HUB, KNOBS[i]), mcc::sel("addTarget:action:"), ME, mcc::sel(str(VERBS[i], ":")[..]))
+	true
+put(d uint, k const byte[:], v uint): n := mcc::z(k); at := mcc::c_find(-2, ffi::ptr(n[..])); if at != NIL && v != NIL { mcc::m2(d, mcc::sel("setObject:forKey:"), v, mcc::peek(at)) }
+num(v real) uint: n_real(mcc::cls("NSNumber"), mcc::sel("numberWithDouble:"), v)
+show(title const byte[:], by const byte[:], play bool, more bool, pos real, dur real):
+	now := clock(); key := str(title, "\x1f", by, "\x1f", play, more, dur as int); due := WHERE + (if play { now - T0 } else { 0.0 }); off := if pos > due { pos - due } else { due - pos }
+	if key[..] == SEEN[..] && off < 1.7: return
+	pool := mcc::o_open(); ok := start()
+	if ok:
+		d := mcc::get(mcc::cls("NSMutableDictionary"), "dictionary"); put(d, "MPMediaItemPropertyTitle", mcc::word(title)); if by.len > 0 { put(d, "MPMediaItemPropertyArtist", mcc::word(by)) }
+		if dur > 0.0: put(d, "MPMediaItemPropertyPlaybackDuration", num(dur))
+		put(d, "MPNowPlayingInfoPropertyElapsedPlaybackTime", num(pos)); put(d, "MPNowPlayingInfoPropertyPlaybackRate", num(if play { 1.0 } else { 0.0 }))
+		mcc::m1(BOARD, mcc::sel("setNowPlayingInfo:"), d); mcc::m1(BOARD, mcc::sel("setPlaybackState:"), if play { YES } else { 2 as uint })
+		for i VERBS.len: offer(i, i != 3 || more)
+		if !ON: GOT = mcc::peek(mcc::o_room(ME)) as int
+		ON = true
+	SEEN = copy(key); T0 = now; WHERE = pos; mcc::o_shut(pool)
+quit():
+	if ON: pool := mcc::o_open(); mcc::m1(BOARD, mcc::sel("setNowPlayingInfo:"), NIL); mcc::m1(BOARD, mcc::sel("setPlaybackState:"), 3 as uint); for i VERBS.len { offer(i, false) } mcc::o_shut(pool)
+	ON = false; SEEN.clear()
+next() byte[>..]:
+	if !ON: return str("")
+	box := mcc::o_room(ME); n := mcc::peek(box) as int; GOT = max(GOT, n - 8)
+	if GOT >= n: return str("")
+	b := mcc::peek(box + (8 + (GOT & 7) * 8) as uint) as int; GOT += 1
+	str(VERBS[min(max(b, 0), 4)])
+```

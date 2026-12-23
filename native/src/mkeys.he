@@ -2,6 +2,7 @@ namespace mkeys
 use app
 use core
 use dtop
+use mmk
 use musui
 use page
 use proc
@@ -120,8 +121,10 @@ answer(s core::Srv&, m uint):
 	else if face[..] != PLAYER && verb[..] != "Quit": bad = true
 	if bad: ptl::d_unref(r); n := ptl::cz("org.freedesktop.DBus.Error.UnknownMethod"); t := ptl::cz("Not available"); r = q_err(m, ffi::ptr(n[..]), ffi::ptr(t[..]))
 	ptl::d_send(BUS, r, 0 as uint); ptl::d_unref(r)
+take() byte[>..]: if os_kind() == 2 { wmk::next() } else { mmk::next() }
 grab():
-	if os_kind() == 2: wmk::hold(); return
+	if os_kind() == 2: wmk::hold()
+	if os_kind() != 0: return
 	if XC != 0: return
 	wl byte[>..] ~= []; dp byte[>..] ~= []; dv byte[>..] ~= []; env("WAYLAND_DISPLAY", wl); env("DISPLAY", dp); env("SDL_VIDEO_DRIVER", dv)
 	if wl.len > 0 || dp.len == 0 || dv[..] == "offscreen": return
@@ -149,12 +152,13 @@ join():
 quit():
 	free()
 	if os_kind() == 2: wmk::quit()
+	if os_kind() == 1: mmk::quit()
 	if BUS != 0: ptl::d_flush(BUS); ptl::d_close(BUS); ptl::d_drop(BUS)
 	BUS = 0 as uint; SEEN.clear()
 tend(s core::Srv&):
 	if plan(s, "playpause").len == 0: PAUSED = 0.0; quit(); return
 	now := clock(); PAUSED = if s.mus.play { 0.0 } else if PAUSED == 0.0 { now } else { PAUSED }
-	if os_kind() == 2: ttl := if s.mus.title.len > 0 { copy(s.mus.title) } else { page::tr("voice.music") }; more := plan(s, "next").len > 0; wmk::show(ttl[..], s.mus.by[..], s.mus.play, more, core::mus_pos(s), s.mus.dur)
+	if os_kind() != 0: ttl := if s.mus.title.len > 0 { copy(s.mus.title) } else { page::tr("voice.music") }; more := plan(s, "next").len > 0; at := core::mus_pos(s); if os_kind() == 2 { wmk::show(ttl[..], s.mus.by[..], s.mus.play, more, at, s.mus.dur) } else { mmk::show(ttl[..], s.mus.by[..], s.mus.play, more, at, s.mus.dur) }
 	if wanted(s, now) != HELD: if HELD { free() } else { HELD = true; grab() }
 	if XC != 0:
 		e ~= x_poll(XC)
@@ -162,9 +166,9 @@ tend(s core::Srv&):
 			b := ffi::bytes(e, 2); key := b[1] as int; hit := ((b[0] as int) & 127) == 2; x_free(e)
 			if hit: press(s, if key == 172 { "playpause" } else if key == 171 { "next" } else { "previous" })
 			e = x_poll(XC)
-	if os_kind() == 2:
-		k ~= wmk::next()
-		while k.len > 0: press(s, k[..]); k = wmk::next()
+	if os_kind() != 0:
+		k ~= take()
+		while k.len > 0: press(s, k[..]); k = take()
 		return
 	join()
 	if BUS == 0: return

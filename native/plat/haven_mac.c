@@ -100,3 +100,4 @@ int FcPatternGetBool(void *a, const char *b, int c, void *d) { (void)a; (void)b;
 int FcPatternGetCharSet(void *a, const char *b, int c, void *d) { (void)a; (void)b; (void)c; (void)d; return 1; }
 int FcPatternGetInteger(void *a, const char *b, int c, void *d) { (void)a; (void)b; (void)c; (void)d; return 1; }
 int FcPatternGetString(void *a, const char *b, int c, void *d) { (void)a; (void)b; (void)c; (void)d; return 1; }
+int FcPatternGetWithBinding(void *a, const char *b, int c, void *d, void *e) { (void)a; (void)b; (void)c; (void)d; (void)e; return 1; }

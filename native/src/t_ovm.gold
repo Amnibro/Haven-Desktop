@@ -1,0 +1,50 @@
+into t_ovm.he
+lang he
+use std, ffi, os
+
+```he
+use ffi
+use os
+use ovw
+use mcc
+use mmk
+use cap
+extern "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices?" {
+	b_new(at uint, w uint, h uint, bit uint, line uint, hue uint, how u32) uint = "CGBitmapContextCreate";
+	b_hue() uint = "CGColorSpaceCreateDeviceRGB";
+}
+extern "libSDL3.so.0" {
+	w_warp(x f32, y f32) bool = "SDL_WarpMouseGlobal";
+}
+BAD ~= 0
+check(ok bool, what const byte[:]): print(if ok { "ok   " } else { "FAIL " }, what, "\n"); BAD += if ok { 0 } else { 1 }
+flag(o uint, k const byte[:]) int: (mcc::get(o, k) as int) & 255
+turns(n int): for _ n { ovw::turn() }
+snap(name const byte[:]) int:
+	w := ovw::wide() * ovw::DN; h := ovw::tall() * ovw::DN; px byte[>..] ~= []; px.resize(w * h * 4, 0); c := b_new(ffi::ptr(px[..]), w as uint, h as uint, 8 as uint, (w * 4) as uint, b_hue(), 1 as u32)
+	pool := mcc::o_open(); mcc::m1(mcc::get(mcc::get(ovw::cocoa(), "contentView"), "layer"), mcc::sel("renderInContext:"), c); mcc::o_shut(pool)
+	lit ~= 0; for i w * h: lit += if px[i * 4 + 3] > 0 { 1 } else { 0 }
+	head := str(w, " ", h, "\n"); out byte[>..] ~= []; out.append(head); out.append(px[..]); write_file(name, out[..]); lit
+keys():
+	mmk::show("Test song", "Tester", true, true, 12.0, 180.0); check(mmk::ON, "media panel"); pool := mcc::o_open(); d := mcc::get(mmk::BOARD, "nowPlayingInfo"); t := mcc::m1(d, mcc::sel("objectForKey:"), mcc::word("title"))
+	check(t != mcc::NIL && ffi::cstr(mcc::get(t, "UTF8String")) == "Test song", "title is shown"); check(flag(mmk::BOARD, "playbackState") == 1, "says playing"); check(flag(mcc::get(mmk::HUB, "nextTrackCommand"), "isEnabled") == 1, "next is offered")
+	mmk::show("Test song", "Tester", false, false, 13.0, 180.0); check(flag(mmk::BOARD, "playbackState") == 2, "says paused"); check(flag(mcc::get(mmk::HUB, "nextTrackCommand"), "isEnabled") == 0, "next is withdrawn")
+	got byte[>..] ~= []; for k mmk::VERBS: mcc::m2(mmk::ME, mcc::sel(str(k, ":")[..]), mcc::NIL, mcc::NIL)
+	k ~= mmk::next(); while k.len > 0 { got.append(str(k, " ")[..]); k = mmk::next() }
+	check(got[..] == "play pause playpause next previous ", str("presses: ", got)[..]); for _ 20: mcc::m2(mmk::ME, mcc::sel("next:"), mcc::NIL, mcc::NIL)
+	n ~= 0; k = mmk::next(); while k.len > 0 { n += 1; k = mmk::next() }
+	check(n == 8, "a flood keeps the last eight"); mmk::quit(); check(mcc::get(mmk::BOARD, "nowPlayingInfo") == mcc::NIL, "panel is cleared"); mcc::o_shut(pool)
+main():
+	if os_kind() != 1: print("SKIP\n"); exit(0)
+	check(ovw::start(), "opens"); ovw::order("view\t0\t1\t1\t1\t0\tDrag to move\tDone\tJoin a voice channel and the people in it show up here.")
+	ovw::order("state\t{\"key\":\"k\",\"channel\":\"general\",\"users\":[{\"id\":\"1\",\"name\":\"amber\",\"color\":\"#ff8800\",\"avatar\":\"\",\"bot\":false,\"talking\":true,\"muted\":false,\"deafened\":false},{\"id\":\"2\",\"name\":\"kit with a rather long name that must be cut\",\"color\":\"\",\"avatar\":\"\",\"bot\":false,\"talking\":false,\"muted\":true,\"deafened\":true}],\"messages\":[]}")
+	turns(30); n := ovw::cocoa(); app := mcc::get(mcc::cls("NSApplication"), "sharedApplication")
+	check(n != mcc::NIL, "window"); check(flag(app, "activationPolicy") == 1, "no Dock icon"); check(flag(n, "isVisible") == 1, "visible"); check(flag(n, "ignoresMouseEvents") == 1, "clicks pass through"); check((mcc::get(n, "level") as int) == 1000, "above everything"); check((mcc::get(n, "collectionBehavior") as int) & 337 == 337, "on every desktop"); check(flag(n, "isOpaque") == 0, "see-through"); check(flag(n, "isKeyWindow") == 0, "leaves the keyboard alone")
+	lit := snap("ovm1.raw"); all := ovw::wide() * ovw::tall() * ovw::DN * ovw::DN; print("lit ", lit, " of ", all, "\n"); check(lit > all / 77 && lit < all / 2, "draws only its cards")
+	for i 20: w_warp((ovw::WX + 20 + i) as f32, (ovw::WY + 20 + i) as f32); ovw::turn()
+	check(flag(n, "ignoresMouseEvents") == 1, "still passes clicks after the pointer crossed it")
+	ovw::order("snap\t3"); turns(7); print("at ", ovw::WX, " ", ovw::WY, "\n"); snap("ovm2.raw")
+	ovw::order("view\t0\t1\t1.2\t1\t1\tDrag to move\tDone\tHint"); turns(20); check(flag(ovw::cocoa(), "ignoresMouseEvents") == 0, "takes clicks while moving"); snap("ovm3.raw")
+	ovw::order("view\t0\t1\t1.2\t0.5\t0\tDrag to move\tDone\tHint"); turns(20); check(flag(ovw::cocoa(), "ignoresMouseEvents") == 1, "passes clicks again"); snap("ovm4.raw"); keys()
+	print(if BAD == 0 { "ALL PASS\n" } else { "FAILED\n" }); exit(if BAD == 0 { 0 } else { 1 })
+```

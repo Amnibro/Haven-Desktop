@@ -8,6 +8,7 @@ use hv_input
 use hv_paint
 use hv_ua
 use lnk
+use mcc
 use modals
 use page
 use proc
@@ -59,6 +60,13 @@ extern "user32.dll?" {
 	l_dress(h uint, k i32, v int) int = "SetWindowLongPtrW";
 	l_show(h uint, on uint, at uint, size uint, dc uint, from uint, key u32, mix uint, how u32) i32 = "UpdateLayeredWindow";
 }
+extern "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices?" {
+	p_data(z uint, at uint, n int) uint = "CFDataCreate";
+	p_from(d uint) uint = "CGDataProviderCreateWithCFData";
+	p_hue(k uint) uint = "CGColorSpaceCreateWithName";
+	p_pic(w uint, h uint, bit uint, all uint, line uint, hue uint, how u32, from uint, dec uint, soft bool, want i32) uint = "CGImageCreate";
+	p_rect(o uint, s uint, x real, y real, w real, h real) uint = "objc_msgSend";
+}
 extern "libXext.so.6?" {
 	x_shape(d uint, w uint, k i32, x i32, y i32, r uint, n i32, op i32, ord i32) = "XShapeCombineRectangles";
 }
@@ -66,7 +74,7 @@ struct Row { id byte[>..] = [], n int = 0, seen real = 0.0, look byte[>..] = [] 
 WIDTH := 340
 HEIGHT := 620
 STAY := 12.0
-W uint ~= 0 as uint; HOLD ~= false; GX ~= 0; GY ~= 0; SC ~= 1.0; WX ~= 0; WY ~= 0; SET ~= false; EDIT ~= false; ONLY ~= false; TALKS ~= true; HINT byte[>..] ~= []; MOVED ~= 0.0; STALE ~= false; TICK ~= 0.0; SR ~= -1; PRIMED byte[>..] ~= []; D json::Doc ~= json::Doc{}; USERS Row[>..] ~= []; NOTES Row[>..] ~= []
+W uint ~= 0 as uint; PANE uint ~= 0; DN ~= 1; HOLD ~= false; GX ~= 0; GY ~= 0; SC ~= 1.0; WX ~= 0; WY ~= 0; SET ~= false; EDIT ~= false; ONLY ~= false; TALKS ~= true; HINT byte[>..] ~= []; MOVED ~= 0.0; STALE ~= false; TICK ~= 0.0; SR ~= -1; PRIMED byte[>..] ~= []; D json::Doc ~= json::Doc{}; USERS Row[>..] ~= []; NOTES Row[>..] ~= []
 HTML := "<!doctype html><html lang=\"en\"><head></head><body><div id=\"root\"><div id=\"edit-bar\"><span id=\"edit-hint\"></span><button id=\"done\" type=\"button\"></button></div><div id=\"header\"></div><div id=\"users\"></div><div id=\"messages\"></div><div id=\"hint\"></div></div></body></html>"
 CSS := ":root{--accent:#7c5cfc;--talk:#43d17a;--pill:rgba(16,17,28,.78);--pill-talk:rgba(18,30,24,.86);--text:#f3f2ff;--muted:#ff6b6b;--scale:1}*{box-sizing:border-box}html,body{margin:0;background:transparent;overflow:hidden;font:600 calc(14px * var(--scale)) / 1.25 -apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,\"Noto Sans\",sans-serif;color:var(--text);user-select:none}#root{position:absolute;inset:0;padding:10px;display:flex;flex-direction:column;align-items:flex-start;gap:calc(5px * var(--scale));border:2px dashed transparent;border-radius:12px}body.right #root{align-items:flex-end}body.editing #root{border-color:var(--accent);background:rgba(124,92,252,.14)}#edit-bar{display:none;width:100%;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;background:var(--accent);font-size:13px}body.editing #edit-bar{display:flex}#edit-bar button{font:inherit;color:var(--accent);background:#fff;border:0;border-radius:6px;padding:3px 12px;cursor:pointer}#header{display:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.78em;letter-spacing:.04em;text-transform:uppercase;color:rgba(243,242,255,.85);padding:2px 10px;border-radius:999px;background:var(--pill)}#header.show{display:block}#users,#messages{display:flex;flex-direction:column;align-items:inherit;gap:calc(5px * var(--scale));width:100%}.user{display:flex;align-items:center;gap:calc(8px * var(--scale));max-width:100%;padding:calc(3px * var(--scale)) calc(12px * var(--scale)) calc(3px * var(--scale)) calc(3px * var(--scale));border-radius:999px;background:var(--pill);opacity:.72;transition:opacity 120ms ease,background 120ms ease}body.right .user{flex-direction:row-reverse;padding:calc(3px * var(--scale)) calc(3px * var(--scale)) calc(3px * var(--scale)) calc(12px * var(--scale))}.user.talking{opacity:1;background:var(--pill-talk)}.avatar{flex:none;width:calc(30px * var(--scale));height:calc(30px * var(--scale));border-radius:50%;display:grid;place-items:center;font-size:.9em;background:var(--c,#5b5f7a);box-shadow:0 0 0 2px transparent;transition:box-shadow 100ms ease}.avatar img{width:100%;height:calc(30px * var(--scale));border-radius:50%;object-fit:cover}.user.talking .avatar{box-shadow:0 0 0 2px var(--talk),0 0 10px 2px rgba(67,209,122,.55)}.name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(200px * var(--scale));text-shadow:0 1px 2px rgba(0,0,0,.6)}.bot{flex:none;font-size:.68em;padding:1px 4px;border-radius:4px;background:var(--accent)}.icons{display:flex;gap:3px;flex:none}.icons svg{width:1em;height:1em;fill:var(--muted)}.msg{max-width:100%;padding:calc(5px * var(--scale)) calc(10px * var(--scale));border-radius:10px;border-left:3px solid var(--accent);background:var(--pill);font-weight:500;font-size:.92em;overflow-wrap:anywhere;transition:opacity 600ms ease}body.right .msg{border-left:0;border-right:3px solid var(--accent);text-align:right}.msg .who{font-weight:700;color:var(--c,#c9c2ff)}.msg .body{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.msg.fading{opacity:0}#hint{display:none;font-weight:500;font-size:.85em;padding:6px 10px;border-radius:8px;background:var(--pill)}body.editing #hint.show{display:block}"
 QUIET := "<svg viewBox=\"0 0 24 24\"><path d=\"M19 11a7 7 0 0 1-1.1 3.8l-1.5-1.5c.4-.7.6-1.5.6-2.3h2zM15 11V5a3 3 0 0 0-5.9-.8L15 10.1V11zM4.3 3 3 4.3l6 6V11a3 3 0 0 0 4.4 2.6l1.6 1.6A5 5 0 0 1 7 11H5a7 7 0 0 0 6 6.9V21h2v-3.1c1-.1 1.9-.5 2.7-1l3.9 4 1.4-1.3L4.3 3z\"></path></svg>"
@@ -99,7 +107,22 @@ glass(px const byte[:]):
 	dc := wnc::g_dc(0 as uint); p := wnc::g_pic(dc, ffi::ptr(info[..]), 0 as u32, ffi::ptr(b[..]), 0 as uint, 0 as u32)
 	if p != 0: old := wnc::g_set(dc, p); ow_turn(w as i32, t as i32, 0x16762004 as! u32, ffi::ptr(px), (w * 4) as i32, 0x16362004 as! u32, wos::r8(b[..], 0), (w * 4) as i32); wnc::g_flush(); l_show(h, 0 as uint, 0 as uint, ffi::ptr(size[..]), dc, ffi::ptr(from[..]), 0 as u32, ffi::ptr(mix[..]), 2 as u32); wnc::g_set(dc, old); wnc::g_drop(p)
 	wnc::g_end(dc); STALE = false
+cocoa() uint: k := cz("SDL.window.cocoa.window"); ow_ptr(ow_props(W) as! u32, ffi::ptr(k[..]), 0 as uint)
+laid(px const byte[:]):
+	n := cocoa(); w := wide() * DN; t := tall() * DN
+	if n == 0 || px.len < w * t * 4: return
+	pool := mcc::o_open()
+	if PANE == 0: v := mcc::get(n, "contentView"); mcc::m1(v, mcc::sel("setWantsLayer:"), mcc::YES); PANE = mcc::o_keep(mcc::get(mcc::cls("CALayer"), "layer")); p_rect(PANE, mcc::sel("setFrame:"), 0.0, 0.0, wide() as real, tall() as real); mcc::m1(mcc::get(v, "layer"), mcc::sel("addSublayer:"), PANE)
+	d := p_data(0 as uint, ffi::ptr(px), w * t * 4); f := p_from(d); hue := p_hue(mcc::word("kCGColorSpaceSRGB")); pic := p_pic(w as uint, t as uint, 8 as uint, 32 as uint, (w * 4) as uint, hue, 1 as u32, f, 0 as uint, true, 0 as i32); ca := mcc::cls("CATransaction")
+	mcc::get(ca, "begin"); mcc::m1(ca, mcc::sel("setDisableActions:"), mcc::YES); mcc::m1(PANE, mcc::sel("setContents:"), pic); mcc::get(ca, "commit")
+	for o [pic, f, d, hue]: if o != 0 { mcc::a_drop(o) }
+	mcc::o_shut(pool); STALE = false
+afloat():
+	n := cocoa()
+	if n == 0: return
+	pool := mcc::o_open(); mcc::m1(n, mcc::sel("setIgnoresMouseEvents:"), if EDIT { mcc::NIL } else { mcc::YES }); mcc::m1(n, mcc::sel("setLevel:"), 1000 as uint); mcc::m1(n, mcc::sel("setCollectionBehavior:"), 337 as uint); mcc::m1(n, mcc::sel("setHasShadow:"), mcc::NIL); mcc::o_shut(pool)
 through():
+	if os_kind() == 1: afloat(); return
 	if os_kind() == 2: h := hwnd(); l_dress(h, -20 as i32, (l_look(h, -20 as i32) & (-1 ^ 32)) | 0x80000 | (if EDIT { 0 } else { 32 })); return
 	p := ow_props(W); kd := cz("SDL.window.x11.display"); kw := cz("SDL.window.x11.window"); d := ow_ptr(p as! u32, ffi::ptr(kd[..]), 0 as uint); w := ow_num(p as! u32, ffi::ptr(kw[..]), 0)
 	if d != 0 && w != 0:
@@ -112,6 +135,7 @@ through():
 open():
 	if W != 0 as uint: spot(); ow_drop(W); W = 0 as uint
 	else: home()
+	if PANE != 0: mcc::o_drop(PANE); PANE = 0 as uint
 	t := cz("Haven Voice Overlay"); W = ow_win(ffi::ptr(t[..]), wide() as i32, tall() as i32, (0x40032018 | (if EDIT { 0 } else { 0x80000000 })) as uint)
 	if W == 0 as uint: cap::OPEN = false; return
 	ow_place(W, WX as i32, WY as i32); through()
@@ -120,6 +144,7 @@ open():
 blit():
 	px := gfx::read_pixels(gfx::screen())
 	if os_kind() == 2: glass(px[..]); return
+	if os_kind() == 1: laid(px[..]); return
 	f := ow_face(W); h byte[32] ~= [0; 32]
 	if f == 0: return
 	ffi::read(f, h[..]); k := shr::le(h[..], 4); w := shr::le(h[..], 8); t := shr::le(h[..], 12); at := (shr::le(h[..], 24) | (shr::le(h[..], 28) << 32)) as uint
@@ -196,17 +221,20 @@ moves(now real):
 	x := WX; y := WY; spot()
 	if x != WX || y != WY: MOVED = now + 0.3
 	if MOVED > 0.0 && now >= MOVED: MOVED = 0.0; side(); if EDIT { cap::tell('M', WX, WY, "") }
+start() bool:
+	lnk::soft(); if os_kind() == 1: hint("SDL_MAC_BACKGROUND_APP", "1"); pool := mcc::o_open(); mcc::quiet(); DN = mcc::grain(); mcc::o_shut(pool)
+	if os_kind() == 0 && proc::get_env("DISPLAY").len > 0: proc::set_env("SDL_VIDEO_DRIVER", "x11", true)
+	hint("SDL_FRAMEBUFFER_ACCELERATION", "0"); ow_init(32 as! u32); z := ow_zoom(ow_main() as! u32) as real; SC = if z >= 1.0 && z <= 4.0 && os_kind() != 1 { z } else { 1.0 }
+	if !gfx::open_headless(wide() * DN, tall() * DN): return false
+	paint::SHEER = true; ow_watch(c_callback(seen), 0 as uint); page::begin(SC * DN as real); ua::load(); css::sheet(CSS); page::ROOT = dom::document(HTML); page::STAGE = 3; css::viewport(WIDTH as real, HEIGHT as real); dom::DIRTY = 1; true
+turn():
+	got := cap::lines(); for l got: order(l[..])
+	cap::flush()
+	if W != 0 as uint:
+		input(); now := clock(); moves(now)
+		if now >= TICK: TICK = now + 0.5; notes(now); if os_kind() == 1 { afloat() }
+		if page::render() || STALE: blit()
+	sleep_ms(if anim::FINITE { 7 } else { 30 })
 run():
-	lnk::soft(); if os_kind() == 0 && proc::get_env("DISPLAY").len > 0: proc::set_env("SDL_VIDEO_DRIVER", "x11", true)
-	hint("SDL_FRAMEBUFFER_ACCELERATION", "0"); ow_init(32 as! u32); z := ow_zoom(ow_main() as! u32) as real; SC = if z >= 1.0 && z <= 4.0 { z } else { 1.0 }
-	if !gfx::open_headless(wide(), tall()): return
-	paint::SHEER = true; ow_watch(c_callback(seen), 0 as uint); page::begin(SC); ua::load(); css::sheet(CSS); page::ROOT = dom::document(HTML); page::STAGE = 3; css::viewport(WIDTH as real, HEIGHT as real); dom::DIRTY = 1
-	while cap::OPEN:
-		got := cap::lines(); for l got: order(l[..])
-		cap::flush()
-		if W != 0 as uint:
-			input(); now := clock(); moves(now)
-			if now >= TICK: TICK = now + 0.5; notes(now)
-			if page::render() || STALE: blit()
-		sleep_ms(if anim::FINITE { 7 } else { 30 })
+	if start(): while cap::OPEN { turn() }
 	gfx::close()

@@ -74,6 +74,7 @@ extern "libfontconfig.so.1?" {
 	FcDefaultSubstitute(p uint);
 	FcFontMatch(config uint, p uint, result uint) uint;
 	FcPatternGetString(p uint, obj uint, n i32, out uint) i32;
+	FcPatternGetWithBinding(p uint, k uint, n i32, v uint, how uint) i32 = "FcPatternGetWithBinding";
 	FcPatternGetInteger(p uint, obj uint, n i32, out uint) i32;
 	FcPatternDestroy(p uint);
 	FcPatternAddBool(p uint, obj uint, v i32) i32;
@@ -232,13 +233,17 @@ load(path const byte[:], index int, bold bool, italic bool, wght int = 0) int:
 web(url const byte[:], path const byte[:]):
 	WEB.insert(dom::atom(url) as i32, dom::pool(path));
 generic(name const byte[:]) const byte[:]:
-	if os_kind() == 1: return if name == "system-ui" { "sfns" } else if name == "sans-serif" { "Helvetica" } else if name == "serif" { "Times" } else if name == "monospace" { "Menlo" } else if name == "cursive" { "Apple Chancery" } else if name == "fantasy" { "Papyrus" } else { "" }
+	if os_kind() == 1: return if name == "system-ui" || name == "-apple-system" || name == "BlinkMacSystemFont" { "sfns" } else if name == "sans-serif" { "Helvetica" } else if name == "serif" { "Times" } else if name == "monospace" { "Menlo" } else if name == "cursive" { "Apple Chancery" } else if name == "fantasy" { "Papyrus" } else { "" }
 	if name == "system-ui": return "sans-serif"
 	if name == "sans-serif": return "Arial"
 	if name == "serif": return "Times New Roman"
 	if name == "monospace": return "monospace"
 	if name == "cursive": return "Comic Sans MS"
 	if name == "fantasy": return "Impact"
+	""
+twin(name const byte[:]) const byte[:]:
+	set := ["Arial", "Helvetica", "Helvetica", "Arial", "Courier", "Courier New", "Courier New", "Courier", "Times", "Times New Roman", "Times New Roman", "Times"]
+	for i set.len / 2: if lower_eq(name, set[i * 2]) { return set[i * 2 + 1] }
 	""
 fcweight(w int) int:
 	if w <= 100: return 0
@@ -433,12 +438,15 @@ matched(pat uint, strict const byte[:], weight int, italic bool) int:
 	slant := italic && number_of(m, "slant", 100) == 0
 	if strict.len > 0:
 		fo := zterm("family")
-		ok ~= false
+		ok ~= false; top ~= 1; v byte[16] ~= [0; 16]; how byte[4] ~= [0; 4]
+		for k 77:
+			if FcPatternGetWithBinding(pat, ffi::ptr(fo[..]), k as i32, ffi::ptr(v[..]), ffi::ptr(how[..])) != 0: break
+			if how[0] == 1 || how[0] == 2: top = k + 1
 		for k 4:
 			fs byte[8] ~= [0; 8]
-			if FcPatternGetString(m, ffi::ptr(fo[..]), k as i32, ffi::ptr(fs[..])) != 0: break
+			if ok || FcPatternGetString(m, ffi::ptr(fo[..]), k as i32, ffi::ptr(fs[..])) != 0: break
 			fam := ffi::cstr(upeek(ffi::ptr(fs[..])))
-			if lower_eq(fam[..], strict): ok = true; break
+			for j top: if !ok && FcPatternGetString(pat, ffi::ptr(fo[..]), j as i32, ffi::ptr(fs[..])) == 0 { t := ffi::cstr(upeek(ffi::ptr(fs[..]))); ok = lower_eq(fam[..], t[..]) }
 		if !ok:
 			FcPatternDestroy(m)
 			return -1
@@ -499,9 +507,9 @@ chain(family const byte[:], weight int, italic bool) int:
 		if g.len > 0: keep(query(g, weight, italic, false)); continue
 		w := webface(name, weight, italic)
 		if w >= 0: keep(w); continue
-		keep(query(name, weight, italic, true))
+		id := query(name, weight, italic, true); alt := if id < 0 { twin(name) } else { "" }; keep(if alt.len > 0 { query(alt, weight, italic, true) } else { id })
 	if ids.len == 0: keep(query(generic("serif"), weight, italic, false))
-	keep(query("DejaVu Sans", weight, italic, true))
+	if os_kind() != 0 || envv("HN_NO_FC").len > 0: keep(query("DejaVu Sans", weight, italic, true))
 	at := CFACES.len
 	for f ids: CFACES.push(f)
 	id := CHAINS.len
@@ -567,7 +575,7 @@ mono(cp int, weight int, italic bool) int:
 	if set != 0:
 		n := (upeek(set) & 0xffffffff) as int
 		fonts := upeek(set + 8)
-		cs := zterm("charset"); co := zterm("color"); fo := zterm("family")
+		cs := zterm("charset"); co := zterm("color"); fo := zterm("file")
 		for i n:
 			m := upeek(fonts + (i * 8) as uint)
 			flag byte[8] ~= [0; 8]
@@ -577,8 +585,8 @@ mono(cp int, weight int, italic bool) int:
 			if FcCharSetHasChar(upeek(ffi::ptr(slot[..])), cp as u32) == 0: continue
 			name byte[8] ~= [0; 8]
 			if FcPatternGetString(m, ffi::ptr(fo[..]), 0, ffi::ptr(name[..])) != 0: continue
-			fam := ffi::cstr(upeek(ffi::ptr(name[..])))
-			id = query(fam[..], weight, italic, true)
+			path := ffi::cstr(upeek(ffi::ptr(name[..])))
+			id = load(path[..], number_of(m, "index", 0), weight >= 600 && number_of(m, "weight", 200) <= 100, italic && number_of(m, "slant", 100) == 0)
 			if id >= 0 && has(id, cp): break
 			id = -1
 	if id < 0 && os_kind() != 0: id = spare(cp, weight, italic)

@@ -118,5 +118,6 @@ int FcPatternGetBool(void *a, const char *b, int c, void *d) { (void)a; (void)b;
 int FcPatternGetCharSet(void *a, const char *b, int c, void *d) { (void)a; (void)b; (void)c; (void)d; return 1; }
 int FcPatternGetInteger(void *a, const char *b, int c, void *d) { (void)a; (void)b; (void)c; (void)d; return 1; }
 int FcPatternGetString(void *a, const char *b, int c, void *d) { (void)a; (void)b; (void)c; (void)d; return 1; }
+int FcPatternGetWithBinding(void *a, const char *b, int c, void *d, void *e) { (void)a; (void)b; (void)c; (void)d; (void)e; return 1; }
 void *dlopen(const char *p, int f) { (void)f; return p ? (void *)LoadLibraryA(p) : (void *)GetModuleHandleA(NULL); }
 void *dlsym(void *h, const char *s) { return (h && s) ? (void *)GetProcAddress((HMODULE)h, s) : NULL; }

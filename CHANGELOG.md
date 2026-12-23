@@ -22,8 +22,8 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - **Call settings.** Test your microphone and camera under Settings → Voice & video, with a live level meter and an option to hear yourself. Choose the input, output, camera and camera quality before or during a call. Noise reduction offers a gate or AI suppression, matched to the web client. Screen share resolution, frame rate and bitrate are saved here too.
 - **Sharing your screen.** The original share dialog is back: choose silence, all sound except Haven or a single app, then pick the screen or window in your system's own chooser. Your tile previews what others see and names the sound being shared. Backing out shows a notice.
 - **Pick from pictures.** On Windows, macOS and X11 desktops the share dialog shows a picture of every screen and open window. Windows and Linux put the sound choices beside them: one app, everything except Haven or, on Windows, the window you picked. If sound cannot start, the share goes ahead without it and says so.
-- **Voice overlay.** A small see-through window above your games shows who is in the call, who is talking or muted and the latest chat messages. Clicks pass through it. Turn it on from the tray menu, then drag it anywhere or snap it to a corner and pick its size and opacity. Available on Linux and Windows.
-- **Media keys.** Play, pause, next and previous on your keyboard control the music shared in a call. The media panel on Linux and Windows shows the song and who shared it.
+- **Voice overlay.** A small see-through window above your games shows who is in the call, who is talking or muted and the latest chat messages. Clicks pass through it. Turn it on from the tray menu, then drag it anywhere or snap it to a corner and pick its size and opacity. Available on Linux, Windows and macOS.
+- **Media keys.** Play, pause, next and previous on your keyboard control the music shared in a call. The system's media panel shows the song and who shared it.
 - **Shortcuts in other apps.** Mute, deafen and push to talk keep working on Windows and macOS while another app is in front. macOS asks for permission once if you pick push to talk or a mouse button. The middle mouse button can no longer be recorded by accident.
 - **Calls on weak connections.** Camera and screen pictures shrink and sharpen with the line instead of freezing. Lost pieces are sent again, and a viewer who falls behind gets a fresh picture at once. Each viewer receives the size that suits their own connection. Video works in both directions with the web client when either side starts it.
 - **Server management.** Added personas, user groups, badges, bot accounts, webhooks, Discord bridge and import, channel permissions, member defaults, server updates, restore, templates, the setup wizard and layout editing.
@@ -31,7 +31,7 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - **Suggestion lists.** Fields that offer known servers, tags or members now show them while you type.
 - **Server sync.** Syncing the server list spins its button and reports the result.
 - **Text on the Mac.** Letters, emoji and line heights match the web client on macOS. The system font uses Apple's own size and spacing rules, Chinese, Japanese, Arabic, Hebrew, Thai and Hindi use the system's matching fonts, and light text is as bold as in the browser.
-- Lines with symbols from another font are as tall as in the browser on every system.
+- Lines with symbols from another font are as tall as in the browser on every system. Themes that ask for Helvetica, Times or Courier get the same stand-in font as in the browser.
 - Empty lines no longer add extra space between paragraphs and headings.
 - Pickers and cards that float above the page keep the theme's colors.
 - Scroll position holds when messages above change size. State survives a page reload.
