@@ -49,8 +49,8 @@ act(a const byte[:]):
 	if a == "show": set(16, if dtop::flag(16) { "0" } else { "1" })
 	if a == "only": set(19, if dtop::flag(19) { "0" } else { "1" })
 	if a == "msgs": set(20, if dtop::flag(20) { "0" } else { "1" })
-	if a == "move" && C.p != 0: EDIT = !EDIT
-	if starts_with(a, "at:") && C.p != 0: shr::say(C, str("snap\t", a[3..a.len])[..])
+	if a == "move" && C.on: EDIT = !EDIT
+	if starts_with(a, "at:") && C.on: shr::say(C, str("snap\t", a[3..a.len])[..])
 	if starts_with(a, "size:"): set(21, a[5..a.len])
 	if starts_with(a, "fade:"): set(22, a[5..a.len])
 	BACK = 0.0; DUE = 0.0
@@ -116,12 +116,12 @@ heard(a app::App&):
 step(a app::App&):
 	core::LISTEN = dtop::flag(16) && page::STAGE == 3 && gate::MODE != 1 && !app::LEAVE; now := clock()
 	if !core::LISTEN:
-		if C.p != 0: shr::stop(C)
+		if C.on: shr::stop(C)
 		EDIT = false; core::HEAR.clear(); return
 	if core::HEAR.len > 0: heard(a)
 	if now < DUE: return
 	DUE = now + 0.15
-	if C.p == 0:
+	if !C.on:
 		if now < BACK: return
 		BACK = now + 7.0; EDIT = false; SEEN.clear(); LAST.clear()
 		if !shr::begin(C, "--overlay"): return

@@ -40,7 +40,7 @@ Signed-out screens take the `ctl::front` path, which hands the frame to `gate`.
 | `hv_layout`, `hv_font`, `md` | Block, inline, flex, grid, table and positioned layout; line breaking; FreeType and HarfBuzz text. Fontconfig finds fonts on Linux, the registry on Windows and the font folders on macOS |
 | `hv_paint`, `hv_anim`, `shaders/` | Layers, clipping, blur, shadows, gradients, transitions and keyframes drawn as GPU instances |
 | `hv_img`, `hv_svg`, `gif`, `emo` | Picture decoding and budgets, vector icons, GIF frames, color emoji |
-| `hv_input`, `input_hook` | Pointer, focus, selection, editing, IME; global shortcuts on Linux |
+| `hv_input`, `input_hook` | Pointer, focus, selection, editing, IME; global shortcuts. Linux reads input devices or XInput2. Windows and macOS poll the bound keys. On macOS tap shortcuts go through the system hotkey service, which needs no permission |
 | `hv_keep`, `wfill` | Hold the scroll position while content above it changes size; fit panels to a resized window |
 | `page` | Downloads and caches the page, styles, fonts and pictures; `el`, `tr`, `lift`, `trunk`, `render` |
 | `chord` | Channel order: server sort modes, manual group order, per-group modes, a member's own order and nested unread marks. `view`, `org` and `dnd` all sort through it |
@@ -64,9 +64,9 @@ Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the ce
 | `e2e`, `e2ui` | Encrypted direct messages (P-256 with ML-KEM), key storage and the passphrase dialogs |
 | `grp`, `dsa` | Group encryption epochs and ML-DSA signatures |
 | `rtc`, `dtls`, `vpx`, `cam`, `gnm` | WebRTC transport, Opus audio, VP8 video, camera and screen frames, 3D avatar. `rtc::watch` replaces a lost microphone or speaker; `cam::gone` reports a lost camera |
-| `pkr`, `shr`, `cap`, `ptl`, `pwc` | Screen share. `pkr` is the share dialog. `shr` starts the helper process and feeds its pictures and sound to the call. `cap` is the helper: it scales, encodes and paces up to two sizes. `ptl` asks the Linux desktop portal for a screen; `pwc` reads the picture and app sound from PipeWire |
+| `pkr`, `shr`, `cap`, `lnk`, `ptl`, `pwc`, `lens`, `eye`, `wnc`, `mcc`, `xwc`, `was`, `wos` | Screen share. `pkr` is the share dialog. `shr` starts the helper process and feeds its pictures and sound to the call. `cap` is the helper: it scales, encodes and paces up to two sizes. `ptl` asks the Linux desktop portal for a screen; `pwc` reads the picture and app sound from PipeWire. Everywhere else `eye` lists and reads screens and windows: `wnc` through GDI on Windows, `mcc` through ScreenCaptureKit on macOS, `xwc` through shared memory on X11. `lens` holds what they share: the source list and the current picture. On Windows `was` records one app or everything except Haven through process loopback, and `wos` holds the shared pieces: wide text, COM calls and the process list. `lnk` owns both ends of the helper pipe on every system |
 | `ovl`, `ovw` | Voice overlay. `ovl` runs in the app: the tray menu, its settings and a report of the call every 0.15 s when something changed. `ovw` is a second helper process (`--overlay`): it draws the overlay page with the same page engine and copies it to a transparent, click-through window |
-| `mkeys` | Media keys for shared music. Linux desktops talk to a player on the session bus (MPRIS); a plain X11 session grabs the keys instead. The player exists only while music is playing or was paused in the last five minutes |
+| `mkeys`, `wmk` | Media keys for shared music. Linux desktops talk to a player on the session bus (MPRIS); a plain X11 session grabs the keys instead. On Windows `wmk` fills the system media panel and falls back to global hotkeys. The player exists only while music is playing or was paused in the last five minutes |
 | `mic` | Microphone chain: echo removal, noise gate or AI suppression (weights in `rnnoise.bin`), level meter |
 | `dstr`, `safe` | String checks and link safety: blocked hosts, look-alike addresses, spoofed links |
 
@@ -103,7 +103,7 @@ A feature module usually has the same shape: `click(s, node)` returns true when 
 ## Sharing a screen
 
 1. `pkr::press` starts it. `shr::open` runs Haven again as a helper (`cap::run`) and talks to it over a pipe. A crash there cannot take the call down.
-2. `ptl` opens the desktop's own chooser, then `pkr` shows the sound and encoder choices. The sound mode is remembered, the chosen app is not. `pwc` receives the picture and mixes the sound of every app except Haven, or of the one app chosen.
+2. `ptl` opens the desktop's own chooser, then `pkr` shows the sound and encoder choices. The sound mode is remembered, the chosen app is not. `pwc` receives the picture and mixes the sound of every app except Haven, or of the one app chosen. Without the portal the helper lists its sources first (`T` packets carry name, picture and owner, `L` ends the list) and `pkr` shows them in a grid.
 3. `cap` encodes a large and a small size. `vpx::ease` lowers the resolution when the picture gets too busy for the bitrate and raises it again later.
 4. `rtc::spread` gives each viewer the size their line can carry. `told`, `trip` and `remb` estimate that line from losses, round-trip time and the browser's own reports.
 5. `rtc::flow` paces packets. They are numbered and encrypted as they leave, so a dropped queue leaves no gap. After a drop nothing is sent until the next full picture.
@@ -154,7 +154,8 @@ Tokens and keys stay out of logs, commits and bug reports.
 | `t_hv*`, `t_page`, `t_view`, `t_vmsg`, `t_vfmt`, `t_speed` | Page engine, markup and restyle cost |
 | `t_sec`, `t_e2e`, `t_e2f`, `t_grp`, `t_dsa`, `t_seal` | Encryption, key files, path and address guards |
 | `t_dtls`, `t_rtc`, `t_stun`, `t_turn`, `t_voice`, `t_mic`, `t_vpx`, `t_cam`, `t_vcall` | Calls |
-| `t_share`, `t_pair` | Screen share helper; a call between two clients or with a browser over a slow or lossy line |
+| `t_wmk`, `t_hot`, `t_mcc` | Media panel on Windows; global shortcuts on every system; the ScreenCaptureKit plumbing on macOS with made-up pictures |
+| `t_share`, `t_grid`, `t_pair` | Screen share helper through the portal; the same helper with its own list of screens and windows, also for Windows builds; a call between two clients or with a browser over a slow or lossy line |
 | `t_ctl` | Drives the real client from a script in the `CTL` variable: click, type, hover, dump the tree, save a screenshot |
 
 Live tests need a loopback server, a throwaway account and a disposable `HOME`. `testguard` stops them otherwise. Details are in [docs/parity-review.md](docs/parity-review.md).

@@ -29,11 +29,11 @@ main():
 		shr::poll(c)
 		for p c.q:
 			if p.kind == 1: snd += 1; pc, k2 := codec::opus_decode_f32(od, p.data[..]); loud += if p.data.len > 40 { 1 } else { 0 }; if k2 && snd > 25 { all.append(pc[..]) }; continue
-			ww, hh, k := vpx::decode(d, p.data[..], px); sum += p.data.len; big = max(big, p.data.len)
+			ww, hh, k := vpx::decode(d, p.data[..]); sum += p.data.len; big = max(big, p.data.len)
 			if k { good += 1; w = ww; h = hh } else { bad += 1 }
 		c.q.clear(); sleep_ms(2)
 	ok(good > 7 && bad == 0, str(good, " frames decode at ", w, "x", h, ", ", bad, " broken, ", sum * 8 / 4000, " kbit/s, largest ", big)[..]); ok(c.pn > 7, str(c.pn, " preview pictures at ", c.pw, "x", c.ph)[..]); write_file("/tmp/hvn-pw/share.f32", bytes_of(all[..])); print("sound packets ", snd, " loud ", loud, " tones 440:", tone(all[..], 440.0), " 1000:", tone(all[..], 1000.0), " 1700:", tone(all[..], 1700.0))
 	shr::cfg(c, 1080, 30, 8000); t2 := clock()
-	while clock() - t2 < 1.5 { shr::poll(c); for p c.q { if p.kind == 0 { ww, hh, k := vpx::decode(d, p.data[..], px); if k { w = ww; h = hh } } }; c.q.clear(); sleep_ms(2) }
-	ok(h == min(1080, c.h), str("changing the size mid-share works: ", w, "x", h)[..]); shr::stop(c); ok(c.p == 0, "it stops")
+	while clock() - t2 < 1.5 { shr::poll(c); for p c.q { if p.kind == 0 { ww, hh, k := vpx::decode(d, p.data[..]); if k { w = ww; h = hh } } }; c.q.clear(); sleep_ms(2) }
+	ok(h == min(1080, c.h), str("changing the size mid-share works: ", w, "x", h)[..]); shr::stop(c); ok(!c.on, "it stops")
 	if FAILED: exit(1)

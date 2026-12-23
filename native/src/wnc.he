@@ -1,0 +1,131 @@
+namespace wnc
+use ffi
+use lens
+use wos
+use ffi
+extern "user32.dll?" {
+	u_aware(ctx uint) i32 = "SetProcessDpiAwarenessContext";
+	u_dev(name uint, i u32, d uint, f u32) i32 = "EnumDisplayDevicesW";
+	u_mode(name uint, i i32, d uint, f u32) i32 = "EnumDisplaySettingsExW";
+	u_top(h uint) uint = "GetTopWindow";
+	u_near(h uint, k u32) uint = "GetWindow";
+	u_seen(h uint) i32 = "IsWindowVisible";
+	u_small(h uint) i32 = "IsIconic";
+	u_alive(h uint) i32 = "IsWindow";
+	u_hung(h uint) i32 = "IsHungAppWindow";
+	u_style(h uint, k i32) int = "GetWindowLongPtrW";
+	u_text(h uint, b uint, n i32) i32 = "GetWindowTextW";
+	u_kind(h uint, b uint, n i32) i32 = "GetClassNameW";
+	u_owner(h uint, pid uint) u32 = "GetWindowThreadProcessId";
+	u_rect(h uint, r uint) i32 = "GetWindowRect";
+	u_print(h uint, dc uint, f u32) i32 = "PrintWindow";
+	u_dc(h uint) uint = "GetDC";
+	u_wdc(h uint) uint = "GetWindowDC";
+	u_free(h uint, dc uint) i32 = "ReleaseDC";
+	u_mouse(b uint) i32 = "GetCursorInfo";
+	u_icon(h uint, b uint) i32 = "GetIconInfo";
+	u_draw(dc uint, x i32, y i32, h uint, w i32, t i32, n u32, brush uint, f u32) i32 = "DrawIconEx";
+}
+extern "gdi32.dll?" {
+	g_dc(dc uint) uint = "CreateCompatibleDC";
+	g_pic(dc uint, info uint, use u32, bits uint, sec uint, off u32) uint = "CreateDIBSection";
+	g_set(dc uint, o uint) uint = "SelectObject";
+	g_drop(o uint) i32 = "DeleteObject";
+	g_end(dc uint) i32 = "DeleteDC";
+	g_copy(dc uint, x i32, y i32, w i32, h i32, from uint, sx i32, sy i32, how u32) i32 = "BitBlt";
+	g_flush() i32 = "GdiFlush";
+}
+extern "dwmapi.dll?" {
+	d_attr(h uint, k u32, b uint, n u32) i32 = "DwmGetWindowAttribute";
+}
+extern "ntdll.dll?" {
+	n_same(a uint, b uint, n uint) uint = "RtlCompareMemory";
+}
+struct Box { x int = 0, y int = 0, r int = 0, b int = 0 }
+NIL := 0 as uint
+KIND ~= 0; HW uint ~= 0; X ~= 0; Y ~= 0; NOW ~= 0; FULL ~= true
+DC uint[>..] ~= []; PIC uint[>..] ~= []; OLD uint[>..] ~= []; BITS uint[>..] ~= []
+rect(b const byte[:], i int) Box: Box{x: wos::s4(b, i), y: wos::s4(b, i + 4), r: wos::s4(b, i + 8), b: wos::s4(b, i + 12)}
+frame_of(h uint) Box:
+	b byte[16] ~= [0; 16]; at := ffi::ptr(b[..])
+	if (d_attr(h, 9 as u32, at, 16 as u32) as int) != 0: u_rect(h, at)
+	rect(b[..], 0)
+outer(h uint) Box: b byte[16] ~= [0; 16]; u_rect(h, ffi::ptr(b[..])); rect(b[..], 0)
+words(h uint, title bool) byte[>..]: b byte[>..] ~= []; b.resize(1040, 0); n := (if title { u_text(h, ffi::ptr(b[..]), 512 as i32) } else { u_kind(h, ffi::ptr(b[..]), 256 as i32) }) as int; wos::utf(b[..max(0, n) * 2])
+cloaked(h uint) bool: b byte[4] ~= [0; 4]; (d_attr(h, 14 as u32, ffi::ptr(b[..]), 4 as u32) as int) == 0 && wos::r4(b[..], 0) != 0
+pid_of(h uint) int: b byte[4] ~= [0; 4]; u_owner(h, ffi::ptr(b[..])); wos::r4(b[..], 0)
+owner(h uint) int:
+	pid := pid_of(h); n := wos::called(pid)
+	if n[..] != "ApplicationFrameHost": return pid
+	kid ~= u_near(h, 5 as u32)
+	while kid != NIL: q := pid_of(kid); if q != 0 && q != pid { return q } kid = u_near(kid, 2 as u32)
+	0
+listed(h uint) bool:
+	if u_seen(h) as int == 0 || u_small(h) as int != 0 || u_hung(h) as int != 0: return false
+	if u_near(h, 4 as u32) != NIL && (u_style(h, -20 as i32) & 0x40000) == 0: return false
+	k := words(h, false)
+	k[..] != "Progman" && k[..] != "Button" && k[..] != "Windows.UI.Core.CoreWindow" && k[..] != "EdgeUiInputWndClass" && !cloaked(h)
+screens() lens::Src[>..]:
+	o lens::Src[>..] ~= []
+	for i 32:
+		d byte[>..] ~= []; d.resize(840, 0); wos::w4(d[..], 0, 840)
+		if u_dev(NIL, i as u32, ffi::ptr(d[..]), 0 as u32) as int == 0: break
+		if (wos::r4(d[..], 324) & 1) == 0: continue
+		m byte[>..] ~= []; m.resize(220, 0); wos::w4(m[..], 68, 220); u_mode(ffi::ptr(d[4..68]), -1 as i32, ffi::ptr(m[..]), 0 as u32)
+		w := wos::r4(m[..], 172); h := wos::r4(m[..], 176)
+		if w > 0 && h > 0: o.push(lens::Src{id: str("screen:", i, ":0"), x: wos::s4(m[..], 76), y: wos::s4(m[..], 80), w: w, h: h})
+	o
+windows() lens::Src[>..]:
+	o lens::Src[>..] ~= []; h ~= u_top(NIL)
+	while h != NIL && o.len < 170:
+		if listed(h):
+			t := words(h, true); r := frame_of(h); w := r.r - r.x; k := r.b - r.y
+			if t.len > 0 && w > 0 && k > 0: o.push(lens::Src{id: str("window:", h as int, ":0"), name: t, pid: owner(h), w: w, h: k})
+		h = u_near(h, 2 as u32)
+	o
+wipe():
+	for i DC.len: g_set(DC[i], OLD[i]); g_drop(PIC[i]); g_end(DC[i])
+	DC.clear(); PIC.clear(); OLD.clear(); BITS.clear(); lens::V = lens::View{}
+room(w int, h int) bool:
+	if BITS.len == 2 && lens::V.w == w && lens::V.h == h: return true
+	wipe()
+	for _ 2:
+		info byte[40] ~= [0; 40]; wos::w4(info[..], 0, 40); wos::w4(info[..], 4, w); wos::w4(info[..], 8, 0 - h); wos::w4(info[..], 12, 1 | (32 << 16)); b byte[8] ~= [0; 8]
+		dc := g_dc(NIL); p := g_pic(dc, ffi::ptr(info[..]), 0 as u32, ffi::ptr(b[..]), NIL, 0 as u32)
+		if p == NIL: g_end(dc); wipe(); return false
+		DC.push(dc); PIC.push(p); OLD.push(g_set(dc, p)); BITS.push(wos::r8(b[..], 0))
+	lens::V.w = w; lens::V.h = h; lens::V.stride = w * 4; FULL = true
+	true
+mouse(dc uint, ox int, oy int):
+	b byte[24] ~= [0; 24]; wos::w4(b[..], 0, 24)
+	if u_mouse(ffi::ptr(b[..])) as int == 0 || (wos::r4(b[..], 4) & 1) == 0: return
+	c := wos::r8(b[..], 8); i byte[32] ~= [0; 32]
+	if u_icon(c, ffi::ptr(i[..])) as int == 0: return
+	for k [16, 24]: if wos::r8(i[..], k) != NIL { g_drop(wos::r8(i[..], k)) }
+	u_draw(dc, (wos::s4(b[..], 16) - ox - wos::r4(i[..], 4)) as i32, (wos::s4(b[..], 20) - oy - wos::r4(i[..], 8)) as i32, c, 0 as i32, 0 as i32, 0 as u32, NIL, 3 as u32)
+open(id const byte[:]) bool:
+	shut(); p := split(id, ':' as byte)
+	if p.len < 2: return false
+	if p[0] == "screen": for s screens() { if s.id[..] == id { KIND = 1; X = s.x; Y = s.y; return room(s.w, s.h) } } return false
+	n, ok := parse_int(p[1]); HW = n as uint; KIND = 2
+	if !ok || broken(): KIND = 0; return false
+	frame()
+broken() bool: KIND == 2 && u_alive(HW) as int == 0
+frame() bool:
+	if KIND == 0 || KIND == 2 && (u_alive(HW) as int == 0 || u_small(HW) as int != 0 || u_hung(HW) as int != 0): return false
+	k := 1 - NOW
+	if KIND == 1:
+		s := u_dc(NIL); ok := g_copy(DC[k], 0 as i32, 0 as i32, lens::V.w as i32, lens::V.h as i32, s, X as i32, Y as i32, 0xcc0020 as! u32) as int != 0; u_free(NIL, s)
+		if !ok: return false
+		mouse(DC[k], X, Y); lens::V.cw = lens::V.w; lens::V.ch = lens::V.h; g_flush(); return swap(k, 0)
+	a := outer(HW); r := frame_of(HW); w := a.r - a.x; h := a.b - a.y
+	if w <= 0 || h <= 0 || !room(w, h): return false
+	if u_print(HW, DC[k], 2 as u32) as int == 0: s := u_wdc(HW); g_copy(DC[k], 0 as i32, 0 as i32, w as i32, h as i32, s, 0 as i32, 0 as i32, 0xcc0020 as! u32); u_free(HW, s)
+	mouse(DC[k], a.x, a.y); g_flush()
+	l := max(0, r.x - a.x); t := max(0, r.y - a.y); lens::V.cw = min(w - l, r.r - r.x); lens::V.ch = min(h - t, r.b - r.y)
+	swap(k, t * lens::V.stride + l * 4)
+swap(k int, off int) bool:
+	n := (lens::V.stride * lens::V.h) as uint; same := !FULL && n_same(BITS[0], BITS[1], n) == n
+	FULL = false; NOW = k; lens::V.ptr = BITS[k] + off as uint
+	!same
+shut(): wipe(); KIND = 0; HW = NIL; NOW = 0

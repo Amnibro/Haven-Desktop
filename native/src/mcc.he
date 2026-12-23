@@ -1,0 +1,177 @@
+namespace mcc
+use os
+use ffi
+use lens
+use wos
+extern "libobjc.A.dylib?" {
+	o_cls(k uint) uint = "objc_getClass";
+	o_sel(k uint) uint = "sel_registerName";
+	o_vow(k uint) uint = "objc_getProtocol";
+	o_born(up uint, k uint, more uint) uint = "objc_allocateClassPair";
+	o_done(c uint) = "objc_registerClassPair";
+	o_skill(c uint, s uint, f uint, t uint) i32 = "class_addMethod";
+	o_swear(c uint, p uint) i32 = "class_addProtocol";
+	o_one(c uint, more uint) uint = "class_createInstance";
+	o_room(o uint) uint = "object_getIndexedIvars";
+	o_open() uint = "objc_autoreleasePoolPush";
+	o_shut(p uint) = "objc_autoreleasePoolPop";
+	o_keep(o uint) uint = "objc_retain";
+	o_drop(o uint) = "objc_release";
+	m0(o uint, s uint) uint = "objc_msgSend";
+	m1(o uint, s uint, a uint) uint = "objc_msgSend";
+	m2(o uint, s uint, a uint, b uint) uint = "objc_msgSend";
+	m3(o uint, s uint, a uint, b uint, c uint) uint = "objc_msgSend";
+	m4(o uint, s uint, a uint, b uint, c uint, d uint) uint = "objc_msgSend";
+	m_scale(o uint, s uint) f32 = "objc_msgSend";
+}
+extern "libSystem.B.dylib?" {
+	c_find(h int, k uint) uint = "dlsym";
+	c_room(n uint, z uint) uint = "calloc";
+	c_free(p uint) = "free";
+	d_line(k uint, how uint) uint = "dispatch_queue_create";
+	d_turn(q uint, box uint, f uint) = "dispatch_sync_f";
+}
+extern "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices?" {
+	g_main() u32 = "CGMainDisplayID";
+	g_mode(d u32) uint = "CGDisplayCopyDisplayMode";
+	g_wide(m uint) uint = "CGDisplayModeGetPixelWidth";
+	g_tall(m uint) uint = "CGDisplayModeGetPixelHeight";
+	g_points(m uint) uint = "CGDisplayModeGetWidth";
+	g_told(l uint) uint = "CGWindowListCreateDescriptionFromArray";
+	g_rect(d uint, o uint) i32 = "CGRectMakeWithDictionaryRepresentation";
+	a_new(z uint, v uint, n int, how uint) uint = "CFArrayCreate";
+	a_len(a uint) int = "CFArrayGetCount";
+	a_at(a uint, i int) uint = "CFArrayGetValueAtIndex";
+	a_get(d uint, k uint) uint = "CFDictionaryGetValue";
+	a_drop(o uint) = "CFRelease";
+	v_keep(b uint) uint = "CVPixelBufferRetain";
+	v_drop(b uint) = "CVPixelBufferRelease";
+	v_lock(b uint, how uint) i32 = "CVPixelBufferLockBaseAddress";
+	v_free(b uint, how uint) i32 = "CVPixelBufferUnlockBaseAddress";
+	v_base(b uint) uint = "CVPixelBufferGetBaseAddress";
+	v_line(b uint) uint = "CVPixelBufferGetBytesPerRow";
+	v_wide(b uint) uint = "CVPixelBufferGetWidth";
+	v_tall(b uint) uint = "CVPixelBufferGetHeight";
+	s_image(s uint) uint = "CMSampleBufferGetImageBuffer";
+}
+NIL := 0 as uint
+YES := 1 as uint
+LINE uint ~= 0; KIN uint ~= 0; EYE uint ~= 0; FLOW uint ~= 0; SIFT uint ~= 0; PLAN uint ~= 0; HELD uint ~= 0; ALL uint ~= 0; KIND ~= 0; ID ~= 0; W ~= 0; H ~= 0; SCALE ~= 1.0; LOOKED ~= 0.0; WHY ~= 0
+z(k const byte[:]) byte[>..]: b byte[>..] ~= []; b.append(k); b.push(0); b
+cls(k const byte[:]) uint: b := z(k); o_cls(ffi::ptr(b[..]))
+sel(k const byte[:]) uint: b := z(k); o_sel(ffi::ptr(b[..]))
+get(o uint, k const byte[:]) uint: m0(o, sel(k))
+word(k const byte[:]) uint: b := z(k); m1(cls("NSString"), sel("stringWithUTF8String:"), ffi::ptr(b[..]))
+can(o uint, k const byte[:]) bool: ((m1(o, sel("respondsToSelector:"), sel(k)) as int) & 255) != 0
+peek(p uint) uint: b byte[8] ~= [0; 8]; ffi::read(p, b[..]); wos::r8(b[..], 0)
+poke(p uint, v uint): b byte[8] ~= [0; 8]; wos::w8(b[..], 0, v); ffi::write(p, b[..])
+num(b const byte[:], i int) int:
+	v := wos::r8(b, i); e := ((v >> 52 as uint) & 2047 as uint) as int - 1075; m := ((v & 0xfffffffffffff as uint) | 0x10000000000000 as uint) as int; n := if v == NIL || e < -60 { 0 } else if e < 0 { (m + (1 << (0 - e - 1))) >> (0 - e) } else { m << min(e, 9) }
+	if (v >> 63 as uint) != NIL { 0 - n } else { n }
+rect(o uint, k const byte[:]) byte[>..]: b byte[>..] ~= []; b.resize(32, 0); v := m1(o, sel("valueForKey:"), word(k)); if v != NIL { m2(v, sel("getValue:size:"), ffi::ptr(b[..]), 32 as uint) } b
+told(me uint, got uint, bad uint): box := peek(me + 32 as uint); if got != NIL { o_keep(got) } poke(box + 8 as uint, got); poke(box + 16 as uint, if bad != NIL { m0(bad, o_sel(ffi::ptr("code\0"))) } else { NIL }); poke(box, YES)
+heard(me uint, bad uint): told(me, NIL, bad)
+film(me uint, cmd uint, flow uint, shot uint, kind int):
+	p := if kind == 0 && shot != NIL { s_image(shot) } else { NIL }
+	if p == NIL: return
+	box := o_room(me); old := peek(box); poke(box, v_keep(p)); poke(box + 8 as uint, peek(box + 8 as uint) + YES)
+	if old != NIL: v_drop(old)
+halt(me uint, cmd uint, flow uint, bad uint): poke(o_room(me) + 24 as uint, if bad != NIL { m0(bad, o_sel(ffi::ptr("code\0"))) } else { NIL }); poke(o_room(me) + 16 as uint, YES)
+hand(box uint): poke(box + 32 as uint, peek(box)); poke(box, NIL)
+note(one bool) uint:
+	b := c_room(112 as uint, 1 as uint); poke(b, c_find(-2, ffi::ptr("_NSConcreteGlobalBlock\0"))); poke(b + 8 as uint, 0x50000000 as uint); poke(b + 16 as uint, if one { c_callback(heard) } else { c_callback(told) }); poke(b + 24 as uint, b + 40 as uint); poke(b + 32 as uint, b + 72 as uint)
+	poke(b + 48 as uint, 40 as uint); poke(b + 56 as uint, if one { ffi::ptr("v16@?0@8\0") } else { ffi::ptr("v24@?0@8@16\0") })
+	b
+wait(b uint, secs real) uint:
+	t := clock(); box := b + 72 as uint; while peek(box) == NIL && clock() - t < secs { sleep_ms(1) }
+	if peek(box) == NIL: WHY = -1; return NIL
+	got := peek(box + 8 as uint); WHY = (peek(box + 16 as uint) as int) << 32 >> 32; c_free(b)
+	got
+ready() bool:
+	if KIN != NIL || os_kind() != 1: return KIN != NIL
+	base := cls("NSObject")
+	if base == NIL || cls("SCStream") == NIL: return false
+	g_main(); LINE = d_line(ffi::ptr("haven.eye\0"), NIL); KIN = o_born(base, ffi::ptr("HavenEye\0"), NIL)
+	o_skill(KIN, sel("stream:didOutputSampleBuffer:ofType:"), c_callback(film), ffi::ptr("v40@0:8@16^v24q32\0")); o_skill(KIN, sel("stream:didStopWithError:"), c_callback(halt), ffi::ptr("v32@0:8@16@24\0"))
+	for k ["SCStreamOutput", "SCStreamDelegate"]: b := z(k); p := o_vow(ffi::ptr(b[..])); if p != NIL { o_swear(KIN, p) }
+	o_done(KIN); true
+survey() bool:
+	if !ready(): return false
+	b := note(false); m3(cls("SCShareableContent"), sel("getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:"), YES, YES, b); got := wait(b, 7.0)
+	if got != NIL && ALL != NIL: o_drop(ALL)
+	if got != NIL: ALL = got
+	got != NIL
+size(d int) int, int, real:
+	m := g_mode(d as! u32)
+	if m == NIL: return 0, 0, 1.0
+	w := g_wide(m) as int; h := g_tall(m) as int; p := g_points(m) as int; a_drop(m); return w, h, if p > 0 { (w as real) / (p as real) } else { 1.0 }
+screens() lens::Src[>..]:
+	o lens::Src[>..] ~= []; pool := if ready() { o_open() } else { NIL }
+	if pool == NIL: return o
+	l := if survey() { get(ALL, "displays") } else { NIL }; n := if l != NIL { get(l, "count") as int } else { 0 }; main := g_main() as int
+	for k 2: for i n { d := (m1(l, sel("objectAtIndex:"), i as uint) as uint); id := (get(d, "displayID") as int) & 0xffffffff; w, h, _ := size(id); if (id == main) == (k == 0) && w > 0 { o.push(lens::Src{id: str("screen:", id, ":0"), w: w, h: h}) } }
+	o_shut(pool); o
+windows() lens::Src[>..]:
+	o lens::Src[>..] ~= []; pool := if ready() { o_open() } else { NIL }
+	if pool == NIL: return o
+	l := if ALL != NIL || survey() { get(ALL, "windows") } else { NIL }; n := if l != NIL { get(l, "count") as int } else { 0 }
+	for i n:
+		w := m1(l, sel("objectAtIndex:"), i as uint); t := get(w, "title"); at := if t != NIL { get(t, "UTF8String") } else { NIL }; name := if at != NIL { ffi::cstr(at) } else { str("") }; r := rect(w, "frame")
+		if o.len < 170 && name.len > 0 && get(w, "windowLayer") == NIL && num(r[..], 16) > 1 && num(r[..], 24) > 1: o.push(lens::Src{id: str("window:", (get(w, "windowID") as int) & 0xffffffff, ":0"), name: name, w: num(r[..], 16), h: num(r[..], 24)})
+	o_shut(pool); o
+span() bool:
+	b byte[8] ~= [0; 8]; wos::w8(b[..], 0, ID as uint); r byte[32] ~= [0; 32]; l := a_new(NIL, ffi::ptr(b[..]), 1, NIL); t := g_told(l); a_drop(l); n := if t != NIL { a_len(t) } else { 0 }
+	d := if n > 0 { a_get(a_at(t, 0), word("kCGWindowBounds")) } else { NIL }; ok := d != NIL && ((g_rect(d, ffi::ptr(r[..])) as int) & 255) != 0
+	if t != NIL: a_drop(t)
+	if ok: W = max(2, ((num(r[..], 16) as real) * SCALE + 0.5) as int); H = max(2, ((num(r[..], 24) as real) * SCALE + 0.5) as int)
+	ok
+plan(): m1(PLAN, sel("setWidth:"), W as uint); m1(PLAN, sel("setHeight:"), H as uint)
+seek() uint:
+	l := if ALL != NIL { get(ALL, if KIND == 1 { "displays" } else { "windows" }) } else { NIL }; n := if l != NIL { get(l, "count") as int } else { 0 }
+	for i n: d := m1(l, sel("objectAtIndex:"), i as uint); if ((get(d, if KIND == 1 { "displayID" } else { "windowID" }) as int) & 0xffffffff) == ID { return d }
+	NIL
+show(b uint) bool:
+	if b == NIL || v_lock(b, YES) as int != 0: return false
+	if HELD != NIL: v_free(HELD, YES); v_drop(HELD)
+	HELD = v_keep(b); lens::V = lens::View{ptr: v_base(b), w: v_wide(b) as int, h: v_tall(b) as int, stride: v_line(b) as int, cw: v_wide(b) as int, ch: v_tall(b) as int}
+	true
+still() bool:
+	k := cls("SCScreenshotManager")
+	if k == NIL: return false
+	b := note(false); m3(k, sel("captureSampleBufferWithFilter:configuration:completionHandler:"), SIFT, PLAN, b); s := wait(b, 3.0)
+	if s == NIL: return false
+	ok := show(s_image(s)); o_drop(s); ok
+roll() bool:
+	EYE = o_one(KIN, 77 as uint); FLOW = m3(get(cls("SCStream"), "alloc"), sel("initWithFilter:configuration:delegate:"), SIFT, PLAN, EYE)
+	if FLOW == NIL || ((m4(FLOW, sel("addStreamOutput:type:sampleHandlerQueue:error:"), EYE, NIL, LINE, NIL) as int) & 255) == 0: return false
+	b := note(true); m1(FLOW, sel("startCaptureWithCompletionHandler:"), b); wait(b, 7.0); WHY == 0
+open(id const byte[:]) bool:
+	shut(); p := split(id, ':' as byte); pool := if p.len > 1 && ready() { o_open() } else { NIL }
+	if pool == NIL: return false
+	n, ok := parse_int(p[1]); KIND = if !ok { 0 } else if p[0] == "screen" { 1 } else { 2 }; ID = n; it := if seek() != NIL || survey() { seek() } else { NIL }
+	if it == NIL: KIND = 0; o_shut(pool); return false
+	a := get(cls("SCContentFilter"), "alloc"); SIFT = if KIND == 1 { m2(a, sel("initWithDisplay:excludingWindows:"), it, get(cls("NSArray"), "array")) } else { m1(a, sel("initWithDesktopIndependentWindow:"), it) }
+	w, h, s := size(if KIND == 1 { ID } else { g_main() as int }); W = w; H = h; SCALE = if KIND == 2 && can(SIFT, "pointPixelScale") { max(1.0, m_scale(SIFT, sel("pointPixelScale")) as real) } else { s }
+	PLAN = get(get(cls("SCStreamConfiguration"), "alloc"), "init"); fine := KIND == 1 || span(); plan(); m1(PLAN, sel("setPixelFormat:"), 1111970369 as uint); m1(PLAN, sel("setQueueDepth:"), 5 as uint); m1(PLAN, sel("setColorSpaceName:"), word("kCGColorSpaceSRGB"))
+	if can(PLAN, "setIgnoreShadowsSingleWindow:"): m1(PLAN, sel("setIgnoreShadowsSingleWindow:"), YES)
+	t byte[24] ~= [0; 24]; wos::w4(t[..], 0, 1); wos::w4(t[..], 8, 60); wos::w4(t[..], 12, 1); m2(PLAN, sel("setValue:forKey:"), m2(cls("NSValue"), sel("valueWithBytes:objCType:"), ffi::ptr(t[..]), ffi::ptr("{?=qiIq}\0")), word("minimumFrameInterval"))
+	good := fine && (still() || roll()); o_shut(pool)
+	if !good: shut()
+	good
+broken() bool: KIND == 0 || EYE != NIL && peek(o_room(EYE) + 16 as uint) != NIL
+frame() bool:
+	if KIND == 0: return false
+	pool := o_open(); now := clock()
+	if EYE == NIL && !roll(): KIND = 0
+	if KIND == 2 && now - LOOKED > 0.4: LOOKED = now; w := W; h := H; if !span() { KIND = 0 } else if w != W || h != H { plan(); m2(FLOW, sel("updateConfiguration:completionHandler:"), PLAN, NIL) }
+	ok := KIND != 0 && fetch(); o_shut(pool); ok
+fetch() bool:
+	box := o_room(EYE); d_turn(LINE, box, c_callback(hand)); b := peek(box + 32 as uint)
+	if b == NIL: return false
+	poke(box + 32 as uint, NIL); ok := show(b); v_drop(b); ok
+shut():
+	if FLOW != NIL: b := note(true); m1(FLOW, sel("stopCaptureWithCompletionHandler:"), b); wait(b, 1.0); m3(FLOW, sel("removeStreamOutput:type:error:"), EYE, NIL, NIL); o_drop(FLOW)
+	if EYE != NIL: fetch(); o_drop(EYE)
+	if HELD != NIL: v_free(HELD, YES); v_drop(HELD)
+	for o [SIFT, PLAN]: if o != NIL { o_drop(o) }
+	FLOW = NIL; EYE = NIL; HELD = NIL; SIFT = NIL; PLAN = NIL; KIND = 0; LOOKED = 0.0; lens::V = lens::View{}

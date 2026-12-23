@@ -1,0 +1,50 @@
+into t_grid.he
+lang he
+use std, os
+
+```he
+use os
+use shr
+use cap
+use vpx
+use was
+use ffi
+extern "winmm.dll?" {
+	w_play(p uint, m uint, f u32) i32 = "PlaySoundA";
+}
+C shr::Cast ~= shr::Cast{}
+BAD ~= 0
+check(ok bool, t const byte[:]): print(if ok { "ok   " } else { "FAIL " }, t, "\n"); if !ok { BAD += 1 }
+envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+run(t real): z := clock(); while clock() - z < t { shr::poll(C); sleep_ms(4) }
+dump(path const byte[:], px const byte[:], w int, h int):
+	o byte[>..] ~= []; o.append(str("P6\n", w, " ", h, "\n255\n")[..])
+	for i w * h: o.append(px[i * 4..i * 4 + 3])
+	write_file(path, o[..])
+main():
+	for a args() { if a == "--share" { r := envs("T_LOOP"); if r.len > 0 { was::ROAD = copy(r) } cap::run(); exit(0) } if a == "--tone" { p := str(envs("T_WAV"), "\0"); for _ 9 { w_play(ffi::ptr(p[..]), 0 as uint, 0x20000 as u32) } exit(0) } }
+	if os_kind() == 2 && envs("T_WAV").len > 0 { p := str(envs("T_WAV"), "\0"); w_play(ffi::ptr(p[..]), 0 as uint, 0x20001 as u32); sleep_ms(700); l := was::apps(-1); print("live apps: ", l, "\n"); check(l.len > 0, "own sound session listed") }
+	want := envs("T_WANT"); out := envs("T_OUT"); mode, _ := parse_int(envs("T_MODE")[..]); secs, _ := parse_int(envs("T_SECS")[..])
+	check(shr::begin(C), "helper starts"); z := clock(); while clock() - z < 10.0 && !C.told { run(0.02) }
+	check(C.told, "helper answers"); print("grid ", C.grid, " sound ", C.sound, "\napps:\n", C.apps, "\n")
+	shr::say(C, "list"); while clock() - z < 20.0 && !C.listed && C.st >= 0 { run(0.02) }
+	check(C.listed && C.srcs.len > 0, str("list has ", C.srcs.len, " sources")[..])
+	pick ~= -1
+	for i C.srcs.len:
+		print(C.srcs[i].id, " | ", C.srcs[i].name, " | ", C.srcs[i].pid, " | ", C.srcs[i].own, " | ", C.srcs[i].w, "x", C.srcs[i].h, " px ", C.srcs[i].px.len, "\n")
+		if out.len > 0 && C.srcs[i].px.len > 0: dump(str(out, "-th", i, ".ppm")[..], C.srcs[i].px[..], C.srcs[i].w, C.srcs[i].h)
+		if want.len > 0 && (find(C.srcs[i].name[..], want[..]) >= 0 || starts_with(C.srcs[i].id[..], want[..])) && pick < 0: pick = i
+	if pick < 0: pick = 0
+	print("open ", C.srcs[pick].id, "\n"); shr::open(C, C.srcs[pick].id[..]); z2 := clock(); while clock() - z2 < 7.0 && C.st != 2 && C.st >= 0 { run(0.02) }
+	check(C.st == 2, str("opens ", C.w, "x", C.h, " ", C.err)[..])
+	app := if mode == 2 { copy(C.srcs[pick].pid) } else { str("") }; shr::go(C, 0, 30, 8000, mode, app[..]); shr::look(C, 960); z3 ~= clock(); while clock() - z3 < 7.0 && C.heard == 0 && C.st >= 0 { run(0.02) } print("sound answer ", C.heard, " why ", C.why, "\n"); if mode > 0 { check(C.heard == 1, "sound starts") }
+	z3 = clock(); v ~= 0; a ~= 0; bytes ~= 0; keys ~= 0; loud ~= 0
+	while clock() - z3 < (if secs > 0 { secs as real } else { 4.0 }) && C.st >= 0:
+		run(0.02)
+		for i C.q.len: { if C.q[i].kind == 0 { v += 1; bytes += C.q[i].data.len; if C.q[i].key { keys += 1 } } if C.q[i].kind == 1 { a += 1; if C.q[i].data.len > 70 { loud += 1 } } }
+		C.q.clear()
+	print("video ", v, " keys ", keys, " bytes ", bytes, " sound ", a, " loud ", loud, " preview ", C.pw, "x", C.ph, " n ", C.pn, " st ", C.st, " ", C.err, "\n")
+	check(v > 0 && keys > 0, "video arrives"); check(C.pn > 0, "preview arrives")
+	if out.len > 0 && C.px.len > 0: dump(str(out, "-view.ppm")[..], C.px[..], C.pw, C.ph)
+	shr::stop(C); print(if BAD == 0 { "ALL PASS\n" } else { "FAILED\n" }); exit(if BAD == 0 { 0 } else { 1 })
+```

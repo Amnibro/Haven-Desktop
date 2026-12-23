@@ -113,20 +113,20 @@ These features are **only** available in Haven Desktop — not in the browser ve
 
 ### 🔊 Per-Application Audio
 
-Share audio from a **single application** during screen share — no other audio leaks through.
+Share the sound of a **single application** during screen share.
 
 **How it works:**
 1. Join a voice channel and click **Share Screen**
-2. Haven shows a custom picker with your screens, windows, and running apps
-3. Select a screen/window to share video from
-4. Under **Application Audio**, select the specific app whose audio you want to share (e.g. a game, Spotify, a browser tab)
-5. Click **Share** — your friends hear only that app's audio
+2. On Windows, macOS and X11, pick a screen or window from the pictures in the share dialog. On Wayland, your desktop asks for the screen or window after you press **Continue**
+3. Under **Application Audio**, pick **No Audio**, **System Audio** (everything except Haven) or one app. Windows also offers **Audio from the shared window**
+4. Click **Share** or **Continue**
 
 **Technical details:**
-- **Windows:** Uses WASAPI Process Loopback (same API as Discord) — requires Windows 10 build 19041+ (May 2020 Update)
-- **Linux:** Creates a PulseAudio virtual null sink, routes the target app's audio to it, and captures from the sink monitor
+- **Windows:** Records through WASAPI process loopback. Requires Windows 10 build 19041 or later (May 2020 Update)
+- **Linux:** Records the app's own stream through PipeWire. Your speakers and other apps stay as they are
+- **macOS:** Shares the picture without sound. The first share asks for the Screen Recording permission
 
-> If you don't select a specific app, system audio is shared as usual.
+> If sound cannot start, the share goes ahead without it and your tile says **No Audio**.
 
 ### 🎧 Audio Device Switching
 
@@ -251,7 +251,7 @@ Haven Desktop is written in Gold and Helium. Build steps for Linux, Windows and 
 |---------|-----|
 | Server not detected | Make sure the folder contains both `server.js` and `package.json` with `"name": "haven"`. Use **Browse** to point Haven to the right directory. |
 | "node.exe not found" or server won't start | Node.js must be installed system-wide. Download from [nodejs.org](https://nodejs.org/) and restart. |
-| Per-app audio not available | The native module needs to be built (happens automatically for release builds). On Windows, requires build 19041+. On Linux, install `libpulse-dev` and rebuild. |
+| Per-app audio not available | Windows needs build 19041 or later. Linux needs PipeWire. |
 | Certificate error connecting to server | Haven Desktop auto-accepts self-signed certs for `localhost` / `127.0.0.1`. For remote servers, accept the cert in a browser first, or install a trusted cert on the server. |
 | No sound from per-app capture | Make sure the target app is actually producing audio. Try selecting a different application. |
 | App opens to blank screen | Check that the server is running and reachable at the configured URL. Try clearing settings by deleting the config file (see Configuration above). |

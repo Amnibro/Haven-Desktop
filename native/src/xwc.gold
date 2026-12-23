@@ -1,0 +1,184 @@
+into xwc.he
+lang he
+namespace xwc
+use std, ffi
+
+```he
+use ffi
+use lens
+use wos
+extern "libX11.so.6?" {
+	x_dial(name uint) uint = "XOpenDisplay";
+	x_root(d uint) uint = "XDefaultRootWindow";
+	x_hush(f uint) uint = "XSetErrorHandler";
+	x_sync(d uint, drop i32) i32 = "XSync";
+	x_atom(d uint, k uint, only i32) uint = "XInternAtom";
+	x_prop(d uint, w uint, k uint, off int, n int, drop i32, t uint, kind uint, bits uint, got uint, left uint, out uint) i32 = "XGetWindowProperty";
+	x_tree(d uint, w uint, r uint, p uint, l uint, n uint) i32 = "XQueryTree";
+	x_look(d uint, w uint, b uint) i32 = "XGetWindowAttributes";
+	x_place(d uint, w uint, r uint, x i32, y i32, ox uint, oy uint, kid uint) i32 = "XTranslateCoordinates";
+	x_pic(d uint, v uint, depth u32, how i32, off i32, data uint, w u32, h u32, gap i32, line i32) uint = "XCreateImage";
+	x_grab(d uint, s uint, x i32, y i32, w u32, h u32, all uint, how i32, i uint, ox i32, oy i32) uint = "XGetSubImage";
+	x_drop(i uint) i32 = "XDestroyImage";
+	x_off(d uint, p uint) i32 = "XFreePixmap";
+	x_free(p uint) i32 = "XFree";
+}
+extern "libXext.so.6?" {
+	m_has(d uint) i32 = "XShmQueryExtension";
+	m_pic(d uint, v uint, depth u32, how i32, data uint, info uint, w u32, h u32) uint = "XShmCreateImage";
+	m_join(d uint, info uint) i32 = "XShmAttach";
+	m_part(d uint, info uint) i32 = "XShmDetach";
+	m_grab(d uint, s uint, i uint, x i32, y i32, all uint) i32 = "XShmGetImage";
+}
+extern "libXcomposite.so.1?" {
+	k_has(d uint, a uint, b uint) i32 = "XCompositeQueryExtension";
+	k_keep(d uint, w uint, how i32) = "XCompositeRedirectWindow";
+	k_loose(d uint, w uint, how i32) = "XCompositeUnredirectWindow";
+	k_pic(d uint, w uint) uint = "XCompositeNameWindowPixmap";
+}
+extern "libXrandr.so.2?" {
+	r_all(d uint, w uint, live i32, n uint) uint = "XRRGetMonitors";
+	r_free(p uint) = "XRRFreeMonitors";
+}
+extern "libXfixes.so.3?" {
+	f_has(d uint, a uint, b uint) i32 = "XFixesQueryExtension";
+	f_mouse(d uint) uint = "XFixesGetCursorImage";
+}
+extern "libc.so.6?" {
+	c_room(n uint, z uint) uint = "calloc";
+	c_free(p uint) = "free";
+	c_same(a uint, b uint, n uint) i32 = "memcmp";
+	c_shm(k i32, n uint, f i32) i32 = "shmget";
+	c_hook(i i32, at uint, f i32) uint = "shmat";
+	c_unhook(p uint) i32 = "shmdt";
+	c_ctl(i i32, c i32, b uint) i32 = "shmctl";
+}
+struct Pane { img uint = 0, info uint = 0, mem uint = 0 }
+struct Look { ok bool = false, x int = 0, y int = 0, w int = 0, h int = 0, edge int = 0, depth int = 0, vis uint = 0, seen bool = false, own bool = false }
+NIL := 0 as uint
+ALL := 0xffffffff as uint
+D uint ~= 0; ROOT uint ~= 0; DIALED ~= false; PANES Pane[>..] ~= []; KIND ~= 0; HW uint ~= 0; PM uint ~= 0; PW ~= 0; PH ~= 0; X ~= 0; Y ~= 0; NOW ~= 0; FULL ~= true; VIS uint ~= 0; DEPTH ~= 0; OOPS ~= 0
+oops(d uint, e uint) i32: OOPS += 1; 0 as i32
+dial() bool:
+	if DIALED: return D != NIL
+	DIALED = true; D = x_dial(NIL)
+	if D != NIL: ROOT = x_root(D); x_hush(c_callback(oops))
+	D != NIL
+peek(p uint, n int) byte[>..]: b byte[>..] ~= []; b.resize(n, 0); ffi::read(p, b[..]); b
+look(w uint) Look:
+	b byte[136] ~= [0; 136]
+	if x_look(D, w, ffi::ptr(b[..])) as int == 0: return Look{}
+	Look{ok: true, x: wos::s4(b[..], 0), y: wos::s4(b[..], 4), w: wos::s4(b[..], 8), h: wos::s4(b[..], 12), edge: wos::s4(b[..], 16), depth: wos::s4(b[..], 20), vis: wos::r8(b[..], 24), seen: wos::r4(b[..], 92) == 2, own: wos::r4(b[..], 120) != 0}
+atom(k const byte[:]) uint: z := str(k, "\0"); x_atom(D, ffi::ptr(z[..]), 0 as i32)
+prop(w uint, k const byte[:]) byte[>..]:
+	b byte[40] ~= [0; 40]; at := ffi::ptr(b[..])
+	if x_prop(D, w, atom(k), 0, 4096, 0 as i32, NIL, at, at + 8 as uint, at + 16 as uint, at + 24 as uint, at + 32 as uint) as int != 0: return []
+	p := wos::r8(b[..], 32); n := wos::r8(b[..], 16) as int; each := if wos::r4(b[..], 8) == 32 { 8 } else { wos::r4(b[..], 8) / 8 }
+	o := if p != NIL { peek(p, n * each) } else { str("") }
+	if p != NIL: x_free(p)
+	o
+has(w uint, k const byte[:], v const byte[:]) bool:
+	l := prop(w, k); a := atom(v)
+	for i l.len / 8: if wos::r8(l[..], i * 8) == a { return true }
+	false
+title(w uint) byte[>..]: t := prop(w, "_NET_WM_NAME"); if t.len > 0 { t } else { prop(w, "WM_NAME") }
+count(l const byte[:]) uint[>..]: o uint[>..] ~= []; for i l.len / 8 { o.push(wos::r8(l, i * 8)) } o
+tops() uint[>..]:
+	for k ["_NET_CLIENT_LIST_STACKING", "_NET_CLIENT_LIST"]: l := count(prop(ROOT, k)[..]); if l.len > 0 { return l }
+	b byte[32] ~= [0; 32]; at := ffi::ptr(b[..]); x_tree(D, ROOT, at, at + 8 as uint, at + 16 as uint, at + 24 as uint); p := wos::r8(b[..], 16)
+	if p == NIL: return []
+	o := count(peek(p, wos::r4(b[..], 24) * 8)[..]); x_free(p)
+	o
+screens() lens::Src[>..]:
+	o lens::Src[>..] ~= []
+	if !dial(): return o
+	b byte[8] ~= [0; 8]; p := r_all(D, ROOT, 1 as i32, ffi::ptr(b[..])); n := if p != NIL { wos::s4(b[..], 0) } else { 0 }; m := if n > 0 { peek(p, n * 56) } else { str("") }
+	if p != NIL: r_free(p)
+	for i n: w := wos::s4(m[..], i * 56 + 28); h := wos::s4(m[..], i * 56 + 32); if w > 0 && h > 0 { o.push(lens::Src{id: str("screen:", i, ":0"), x: wos::s4(m[..], i * 56 + 20), y: wos::s4(m[..], i * 56 + 24), w: w, h: h}) }
+	r := look(ROOT)
+	if o.len == 0 && r.ok: o.push(lens::Src{id: str("screen:0:0"), w: r.w, h: r.h})
+	o
+windows() lens::Src[>..]:
+	o lens::Src[>..] ~= []
+	if !dial(): return o
+	l := tops()
+	for k l.len:
+		h := l[l.len - 1 - k]; a := look(h)
+		if o.len >= 170 || !a.ok || !a.seen || a.own || a.w < 2 || a.h < 2 || has(h, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DESKTOP") || has(h, "_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DOCK") || has(h, "_NET_WM_STATE", "_NET_WM_STATE_HIDDEN"): continue
+		t := title(h)
+		if t.len > 0: o.push(lens::Src{id: str("window:", h as int, ":0"), name: t, w: a.w, h: a.h})
+	o
+drop(z Pane&):
+	if z.img != NIL && z.info != NIL: m_part(D, z.info); x_sync(D, 0 as i32); c_unhook(z.mem); ffi::write(z.img + 16 as uint, [0 as byte; 8])
+	if z.img != NIL: x_drop(z.img)
+	if z.info != NIL: c_free(z.info)
+wipe(): for i PANES.len { drop(PANES[i]) } PANES.clear(); lens::V = lens::View{}
+shared(w int, h int) bool:
+	if m_has(D) as int == 0: return false
+	z Pane ~= Pane{info: c_room(1 as uint, 32 as uint)}; z.img = m_pic(D, VIS, DEPTH as u32, 2 as i32, NIL, z.info, w as u32, h as u32)
+	if z.img == NIL: c_free(z.info); return false
+	id := c_shm(0 as i32, (wos::s4(peek(z.img, 56)[..], 44) * h) as uint, 896 as i32); z.mem = if (id as int) >= 0 { c_hook((id as int) as i32, NIL, 0 as i32) } else { NIL }
+	if (id as int) < 0 || (z.mem as! int) == -1: x_drop(z.img); c_free(z.info); return false
+	b byte[32] ~= [0; 32]; wos::w4(b[..], 8, id as int); wos::w8(b[..], 16, z.mem); ffi::write(z.info, b[..]); ffi::write(z.img + 16 as uint, b[16..24])
+	was := OOPS; m_join(D, z.info); x_sync(D, 0 as i32); c_ctl((id as int) as i32, 0 as i32, NIL); PANES.push(z)
+	if OOPS != was: drop(PANES[PANES.len - 1]); PANES.pop(); return false
+	true
+plain(w int, h int) bool:
+	m := c_room((w * h) as uint, 4 as uint)
+	i := if m != NIL { x_pic(D, VIS, DEPTH as u32, 2 as i32, 0 as i32, m, w as u32, h as u32, 32 as i32, 0 as i32) } else { NIL }
+	if i == NIL: c_free(m); return false
+	PANES.push(Pane{img: i, mem: m}); true
+room(w int, h int) bool:
+	if PANES.len == 2 && lens::V.w == w && lens::V.h == h: return true
+	wipe()
+	for _ 2: if !shared(w, h) && !plain(w, h) { wipe(); return false }
+	i := peek(PANES[0].img, 56)
+	if wos::s4(i[..], 48) != 32: wipe(); return false
+	lens::V.w = w; lens::V.h = h; lens::V.cw = w; lens::V.ch = h; lens::V.stride = wos::s4(i[..], 44); lens::V.fmt = if DEPTH == 30 { 370614276 } else { 370546692 }; FULL = true
+	true
+mouse(z uint, ox int, oy int):
+	p := if DEPTH == 30 || f_has(D, ffi::ptr([0 as byte; 8]), ffi::ptr([0 as byte; 8])) as int == 0 { NIL } else { f_mouse(D) }
+	if p == NIL: return
+	c := peek(p, 32); w := (c[4] as int) | (c[5] as int) << 8; h := (c[6] as int) | (c[7] as int) << 8
+	x := (wos::s4(c[..], 0) << 48 >> 48) - ((c[8] as int) | (c[9] as int) << 8) - ox; y := (wos::s4(c[..], 0) >> 16) - ((c[10] as int) | (c[11] as int) << 8) - oy
+	from := max(0, 0 - x); to := min(w, lens::V.w - x)
+	if to > from && h > 0 && y < lens::V.h && y + h > 0:
+		px := peek(wos::r8(c[..], 24), w * h * 8)
+		for r h:
+			if y + r < 0 || y + r >= lens::V.h: continue
+			at := z + ((y + r) * lens::V.stride + (x + from) * 4) as uint; row := peek(at, (to - from) * 4)
+			for q to - from: s := (r * w + q + from) * 8; a := 255 - px[s + 3] as int; for k 3 { row[q * 4 + k] = min(255, px[s + k] as int + (row[q * 4 + k] as int * a + 127) / 255) as! byte }
+			ffi::write(at, row[..])
+	x_free(p)
+grab(from uint, x int, y int) bool:
+	k := 1 - NOW; i := PANES[k].img; was := OOPS
+	ok := if PANES[k].info != NIL { m_grab(D, from, i, x as i32, y as i32, ALL) as int != 0 } else { x_grab(D, from, x as i32, y as i32, lens::V.w as u32, lens::V.h as u32, ALL, 2 as i32, i, 0 as i32, 0 as i32) != NIL }
+	ok && OOPS == was
+swap() bool:
+	k := 1 - NOW; same := !FULL && c_same(PANES[0].mem, PANES[1].mem, (lens::V.stride * lens::V.h) as uint) as int == 0
+	FULL = false; NOW = k; lens::V.ptr = PANES[k].mem
+	!same
+let_go(): if PM != NIL { x_off(D, PM); PM = NIL }
+open(id const byte[:]) bool:
+	shut(); p := split(id, ':' as byte)
+	if p.len < 2 || !dial(): return false
+	r := look(ROOT); VIS = r.vis; DEPTH = r.depth
+	if p[0] == "screen": for s screens() { if s.id[..] == id { KIND = 1; X = s.x; Y = s.y; return room(s.w, s.h) } } return false
+	n, ok := parse_int(p[1]); HW = n as uint; KIND = 2
+	if !ok || k_has(D, ffi::ptr([0 as byte; 8]), ffi::ptr([0 as byte; 8])) as int == 0 || broken(): KIND = 0; return false
+	k_keep(D, HW, 0 as i32); frame()
+broken() bool: KIND == 2 && !look(HW).ok
+frame() bool:
+	if KIND == 0: return false
+	if KIND == 1:
+		if !grab(ROOT, X, Y): return false
+		mouse(PANES[1 - NOW].mem, X, Y); return swap()
+	a := look(HW)
+	if !a.ok || !a.seen || a.w < 1 || a.h < 1: let_go(); return false
+	if PM == NIL || a.w != PW || a.h != PH: let_go(); VIS = a.vis; DEPTH = a.depth; PM = k_pic(D, HW); PW = a.w; PH = a.h
+	if !room(a.w, a.h): return false
+	if !grab(PM, a.edge, a.edge): let_go(); return false
+	b byte[16] ~= [0; 16]; at := ffi::ptr(b[..]); x_place(D, HW, ROOT, 0 as i32, 0 as i32, at, at + 4 as uint, at + 8 as uint)
+	mouse(PANES[1 - NOW].mem, wos::s4(b[..], 0), wos::s4(b[..], 4)); swap()
+shut(): if D != NIL { let_go(); if KIND == 2 { k_loose(D, HW, 0 as i32); x_sync(D, 0 as i32) } wipe() } KIND = 0; HW = NIL; NOW = 0
+```

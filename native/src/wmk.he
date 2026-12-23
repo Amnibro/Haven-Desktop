@@ -1,0 +1,83 @@
+namespace wmk
+use ffi
+use wos
+use ffi
+extern "libSDL3.so.0?" {
+	s_all(n uint) uint = "SDL_GetWindows";
+	s_props(w uint) u32 = "SDL_GetWindowProperties";
+	s_handle(p u32, n uint, other uint) uint = "SDL_GetPointerProperty";
+	s_hook(f uint, user uint) = "SDL_SetWindowsMessageHook";
+	s_free(p uint) = "SDL_free";
+}
+extern "combase.dll?" {
+	c_maker(name uint, face uint, o uint) i32 = "RoGetActivationFactory";
+	c_fresh(name uint, o uint) i32 = "RoActivateInstance";
+	c_text(s uint, n u32, o uint) i32 = "WindowsCreateString";
+	c_drop(s uint) i32 = "WindowsDeleteString";
+}
+extern "user32.dll?" {
+	k_take(h uint, id i32, mods u32, key u32) i32 = "RegisterHotKey";
+	k_give(h uint, id i32) i32 = "UnregisterHotKey";
+}
+NIL := 0 as uint
+CTL := "Windows.Media.SystemMediaTransportControls"
+IFORM := "DDB0472D-C911-4A1F-86D9-DC3D71A95F5A"
+ICTL := "99FA3FF4-1742-42A6-902E-087D41F965EC"
+ITIME := "EA98D2F6-7F3C-4AF2-A586-72889808EFB1"
+ISPAN := "5125316A-C3A2-475B-8507-93534DC88F15"
+IPRESS := "0557E996-7B23-5BAE-AA81-EA0D671143A4"
+MC uint ~= 0; SPAN uint ~= 0; LINE uint ~= 0; TRIED ~= false; ON ~= false; KEYS ~= false; HIT int[8] ~= [0; 8]; PUT ~= 0; GOT ~= 0; SEEN byte[>..] ~= []; T0 ~= 0.0; WHERE ~= 0.0; PLAIN ~= false
+note(b int): HIT[PUT & 7] = b; PUT += 1
+pressed(me uint, from uint, what uint) i32: b := wos::num(what, 6); note(b); 0 as i32
+heard(user uint, msg uint) i32:
+	b byte[24] ~= [0; 24]; ffi::read(msg, b[..])
+	if wos::r4(b[..], 8) == 0x312: k := wos::r4(b[..], 16); note(if k == 7001 { 100 } else if k == 7002 { 6 } else { 7 })
+	1 as i32
+text(s const byte[:]) uint: w := wos::wide(s); o byte[8] ~= [0; 8]; c_text(ffi::ptr(w[..]), (w.len / 2 - 1) as! u32, ffi::ptr(o[..])); wos::r8(o[..], 0)
+set(o uint, slot int, v uint): wos::call(o, slot, [v])
+word(o uint, slot int, s const byte[:]): h := text(s); set(o, slot, h); c_drop(h)
+window() uint:
+	n byte[8] ~= [0; 8]; l := s_all(ffi::ptr(n[..])); w := wos::word(l); s_free(l)
+	if w == NIL: return NIL
+	k := str("SDL.window.win32.hwnd", "\0"); s_handle(s_props(w), ffi::ptr(k[..]), NIL)
+start() bool:
+	if TRIED: return MC != NIL
+	TRIED = true; h := window(); wos::begin()
+	if PLAIN || h == NIL: return false
+	n := text(CTL); g := wos::guid(IFORM); o byte[8] ~= [0; 8]; r := c_maker(n, ffi::ptr(g[..]), ffi::ptr(o[..])) as int; c_drop(n)
+	if r < 0: return false
+	f := wos::r8(o[..], 0); q := wos::guid(ICTL); MC = wos::got(f, 6, [h, ffi::ptr(q[..])]); wos::free(f)
+	if MC == NIL: return false
+	b byte[8] ~= [0; 8]
+	if wos::call(MC, 32, [wos::hand(IPRESS, c_callback(pressed)), ffi::ptr(b[..])]) < 0: wos::free(MC); MC = NIL; return false
+	for s [13, 17, 25]: set(MC, s, 1 as uint)
+	LINE = wos::cast(MC, ITIME); t := text(str(CTL, "TimelineProperties")[..]); a byte[8] ~= [0; 8]
+	if LINE != NIL && c_fresh(t, ffi::ptr(a[..])) as int >= 0: raw := wos::r8(a[..], 0); SPAN = wos::cast(raw, ISPAN); wos::free(raw)
+	c_drop(t)
+	true
+show(title const byte[:], by const byte[:], play bool, more bool, pos real, dur real):
+	if !start(): return
+	now := clock(); key := str(title, "\x1f", by, "\x1f", play, more, dur as int); due := WHERE + (if play { now - T0 } else { 0.0 }); off := if pos > due { pos - due } else { due - pos }
+	if key[..] != SEEN[..]:
+		SEEN = copy(key); set(MC, 11, 1 as uint); set(MC, 27, if more { 1 as uint } else { NIL }); set(MC, 7, if play { 3 as uint } else { 4 as uint })
+		u := wos::kid(MC, 8); set(u, 7, 1 as uint); m := wos::kid(u, 12); word(m, 7, title); word(m, 11, by); wos::free(m); wos::run(u, 17); wos::free(u); ON = true
+	else if off < 1.7 && now - T0 < 5.0: return
+	T0 = now; WHERE = pos
+	if SPAN != NIL && dur > 0.0: for k 5 { set(SPAN, [7, 11, 9, 13, 15][k], ((if k < 2 { 0.0 } else if k < 4 { dur } else { min(pos, dur) }) * 10000000.0) as int as uint) }
+	if SPAN != NIL && dur > 0.0: set(LINE, 12, SPAN)
+hold():
+	if MC != NIL || KEYS: return
+	KEYS = true; s_hook(c_callback(heard), NIL)
+	k_take(NIL, 7001 as i32, 0x4000 as u32, 0xb3 as u32); k_take(NIL, 7002 as i32, 0x4000 as u32, 0xb0 as u32); k_take(NIL, 7003 as i32, 0x4000 as u32, 0xb1 as u32)
+drop():
+	if KEYS: for k 3 { k_give(NIL, (7001 + k) as i32) } s_hook(NIL, NIL)
+	KEYS = false
+quit():
+	drop()
+	if ON: u := wos::kid(MC, 8); wos::run(u, 16); wos::free(u); set(MC, 7, NIL); set(MC, 11, NIL)
+	ON = false; SEEN.clear(); GOT = PUT
+next() byte[>..]:
+	while GOT < PUT:
+		b := HIT[GOT & 7]; GOT += 1
+		if b == 0 || b == 1 || b == 6 || b == 7 || b == 100: return str(if b == 0 { "play" } else if b == 1 { "pause" } else if b == 100 { "playpause" } else if b == 7 { "previous" } else { "next" })
+	str("")

@@ -28,6 +28,13 @@ run(secs real):
 		if B.call.len > 0 && B.call[0].peers.len > 0 && B.call[0].peers[0].sfarn > 0 && B.call[0].peers[0].sat != LASTS:
 			LASTS = B.call[0].peers[0].sat; HEARD += 1; B.call[0].peers[0].sfarn = 0
 			for i 959 { CROSS += if (B.call[0].peers[0].sfar[i] < 0.0) != (B.call[0].peers[0].sfar[i + 1] < 0.0) { 1 } else { 0 } }
+lit(s core::Srv&, kind int) bool:
+	j := kinds(s, kind)
+	if j < 0: return false
+	let v .= s.call[0].peers[0].vs[j]; lo ~= 255; hi ~= 0
+	if v.w <= 0 || rtc::sight(v).len != v.w * v.h * 4: return false
+	for i v.w * v.h / 7 { c := rtc::sight(v)[i * 28 + 1] as int; lo = min(lo, c); hi = max(hi, c) }
+	hi - lo > 30
 frames(j int) int: if j < 0 { 0 } else { B.call[0].peers[0].vs[j].n }
 tell(t const byte[:], secs real, c0 int, s0 int):
 	let p .= B.call[0].peers[0]; let q .= A.call[0].peers[0]; c := kinds(B, 1); s := kinds(B, 2)
@@ -51,7 +58,7 @@ web(span real, sw int, fp int, mode int):
 		let q .= A.call[0].peers[0]; pk = max(pk, q.rxn - a0)
 		print("     stretch ", r + 1, ": estimate ", q.est as int, ", sent ", q.sbr as int, " kbps, resent ", q.nkr, ", round trip ", (q.rtt * 1000.0) as int, " ms, waiting ", rtc::waits(q), ", offered ", q.goal as int, ", asked again ", q.nks, ", skipped ", q.vlost, ", broken ", q.vbad, ", voice packets ", q.rxn - a0)
 		for v, j in q.vs { print("       incoming ", j, " kind ", core::tile_kind(A, 0, j), ": ", (v.n - (if j < was.len { was[j] } else { 0 })) as real / span, " fps ", v.w, "x", v.h); got = max(got, v.n); seen |= if v.n > 20 { 1 << max(0, core::tile_kind(A, 0, j)) } else { 0 }; shot = max(shot, v.w) }
-	check(got > 30, "the browser's pictures play here"); check((seen & 6) == 6, "the browser's camera and screen show as two pictures"); check((pk as real) > span * 40.0, "the browser's voice arrives")
+	check(got > 30, "the browser's pictures play here"); check(lit(A, 1) && lit(A, 2), "both pictures have content"); check((seen & 6) == 6, "the browser's camera and screen show as two pictures"); check((pk as real) > span * 40.0, "the browser's voice arrives")
 	core::call_leave(A); run(0.5)
 main():
 	for a args() { if a == "--share" { cap::run(); exit(0) } }
@@ -71,7 +78,7 @@ main():
 	if kinds(B, 1) < 0 || kinds(B, 2) < 0: for s B.call[0].peers[0].mls { print("     ", s) }
 	run(2.0)
 	for r 3: c0 := frames(kinds(B, 1)); s0 := frames(kinds(B, 2)); HEARD = 0; CROSS = 0; run(span); tell(str("stretch ", r + 1)[..], span, c0, s0); if mode > 0 { print("      shared sound: ", HEARD, " pieces of ", (span * 50.0) as int, ", tone ", if HEARD > 0 { CROSS * 25 / HEARD } else { 0 }, " Hz") }
-	core::call_share(A, false); run(2.0); check(kinds(B, 2) < 0 && kinds(B, 1) >= 0, "stopping the screen leaves the camera on")
+	check(lit(B, 1), "the camera picture itself is there"); check(lit(B, 2), "the shared screen picture itself is there"); core::call_share(A, false); run(2.0); check(kinds(B, 2) < 0 && kinds(B, 1) >= 0, "stopping the screen leaves the camera on")
 	shr::begin(A.call[0].cast); shr::open(A.call[0].cast, "bars"); t0 = clock()
 	while clock() - t0 < 7.0 && A.call[0].cast.st != 2: shr::poll(A.call[0].cast); run(0.02)
 	shr::go(A.call[0].cast, 720, 30, 0, 0, ""); core::call_share(A, false); run(3.0); check(kinds(B, 2) >= 0, "sharing a second time works")

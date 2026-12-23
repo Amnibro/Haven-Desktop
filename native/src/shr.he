@@ -1,33 +1,20 @@
 namespace shr
 use ffi
-use shell
-extern "libSDL3.so.0" {
-	s_new(args uint, pipes bool) uint = "SDL_CreateProcess";
-	s_out(p uint) uint = "SDL_GetProcessOutput";
-	s_in(p uint) uint = "SDL_GetProcessInput";
-	s_read(io uint, b uint, n uint) uint = "SDL_ReadIO";
-	s_write(io uint, b uint, n uint) uint = "SDL_WriteIO";
-	s_flush(io uint) bool = "SDL_FlushIO";
-	s_kill(p uint, force bool) bool = "SDL_KillProcess";
-	s_wait(p uint, hold bool, code uint) bool = "SDL_WaitProcess";
-	s_drop(p uint) = "SDL_DestroyProcess";
-}
-struct Pic { id byte[>..] = [], name byte[>..] = [], w int = 0, h int = 0, px byte[>..] = [] }
+use lnk
+use ffi
+struct Pic { id byte[>..] = [], name byte[>..] = [], pid byte[>..] = [], own byte[>..] = [], w int = 0, h int = 0, px byte[>..] = [] }
 struct Pack { kind int = 0, ts int = 0, key bool = false, lane int = 0, data byte[>..] = [] }
-struct Cast { p uint = 0, buf byte[>..] = [], st int = 0, w int = 0, h int = 0, grid bool = false, told bool = false, sound bool = false, apps byte[>..] = [], err byte[>..] = [], srcs Pic[>..] = [], q Pack[>..] = [], px byte[>..] = [], part byte[>..] = [], pw int = 0, ph int = 0, pn int = 0, n int = 0, view int = -1, mode int = 0, app byte[>..] = [], ew int = 0, eh int = 0, at real = 0.0 }
+struct Cast { k lnk::Link = lnk::Link{}, on bool = false, listed bool = false, heard int = 0, why int = 0, buf byte[>..] = [], st int = 0, w int = 0, h int = 0, grid bool = false, told bool = false, sound bool = false, apps byte[>..] = [], err byte[>..] = [], srcs Pic[>..] = [], q Pack[>..] = [], px byte[>..] = [], part byte[>..] = [], pw int = 0, ph int = 0, pn int = 0, n int = 0, view int = -1, mode int = 0, app byte[>..] = [], ew int = 0, eh int = 0, at real = 0.0 }
 le(b const byte[:], i int) int: (b[i] as int) | ((b[i + 1] as int) << 8) | ((b[i + 2] as int) << 16) | ((b[i + 3] as int) << 24)
 say(c Cast&, line const byte[:]):
-	if c.p == 0: return
-	l := str(line, "\n"); io := s_in(c.p); s_write(io, ffi::ptr(l[..]), l.len as uint); s_flush(io)
+	if c.on: l := str(line, "\n"); lnk::send(c.k, l[..])
 stop(c Cast&):
-	if c.p != 0: say(c, "quit"); s_kill(c.p, false); s_wait(c.p, false, 0 as uint); s_drop(c.p)
+	if c.on: say(c, "quit"); lnk::stop(c.k)
 	c = Cast{}
 begin(c Cast&, how const byte[:] = "--share") bool:
-	stop(c); a := shell::exe(); a1 byte[>..] ~= []; a1.append(a[..]); a1.push(0); a2 byte[>..] ~= []; a2.append(how); a2.push(0); list byte[>..] ~= []
-	for v [ffi::ptr(a1[..]), ffi::ptr(a2[..]), 0 as uint] { for i 8 { list.push(((v >> ((i * 8) as uint)) & 255 as uint) as! byte) } }
-	c.p = s_new(ffi::ptr(list[..]), true); c.st = if c.p != 0 { 1 } else { 0 }; say(c, "probe"); c.p != 0
+	stop(c); c.on = lnk::start(c.k, how); c.st = if c.on { 1 } else { 0 }; say(c, "probe"); c.on
 open(c Cast&, src const byte[:]): c.st = 1; say(c, str("open\t", src)[..])
-go(c Cast&, res int, fps int, kbps int, mode int, app const byte[:]): c.mode = mode; c.app = str(app); say(c, str("go\t", res, "\t", fps, "\t", kbps, "\t", mode, "\t", app)[..]); c.st = 3
+go(c Cast&, res int, fps int, kbps int, mode int, app const byte[:]): c.mode = mode; c.app = str(app); say(c, str("go\t", res, "\t", fps, "\t", kbps, "\t", mode, "\t", app)[..]); c.st = 3; c.heard = 0
 cfg(c Cast&, res int, fps int, kbps int): say(c, str("cfg\t", res, "\t", fps, "\t", kbps)[..])
 look(c Cast&, w int):
 	if c.view != w: c.view = w; say(c, str("view\t", w)[..])
@@ -41,23 +28,28 @@ note(c Cast&, kind int, a int, b int, d const byte[:]):
 		w := a & 65535; h := (a >> 16) & 65535
 		if b == 0: c.part.clear()
 		if b == c.part.len: c.part.append(d)
-		if c.part.len == w * h * 4 && w > 0: c.pw = w; c.ph = h; c.px = copy(c.part); c.part.clear(); c.pn += 1
+		if c.part.len == w * h * 4 && w > 0: c.pw = w; c.ph = h; c.px.clear(); c.px.append(c.part[..]); c.part.clear(); c.pn += 1
 	if kind == 'S': c.q.push(Pack{kind: 1, ts: a, data: str(d)})
 	if kind == 'V' && d.len > 8: c.ew = le(d, 0); c.eh = le(d, 4); c.q.push(Pack{ts: a, key: (b & 1) == 1, lane: b >> 1, data: str(d[8..d.len])}); c.n += 1
+	if kind == 'L': c.listed = true
+	if kind == 'A': c.heard = if a == 1 { 1 } else { 2 }; c.why = b
 	if kind == 'T':
 		z := find(d, "\n"); y := if z >= 0 { find(d[z + 1..d.len], "\n") } else { -1 }
-		if y >= 0: c.srcs.push(Pic{id: str(d[..z]), name: str(d[z + 1..z + 1 + y]), w: a, h: b, px: str(d[z + y + 2..d.len])})
+		if y >= 0: p := split(d[z + 1..z + 1 + y], 31 as byte); c.srcs.push(Pic{id: str(d[..z]), name: str(p[0]), pid: str(if p.len > 1 { p[1] } else { "" }), own: str(if p.len > 2 { p[2] } else { "" }), w: a, h: b, px: str(d[z + y + 2..d.len])})
+ALL byte[>..] ~= []; TAKE byte[>..] ~= []
 poll(c Cast&):
-	if c.p == 0: return
-	b byte[>..] ~= []; b.resize(262144, 0); io := s_out(c.p); got ~= 0; at ~= 0
+	if !c.on: return
+	if TAKE.len == 0: TAKE.resize(262144, 0)
+	got ~= 0; at ~= 0
 	for _ 32:
-		n := s_read(io, ffi::ptr(b[..]), 262144 as uint) as int
+		n := lnk::recv(c.k, TAKE[..])
 		if n <= 0: break
-		c.buf.append(b[..n]); got += n
-	if got == 0 && c.st > 0 && s_wait(c.p, false, 0 as uint): c.err = str("ended"); c.st = -1; return
-	all := copy(c.buf)
-	while at + 13 <= all.len:
-		n := le(all[..], at + 1) - 8
-		if at + 13 + n > all.len: break
-		note(c, all[at] as int, le(all[..], at + 5), le(all[..], at + 9), all[at + 13..at + 13 + n]); at += 13 + n
-	if at > 0: c.buf.clear(); c.buf.append(all[at..all.len])
+		c.buf.append(TAKE[..n]); got += n
+	if got == 0 && c.st > 0 && lnk::over(c.k): c.err = str("ended"); c.st = -1; return
+	if got == 0: return
+	ALL.clear(); ALL.append(c.buf[..])
+	while at + 13 <= ALL.len:
+		n := le(ALL[..], at + 1) - 8
+		if at + 13 + n > ALL.len: break
+		note(c, ALL[at] as int, le(ALL[..], at + 5), le(ALL[..], at + 9), ALL[at + 13..at + 13 + n]); at += 13 + n
+	if at > 0: c.buf.clear(); c.buf.append(ALL[at..ALL.len])

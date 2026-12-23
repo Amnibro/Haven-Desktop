@@ -18,5 +18,5 @@ int64_t hr_mac_readlink(uint64_t p, uint64_t b, uint64_t n);
 #define sendto hr_mac_sendto
 #define recvfrom hr_mac_recvfrom
 #define getsockname hr_mac_getsockname
-#define readlink hr_mac_readlink
+#define readlink(p, b, n) hr_mac_readlink((uint64_t)(uintptr_t)(p), (uint64_t)(uintptr_t)(b), (uint64_t)(n))
 #endif

@@ -16,13 +16,12 @@ T0 ~= 0.0
 SRC byte[>..] ~= []
 AUD byte[>..] ~= []
 APP byte[>..] ~= []
-SHOWN ~= 0
 w(key const byte[:]) byte[>..]: vfmt::e(dstr::t(str("screenPicker.", key)[..])[..])
 head(tag const byte[:], id const byte[:], key const byte[:]) byte[>..]: str("<", tag, " id=\"hd-share-", id, "\">", w(key), "</", tag, ">")
 note(id const byte[:], text const byte[:]) byte[>..]: str("<p id=\"hd-share-", id, "\" class=\"note\">", text, "</p>")
-choice(val const byte[:], app const byte[:], label const byte[:]) byte[>..]:
+choice(val const byte[:], app const byte[:], label const byte[:], mute bool = false) byte[>..]:
 	on := val == AUD[..] && app.len == 0
-	str("<button type=\"button\" class=\"audio-option", if on { " selected" } else { "" }, "\" aria-pressed=\"", if on { "true" } else { "false" }, "\" data-audio=\"", val, "\" data-app=\"", vfmt::e(app), "\"><span>", label, "</span></button>")
+	str("<button type=\"button\"", if mute { str(" title=\"", w("silentDescription"), "\"") } else { str("") }, " class=\"audio-option", if on { " selected" } else { "" }, if mute { " silent" } else { "" }, "\" aria-pressed=\"", if on { "true" } else { "false" }, "\" data-audio=\"", val, "\" data-app=\"", vfmt::e(app), "\"><span>", label, "</span></button>")
 empty(key const byte[:]) byte[>..]: str("<span class=\"empty\">", w(key), "</span>")
 grid(s core::Srv&, screens bool) byte[>..]:
 	o byte[>..] ~= []
@@ -34,29 +33,36 @@ grid(s core::Srv&, screens bool) byte[>..]:
 		o.append(str("<button type=\"button\" class=\"source", if on { " selected" } else { "" }, "\" aria-pressed=\"", if on { "true" } else { "false" }, "\" data-src=\"", vfmt::e(id[..]), "\">", view, "<div class=\"source-name\" title=\"", nm, "\">", nm, "</div></button>")[..])
 	o
 sources(s core::Srv&):
-	SHOWN = s.call[0].cast.srcs.len
 	for i s.call[0].cast.srcs.len:
 		let p .= s.call[0].cast.srcs[i]
 		if p.px.len > 0 && p.px.len == p.w * p.h * 4: key := str("hdshare", i); paint::image(dom::atom(key[..]), p.px[..], p.w, p.h, true)
 	for z 2:
 		o := grid(s, z == 0); page::fill(page::el(if z == 0 { "hd-share-screens" } else { "hd-share-windows" }), o[..]); page::setstyle(page::el(if z == 0 { "hd-share-screens-section" } else { "hd-share-windows-section" }), "display", if o.len > 0 { "block" } else { "none" })
+paired(s core::Srv&) bool: for i s.call[0].cast.srcs.len { if s.call[0].cast.sound && s.call[0].cast.srcs[i].own.len > 0 { return true } } false
+whose(s core::Srv&):
+	t byte[>..] ~= []
+	if AUD[..] == "window" && SRC.len > 0:
+		t = w("windowAudioFallbackSystem")
+		for i s.call[0].cast.srcs.len: if s.call[0].cast.srcs[i].id[..] == SRC[..] && s.call[0].cast.srcs[i].own.len > 0 { t = vfmt::e(dstr::t1("screenPicker.windowAudioFrom", "name", s.call[0].cast.srcs[i].own[..])[..]) }
+	page::fill(page::el("hd-share-window-note"), t[..])
 show(s core::Srv&):
-	portal := !s.call[0].cast.grid; sound := s.call[0].cast.sound; saved := prefs::get(s, "dsk.screenShareAudioMode", "system")
-	SRC = str(if portal { "portal" } else { "" }); APP.clear(); AUD = str(if saved[..] == "none" || !sound { "none" } else { "system" })
+	portal := !s.call[0].cast.grid; sound := s.call[0].cast.sound; saved := prefs::get(s, "dsk.screenShareAudioMode", "window"); pair := paired(s)
+	SRC = str(if portal { "portal" } else { "" }); APP.clear(); AUD = str(if saved[..] == "none" || !sound { "none" } else if saved[..] == "system" || !pair { "system" } else { "window" })
 	o byte[>..] ~= []
 	o.append(str("<div class=\"hd-share-window\"><div class=\"picker\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"hd-share-title\"><div class=\"picker-head\"><p class=\"eyebrow\">HAVEN DESKTOP</p>", head("h1", "title", if portal { "systemPortal" } else { "title" }), "<p class=\"subtitle\">", w(if portal { "portalSubtitle" } else { "subtitle" }), "</p></div><div class=\"content\"><div class=\"sources\">")[..])
 	if !portal: o.append(str("<section id=\"hd-share-screens-section\">", head("h2", "screens-title", "screens"), "<div id=\"hd-share-screens\" class=\"source-grid\"></div></section><section id=\"hd-share-windows-section\">", head("h2", "windows-title", "windows"), "<div id=\"hd-share-windows\" class=\"source-grid\"></div></section>")[..])
-	o.append(str("</div><div class=\"options\"><section>", head("h2", "audio-title", "audio"), "<div class=\"audio-options audio-modes\">", choice("none", "", w("noAudio")[..]), if sound { choice("system", "", w("systemAudio")[..]) } else { empty("systemUnavailable") }, "</div>", note("window-note", ""), head("h3", "apps-title", "applicationAudio"), "<div class=\"audio-options audio-apps\">")[..])
+	o.append(str("</div><div class=\"options\"><section>", head("h2", "audio-title", "audio"), "<div class=\"audio-options audio-modes\">", if pair { choice("window", "", w("windowAudio")[..]) } else { str("") }, choice("none", "", w("noAudio")[..]), if sound { choice("system", "", w("systemAudio")[..]) } else { empty("systemUnavailable") }, "</div>", note("window-note", ""), head("h3", "apps-title", "applicationAudio"), "<div class=\"audio-options audio-apps\">")[..])
 	n ~= 0
-	if sound { for l split(s.call[0].cast.apps[..], '\n') { if l.len > 0 { n += 1; o.append(choice("app", l, vfmt::e(l)[..])[..]) } } }
+	if sound { for l split(s.call[0].cast.apps[..], '\n') { if l.len > 0 { n += 1; p := split(l, 31 as byte); off := p.len > 2 && p[2] == "0"; nm := if p.len > 1 { p[1] } else { p[0] }; o.append(choice("app", p[0], if off { str(vfmt::e(nm), " (", w("silent"), ")") } else { vfmt::e(nm) }, off)[..]) } } }
 	if n == 0: o.append(empty(if sound { "noApplications" } else { "applicationUnavailable" })[..])
 	enc := prefs::get(s, "dsk.videoEncoderPreference", "auto"); none := dstr::t1("screenPicker.hardwareEncodingUnavailable", "status", dstr::t("screenPicker.unavailable")[..])
 	o.append(str("</div>", note("audio-note", if sound { str("") } else { w("audioUnavailable") }), "</section><section>", head("h2", "video-title", "videoEncoder"), "<select id=\"hd-share-encoder\"><option value=\"hardware\" disabled>", w("hardwareH264"), " - ", w("unavailable"), "</option><option value=\"auto\"", if enc[..] == "vp8" { "" } else { " selected" }, ">", vfmt::e(dstr::t("language.automatic")[..]), "</option><option value=\"vp8\"", if enc[..] == "vp8" { " selected" } else { "" }, ">VP8</option></select>", note("video-note", vfmt::e(none[..])[..]), "</section></div></div>")[..])
 	o.append(str("<div class=\"picker-foot\"><button id=\"hd-share-cancel\" class=\"button secondary\" type=\"button\">", w("cancel"), "</button><button id=\"hd-share-go\" class=\"button primary\" type=\"button\"", if portal { "" } else { " disabled" }, ">", w(if portal { "continue" } else { "share" }), "</button></div></div></div>")[..])
 	cty::pop("hd-share", o[..])
 	if !portal: sources(s)
+	whose(s)
 quit(s core::Srv&, tell bool):
-	was := ST; ST = 0; SHOWN = 0; if page::el("hd-share") != 0 { modal::close("hd-share"); mtools::close_pop("hd-share") }
+	was := ST; ST = 0; if page::el("hd-share") != 0 { modal::close("hd-share"); mtools::close_pop("hd-share") }
 	if s.call.len > 0 && s.call[0].scr == 0: shr::stop(s.call[0].cast)
 	if tell && was > 0: core::share_fail(s)
 press(s core::Srv&):
@@ -65,23 +71,25 @@ press(s core::Srv&):
 	if !core::room(s, s.call[0].code[..], "streams_enabled"): core::tell(s, "voice.streams_disabled", "error", ""); return
 	ST = 1; T0 = clock(); if !shr::begin(s.call[0].cast): quit(s, true)
 launch(s core::Srv&):
-	mode := if AUD[..] == "app" { 2 } else if AUD[..] == "system" { 1 } else { 0 }; app := copy(APP); ST = 0; SHOWN = 0; modal::close("hd-share"); mtools::close_pop("hd-share")
-	shr::go(s.call[0].cast, s.call[0].sres, s.call[0].sfps, s.call[0].sbit, mode, app[..]); core::call_share(s, mode > 0)
+	app ~= copy(APP); if AUD[..] == "window": for i s.call[0].cast.srcs.len { if s.call[0].cast.srcs[i].id[..] == SRC[..] && s.call[0].cast.srcs[i].own.len > 0 { app = copy(s.call[0].cast.srcs[i].pid) } }
+	mode := if AUD[..] == "app" || AUD[..] == "window" && app.len > 0 { 2 } else if AUD[..] == "system" || AUD[..] == "window" { 1 } else { 0 }; modal::close("hd-share"); mtools::close_pop("hd-share")
+	shr::go(s.call[0].cast, s.call[0].sres, s.call[0].sfps, s.call[0].sbit, mode, app[..]); ST = 8; T0 = clock()
 take(s core::Srv&):
 	enc := hin::value(page::el("hd-share-encoder")); prefs::set(s, "dsk.videoEncoderPreference", if enc[..] == "vp8" { "vp8" } else { "auto" })
 	if AUD[..] != "app": prefs::set(s, "dsk.screenShareAudioMode", AUD[..])
 	if s.call[0].cast.grid { shr::open(s.call[0].cast, SRC[..]); ST = 5; T0 = clock(); page::flag(page::el("hd-share-go"), "disabled", true) } else { launch(s) }
 step(s core::Srv&):
 	if ST == 0: return
-	if !core::in_call(s) || s.call[0].scr > 0 || s.call[0].cast.p == 0: quit(s, false); return
+	if !core::in_call(s) || s.call[0].scr > 0 || !s.call[0].cast.on: quit(s, false); return
 	shr::poll(s.call[0].cast)
 	if s.call[0].cast.st < 0: quit(s, true); return
 	told := s.call[0].cast.told
-	if ST == 1 && told: ST = if s.call[0].cast.grid { 3 } else { 2 }; T0 = clock(); if ST == 2 { shr::open(s.call[0].cast, "portal") } else { shr::say(s.call[0].cast, "list"); show(s) }; return
+	if ST == 1 && told: ST = if s.call[0].cast.grid { 7 } else { 2 }; T0 = clock(); if ST == 2 { shr::open(s.call[0].cast, "portal") } else { shr::say(s.call[0].cast, "list") }; return
+	if ST == 7 && s.call[0].cast.listed: if s.call[0].cast.srcs.len == 0 { quit(s, true) } else { ST = 3; T0 = clock(); show(s) } return
 	if ST == 2 && s.call[0].cast.st == 2: ST = 4; s.call[0].cast.told = false; shr::say(s.call[0].cast, "probe"); return
 	if ST == 4 && told: ST = 3; T0 = clock(); show(s); return
 	if ST == 5 && s.call[0].cast.st == 2: launch(s); return
-	if ST == 3 && s.call[0].cast.srcs.len != SHOWN && s.call[0].cast.grid: sources(s)
+	if ST == 8 && (s.call[0].cast.heard > 0 || clock() - T0 > 7.0): ok := s.call[0].cast.heard == 1; ST = 0; if !ok { s.call[0].cast.mode = 0 } core::call_share(s, ok); return
 	late := clock() - T0 > (if ST == 3 { 60.0 } else { 14.0 }) && ST != 2
 	if late || (ST == 3 || ST == 5) && !modal::isopen("hd-share"): quit(s, true)
 mark(n int, c const byte[:]):
@@ -90,8 +98,8 @@ mark(n int, c const byte[:]):
 click(s core::Srv&, n int) bool:
 	if ST != 3 || !modal::named(n, "hd-share"): return false
 	src := dom::up_cls(n, "source"); opt := dom::up_cls(n, "audio-option"); go := page::el("hd-share-go")
-	if src != 0: SRC = str(dom::attrv(src, "data-src")); mark(src, "source"); page::flag(go, "disabled", false)
-	if opt != 0: AUD = str(dom::attrv(opt, "data-audio")); APP = str(dom::attrv(opt, "data-app")); mark(opt, "audio-option")
+	if src != 0: SRC = str(dom::attrv(src, "data-src")); mark(src, "source"); page::flag(go, "disabled", false); whose(s)
+	if opt != 0: AUD = str(dom::attrv(opt, "data-audio")); APP = str(dom::attrv(opt, "data-app")); mark(opt, "audio-option"); whose(s)
 	if modal::named(n, "hd-share-cancel"): quit(s, true); return true
 	if modal::named(n, "hd-share-go") && SRC.len > 0: take(s)
 	true

@@ -7,6 +7,7 @@ use page
 use proc
 use ptl
 use shell
+use wmk
 use ffi
 use os
 extern "libdbus-1.so.3?" {
@@ -120,6 +121,7 @@ answer(s core::Srv&, m uint):
 	if bad: ptl::d_unref(r); n := ptl::cz("org.freedesktop.DBus.Error.UnknownMethod"); t := ptl::cz("Not available"); r = q_err(m, ffi::ptr(n[..]), ffi::ptr(t[..]))
 	ptl::d_send(BUS, r, 0 as uint); ptl::d_unref(r)
 grab():
+	if os_kind() == 2: wmk::hold(); return
 	if XC != 0: return
 	wl byte[>..] ~= []; dp byte[>..] ~= []; dv byte[>..] ~= []; env("WAYLAND_DISPLAY", wl); env("DISPLAY", dp); env("SDL_VIDEO_DRIVER", dv)
 	if wl.len > 0 || dp.len == 0 || dv[..] == "offscreen": return
@@ -134,6 +136,7 @@ grab():
 	if got == 0 { x_shut(c) } else { XC = c }
 free():
 	if XC != 0: x_shut(XC)
+	if os_kind() == 2: wmk::drop()
 	XC = 0 as uint; HELD = false
 join():
 	if BUS != 0 || DEAD: return
@@ -145,11 +148,13 @@ join():
 	BUS = c; SEEN.clear()
 quit():
 	free()
+	if os_kind() == 2: wmk::quit()
 	if BUS != 0: ptl::d_flush(BUS); ptl::d_close(BUS); ptl::d_drop(BUS)
 	BUS = 0 as uint; SEEN.clear()
 tend(s core::Srv&):
 	if plan(s, "playpause").len == 0: PAUSED = 0.0; quit(); return
 	now := clock(); PAUSED = if s.mus.play { 0.0 } else if PAUSED == 0.0 { now } else { PAUSED }
+	if os_kind() == 2: ttl := if s.mus.title.len > 0 { copy(s.mus.title) } else { page::tr("voice.music") }; more := plan(s, "next").len > 0; wmk::show(ttl[..], s.mus.by[..], s.mus.play, more, core::mus_pos(s), s.mus.dur)
 	if wanted(s, now) != HELD: if HELD { free() } else { HELD = true; grab() }
 	if XC != 0:
 		e ~= x_poll(XC)
@@ -157,6 +162,10 @@ tend(s core::Srv&):
 			b := ffi::bytes(e, 2); key := b[1] as int; hit := ((b[0] as int) & 127) == 2; x_free(e)
 			if hit: press(s, if key == 172 { "playpause" } else if key == 171 { "next" } else { "previous" })
 			e = x_poll(XC)
+	if os_kind() == 2:
+		k ~= wmk::next()
+		while k.len > 0: press(s, k[..]); k = wmk::next()
+		return
 	join()
 	if BUS == 0: return
 	now_is := str(s.mus.play, "|", s.mus.tid, "|", s.mus.title, "|", s.mus.by, "|", plan(s, "next"), "|", s.mus.dur as int)

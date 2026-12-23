@@ -66,8 +66,8 @@ Remove the private staging directory after the build. The binary has no dependen
 HC_LIB=<helium>/hc/lib <helium>/build/hcn native/src/haven.he build/haven_native.c --static
 ```
 
-- **macOS (`arm64`)**: compile `haven_native.c` + `native/plat/haven_mac.c` with `-include native/plat/haven_mac_pre.h` linking SDL3, FreeType, HarfBuzz, Opus, libvpx, and SpeexDSP.
-- **Windows (`x64`)**: cross-compile `haven_native.c` + `native/plat/haven_win.c` with `-include native/plat/haven_win_pre.h -mwindows` linking static SDL3, HarfBuzz, FreeType, Opus, libvpx, SpeexDSP, `ws2_32`, and `advapi32`.
+- **macOS (`arm64`)**: compile `haven_native.c` + `native/plat/haven_mac.c` with `-fwrapv -DHR_PROTO_libSDL3_so_0 -DHR_PROTO_libc_so_6 -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-implicit-function-declaration -include native/plat/haven_mac_pre.h`. Link SDL3, FreeType, HarfBuzz, Opus, libvpx and SpeexDSP, the `ApplicationServices`, `Foundation`, `AppKit`, `ScreenCaptureKit`, `CoreMedia`, `CoreVideo` and `MediaPlayer` frameworks, and `-Wl,-undefined,dynamic_lookup` for functions other systems provide.
+- **Windows (`x64`)**: cross-compile `haven_native.c` + `native/plat/haven_win.c` with `-include native/plat/haven_win_pre.h -mwindows` linking static SDL3, HarfBuzz, FreeType, Opus, libvpx, SpeexDSP, `ws2_32`, `advapi32`, `dwmapi`, `ntdll`, `mmdevapi`, and `runtimeobject`.
 - **Linux (`aarch64`)**: emit without `--static` and compile with `aarch64-linux-gnu-gcc -O2 -fwrapv -Wl,-rpath,'$ORIGIN/lib' -lm -ldl -lpthread -lrt`.
 
 ## Package and release

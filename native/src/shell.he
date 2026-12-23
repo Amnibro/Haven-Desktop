@@ -29,7 +29,8 @@ extern "libSDL3.so.0" {
 	d_main() u32 = "SDL_GetPrimaryDisplay";
 }
 extern "libc.so.6?" {
-	c_open(p uint, fl i32, mode i32) i32 = "open";
+	c_open(p uint, fl i32, mode int, r3 int, r4 int, r5 int, r6 int, r7 int, v int) i32 = "open";
+	c_self(b uint, n uint) i32 = "_NSGetExecutablePath";
 	c_flock(fd i32, op i32) i32 = "flock";
 	c_readlink(p uint, b uint, n uint) int = "readlink";
 }
@@ -168,7 +169,7 @@ drop():
 	if TR != 0: t_free(TR as uint)
 	TR = 0; TOPS.clear(); SIG.clear()
 only(dir const byte[:], word const byte[:]) bool:
-	p := cz(str(dir, "/lock")[..]); make_dir(dir); fl := if os_kind() == 1 { 514 } else if os_kind() == 2 { 258 } else { 66 }; fd := if os_kind() == 2 { 0 } else { c_open(ffi::ptr(p[..]), fl as i32, 384 as i32) as int }
+	p := cz(str(dir, "/lock")[..]); make_dir(dir); fl := if os_kind() == 1 { 514 } else if os_kind() == 2 { 258 } else { 66 }; fd := if os_kind() == 2 { 0 } else { c_open(ffi::ptr(p[..]), fl as i32, 384, 0, 0, 0, 0, 0, 384) as int }
 	if fd < 0 || c_flock(fd as i32, (2 | 4) as i32) == 0: return true
 	write_file_atomic(str(dir, "/wake")[..], if word.len > 0 { word } else { "show" }); false
 woke(dir const byte[:]) byte[>..]:
@@ -181,6 +182,10 @@ exe() byte[>..]:
 		b.resize(1024, 0); p := cz("/proc/self/exe"); n := c_readlink(ffi::ptr(p[..]), ffi::ptr(b[..]), 1023 as uint)
 		b.resize(max(n, 0), 0)
 		if b.len > 0: return b
+	if os_kind() == 1:
+		b.resize(4096, 0); n byte[4] ~= [0, 16, 0, 0]
+		if c_self(ffi::ptr(b[..]), ffi::ptr(n[..])) as int == 0: return ffi::cstr(ffi::ptr(b[..]))
+		b.clear()
 	if arg_count() > 0: arg(0, b)
 	if b.len > 0: return b
 	resource_dir(b); b

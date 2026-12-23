@@ -1,0 +1,37 @@
+use ffi
+use os
+use wmk
+use wos
+use os
+use ffi
+extern "libSDL3.so.0" {
+	w_init(f u32) bool = "SDL_Init";
+	w_open(t uint, w i32, h i32, f uint) uint = "SDL_CreateWindow";
+	w_poll(e uint) bool = "SDL_PollEvent";
+}
+extern "kernel32.dll?" {
+	w_thread(a uint, n uint, f uint, p uint, h u32, o uint) uint = "CreateThread";
+	w_wait(h uint, ms u32) u32 = "WaitForSingleObject";
+}
+BAD ~= 0
+check(ok bool, what const byte[:]): print(if ok { "ok   " } else { "FAIL " }, what, "\n"); BAD += if ok { 0 } else { 1 }
+button(me uint, out uint) i32: ffi::write(out, [7 as byte, 0, 0, 0]); 0 as i32
+fire(o uint) u32: wmk::pressed(NIL, NIL, o); 0 as u32
+NIL := 0 as uint
+run(secs real) byte[>..]:
+	o byte[>..] ~= []; e byte[128] ~= [0; 128]; t := clock()
+	while clock() - t < secs:
+		while w_poll(ffi::ptr(e[..])): e[0] = e[0]
+		k := wmk::next(); if k.len > 0 { o.append(str(k, " ")[..]) }
+		sleep_ms(7)
+	o
+main():
+	plain byte[>..] ~= []; env("T_PLAIN", plain); wmk::PLAIN = plain.len > 0; w_init(0x20 as u32); t := str("Media keys", "\0"); w := w_open(ffi::ptr(t[..]), 480 as i32, 320 as i32, NIL); check(w != NIL, "window"); run(1.0)
+	wmk::show("Test song", "Tester", true, true, 12.0, 180.0); live := wmk::MC != NIL; print("system media controls ", live, " position line ", wmk::SPAN != NIL, "\n")
+	if live: check(wos::num(wmk::MC, 6) == 3, "says playing"); check(wos::num(wmk::MC, 26) & 255 == 1, "next is offered"); wmk::show("Test song", "Tester", false, false, 13.0, 180.0); check(wos::num(wmk::MC, 6) == 4, "says paused"); check(wos::num(wmk::MC, 26) & 255 == 0, "next is withdrawn")
+	f := wos::hand("B7F47116-A56F-4DC8-9E11-92031F4A87C2", c_callback(button)); v := wos::room(64); m byte[64] ~= [0; 64]; wos::w8(m[..], 48, c_callback(button)); ffi::write(v, m[..]); q byte[8] ~= [0; 8]; wos::w8(q[..], 0, v); ffi::write(f, q[..])
+	for _ 7: { h := w_thread(NIL, NIL, c_callback(fire), f, 0 as u32, NIL); w_wait(h, 2000 as u32) }
+	got := run(0.2); check(got[..] == "previous previous previous previous previous previous previous ", str("buttons from another thread: ", got)[..])
+	wmk::hold(); print("hotkeys ", wmk::KEYS, "\nready\n"); keys := run(8.0); print("keys: ", keys, "\n")
+	if plain.len > 0: check(keys[..] == "playpause next previous ", "media keys arrive")
+	wmk::quit(); again := run(3.0); print("after quit: ", again, "\n"); check(again.len == 0, "keys are released"); print(if BAD == 0 { "ALL PASS\n" } else { "FAILED\n" }); exit(if BAD == 0 { 0 } else { 1 })

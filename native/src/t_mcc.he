@@ -1,0 +1,27 @@
+use os
+use ffi
+use mcc
+use lens
+extern "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices?" {
+	p_make(z uint, w uint, h uint, f u32, how uint, out uint) i32 = "CVPixelBufferCreate";
+	p_kind(z uint, b uint, out uint) i32 = "CMVideoFormatDescriptionCreateForImageBuffer";
+	p_shot(z uint, b uint, k uint, t uint, out uint) i32 = "CMSampleBufferCreateReadyWithImageBuffer";
+}
+BAD ~= 0
+check(ok bool, t const byte[:]): print(if ok { "ok   " } else { "FAIL " }, t, "\n"); if !ok { BAD += 1 }
+paint(w int, h int, c byte) uint:
+	o byte[24] ~= [0; 24]; at := ffi::ptr(o[..]); p_make(0 as uint, w as uint, h as uint, 1111970369 as u32, 0 as uint, at); b := mcc::peek(at); mcc::v_lock(b, 0 as uint); row byte[>..] ~= []; row.resize(mcc::v_line(b) as int * h, c); ffi::write(mcc::v_base(b), row[..]); mcc::v_free(b, 0 as uint)
+	p_kind(0 as uint, b, at + 8 as uint); t byte[72] ~= [0; 72]; p_shot(0 as uint, b, mcc::peek(at + 8 as uint), ffi::ptr(t[..]), at + 16 as uint); mcc::v_drop(b); mcc::peek(at + 16 as uint)
+main():
+	v byte[32] ~= [0; 32]; for k 8 { v[k] = [0, 0, 0, 0, 0, 0, 0x94, 0xc0][k]; v[8 + k] = [0, 0, 0, 0, 0, 0xc0, 0x5e, 0x40][k] }
+	check(mcc::num(v[..], 0) == -1280 && mcc::num(v[..], 8) == 123 && mcc::num(v[..], 16) == 0, str("coordinates read ", mcc::num(v[..], 0), " ", mcc::num(v[..], 8))[..])
+	if os_kind() != 1: print(if BAD == 0 && !mcc::ready() { "ALL PASS\n" } else { "FAILED\n" }); return
+	check(mcc::ready(), "capture classes exist"); pool := mcc::o_open(); w, h, s := mcc::size(mcc::g_main() as int); print("screen ", w, "x", h, " scale ", s, "\n"); check(w > 0 && h > 0, "main screen has a size")
+	b := mcc::note(true); op := mcc::m1(mcc::cls("NSBlockOperation"), mcc::sel("blockOperationWithBlock:"), b); check(op != 0, "a completion block is accepted")
+	b2 := mcc::note(false); e := mcc::m3(mcc::cls("NSError"), mcc::sel("errorWithDomain:code:userInfo:"), mcc::word("x"), 77 as uint, 0 as uint); mcc::told(b2, mcc::word("hello there, a long enough string"), e); got := mcc::wait(b2, 1.0); check(mcc::WHY == 77 && got != 0 && ffi::cstr(mcc::get(got, "UTF8String"))[..] == "hello there, a long enough string", "a completion hands over its object and error")
+	mcc::EYE = mcc::o_one(mcc::KIN, 77 as uint); mcc::KIND = 1; check(!mcc::fetch(), "no picture before the first frame")
+	for n 7: { p := paint(320, 180, (n * 30) as! byte); mcc::m3(mcc::EYE, mcc::sel("stream:didOutputSampleBuffer:ofType:"), 0 as uint, p, 0 as uint); mcc::o_drop(p) }
+	check(mcc::fetch() && lens::V.w == 320 && lens::V.h == 180 && lens::V.stride >= 1280 && (ffi::bytes(lens::V.ptr, 4)[0] as int) == 180, str("newest frame arrives ", lens::V.w, "x", lens::V.h, " stride ", lens::V.stride)[..]); check(!mcc::fetch() && lens::V.ptr != 0, "the same frame is not handed over twice")
+	check(!mcc::broken(), "still open"); mcc::m2(mcc::EYE, mcc::sel("stream:didStopWithError:"), 0 as uint, e); check(mcc::broken(), "a stop is noticed")
+	mcc::KIND = 2; mcc::ID = 999999; check(!mcc::span(), "a missing window has no size"); mcc::shut(); check(mcc::HELD == 0 && lens::V.ptr == 0, "closes"); mcc::o_shut(pool)
+	print(if BAD == 0 { "ALL PASS\n" } else { "FAILED\n" })

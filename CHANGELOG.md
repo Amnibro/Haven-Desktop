@@ -21,8 +21,10 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - **Voice and music.** The voice panel, stream tiles, soundboard and music player use the web client's layout.
 - **Call settings.** Test your microphone and camera under Settings → Voice & video, with a live level meter and an option to hear yourself. Choose the input, output, camera and camera quality before or during a call. Noise reduction offers a gate or AI suppression, matched to the web client. Screen share resolution, frame rate and bitrate are saved here too.
 - **Sharing your screen.** The original share dialog is back: choose silence, all sound except Haven or a single app, then pick the screen or window in your system's own chooser. Your tile previews what others see and names the sound being shared. Backing out shows a notice.
-- **Voice overlay.** A small see-through window above your games shows who is in the call, who is talking or muted and the latest chat messages. Clicks pass through it. Turn it on from the tray menu, then drag it anywhere or snap it to a corner and pick its size and opacity. Available on Linux.
-- **Media keys.** Play, pause, next and previous on your keyboard control the music shared in a call. On Linux the desktop's own media panel shows the song, who shared it and its position.
+- **Pick from pictures.** On Windows, macOS and X11 desktops the share dialog shows a picture of every screen and open window. Windows and Linux put the sound choices beside them: one app, everything except Haven or, on Windows, the window you picked. If sound cannot start, the share goes ahead without it and says so.
+- **Voice overlay.** A small see-through window above your games shows who is in the call, who is talking or muted and the latest chat messages. Clicks pass through it. Turn it on from the tray menu, then drag it anywhere or snap it to a corner and pick its size and opacity. Available on Linux and Windows.
+- **Media keys.** Play, pause, next and previous on your keyboard control the music shared in a call. The media panel on Linux and Windows shows the song and who shared it.
+- **Shortcuts in other apps.** Mute, deafen and push to talk keep working on Windows and macOS while another app is in front. macOS asks for permission once if you pick push to talk or a mouse button. The middle mouse button can no longer be recorded by accident.
 - **Calls on weak connections.** Camera and screen pictures shrink and sharpen with the line instead of freezing. Lost pieces are sent again, and a viewer who falls behind gets a fresh picture at once. Each viewer receives the size that suits their own connection. Video works in both directions with the web client when either side starts it.
 - **Server management.** Added personas, user groups, badges, bot accounts, webhooks, Discord bridge and import, channel permissions, member defaults, server updates, restore, templates, the setup wizard and layout editing.
 - **Member administration.** Clean up many accounts at once with filters, a preview and a confirmation. Handing the server to someone else asks for an authenticator code when you sign in through SSO, and shows why a transfer was refused.
@@ -35,6 +37,11 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 ### Speed, calls and fixes
 
 - Scale, convert and encode shared screens in a separate helper process, so the window stays responsive while you share. The helper carries the sound of the whole computer or one app and leaves Haven's own sound out.
+- Shrink large windows in even steps for the share dialog, so thin text stays readable in the small pictures.
+- Keep memory flat while watching a stream or using the camera. The app reuses one picture buffer and one encoder per stream.
+- Send a full picture as soon as a camera or screen reaches someone who just joined.
+- Fix calls that carried sound one way when the direct line opened before the server's answer, and calls that stalled when the last handshake packet was lost.
+- Keep connections and helper pipes from blocking the window on Apple silicon Macs.
 - Move a call to the next microphone or speaker when the current one is unplugged. Turn the camera off when it is unplugged, and say so when your chosen camera is missing.
 - Keep saved choices when a menu refreshes itself. A camera that was unplugged stays your choice for next time.
 - Center items across a grid cell, share spare height between grid rows and read line heights written with spaces.

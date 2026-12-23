@@ -24,7 +24,8 @@ fingerprint(der const byte[:]) byte[>..]:
 	h := crypto::sha256(der); o byte[>..] ~= []; x := "0123456789ABCDEF"
 	for i h.len { if i > 0 { o.push(':') }; o.push(x[(h[i] as int) >> 4]); o.push(x[(h[i] as int) & 15]) }
 	o
-rec(d Dtls&, typ int, body const byte[:]):
+rec(d Dtls&, typ int, body const byte[:], keep bool = true):
+	if keep: m byte[>..] ~= []; m.push(typ as! byte); m.push(if d.wenc { 1 } else { 0 }); m.append(body); d.flight.push(m)
 	sq := if d.wenc { d.sq1 } else { d.sq0 }; h byte[>..] ~= []; h.push(typ as! byte); h.push(0xfe); h.push(0xfd); p16(h, if d.wenc { 1 } else { 0 }); p16(h, 0); p16(h, (sq >> 16) & 65535); p16(h, sq & 65535)
 	if !d.wenc: d.sq0 += 1; p16(h, body.len); d.pk.append(h[..]); d.pk.append(body); return
 	d.sq1 += 1; nonce byte[>..] ~= []; nonce.append(d.civ[..]); nonce.append(h[3..11]); aad byte[>..] ~= []; aad.append(h[3..11]); aad.append(h[0..3]); p16(aad, body.len)
@@ -34,7 +35,11 @@ hmsg(d Dtls&, typ int, body const byte[:]):
 	m byte[>..] ~= []; m.push(typ as! byte); p24(m, body.len); p16(m, d.ms); p24(m, 0); p24(m, body.len); m.append(body); d.ms += 1; d.hs.append(m[..]); rec(d, 22, m[..])
 flush(d Dtls&, now real):
 	if d.pk.len == 0: return
-	d.flight.push(copy(d.pk)); d.out.push(copy(d.pk)); d.pk.clear(); d.last = now; d.tries = 0
+	d.out.push(copy(d.pk)); d.pk.clear(); d.last = now; d.tries = 0
+resend(d Dtls&, now real):
+	n := d.tries; was := d.wenc
+	for i d.flight.len: m := copy(d.flight[i]); d.wenc = m[1] != 0; rec(d, m[0] as int, m[2..], false)
+	d.wenc = was; flush(d, now); d.tries = n
 hello(d Dtls&, now real):
 	b byte[>..] ~= []; e byte[>..] ~= []; b.push(0xfe); b.push(0xfd); b.append(d.cr[..]); b.push(0); b.push(d.cookie.len as! byte); b.append(d.cookie[..]); p16(b, 2); p16(b, 0xc02b); b.push(1); b.push(0)
 	p16(e, 10); p16(e, 4); p16(e, 2); p16(e, 23); p16(e, 11); p16(e, 2); e.push(1); e.push(0); p16(e, 13); p16(e, 4); p16(e, 2); p16(e, 0x0403); p16(e, 14); p16(e, 5); p16(e, 2); p16(e, 1); e.push(0); p16(e, 23); p16(e, 0); p16(e, 0xff01); p16(e, 1); e.push(0)
@@ -141,8 +146,7 @@ shake(d Dtls&, p const byte[:], now real, enc bool):
 		mt := p[j] as int; n := g24(p, j + 1); seq := g16(p, j + 4); fo := g24(p, j + 6); fl := g24(p, j + 9); a := j + 12; j = a + fl
 		if n > 65536 || fl > 65536: fail(d, "oversized handshake"); return
 		if j <= p.len && d.serve && d.st == 3 && seq < d.rs && now - d.last > 0.3:
-			for i d.flight.len { d.out.push(copy(d.flight[i])) }
-			d.last = now
+			resend(d, now)
 		if j > p.len || seq != d.rs: continue
 		if fo == 0: d.rb.clear(); d.rt = mt; d.rl = n
 		if fo != d.rb.len || mt != d.rt || d.rb.len + fl > d.rl: continue
@@ -167,5 +171,4 @@ feed(d Dtls&, pkt const byte[:], now real) byte[>..]:
 tick(d Dtls&, now real):
 	if (d.st != 1 && d.st != 2) || now - d.last < 1.0 || d.serve && d.flight.len == 0: return
 	if d.tries >= 7: fail(d, "no answer"); return
-	for i d.flight.len { d.out.push(copy(d.flight[i])) }
-	d.last = now; d.tries += 1
+	resend(d, now); d.tries += 1

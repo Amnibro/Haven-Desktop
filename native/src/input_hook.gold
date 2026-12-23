@@ -14,6 +14,24 @@ extern "libc.so.6?" {
 	c_dlsym(h uint, s uint) uint = "dlsym";
 	c_errno() uint = "__errno_location";
 }
+extern "user32.dll?" {
+	k_async(k i32) int = "GetAsyncKeyState";
+	k_turn(c u32, how u32) u32 = "MapVirtualKeyW";
+}
+extern "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices?" {
+	q_key(from i32, k u32) u32 = "CGEventSourceKeyState";
+	q_btn(from i32, b u32) u32 = "CGEventSourceButtonState";
+	q_may() u32 = "CGPreflightListenEventAccess";
+	q_ask() u32 = "CGRequestListenEventAccess";
+}
+extern "/System/Library/Frameworks/Carbon.framework/Carbon?" {
+	h_add(k u32, m u32, id uint, to uint, how u32, out uint) i32 = "RegisterEventHotKey";
+	h_end(r uint) i32 = "UnregisterEventHotKey";
+	h_to() uint = "GetEventDispatcherTarget";
+	h_wire(to uint, f uint, n uint, l uint, d uint, out uint) i32 = "InstallEventHandler";
+	h_get(e uint, k u32, t u32, got uint, n uint, size uint, out uint) i32 = "GetEventParameter";
+	h_kind(e uint) u32 = "GetEventKind";
+}
 KIND_KEY := 1
 KIND_MOD := 2
 KIND_MOUSE := 3
@@ -21,6 +39,16 @@ MOD_SHIFT := 1
 MOD_CTRL := 2
 MOD_ALT := 4
 MOD_META := 8
+FAR := [69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 87, 88, 96, 97, 98, 99, 100, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 113, 114, 115, 119, 125, 126, 127, 158, 159, 163, 164, 165, 166]
+FARW := [144, 145, 103, 104, 105, 109, 100, 101, 102, 107, 97, 98, 99, 96, 110, 122, 123, 13, 163, 111, 44, 165, 36, 38, 33, 37, 39, 35, 40, 34, 45, 46, 173, 174, 175, 19, 91, 92, 93, 166, 167, 176, 179, 177, 178]
+FARM := [71, 107, 89, 91, 92, 78, 86, 87, 88, 69, 83, 84, 85, 82, 65, 103, 111, 76, 62, 75, 105, 61, 115, 126, 116, 123, 124, 119, 125, 121, 114, 117, 74, 73, 72, -1, 55, 54, 110, -1, -1, -1, -1, -1, -1]
+NEARM := [-1, 53, 18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 27, 24, 51, 48, 12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33, 30, 36, 59, 0, 1, 2, 3, 5, 4, 38, 40, 37, 41, 39, 50, 56, 42, 7, 7, 8, 9, 11, 45, 46, 43, 47, 44, 60, 67, 58, 49, 57, 122, 120, 99, 118, 96, 97, 98, 100, 101, 109]
+HIGHM := [105, 107, 113, 106, 64, 79, 80, 90]
+MODKEYS := [29, 97, 42, 54, 56, 100, 125, 126]
+var RAW bool = true
+var ARMED bool = false
+var WIRED bool = false
+var HOT uint[>..] = []
 var BACKEND int = 0
 var FDS int[>..] = []
 var XD uint = 0
@@ -63,7 +91,7 @@ pk4(b byte[>..]&, v int): for i 4 { b.push(((v >> (8 * i)) & 255) as! byte) }
 pk8(b byte[>..]&, v uint): for i 8 { b.push(((v >> (8 * i) as uint) & 255) as! byte) }
 mod_bit(name const byte[:]) int:
 	q := lower(trim(name))
-	if q[..] == "shift" { MOD_SHIFT } else if q[..] == "control" || q[..] == "ctrl" || q[..] == "commandorcontrol" || q[..] == "cmdorctrl" { MOD_CTRL } else if q[..] == "alt" || q[..] == "option" || q[..] == "altgr" || q[..] == "altgraph" { MOD_ALT } else if q[..] == "meta" || q[..] == "cmd" || q[..] == "command" || q[..] == "super" { MOD_META } else { 0 }
+	if q[..] == "shift" { MOD_SHIFT } else if q[..] == "control" || q[..] == "ctrl" { MOD_CTRL } else if q[..] == "commandorcontrol" || q[..] == "cmdorctrl" { if os_kind() == 1 { MOD_META } else { MOD_CTRL } } else if q[..] == "alt" || q[..] == "option" || q[..] == "altgr" || q[..] == "altgraph" { MOD_ALT } else if q[..] == "meta" || q[..] == "cmd" || q[..] == "command" || q[..] == "super" { MOD_META } else { 0 }
 key_code(name const byte[:]) int:
 	q := lower(trim(name))
 	k := if q.len == 4 && starts_with(q[..], "key") { q[3..] } else { q[..] }
@@ -137,6 +165,42 @@ feed_mouse(btn int, down bool):
 			else if !down && B_DOWN[i] != 0:
 				B_DOWN[i] = 0
 				if B_HOLD[i] != 0 { fire(i, false) };
+spot(kc int) int:
+	mac := os_kind() == 1
+	for k, i in FAR: if k == kc: return if mac { FARM[i] } else { FARW[i] }
+	if kc >= 183 && kc <= 194: return if !mac { kc - 59 } else if kc <= 190 { HIGHM[kc - 183] } else { -1 }
+	if mac: return if kc == 86 { 10 } else if kc >= 0 && kc < NEARM.len { NEARM[kc] } else { -1 }
+	if kc > 0 && kc < 89: k_turn(kc as u32, 3 as u32) as int else: -1
+sense(at int, k int, btn int) bool:
+	mac := os_kind() == 1; v := if btn == 0 && k < 0 { 0 } else if !mac { k_async((if btn > 0 { [0, 1, 2, 4, 5, 6][min(btn, 5)] } else { k }) as i32) } else if btn > 0 { (q_btn(1 as i32, (btn - 1) as u32) as int) & 255 } else { (q_key(1 as i32, k as u32) as int) & 255 }
+	on := if mac { v != 0 } else { (v & 0x8000) != 0 }; was := KEY_DOWN[at] != 0
+	if RAW: KEY_DOWN[at] = if on { 1 } else { 0 }; mb := if btn == 0 { ev_mod_bit(at) } else { 0 }; MOD_BITS = if on { MOD_BITS | mb } else { MOD_BITS & (~mb) }; return false
+	tap := !mac && !on && !was && (v & 1) != 0
+	if on != was || tap:
+		if btn > 0: KEY_DOWN[at] = if on { 1 } else { 0 }; feed_mouse(btn, on || tap); if tap { feed_mouse(btn, false) }
+		else: feed_key(at, on || tap); if tap { feed_key(at, false) }
+	true
+rung(call uint, e uint, d uint) i32:
+	b byte[8] ~= [0; 8]; h_get(e, 0x2d2d2d2d as u32, 0x686b6964 as u32, 0 as uint, 8 as uint, 0 as uint, ffi::ptr(b[..])); i := i4(b[..], 4); down := h_kind(e) as int == 5
+	if i >= 0 && i < B_DOWN.len && down != (B_DOWN[i] != 0): B_DOWN[i] = if down { 1 } else { 0 }; if down { fire(i, true) }
+	0 as i32
+disarm(): for r HOT { if r != 0 { h_end(r) } } HOT.clear(); ARMED = false
+arm():
+	disarm(); ARMED = true
+	if os_kind() != 1: return
+	ask ~= false; o byte[8] ~= [0; 8]; at := ffi::ptr(o[..]); l byte[>..] ~= []; for v [0x6b657962, 5, 0x6b657962, 6] { pk4(l, v) }
+	if !WIRED: WIRED = h_wire(h_to(), c_callback(rung), 2 as uint, ffi::ptr(l[..]), 0 as uint, at) as int == 0
+	for i B_KIND.len:
+		k := if WIRED && B_KIND[i] == KIND_KEY && B_HOLD[i] == 0 { spot(B_CODE[i]) } else { -1 }; m := B_MODS[i]; mods := (m & MOD_META) * 32 | (m & MOD_SHIFT) * 512 | (m & MOD_ALT) * 512 | (m & MOD_CTRL) * 2048
+		r := if k >= 0 && h_add(k as! u32, mods as! u32, ((i << 32) | 0x6e766168) as uint, h_to(), 0 as u32, at) as int == 0 { rd8(o[..], 0) } else { 0 as uint }; HOT.push(r); ask = ask || B_KIND[i] != KIND_KEY || B_HOLD[i] != 0
+	if ask && ((q_may() as int) & 255) == 0: q_ask()
+watch():
+	if !ARMED: arm()
+	for k in MODKEYS: sense(k, spot(k), 0)
+	for i B_KIND.len:
+		if B_KIND[i] == KIND_KEY && (i >= HOT.len || HOT[i] == 0): sense(B_CODE[i], spot(B_CODE[i]), 0)
+		if B_KIND[i] == KIND_MOUSE: sense(224 + B_CODE[i], 0, B_CODE[i])
+	RAW = false
 bit_set(b const byte[:], bit int) bool: bit / 8 < b.len && (((b[bit / 8] as int) >> (bit & 7)) & 1) != 0
 open_evdev() bool:
 	l byte[>..] ~= []
@@ -188,11 +252,15 @@ start_mode(allow_xi2 bool) bool:
 	if BACKEND != 0 { return true }
 	MOD_BITS = 0
 	for i KEY_DOWN.len { KEY_DOWN[i] = 0 }
+	if os_kind() != 0:
+		if KEY_DOWN.len == 0 { KEY_DOWN.resize(256, 0) }
+		RAW = true; ARMED = false; BACKEND = 3; return true
 	if open_evdev() { BACKEND = 1; return true }
 	if allow_xi2 && open_xi2() { BACKEND = 2; return true }
 	false
 start() bool: start_mode(true)
 stop():
+	disarm()
 	if BACKEND == 1:
 		for fd in FDS { c_close(fd as i32) }
 	if BACKEND == 2 && XD != 0:
@@ -205,6 +273,7 @@ stop():
 	for i KEY_DOWN.len { KEY_DOWN[i] = 0 }
 	for i B_DOWN.len { B_DOWN[i] = 0; PRESSES[i] = 0 };
 clear():
+	disarm()
 	B_ID.clear()
 	B_KIND.clear()
 	B_CODE.clear()
@@ -215,6 +284,7 @@ clear():
 bind(id const byte[:], accel const byte[:], hold bool) bool:
 	k, c, m := parse_accel(accel)
 	if k == 0 { return false }
+	RAW = true; ARMED = false
 	B_ID.push(str(id))
 	B_KIND.push(k)
 	B_CODE.push(c)
@@ -271,6 +341,7 @@ pump():
 		while k >= 0:
 			pump_fd(FDS[k])
 			k -= 1
+	else if BACKEND == 3: watch()
 	else if BACKEND == 2 && XD != 0:
 		ev byte[>..] ~= []
 		ev.resize(192, 0)

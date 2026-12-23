@@ -6,29 +6,28 @@ use codec.opus
 use vpx
 use pwc
 use ptl
-extern "libc.so.6?" {
-	c_read(fd i32, p uint, n uint) int = "read";
-	c_write(fd i32, p uint, n uint) int = "write";
-	c_fcntl(fd i32, c i32, v i32) i32 = "fcntl";
-	c_parent() i32 = "getppid";
-	c_errno() uint = "__errno_location";
-}
+use lnk
+use wos
+use eye
+use lens
+use was
+use os
+use ffi
+use codec.opus
 extern "libopus.so.0?" {
 	o_ctl(st uint, req i32, v i32) i32 = "opus_encoder_ctl";
 }
 STORM ~= false; STALE ~= false; SEED ~= 77; BK ~= 0; HOW ~= 0; RES ~= 1080; FPS ~= 30; KBPS ~= 8000; CAPS ~= [900, 0]; VIEW ~= 0; KEYS ~= [true, true]; FRESH ~= [false, false]; SENT ~= [0.0, 0.0]; STILL ~= [0, 0]; EASE vpx::Ease[>..] ~= []; IN byte[>..] ~= []; OPEN ~= true
 ENC vpx::Enc[>..] ~= []; AENC codec::OpusEnc[>..] ~= []; BUF byte[>..] ~= []; PIC byte[>..] ~= []; PAT ~= 0; PW ~= 0; PH ~= 0; OUT byte[>..] ~= []; SENTO ~= 0; NOISE f32[>..] ~= []; TEST byte[>..] ~= []
-DUEV ~= 0.0; DUEA ~= 0.0; SEEN ~= 0.0; MOVED ~= 0.0; HUSH ~= 0; TN ~= 0; T0 ~= 0.0; WAS_W ~= 0; WAS_H ~= 0
+DUEV ~= 0.0; DUEA ~= 0.0; SEEN ~= 0.0; MOVED ~= 0.0; HUSH ~= 0; TN ~= 0; T0 ~= 0.0; EAR ~= false; WAS_W ~= 0; WAS_H ~= 0
 le(o byte[>..]&, v int): for i 4 { o.push(((v >> (i * 8)) & 255) as! byte) }
 flush():
 	while SENTO < OUT.len && OPEN:
-		n := c_write(1 as i32, ffi::ptr(OUT[SENTO..OUT.len]), (OUT.len - SENTO) as uint)
-		if n == 0 || (n < 0 && !later()): OPEN = false
+		n := lnk::give(OUT[SENTO..OUT.len])
+		if n == 0: OPEN = false
 		if n <= 0: return
 		SENTO += n
 	OUT.clear(); SENTO = 0
-later() bool: e byte[>..] ~= []; e.resize(4, 0); ffi::read(c_errno(), e[..]); n := le4(e[..]); n == 11 || n == 35 || n == 4
-le4(b const byte[:]) int: (b[0] as int) | ((b[1] as int) << 8)
 tell(kind byte, a int, b int, body const byte[:]):
 	OUT.push(kind); le(OUT, body.len + 8); le(OUT, a); le(OUT, b); OUT.append(body); flush()
 peek():
@@ -60,6 +59,7 @@ bars(now real):
 	take(ffi::ptr(TEST[..]), w, h, w * 4, vpx::BGRX, now)
 grab(now real):
 	if BK == 5: bars(now); return
+	if BK == 3: if eye::frame() || STALE && lens::V.ptr != 0 { STALE = false; take(lens::V.ptr, lens::V.cw, lens::V.ch, lens::V.stride, lens::V.fmt, now) } return
 	if BK != 1: return
 	newer := pwc::frame(); if (newer || STALE) && pwc::V.ptr != 0: STALE = false; take(pwc::V.ptr + ((pwc::V.y * pwc::V.stride + pwc::V.x * 4) as uint), pwc::V.cw, pwc::V.ch, pwc::V.stride, tint(pwc::V.fmt), now)
 tint(f int) int: if f == 7 { 374740996 } else if f == 11 { vpx::RGBA } else if f == 12 { 372645892 } else { vpx::BGRX }
@@ -78,7 +78,7 @@ sound(now real):
 	n ~= 0
 	if DUEA == 0.0 || now - DUEA > 0.3: DUEA = now
 	while now >= DUEA && n < 7:
-		DUEA += 0.02; n += 1; some := pwc::mix(NOISE); HUSH = if some { 0 } else { HUSH + 1 }
+		DUEA += 0.02; n += 1; some := if os_kind() == 2 { was::mix(NOISE) } else { pwc::mix(NOISE) }; HUSH = if some { 0 } else { HUSH + 1 }
 		if HUSH > 25: continue
 		if AENC.len == 0: e, ok := codec::opus_enc_open(48000, 2, 2049); AENC.push(e); if ok: o_ctl(e.ptr, 4002 as i32, 128000 as i32)
 		op, ok2 := codec::opus_encode_f32(AENC[0], NOISE[..], 960, 1200)
@@ -87,9 +87,25 @@ num(p const byte[:][:], i int, d int) int:
 	if i >= p.len: return d
 	v, ok := parse_int(p[i]); if ok { v } else { d }
 info():
-	b byte[>..] ~= []; wl byte[>..] ~= []; env("WAYLAND_DISPLAY", wl); ok := os_kind() == 0 && pwc::online(); b.append(if os_kind() == 0 && wl.len > 0 { "portal" } else { "grid" }); b.append(if ok { "\t1\n" } else { "\t0\n" })
-	if ok: b.append(pwc::apps()[..])
+	b byte[>..] ~= []; wl byte[>..] ~= []; env("WAYLAND_DISPLAY", wl); win := os_kind() == 2; ok := if win { was::online() } else { os_kind() == 0 && pwc::online() }; b.append(if os_kind() == 0 && wl.len > 0 { "portal" } else { "grid" }); b.append(if ok { "\t1\n" } else { "\t0\n" })
+	if ok: more := if win { was::apps(lnk::parent()) } else { pwc::apps() }; b.append(more[..])
 	tell('I', 0, 0, b[..])
+listen(mode int, app const byte[:]):
+	if os_kind() == 2: was::hear(mode, app, lnk::parent()); EAR = mode > 0; if !EAR { tell('A', 0, 0, "") }
+	else: ok := pwc::hear(mode, app, lnk::parent()); tell('A', if ok && mode > 0 { 1 } else { 0 }, 0, "")
+heard():
+	st := was::state(); if st != 0 { EAR = false; tell('A', if st > 0 { 1 } else { 0 }, was::WHY & 0xffffffff, "") }
+thumb(id const byte[:], label const byte[:], p uint, sw int, sh int, stride int, fmt int):
+	f := min(1.0, min(320.0 / (max(sw, 1) as real), 180.0 / (max(sh, 1) as real))); w := max(2, ((sw as real) * f + 0.5) as int); h := max(2, ((sh as real) * f + 0.5) as int); px byte[>..] ~= []
+	a byte[>..] ~= []; aw ~= sw; ah ~= sh; ok ~= p != 0 && vpx::scale(p, sw, sh, stride, fmt, px, if sw > w * 2 { sw / 2 } else { w }, if sw > w * 2 { max(1, sh / 2) } else { h }, vpx::RGBA)
+	while ok && aw > w * 2: aw /= 2; ah = max(1, ah / 2); swap(a, px); nw := if aw > w * 2 { aw / 2 } else { w }; ok = vpx::scale(ffi::ptr(a[..]), aw, ah, aw * 4, vpx::RGBA, px, nw, if nw == w { h } else { max(1, ah / 2) }, vpx::RGBA)
+	b byte[>..] ~= []; b.append(id); b.push('\n'); b.append(label); b.push('\n'); if ok { b.append(px[..]) }
+	tell('T', w, h, b[..]); while OUT.len > 0 && OPEN { sleep_ms(1); flush() }
+list():
+	kin := if os_kind() == 2 { wos::kin() } else { [] }; root := lnk::parent(); mons := eye::screens()
+	for k 2: { all := if k == 0 { copy(mons) } else { eye::windows() }; for i all.len { ok := eye::seen(all[i].id[..]); own := if all[i].pid > 0 && !wos::within(kin[..], all[i].pid, root) { wos::called(all[i].pid) } else { str("") }; label := if k == 0 { str(if mons.len > 1 { str("Screen ", i + 1) } else { str("Entire screen") }) } else { str(all[i].name, "\x1f", all[i].pid, "\x1f", own) }; thumb(all[i].id[..], label[..], if ok { lens::V.ptr } else { 0 as uint }, if ok { lens::V.cw } else { all[i].w }, if ok { lens::V.ch } else { all[i].h }, lens::V.stride, lens::V.fmt) } }
+	eye::shut()
+	tell('L', 0, 0, "")
 order(l const byte[:]):
 	p := split(l, '\t' as byte); c := p[0]
 	if c == "quit": OPEN = false
@@ -97,20 +113,22 @@ order(l const byte[:]):
 	if c == "rate": off := CAPS[1] == 0; CAPS[0] = num(p, 1, 0); CAPS[1] = num(p, 2, 0); if off { KEYS[1] = true }
 	if c == "view": VIEW = num(p, 1, 0)
 	if c == "probe": info()
+	if c == "list": list()
 	if c == "cfg" || c == "go": RES = num(p, 1, 1080); FPS = max(1, min(120, num(p, 2, 30))); KBPS = num(p, 3, 8000)
-	if c == "go": HOW = 3; STALE = true; KEYS[0] = true; KEYS[1] = true; DUEV = clock(); DUEA = 0.0; pwc::hear(num(p, 4, 0), if p.len > 5 { p[5] } else { "" }, c_parent() as int)
+	if c == "go": HOW = 3; STALE = true; KEYS[0] = true; KEYS[1] = true; DUEV = clock(); DUEA = 0.0; app := str(if p.len > 5 { p[5] } else { "" }); listen(num(p, 4, 0), app[..])
 	if c == "open" && p.len > 1:
-		STORM = p[1] == "storm"; BK = if p[1] == "bars" || STORM { 5 } else { 1 }; HOW = if BK == 5 { 2 } else { 1 }
+		STORM = p[1] == "storm"; BK = if p[1] == "bars" || STORM { 5 } else if p[1] == "portal" { 1 } else { 3 }; HOW = if BK == 5 { 2 } else { 1 }
 		if BK == 5: tell('O', 1920, 1080, "")
 		if BK == 1 && !ptl::open(0): HOW = 0; word(ptl::WHY[..])
+		if BK == 3: if eye::seen(p[1]) { HOW = 2; tell('O', lens::V.cw, lens::V.ch, "") } else { HOW = 0; word("stream") }
 lines() byte[>..][>..]:
-	b byte[>..] ~= []; b.resize(65536, 0); n := c_read(0 as i32, ffi::ptr(b[..]), 65536 as uint); o byte[>..][>..] ~= []; from ~= 0
+	b byte[>..] ~= []; b.resize(65536, 0); n := lnk::take(b[..]); o byte[>..][>..] ~= []; from ~= 0
 	if n == 0: OPEN = false; return o
 	if n > 0: IN.append(b[..n])
 	for i IN.len: if IN[i] == '\n': o.push(str(IN[from..i])); from = i + 1
 	if from > 0: rest := copy(IN); IN.clear(); IN.append(rest[from..rest.len])
 	o
-soft(): for f 2 { c_fcntl(f as i32, 4 as i32, (if os_kind() == 1 { 4 } else { 2048 }) as i32) }
+closed(): if eye::broken() { HOW = 0; BK = 0; eye::shut(); was::mute(); word("ended") }
 portal(now real):
 	s := ptl::poll()
 	if s < 0: HOW = 0; BK = 0; word(ptl::WHY[..]); pwc::shut(); ptl::shut(); return
@@ -119,12 +137,13 @@ portal(now real):
 	if HOW == 2: pwc::frame()
 	if HOW > 1 && pwc::broken(): HOW = 0; BK = 0; word("ended")
 run():
-	T0 = clock(); soft()
-	if os_kind() == 0: c_fcntl(1 as i32, 1031 as i32, 1048576 as i32)
+	T0 = clock(); lnk::soft(); eye::aware()
 	while OPEN:
 		now := clock(); got := lines(); for l got { order(l[..]) } flush(); peek()
 		if BK == 1: portal(now)
-		if HOW == 3: pwc::drain(); sound(now); video(now)
+		if BK == 3: closed()
+		if EAR: heard()
+		if HOW == 3: if os_kind() == 2 { was::pull() } else { pwc::drain() } sound(now); video(now)
 		t := clock(); left := if HOW == 3 { min(DUEV, if DUEA > 0.0 { DUEA } else { t }) - t } else { 0.02 }; ms := max(0, min(if OUT.len > 0 || PAT < PIC.len { 2 } else { 10 }, (left * 1000.0) as int))
 		if pwc::LOOP != 0 { pwc::pump(ms) } else { sleep_ms(max(1, ms)) }
-	pwc::shut(); ptl::shut()
+	eye::shut(); was::mute(); pwc::shut(); ptl::shut()

@@ -1,0 +1,93 @@
+into lnk.he
+lang he
+namespace lnk
+use std, os, ffi
+
+```he
+use os
+use ffi
+use shell
+use wos
+extern "libc.so.6?" {
+	c_read(fd i32, p uint, n uint) int = "read";
+	c_write(fd i32, p uint, n uint) int = "write";
+	c_fcntl(fd i32, c i32, a int, r3 int, r4 int, r5 int, r6 int, r7 int, v int) i32 = "fcntl";
+	c_parent() i32 = "getppid";
+	c_errno() uint = "__errno_location";
+}
+extern "libSDL3.so.0" {
+	s_new(args uint, pipes bool) uint = "SDL_CreateProcess";
+	s_out(p uint) uint = "SDL_GetProcessOutput";
+	s_in(p uint) uint = "SDL_GetProcessInput";
+	s_read(io uint, b uint, n uint) uint = "SDL_ReadIO";
+	s_write(io uint, b uint, n uint) uint = "SDL_WriteIO";
+	s_flush(io uint) bool = "SDL_FlushIO";
+	s_kill(p uint, force bool) bool = "SDL_KillProcess";
+	s_wait(p uint, hold bool, code uint) bool = "SDL_WaitProcess";
+	s_drop(p uint) = "SDL_DestroyProcess";
+}
+extern "kernel32.dll?" {
+	n_pipe(r uint, w uint, sec uint, n u32) i32 = "CreatePipe";
+	n_keep(h uint, mask u32, f u32) i32 = "SetHandleInformation";
+	n_mode(h uint, mode uint, a uint, b uint) i32 = "SetNamedPipeHandleState";
+	n_run(app uint, line uint, a uint, b uint, keep i32, f u32, env uint, dir uint, si uint, pi uint) i32 = "CreateProcessW";
+	n_peek(h uint, b uint, n u32, got uint, left uint, more uint) i32 = "PeekNamedPipe";
+	n_read(h uint, b uint, n u32, got uint, ov uint) i32 = "ReadFile";
+	n_write(h uint, b uint, n u32, put uint, ov uint) i32 = "WriteFile";
+	n_close(h uint) i32 = "CloseHandle";
+	n_wait(h uint, ms u32) u32 = "WaitForSingleObject";
+	n_end(h uint, code u32) i32 = "TerminateProcess";
+	n_std(k i32) uint = "GetStdHandle";
+	n_error() u32 = "GetLastError";
+}
+struct Link { p uint = 0, rd uint = 0, wr uint = 0 }
+NIL := 0 as uint
+loose(h uint): m byte[4] ~= [1, 0, 0, 0]; n_mode(h, ffi::ptr(m[..]), NIL, NIL)
+pull(h uint, b byte[:]) int:
+	n byte[4] ~= [0; 4]
+	if (n_peek(h, NIL, 0 as u32, NIL, ffi::ptr(n[..]), NIL) as int) == 0: return 0
+	have := min(wos::r4(n[..], 0), b.len)
+	if have == 0: return -1
+	if (n_read(h, ffi::ptr(b), have as u32, ffi::ptr(n[..]), NIL) as int) != 0 { wos::r4(n[..], 0) } else { 0 }
+push(h uint, b const byte[:]) int:
+	n byte[4] ~= [0; 4]
+	if (n_write(h, ffi::ptr(b), min(b.len, 65536) as u32, ffi::ptr(n[..]), NIL) as int) == 0: return if n_error() as int == 231 { -1 } else { 0 }
+	m := wos::r4(n[..], 0); if m == 0 { -1 } else { m }
+start(k Link&, how const byte[:]) bool:
+	stop(k); a := shell::exe()
+	if os_kind() == 2:
+		sec byte[24] ~= [0; 24]; wos::w4(sec[..], 0, 24); wos::w4(sec[..], 16, 1); h byte[32] ~= [0; 32]; at := ffi::ptr(h[..])
+		if (n_pipe(at, at + 8 as uint, ffi::ptr(sec[..]), 262144 as u32) as int) == 0 || (n_pipe(at + 16 as uint, at + 24 as uint, ffi::ptr(sec[..]), 4194304 as u32) as int) == 0: return false
+		k.wr = wos::r8(h[..], 8); k.rd = wos::r8(h[..], 16); n_keep(k.wr, 1 as u32, 0 as u32); n_keep(k.rd, 1 as u32, 0 as u32); loose(k.wr)
+		si byte[104] ~= [0; 104]; pi byte[24] ~= [0; 24]; line := wos::wide(str("\"", a, "\" ", how)[..]); wos::w4(si[..], 0, 104); wos::w4(si[..], 60, 256); wos::w8(si[..], 80, wos::r8(h[..], 0)); wos::w8(si[..], 88, wos::r8(h[..], 24)); wos::w8(si[..], 96, wos::r8(h[..], 24))
+		ok := (n_run(NIL, ffi::ptr(line[..]), NIL, NIL, 1 as i32, 134217728 as u32, NIL, NIL, ffi::ptr(si[..]), ffi::ptr(pi[..])) as int) != 0
+		n_close(wos::r8(h[..], 0)); n_close(wos::r8(h[..], 24)); k.p = wos::r8(pi[..], 0); if ok { n_close(wos::r8(pi[..], 8)) } else { stop(k) }
+		return ok
+	a1 byte[>..] ~= []; a1.append(a[..]); a1.push(0); a2 byte[>..] ~= []; a2.append(how); a2.push(0); list byte[>..] ~= []
+	for v [ffi::ptr(a1[..]), ffi::ptr(a2[..]), NIL] { for i 8 { list.push(((v >> ((i * 8) as uint)) & 255 as uint) as! byte) } }
+	k.p = s_new(ffi::ptr(list[..]), true); if k.p != NIL { k.rd = s_out(k.p); k.wr = s_in(k.p) }
+	k.p != NIL
+send(k Link&, b const byte[:]):
+	if k.p == NIL: return
+	if os_kind() == 2 { at ~= 0; while at < b.len { n := push(k.wr, b[at..b.len]); if n <= 0 { break } at += n } } else { s_write(k.wr, ffi::ptr(b), b.len as uint); s_flush(k.wr) }
+recv(k Link&, b byte[:]) int: if k.p == NIL { 0 } else if os_kind() == 2 { max(0, pull(k.rd, b)) } else { s_read(k.rd, ffi::ptr(b), b.len as uint) as int }
+over(k Link&) bool: if k.p == NIL { true } else if os_kind() == 2 { n_wait(k.p, 0 as u32) as int == 0 } else { s_wait(k.p, false, NIL) }
+stop(k Link&):
+	if os_kind() == 2:
+		if k.wr != NIL: n_close(k.wr)
+		if k.rd != NIL: n_close(k.rd)
+		if k.p != NIL: if n_wait(k.p, 70 as u32) as int != 0 { n_end(k.p, 0 as u32) } n_close(k.p)
+	else if k.p != NIL: s_kill(k.p, false); s_wait(k.p, false, NIL); s_drop(k.p)
+	k = Link{}
+set(fd int, c int, a int) int: c_fcntl(fd as i32, c as i32, a, 0, 0, 0, 0, 0, a) as int
+soft():
+	if os_kind() == 2: loose(n_std(-11 as i32)); return
+	for f 2 { set(f, 4, if os_kind() == 1 { 4 } else { 2048 }) }
+	if os_kind() == 0: set(1, 1031, 1048576)
+later() bool: e byte[4] ~= [0; 4]; ffi::read(c_errno(), e[..]); n := wos::r4(e[..], 0); n == 11 || n == 35 || n == 4
+take(b byte[:]) int: if os_kind() == 2 { pull(n_std(-10 as i32), b) } else { c_read(0 as i32, ffi::ptr(b), b.len as uint) }
+give(b const byte[:]) int:
+	if os_kind() == 2: return push(n_std(-11 as i32), b)
+	n := c_write(1 as i32, ffi::ptr(b), b.len as uint); if n < 0 && !later() { 0 } else if n < 0 { -1 } else { n }
+parent() int: if os_kind() == 2 { l := wos::kin(); wos::above(l[..], wos::mine()) } else { c_parent() as int }
+```

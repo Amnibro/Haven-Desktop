@@ -1,10 +1,16 @@
 into t_hot.he
 lang he
-use std
+use std, os, ffi
 
 ```he
 use app
 use input_hook
+use ffi
+extern "/System/Library/Frameworks/Carbon.framework/Carbon?" {
+	e_new(z uint, c u32, k u32, t real, how u32, out uint) i32 = "CreateEvent";
+	e_put(e uint, k u32, t u32, n uint, p uint) i32 = "SetEventParameter";
+	e_send(e uint, to uint) i32 = "SendEventToEventTarget";
+}
 main():
 	a := app::accel("Right Ctrl"); b := app::accel("F8"); c := app::accel("Caps Lock"); d := app::accel("Left Shift")
 	print(if a[..] == "Ctrl" && b[..] == "f8" && c[..] == "capslock" && d[..] == "Shift" { "PASS" } else { "FAIL" }, " key names turn into bindings: ", a[..], " ", b[..], " ", c[..], " ", d[..])
@@ -16,4 +22,20 @@ main():
 	print(if !k3 { "PASS" } else { "FAIL" }, " an unknown key name is refused and the in-window key still applies")
 	ok := input_hook::start_mode(false); n := input_hook::fd_count(); input_hook::stop()
 	print(if ok { "PASS" } else { "NOTE" }, " this machine lets Haven see keys in other apps: ", ok, " keyboards ", n)
+	if os_kind() == 1: hot()
+	if proc::get_env("HN_KEYS").len > 0: watch()
+hot():
+	input_hook::clear(); input_hook::bind("mute", "CommandOrControl+Shift+F13", false); input_hook::bind("deafen", "Alt+F14", false); input_hook::start_mode(true); input_hook::pump(); n := input_hook::HOT.len; ok := n == 2 && input_hook::HOT[0] != 0 && input_hook::HOT[1] != 0
+	print(if ok { "PASS" } else { "FAIL" }, " the Mac hotkey service takes both shortcuts")
+	o byte[16] ~= [0; 16]; at := ffi::ptr(o[..])
+	for kind [5, 6, 5]: e_new(0 as uint, 0x6b657962 as u32, kind as u32, 0.0, 0 as u32, at); e := input_hook::rd8(o[..], 0); ffi::write(at + 8 as uint, [0x68, 0x61, 0x76, 0x6e, 1, 0, 0, 0]); e_put(e, 0x2d2d2d2d as u32, 0x686b6964 as u32, 8 as uint, at + 8 as uint); e_send(e, input_hook::h_to()); print("held ", input_hook::held(1))
+	a := input_hook::presses(0); b := input_hook::presses(1); print(if a == 0 && b == 2 { "PASS" } else { "FAIL" }, " a hotkey event presses its own shortcut: ", a, " ", b); input_hook::stop()
+watch():
+	input_hook::clear(); for id, i in ["f8", "ctrl+m", "ctrl", "mouse4"]: input_hook::bind(id, ["F8", "CommandOrControl+M", "Ctrl", "Mouse4"][i], i != 1)
+	print("WATCH ", input_hook::start_mode(true), " by ", input_hook::backend()); t0 := clock(); was int[4] ~= [0, 0, 0, 0]
+	while clock() - t0 < 14.0:
+		input_hook::pump()
+		for i 4: n := input_hook::presses(i); h := input_hook::held(i); if n > 0 || h != (was[i] != 0) { print("KEY ", i, " presses ", n, " held ", h); was[i] = if h { 1 } else { 0 } }
+		sleep_ms(4)
+	input_hook::stop()
 ```

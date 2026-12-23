@@ -12,12 +12,15 @@ use hv_dom
 use hv_input
 use hv_paint
 use hv_ua
+use lnk
 use modals
 use page
 use proc
 use shr
 use vfmt
 use vmsg
+use wnc
+use wos
 use hv_img
 extern "libSDL3.so.0" {
 	ow_init(what u32) bool = "SDL_InitSubSystem";
@@ -52,6 +55,11 @@ extern "libX11.so.6?" {
 	x_prop(d uint, w uint, k uint, t uint, f i32, m i32, b uint, n i32) i32 = "XChangeProperty";
 	x_flush(d uint) i32 = "XFlush";
 }
+extern "user32.dll?" {
+	l_look(h uint, k i32) int = "GetWindowLongPtrW";
+	l_dress(h uint, k i32, v int) int = "SetWindowLongPtrW";
+	l_show(h uint, on uint, at uint, size uint, dc uint, from uint, key u32, mix uint, how u32) i32 = "UpdateLayeredWindow";
+}
 extern "libXext.so.6?" {
 	x_shape(d uint, w uint, k i32, x i32, y i32, r uint, n i32, op i32, ord i32) = "XShapeCombineRectangles";
 }
@@ -85,7 +93,15 @@ home():
 inside(x real, y real) bool: r := modal::rectof(page::el("done")); x >= r[0] && y >= r[1] && x < r[2] && y < r[3]
 grip(w uint, p uint, u uint) i32: b byte[8] ~= [0; 8]; ffi::read(p, b[..]); (if inside(sg(b[..], 0) as real / SC, sg(b[..], 4) as real / SC) { 0 } else { 1 }) as i32
 seen(u uint, e uint) i32: b byte[4] ~= [0; 4]; ffi::read(e, b[..]); STALE = STALE || shr::le(b[..], 0) == 516; 1 as i32
+hwnd() uint: k := cz("SDL.window.win32.hwnd"); ow_ptr(ow_props(W) as! u32, ffi::ptr(k[..]), 0 as uint)
+glass(px const byte[:]):
+	h := hwnd(); w := wide(); t := tall(); info byte[40] ~= [0; 40]; wos::w4(info[..], 0, 40); wos::w4(info[..], 4, w); wos::w4(info[..], 8, 0 - t); wos::w4(info[..], 12, 1 | (32 << 16)); b byte[8] ~= [0; 8]; size byte[8] ~= [0; 8]; wos::w4(size[..], 0, w); wos::w4(size[..], 4, t); from byte[8] ~= [0; 8]; mix byte[4] ~= [0, 0, 255, 1]
+	if h == 0 || px.len < w * t * 4: return
+	dc := wnc::g_dc(0 as uint); p := wnc::g_pic(dc, ffi::ptr(info[..]), 0 as u32, ffi::ptr(b[..]), 0 as uint, 0 as u32)
+	if p != 0: old := wnc::g_set(dc, p); ow_turn(w as i32, t as i32, 0x16762004 as! u32, ffi::ptr(px), (w * 4) as i32, 0x16362004 as! u32, wos::r8(b[..], 0), (w * 4) as i32); wnc::g_flush(); l_show(h, 0 as uint, 0 as uint, ffi::ptr(size[..]), dc, ffi::ptr(from[..]), 0 as u32, ffi::ptr(mix[..]), 2 as u32); wnc::g_set(dc, old); wnc::g_drop(p)
+	wnc::g_end(dc); STALE = false
 through():
+	if os_kind() == 2: h := hwnd(); l_dress(h, -20 as i32, (l_look(h, -20 as i32) & (-1 ^ 32)) | 0x80000 | (if EDIT { 0 } else { 32 })); return
 	p := ow_props(W); kd := cz("SDL.window.x11.display"); kw := cz("SDL.window.x11.window"); d := ow_ptr(p as! u32, ffi::ptr(kd[..]), 0 as uint); w := ow_num(p as! u32, ffi::ptr(kw[..]), 0)
 	if d != 0 && w != 0:
 		all byte[8] ~= [255, 255, 255, 255, 0, 0, 0, 0]; k := cz("_NET_WM_DESKTOP"); kt := cz("_NET_WM_WINDOW_TYPE"); kn := cz("_NET_WM_WINDOW_TYPE_NOTIFICATION"); kind byte[8] ~= [0; 8]; at := x_atom(d, ffi::ptr(kn[..]), 0 as i32)
@@ -103,7 +119,9 @@ open():
 	if EDIT && loose(): ow_hit(W, c_callback(grip), 0 as uint)
 	blit(); ow_show(W); through(); ow_place(W, WX as i32, WY as i32); MOVED = 0.0; STALE = true
 blit():
-	px := gfx::read_pixels(gfx::screen()); f := ow_face(W); h byte[32] ~= [0; 32]
+	px := gfx::read_pixels(gfx::screen())
+	if os_kind() == 2: glass(px[..]); return
+	f := ow_face(W); h byte[32] ~= [0; 32]
 	if f == 0: return
 	ffi::read(f, h[..]); k := shr::le(h[..], 4); w := shr::le(h[..], 8); t := shr::le(h[..], 12); at := (shr::le(h[..], 24) | (shr::le(h[..], 28) << 32)) as uint
 	to := if k == 0x16161804 { 0x16362004 } else if k == 0x16561804 { 0x16762004 } else { k }
@@ -180,7 +198,7 @@ moves(now real):
 	if x != WX || y != WY: MOVED = now + 0.3
 	if MOVED > 0.0 && now >= MOVED: MOVED = 0.0; side(); if EDIT { cap::tell('M', WX, WY, "") }
 run():
-	cap::soft(); if os_kind() == 0 && proc::get_env("DISPLAY").len > 0: proc::set_env("SDL_VIDEO_DRIVER", "x11", true)
+	lnk::soft(); if os_kind() == 0 && proc::get_env("DISPLAY").len > 0: proc::set_env("SDL_VIDEO_DRIVER", "x11", true)
 	hint("SDL_FRAMEBUFFER_ACCELERATION", "0"); ow_init(32 as! u32); z := ow_zoom(ow_main() as! u32) as real; SC = if z >= 1.0 && z <= 4.0 { z } else { 1.0 }
 	if !gfx::open_headless(wide(), tall()): return
 	paint::SHEER = true; ow_watch(c_callback(seen), 0 as uint); page::begin(SC); ua::load(); css::sheet(CSS); page::ROOT = dom::document(HTML); page::STAGE = 3; css::viewport(WIDTH as real, HEIGHT as real); dom::DIRTY = 1

@@ -31,6 +31,19 @@ use net.sio
 use gfx.codec_png
 use gfx.codec_jpeg
 use gfx.codec_webp
+use json
+use math
+use os
+use gfx
+use ui
+use ffi
+use net.tcp
+use net.tls
+use net.http
+use net.sio
+use gfx.codec_png
+use gfx.codec_jpeg
+use gfx.codec_webp
 extern "libSDL3.so.0" {
 	s_pnew() u32 = "SDL_CreateProperties";
 	s_pdel(p u32) = "SDL_DestroyProperties";
@@ -145,7 +158,7 @@ video_strip(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32) f32:
 			if m.feeds[q].tex.id != 0: gfx::release(m.feeds[q].tex)
 			m.feeds[q] = Feed{tex: gfx::texture2d(iw, ih), w: iw, h: ih}
 		if m.feeds[q].uid != uid || m.feeds[q].track != j || m.feeds[q].frame != n:
-			gfx::update_texture(m.feeds[q].tex, s.call[0].peers[i].vs[j].rgba[..]); m.feeds[q].uid = uid; m.feeds[q].track = j; m.feeds[q].frame = n
+			gfx::update_texture(m.feeds[q].tex, rtc::sight(s.call[0].peers[i].vs[j])); m.feeds[q].uid = uid; m.feeds[q].track = j; m.feeds[q].frame = n
 		scale := min(cw / iw as f32, ch / ih as f32); dw := iw as f32 * scale; dh := ih as f32 * scale
 		ui::draw_image(c, ui::rect(x + (q % cols) as f32 * cw + (cw - dw) * 0.5, y + (q / cols) as f32 * ch + (ch - dh) * 0.5, dw, dh), ui::image_id(m.feeds[q].tex.id), ui::rgb(255, 255, 255))
 	ch * rows as f32
