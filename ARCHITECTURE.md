@@ -37,7 +37,7 @@ Signed-out screens take the `ctl::front` path, which hands the frame to `gate`.
 | `hv_dom` | Node table, HTML parser, attributes, class and id lookup. `DIRTY` marks a structural change |
 | `hv_css`, `hv_value`, `hv_ua` | Stylesheet parser, selector index, media queries, `calc`, colors and the default stylesheet |
 | `hv_style` | Cascade, custom properties, computed styles, partial restyles for hover and class changes |
-| `hv_layout`, `hv_font`, `md` | Block, inline, flex, grid, table and positioned layout; line breaking; FreeType and HarfBuzz text. Fontconfig finds fonts on Linux, the registry on Windows and the font folders on macOS |
+| `hv_layout`, `hv_font`, `md` | Block, inline, flex, grid, table and positioned layout; line breaking; FreeType and HarfBuzz text. Fontconfig finds fonts on Linux and the registry on Windows. On macOS CoreText names the family files and the fallback for each character; `sized` keeps one face per text size for Apple's optical sizes, tracking and emoji scale |
 | `hv_paint`, `hv_anim`, `shaders/` | Layers, clipping, blur, shadows, gradients, transitions and keyframes drawn as GPU instances |
 | `hv_img`, `hv_svg`, `gif`, `emo` | Picture decoding and budgets, vector icons, GIF frames, color emoji |
 | `hv_input`, `input_hook` | Pointer, focus, selection, editing, IME; global shortcuts. Linux reads input devices or XInput2. Windows and macOS poll the bound keys. On macOS tap shortcuts go through the system hotkey service, which needs no permission |
@@ -154,6 +154,7 @@ Tokens and keys stay out of logs, commits and bug reports.
 | `t_hv*`, `t_page`, `t_view`, `t_vmsg`, `t_vfmt`, `t_speed` | Page engine, markup and restyle cost |
 | `t_sec`, `t_e2e`, `t_e2f`, `t_grp`, `t_dsa`, `t_seal` | Encryption, key files, path and address guards |
 | `t_dtls`, `t_rtc`, `t_stun`, `t_turn`, `t_voice`, `t_mic`, `t_vpx`, `t_cam`, `t_vcall` | Calls |
+| `t_font` | Text widths and line heights against a table measured by a browser on the same system (`HN_TABLE`: family, weight, size, text, width, height) |
 | `t_wmk`, `t_hot`, `t_mcc` | Media panel on Windows; global shortcuts on every system; the ScreenCaptureKit plumbing on macOS with made-up pictures |
 | `t_share`, `t_grid`, `t_pair` | Screen share helper through the portal; the same helper with its own list of screens and windows, also for Windows builds; a call between two clients or with a browser over a slow or lossy line |
 | `t_ctl` | Drives the real client from a script in the `CTL` variable: click, type, hover, dump the tree, save a screenshot |

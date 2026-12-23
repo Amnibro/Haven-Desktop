@@ -20,12 +20,40 @@ extern "libfreetype.so.6" {
 	FT_Get_MM_Var(face uint, amaster uint) i32;
 	FT_Done_MM_Var(lib uint, mm uint) i32;
 	FT_Set_Var_Design_Coordinates(face uint, n u32, coords uint) i32;
+	FT_Get_Postscript_Name(face uint) uint;
+	FT_Done_Face(face uint) i32;
+}
+extern "/System/Library/Frameworks/CoreText.framework/CoreText?" {
+	ct_ui(kind u32, size real, lang uint) uint = "CTFontCreateUIFontForLanguage";
+	ct_for(f uint, s uint, at int, n int) uint = "CTFontCreateForString";
+	ct_name(f uint) uint = "CTFontCopyPostScriptName";
+	ct_attr(f uint, k uint) uint = "CTFontCopyAttribute";
+	ct_trait(f uint) u32 = "CTFontGetSymbolicTraits";
+	ct_desc(d uint) uint = "CTFontDescriptorCreateWithAttributes";
+	ct_all(d uint, must uint) uint = "CTFontDescriptorCreateMatchingFontDescriptors";
+	ct_of(d uint, k uint) uint = "CTFontDescriptorCopyAttribute";
+}
+extern "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation?" {
+	cf_str(a uint, s uint, enc u32) uint = "CFStringCreateWithCString";
+	cf_wide(a uint, s uint, n int) uint = "CFStringCreateWithCharacters";
+	cf_text(s uint, b uint, n int, enc u32) u32 = "CFStringGetCString";
+	cf_path(u uint, whole u32, b uint, n int) u32 = "CFURLGetFileSystemRepresentation";
+	cf_len(a uint) int = "CFArrayGetCount";
+	cf_at(a uint, i int) uint = "CFArrayGetValueAtIndex";
+	cf_free(o uint) = "CFRelease";
+}
+extern "/usr/lib/libobjc.A.dylib?" {
+	ob_cls(n uint) uint = "objc_getClass";
+	ob_sel(n uint) uint = "sel_registerName";
+	ob_new(o uint, s uint) uint = "objc_msgSend";
+	ob_map(o uint, s uint, v uint, k uint, n int) uint = "objc_msgSend";
 }
 extern "libharfbuzz.so.0" {
 	hb_ft_face_create_referenced(face uint) uint;
 	hb_font_create(face uint) uint;
 	hb_font_set_variations(f uint, vars uint, n u32);
 	hb_face_get_upem(face uint) u32;
+	hb_font_set_ptem(f uint, size f32);
 	hb_buffer_create() uint;
 	hb_buffer_reset(b uint);
 	hb_buffer_add_utf8(b uint, text uint, len i32, offset u32, itemlen i32);
@@ -54,7 +82,7 @@ extern "libfontconfig.so.1?" {
 	FcCharSetHasChar(cs uint, c u32) i32;
 	FcFontSort(config uint, p uint, trim i32, csp uint, result uint) uint;
 }
-struct Face { ft uint, hb uint, upem real, asc real, desc real, gap real, color bool, ppem real, ulpos real, ulth real, set int, boldfake bool, italfake bool, adjust real }
+struct Face { ft uint, hb uint, upem real, asc real, desc real, gap real, color bool, ppem real, ulpos real, ulth real, set int, boldfake bool, italfake bool, adjust real, hf uint, wght int, opt bool, root int, size real, now int, lift bool, big int }
 extern "advapi32.dll?" {
 	RegOpenKeyExA(root uint, sub uint, opt u32, sam u32, out uint) i32;
 	RegEnumValueA(key uint, i u32, name uint, nlen uint, res uint, kind uint, data uint, dlen uint) i32;
@@ -63,7 +91,7 @@ extern "advapi32.dll?" {
 struct Named { at i32, n i32, pat i32, plen i32, index i32 }
 struct Chain { at i32, n i32, weight i32, italic bool }
 struct Glyph { face i32, id u32, x f32, y f32, adv f32, cluster i32 }
-struct Run { at i32, n i32, width f32 }
+struct Run { at i32, n i32, width f32, up f32, down f32 }
 LIB ~= 0 as uint
 BUF ~= 0 as uint
 FACES Face[>..] ~= []
@@ -83,6 +111,8 @@ SORTED ~= 0 as uint
 NAMED Named[>..] ~= []
 NTXT byte[>..] ~= []
 CACHE ~= dictionary<int, i32>{}
+SIZED ~= dictionary<int, i32>{}
+KIN byte[>..] ~= []
 FALL i32[>..] ~= []
 zterm(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []
@@ -112,25 +142,46 @@ init() bool:
 	LIB = upeek(ffi::ptr(h[..]))
 	BUF = hb_buffer_create()
 	true
-vary(ft uint, wght int) bool:
+vary(ft uint, wght int, size real = 0.0) int:
 	win := os_kind() == 2
-	if (peek(ft + (if win { 8 } else { 16 }) as uint, if win { 4 } else { 8 }) & 256) == 0: return false
+	if (peek(ft + (if win { 8 } else { 16 }) as uint, if win { 4 } else { 8 }) & 256) == 0: return 0
 	h byte[8] ~= [0; 8]
-	if FT_Get_MM_Var(ft, ffi::ptr(h[..])) != 0: return false
+	if FT_Get_MM_Var(ft, ffi::ptr(h[..])) != 0: return 0
 	mm := upeek(ffi::ptr(h[..]))
 	fx := if win { 4 } else { 8 }
 	n := peek(mm, 4)
 	ax := upeek(mm + 16 as uint)
 	c byte[>..] ~= []
-	hit ~= false
+	hit ~= 0
 	for i n:
 		a := ax + (i * (if win { 32 } else { 48 })) as uint
 		tag := peek(a + (8 + 3 * fx) as uint, 4)
-		if tag == 0x77676874: hit = true
-		v := if tag == 0x77676874 { max(peek(a + 8 as uint, fx), min(peek(a + (8 + 2 * fx) as uint, fx), wght * 65536)) } else { peek(a + (8 + fx) as uint, fx) }
+		if tag == 0x77676874: hit |= 1
+		if tag == 0x6f70737a: hit |= 2
+		want := if tag == 0x77676874 { wght * 65536 } else if tag == 0x6f70737a && size > 0.0 { round(size * 65536.0) as int } else { peek(a + (8 + fx) as uint, fx) }
+		v := max(peek(a + 8 as uint, fx), min(peek(a + (8 + 2 * fx) as uint, fx), want))
 		for k fx: c.push(((v >> (8 * k)) & 255) as! byte)
 	FT_Done_MM_Var(LIB, mm)
-	hit && FT_Set_Var_Design_Coordinates(ft, n as u32, ffi::ptr(c[..])) == 0
+	if hit != 0 && FT_Set_Var_Design_Coordinates(ft, n as u32, ffi::ptr(c[..])) == 0 { hit } else { 0 }
+sized(q int, size real) int:
+	f := if size >= 20.0 && FACES[q].big > 0 { FACES[q].big } else { q }
+	pic := FACES[f].color && FACES[f].ppem > 0.0 && os_kind() == 1
+	if !FACES[f].opt && !pic: return f
+	key := (f << 32) | (round(size * 64.0) as int)
+	got := SIZED.get(key, -1 as i32)
+	if got >= 0: return got
+	F ~= FACES[f]
+	F.root = f; F.size = size
+	if pic: F.adjust = if size <= 16.0 { 1.25 } else if size < 24.0 { (12.0 + size / 2.0) / size } else { 1.0 }
+	else:
+		F.hb = hb_font_create(F.hf)
+		vb byte[>..] ~= []
+		binary::put_u32le(vb, 0x77676874 as u32); binary::put_f32le(vb, F.wght as f32); binary::put_u32le(vb, 0x6f70737a as u32); binary::put_f32le(vb, size as f32)
+		hb_font_set_variations(F.hb, ffi::ptr(vb[..]), 2)
+		if os_kind() == 1: hb_font_set_ptem(F.hb, size as f32)
+	FACES.push(F)
+	SIZED.insert(key, (FACES.len - 1) as i32)
+	FACES.len - 1
 load(path const byte[:], index int, bold bool, italic bool, wght int = 0) int:
 	init()
 	key byte[>..] ~= []
@@ -141,7 +192,7 @@ load(path const byte[:], index int, bold bool, italic bool, wght int = 0) int:
 	h byte[8] ~= [0; 8]
 	if FT_New_Face(LIB, ffi::ptr(z[..]), index, ffi::ptr(h[..])) != 0: return -1
 	ft := upeek(ffi::ptr(h[..]))
-	vv := wght > 0 && vary(ft, wght)
+	axes := if wght > 0 { vary(ft, wght) } else { 0 }; vv := (axes & 1) != 0
 	F ~= Face{..}
 	F.ft = ft
 	win := os_kind() == 2
@@ -162,13 +213,13 @@ load(path const byte[:], index int, bold bool, italic bool, wght int = 0) int:
 			F.ppem = peek(sizes + (if win { 12 } else { 24 }) as uint, if win { 4 } else { 8 }) / 64.0
 			FT_Select_Size(ft, 0)
 	hf := hb_ft_face_create_referenced(ft)
-	F.hb = hb_font_create(hf)
+	F.hb = hb_font_create(hf); F.hf = hf; F.wght = wght; F.opt = axes == 3 || (os_kind() == 1 && !F.color); F.root = -1; F.now = -1
 	if vv:
 		vb byte[>..] ~= []
 		binary::put_u32le(vb, 0x77676874 as u32); binary::put_f32le(vb, wght as f32)
 		hb_font_set_variations(F.hb, ffi::ptr(vb[..]), 1)
 	F.upem = hb_face_get_upem(hf) as real
-	if F.color && F.ppem > 0.0:
+	if F.color && F.ppem > 0.0 && os_kind() != 1:
 		sz := upeek(ft + (if win { 128 } else { 160 }) as uint)
 		F.asc = peek(sz + (if win { 36 } else { 48 }) as uint, if win { 4 } else { 8 }) / 64.0 / F.ppem * F.upem
 		F.desc = peek(sz + (if win { 40 } else { 56 }) as uint, if win { 4 } else { 8 }) / 64.0 / F.ppem * F.upem
@@ -181,6 +232,7 @@ load(path const byte[:], index int, bold bool, italic bool, wght int = 0) int:
 web(url const byte[:], path const byte[:]):
 	WEB.insert(dom::atom(url) as i32, dom::pool(path));
 generic(name const byte[:]) const byte[:]:
+	if os_kind() == 1: return if name == "system-ui" { "sfns" } else if name == "sans-serif" { "Helvetica" } else if name == "serif" { "Times" } else if name == "monospace" { "Menlo" } else if name == "cursive" { "Apple Chancery" } else if name == "fantasy" { "Papyrus" } else { "" }
 	if name == "system-ui": return "sans-serif"
 	if name == "sans-serif": return "Arial"
 	if name == "serif": return "Times New Roman"
@@ -248,8 +300,45 @@ roster():
 			if !list_dir(d[..], ls): continue
 			for f split(ls[..], '\n'): if f.len > 4 && (has_sub(f, ".ttf") || has_sub(f, ".ttc") || has_sub(f, ".otf")): enlist(f[0..f.len - 4], str(d[..], "/", f)[..], 0)
 	if NAMED.len == 0: enlist("none", "", 0)
+cfs(s const byte[:]) uint: z := zterm(s); cf_str(0 as uint, ffi::ptr(z[..]), 0x08000100 as u32)
+words(s uint) byte[>..]:
+	if s == 0: return []
+	b byte[1024] ~= [0; 1024]; cf_text(s, ffi::ptr(b[..]), 1024, 0x08000100 as u32); cf_free(s)
+	ffi::cstr(ffi::ptr(b[..]))
+filed(u uint) byte[>..]:
+	if u == 0: return []
+	b byte[1024] ~= [0; 1024]; cf_path(u, 1 as u32, ffi::ptr(b[..]), 1024); cf_free(u)
+	ffi::cstr(ffi::ptr(b[..]))
+stem(s const byte[:]) const byte[:]: k := find(s, "-"); if k > 0 { s[0..k] } else { s }
+nth(path const byte[:], post const byte[:]) int:
+	z := zterm(path); h byte[8] ~= [0; 8]; near ~= -1
+	for i 40:
+		if FT_New_Face(LIB, ffi::ptr(z[..]), i, ffi::ptr(h[..])) != 0: break
+		ft := upeek(ffi::ptr(h[..])); p := FT_Get_Postscript_Name(ft); nm := if p != 0 { ffi::cstr(p) } else { [] }; FT_Done_Face(ft)
+		if nm[..] == post: return i
+		if near < 0 && nm.len > 0 && stem(nm[..]) == stem(post): near = i
+	max(near, 0)
+kin(family const byte[:]):
+	if os_kind() != 1: return
+	key byte[>..] ~= []; key.push('|'); squash(family, key); key.push('|')
+	if key.len < 3 || find(KIN[..], key[..]) >= 0: return
+	KIN.append(key[..])
+	k := cfs("NSFontFamilyAttribute"); v := cfs(family); face := cfs("NSFontFaceAttribute"); post := cfs("NSFontNameAttribute"); url := cfs("NSCTFontFileURLAttribute")
+	kv byte[>..] ~= []; for x [v, k] { for i 8 { kv.push(((x >> (8 * i) as uint) & 255) as! byte) } }
+	cn := zterm("NSDictionary"); al := zterm("alloc"); it := zterm("initWithObjects:forKeys:count:"); at := ffi::ptr(kv[..])
+	d := ob_map(ob_new(ob_cls(ffi::ptr(cn[..])), ob_sel(ffi::ptr(al[..]))), ob_sel(ffi::ptr(it[..])), at, at + 8 as uint, 1)
+	q := ct_desc(d); all := ct_all(q, 0 as uint)
+	if all != 0:
+		for i cf_len(all):
+			o := cf_at(all, i); fam := words(ct_of(o, k)); own byte[>..] ~= []; own.push('|'); squash(fam[..], own); own.push('|')
+			if own[..] != key[..]: continue
+			path := filed(ct_of(o, url)); style := words(ct_of(o, face)); ps := words(ct_of(o, post))
+			if path.len > 0: enlist(str(family, style)[..], path[..], nth(path[..], ps[..]))
+		cf_free(all)
+	for o [q, d, k, v, face, post, url]: if o != 0 { cf_free(o) };
 named(family const byte[:], weight int, italic bool) int:
 	roster()
+	kin(family)
 	key byte[>..] ~= []; squash(family, key)
 	if key.len == 0: return -1
 	best ~= -1; score ~= 1 << 30; heavy ~= 400; lean ~= false
@@ -261,12 +350,27 @@ named(family const byte[:], weight int, italic bool) int:
 		for s, j ["", "regular", "thin", "extralight", "light", "semilight", "medium", "semibold", "demibold", "bold", "extrabold", "black"]: if body == s: v = [400, 400, 100, 200, 300, 350, 500, 600, 600, 700, 800, 900][j]
 		if v < 0: continue
 		d := (if v == weight { 0 } else if weight >= 400 && weight <= 500 { if v > weight && v <= 500 { v - weight } else if v < weight { 1000 + weight - v } else { 2000 + v - weight } } else if (v < weight) == (weight < 400) { abs(v - weight) } else { 1000 + abs(v - weight) }) + (if it != italic { 10000 } else { 0 })
-		if d < score: score = d; best = i; heavy = v; lean = it
+		if d < score || (d == score && os_kind() == 1): score = d; best = i; heavy = v; lean = it
 	if best < 0: return -1
 	N := NAMED[best]; path := NTXT[(N.pat as int)..(N.pat + N.plen) as int]
 	if !file_exists(path): return -1
-	load(path, N.index as int, weight >= 600 && heavy < 600, italic && !lean, if os_kind() == 1 { weight } else { 0 })
+	id := load(path, N.index as int, weight >= 600 && heavy < 600, italic && !lean, if os_kind() == 1 { weight } else { 0 })
+	if id >= 0 && os_kind() == 1: FACES[id].lift = key[..] == "times" || key[..] == "helvetica" || key[..] == "courier"
+	id
 spare(cp int, weight int, italic bool) int:
+	if os_kind() == 1:
+		init()
+		base := ct_ui(if weight >= 600 { 3 as u32 } else { 2 as u32 }, 16.0, 0 as uint)
+		if base == 0: return -1
+		lo := if cp > 0xFFFF { 0xD800 + ((cp - 0x10000) >> 10) } else { cp }; hi := 0xDC00 + ((cp - 0x10000) & 1023)
+		w byte[4] ~= [(lo & 255) as! byte, (lo >> 8) as! byte, (hi & 255) as! byte, ((hi >> 8) & 255) as! byte]; n := if cp > 0xFFFF { 2 } else { 1 }
+		s := cf_wide(0 as uint, ffi::ptr(w[..]), n); f := ct_for(base, s, 0, n); u := cfs("NSCTFontFileURLAttribute")
+		path := if f != 0 { filed(ct_attr(f, u)) } else { [] }; ps := if f != 0 { words(ct_name(f)) } else { [] }; t := if f != 0 { ct_trait(f) as int } else { 0 }
+		for o [base, s, f, u]: if o != 0 { cf_free(o) }
+		if path.len == 0 || ps[..] == "LastResort": return -1
+		r := if ends_with(path[..], "/SFNS.ttf") { named("sfns", weight, italic) } else { load(path[..], nth(path[..], ps[..]), weight >= 600 && (t & 2) == 0 && !has_sub(path[..], "emoji"), italic && (t & 1) == 0 && !has_sub(path[..], "emoji"), weight) }
+		if r >= 0 && find(ps[..], "UITextSC") > 0: FACES[r].big = load(path[..], nth(path[..], str(ps[0..find(ps[..], "UITextSC")], "UIDisplaySC")[..]), false, italic && (t & 1) == 0, weight)
+		return if r >= 0 && has(r, cp) { r } else { -1 }
 	for n ["segoeuisymbol", "applesymbols", "segoeui", "sfns", "zapfdingbats", "arialunicode", "yugothicui", "yugothic", "msgothic", "hiraginosansgb", "pingfang", "microsoftyahei", "microsoftjhenghei", "simsun", "malgungothic", "applesdgothicneo", "nirmalaui", "leelawadeeui", "ebrima", "gadugi", "cambriamath", "segoeuihistoric", "stheitilight", "songti", "arial", "tahoma"]:
 		r := named(n, weight, italic)
 		if r >= 0 && has(r, cp): return r
@@ -396,7 +500,7 @@ chain(family const byte[:], weight int, italic bool) int:
 		w := webface(name, weight, italic)
 		if w >= 0: keep(w); continue
 		keep(query(name, weight, italic, true))
-	if ids.len == 0: keep(query("sans-serif", weight, italic, false))
+	if ids.len == 0: keep(query(generic("serif"), weight, italic, false))
 	keep(query("DejaVu Sans", weight, italic, true))
 	at := CFACES.len
 	for f ids: CFACES.push(f)
@@ -480,7 +584,7 @@ mono(cp int, weight int, italic bool) int:
 	if id < 0 && os_kind() != 0: id = spare(cp, weight, italic)
 	MONO.insert(key, id as i32)
 	id
-emojiish(cp int) bool: cp >= 0x1F000 || (cp >= 0x231A && cp <= 0x231B) || (cp >= 0x23E9 && cp <= 0x23EC) || cp == 0x23F0 || cp == 0x23F3 || (cp >= 0x25FD && cp <= 0x25FE) || (cp >= 0x2614 && cp <= 0x2615) || (cp >= 0x2648 && cp <= 0x2653) || cp == 0x267F || cp == 0x2693 || cp == 0x26A1 || (cp >= 0x26AA && cp <= 0x26AB) || (cp >= 0x26BD && cp <= 0x26BE) || (cp >= 0x26C4 && cp <= 0x26C5) || cp == 0x26CE || cp == 0x26D4 || cp == 0x26EA || (cp >= 0x26F2 && cp <= 0x26F3) || cp == 0x26F5 || cp == 0x26FA || cp == 0x26FD || cp == 0x2705 || (cp >= 0x270A && cp <= 0x270B) || cp == 0x2728 || cp == 0x274C || cp == 0x274E || (cp >= 0x2753 && cp <= 0x2755) || cp == 0x2757 || (cp >= 0x2795 && cp <= 0x2797) || cp == 0x27B0 || cp == 0x27BF || (cp >= 0x2B1B && cp <= 0x2B1C) || cp == 0x2B50 || cp == 0x2B55
+emojiish(cp int) bool: (cp >= 0x1F000 && cp != 0x1F170 && cp != 0x1F171 && cp != 0x1F17E && cp != 0x1F17F) || (cp >= 0x231A && cp <= 0x231B) || (cp >= 0x23E9 && cp <= 0x23EC) || cp == 0x23F0 || cp == 0x23F3 || (cp >= 0x25FD && cp <= 0x25FE) || (cp >= 0x2614 && cp <= 0x2615) || (cp >= 0x2648 && cp <= 0x2653) || cp == 0x267F || cp == 0x2693 || cp == 0x26A1 || (cp >= 0x26AA && cp <= 0x26AB) || (cp >= 0x26BD && cp <= 0x26BE) || (cp >= 0x26C4 && cp <= 0x26C5) || cp == 0x26CE || cp == 0x26D4 || cp == 0x26EA || (cp >= 0x26F2 && cp <= 0x26F3) || cp == 0x26F5 || cp == 0x26FA || cp == 0x26FD || cp == 0x2705 || (cp >= 0x270A && cp <= 0x270B) || cp == 0x2728 || cp == 0x274C || cp == 0x274E || (cp >= 0x2753 && cp <= 0x2755) || cp == 0x2757 || (cp >= 0x2795 && cp <= 0x2797) || cp == 0x27B0 || cp == 0x27BF || (cp >= 0x2B1B && cp <= 0x2B1C) || cp == 0x2B50 || cp == 0x2B55
 joins(cp int) bool: cp == 0x200D || cp == 0xFE0F || cp == 0xFE0E || cp == 0x20E3 || (cp >= 0x1F3FB && cp <= 0x1F3FF) || (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0xE0020 && cp <= 0xE007F)
 utf(s const byte[:], i int, n int&) int:
 	c := s[i] as int
@@ -526,7 +630,7 @@ group(f int, s const byte[:], a int, b int, size real, x real&):
 	for i n:
 		gid := le(ib[..], i * 20, 4)
 		cluster := le(ib[..], i * 20 + 8, 4)
-		adv := le(pb[..], i * 20, 4) * k
+		adv := if F.color && F.root >= 0 { round(le(pb[..], i * 20, 4) * k) } else { le(pb[..], i * 20, 4) * k }
 		xo := le(pb[..], i * 20 + 8, 4) * k
 		yo := le(pb[..], i * 20 + 12, 4) * k
 		GL.push(Glyph{f as i32, gid as u32, (x + xo) as f32, (-yo) as f32, adv as f32, cluster as i32})
@@ -545,14 +649,18 @@ shape(ch int, size real, s const byte[:]) Run:
 			f = pick(ch, cp, next == 0xFE0F || next == 0x20E3 || emojiish(cp))
 		else if cp != 0x200D && !has(cur, cp) && cp != 0xFE0F: f = pick(ch, cp, false)
 		if f != cur && cur >= 0:
-			group(cur, s, start, i, size, x)
+			group(sized(cur, size), s, start, i, size, x)
 			start = i
 		cur = f
 		i += n
-	if cur >= 0: group(cur, s, start, s.len, size, x)
-	Run{at as i32, (GL.len - at) as i32, x as f32}
+	if cur >= 0: group(sized(cur, size), s, start, s.len, size, x)
+	R ~= Run{at as i32, (GL.len - at) as i32, x as f32, 0.0, 0.0}; last ~= -1
+	for g at..GL.len:
+		w := GL[g].face as int
+		if w != last: last = w; R.up = max(R.up, (rise(w, size) + floor(slack(w, size) / 2.0)) as f32); R.down = max(R.down, (drop(w, size) + slack(w, size) - floor(slack(w, size) / 2.0)) as f32)
+	R
 run(ch int, size real, s const byte[:]) Run:
-	if s.len == 0: return Run{0, 0, 0.0}
+	if s.len == 0: return Run{0, 0, 0.0, 0.0, 0.0}
 	h := (hash(s) as int) ^ (ch * 1000003) ^ ((round(size * 64.0) as int) << 32)
 	got := CACHE.get(h, -1 as i32)
 	if got >= 0 && KEYB[RKEYS[got].a..RKEYS[got].a + RKEYS[got].n] == s: return RUNS[got]
@@ -570,12 +678,13 @@ flush():
 	CACHE = dictionary<int, i32>{}
 width(ch int, size real, s const byte[:]) real: run(ch, size, s).width
 primary(ch int) int: CFACES[CHAINS[ch].at]
-ascent(ch int, size real) real:
-	F := FACES[primary(ch)]
-	round(F.asc * size * F.adjust / F.upem)
-descent(ch int, size real) real:
-	F := FACES[primary(ch)]
-	round(-F.desc * size * F.adjust / F.upem)
+slack(f int, size real) real: round(FACES[f].gap * size * FACES[f].adjust / FACES[f].upem)
+drop(f int, size real) real: round(-FACES[f].desc * size * FACES[f].adjust / FACES[f].upem)
+rise(f int, size real) real:
+	a := round(FACES[f].asc * size * FACES[f].adjust / FACES[f].upem)
+	if FACES[f].lift { a + floor((a + drop(f, size)) * 0.15 + 0.5) } else { a }
+ascent(ch int, size real) real: rise(primary(ch), size)
+descent(ch int, size real) real: drop(primary(ch), size)
 linegap(ch int, size real) real:
 	F := FACES[primary(ch)]
 	round(F.gap * size * F.adjust / F.upem)
@@ -593,6 +702,7 @@ bitmap(f int, gid int, size real, sub int, bold bool, italic bool, out byte[>..]
 	B.scale = 1.0
 	out.clear()
 	goff := (if win { 120 } else { 152 }) as uint
+	if F.opt && F.root >= 0 && FACES[F.root].now != f: vary(F.ft, F.wght, F.size); FACES[F.root].now = f
 	if F.color && F.ppem > 0.0:
 		FT_Select_Size(F.ft, 0)
 		if FT_Load_Glyph(F.ft, gid as u32, 1048576) != 0: return B
@@ -631,7 +741,7 @@ bitmap(f int, gid int, size real, sub int, bold bool, italic bool, out byte[>..]
 	B.w = wid; B.h = rows
 	if mode == 7:
 		B.color = true
-		scale := if F.ppem > 0.0 { size / F.ppem } else { 1.0 }
+		scale := if F.ppem > 0.0 { size * F.adjust / F.ppem } else { 1.0 }
 		dw := max(round(wid * scale) as int, 1); dh := max(round(rows * scale) as int, 1)
 		out.resize(dw * dh * 4, 0)
 		for y dh:
@@ -646,7 +756,7 @@ bitmap(f int, gid int, size real, sub int, bold bool, italic bool, out byte[>..]
 						b += data[p]; g += data[p + 1]; r += data[p + 2]; a += data[p + 3]; c += 1
 				o := (y * dw + xx) * 4
 				out[o] = (r / c) as! byte; out[o + 1] = (g / c) as! byte; out[o + 2] = (b / c) as! byte; out[o + 3] = (a / c) as! byte
-		B.w = dw; B.h = dh; B.left = round(B.left * scale) as int; B.top = round(B.top * scale) as int
+		B.w = dw; B.h = dh; B.left = round(B.left * scale) as int; B.top = if os_kind() == 1 && F.root >= 0 { round(size * F.adjust - (if size <= 16.0 { size / 4.0 } else if size < 24.0 { 6.0 - size / 8.0 } else { size / 8.0 })) as int } else { round(B.top * scale) as int }
 		return B
 	out.resize(wid * rows * 4, 0); st := abs(pitch)
 	for y rows:

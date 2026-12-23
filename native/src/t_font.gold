@@ -1,0 +1,23 @@
+into t_font.he
+lang he
+use std, math, os
+
+```he
+use hv_font
+main():
+	path byte[>..] ~= []; env("HN_TABLE", path)
+	t byte[>..] ~= []; ok := read_file(path[..], t)
+	if !ok: print("Set HN_TABLE to a table of family, weight, size, text, width and height measured by a browser"); return
+	font::init()
+	n ~= 0; wide ~= 0; tall ~= 0
+	for l split(t[..], '\n' as byte):
+		c := split(l, '\t' as byte)
+		if c.len < 5 + 1: continue
+		w, a := parse_int(c[1]); z, b := parse_flt(c[2]); x, d := parse_flt(c[4]); h, e := parse_flt(c[5])
+		if !(a && b && d && e): continue
+		ch := font::chain(c[0], w, false); r := font::run(ch, z, c[3]); g := font::linegap(ch, z); y := max(r.up as real, font::ascent(ch, z) + floor(g / 2.0)) + max(r.down as real, font::descent(ch, z) + g - floor(g / 2.0)); n += 1
+		bad := abs(r.width as real - x) > max(0.5, x * 0.005); low := abs(y - h) > 0.7
+		wide += if bad { 1 } else { 0 }; tall += if low { 1 } else { 0 }
+		if bad || low: print(if bad { "W" } else { " " }, if low { "H" } else { " " }, " ", c[0][0..min(c[0].len, 27)], " ", w, " ", z, " ", c[3], "  ours ", r.width, " x ", y, "  browser ", x, " x ", h)
+	print(if n > 0 && wide == 0 && tall == 0 { "PASS" } else { "FAIL" }, " texts ", n, " wrong width ", wide, " wrong height ", tall)
+```

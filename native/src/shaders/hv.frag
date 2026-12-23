@@ -140,6 +140,7 @@ void main() {
 			float a = t.a;
 			float lum = dot(f_c0.rgb, vec3(0.2126, 0.7152, 0.0722));
 			a = pow(a, mix(1.15, 0.85, lum));
+			if ((flags & 2) != 0) a += clamp((lum - 0.2) * 2.4, 0.1, 1.0) * a * (1.0 - a);
 			c = pre(f_c0) * a;
 		}
 	} else if (kind == 8) {
