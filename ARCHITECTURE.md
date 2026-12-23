@@ -37,7 +37,7 @@ Signed-out screens take the `ctl::front` path, which hands the frame to `gate`.
 | `hv_dom` | Node table, HTML parser, attributes, class and id lookup. `DIRTY` marks a structural change |
 | `hv_css`, `hv_value`, `hv_ua` | Stylesheet parser, selector index, media queries, `calc`, colors and the default stylesheet |
 | `hv_style` | Cascade, custom properties, computed styles, partial restyles for hover and class changes |
-| `hv_layout`, `hv_font`, `md` | Block, inline, flex, grid, table and positioned layout; line breaking; FreeType and HarfBuzz text |
+| `hv_layout`, `hv_font`, `md` | Block, inline, flex, grid, table and positioned layout; line breaking; FreeType and HarfBuzz text. Fontconfig finds fonts on Linux, the registry on Windows and the font folders on macOS |
 | `hv_paint`, `hv_anim`, `shaders/` | Layers, clipping, blur, shadows, gradients, transitions and keyframes drawn as GPU instances |
 | `hv_img`, `hv_svg`, `gif`, `emo` | Picture decoding and budgets, vector icons, GIF frames, color emoji |
 | `hv_input`, `input_hook` | Pointer, focus, selection, editing, IME; global shortcuts on Linux |
@@ -66,6 +66,7 @@ Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the ce
 | `rtc`, `dtls`, `vpx`, `cam`, `gnm` | WebRTC transport, Opus audio, VP8 video, camera and screen frames, 3D avatar. `rtc::watch` replaces a lost microphone or speaker; `cam::gone` reports a lost camera |
 | `pkr`, `shr`, `cap`, `ptl`, `pwc` | Screen share. `pkr` is the share dialog. `shr` starts the helper process and feeds its pictures and sound to the call. `cap` is the helper: it scales, encodes and paces up to two sizes. `ptl` asks the Linux desktop portal for a screen; `pwc` reads the picture and app sound from PipeWire |
 | `ovl`, `ovw` | Voice overlay. `ovl` runs in the app: the tray menu, its settings and a report of the call every 0.15 s when something changed. `ovw` is a second helper process (`--overlay`): it draws the overlay page with the same page engine and copies it to a transparent, click-through window |
+| `mkeys` | Media keys for shared music. Linux desktops talk to a player on the session bus (MPRIS); a plain X11 session grabs the keys instead. The player exists only while music is playing or was paused in the last five minutes |
 | `mic` | Microphone chain: echo removal, noise gate or AI suppression (weights in `rnnoise.bin`), level meter |
 | `dstr`, `safe` | String checks and link safety: blocked hosts, look-alike addresses, spoofed links |
 

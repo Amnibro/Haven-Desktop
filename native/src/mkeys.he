@@ -1,0 +1,173 @@
+namespace mkeys
+use app
+use core
+use dtop
+use musui
+use page
+use proc
+use ptl
+use shell
+use ffi
+use os
+extern "libdbus-1.so.3?" {
+	q_type(m uint) i32 = "dbus_message_get_type";
+	q_face(m uint) uint = "dbus_message_get_interface";
+	q_verb(m uint) uint = "dbus_message_get_member";
+	q_back(m uint) uint = "dbus_message_new_method_return";
+	q_err(m uint, n uint, t uint) uint = "dbus_message_new_error";
+	q_sig(p uint, i uint, n uint) uint = "dbus_message_new_signal";
+	q_name(c uint, n uint, f u32, e uint) i32 = "dbus_bus_request_name";
+	q_utf(s uint, e uint) u32 = "dbus_validate_utf8";
+}
+extern "libxcb.so.1?" {
+	x_open(n uint, s uint) uint = "xcb_connect";
+	x_bad(c uint) i32 = "xcb_connection_has_error";
+	x_set(c uint) uint = "xcb_get_setup";
+	x_roots(s uint) uint = "xcb_setup_roots_iterator";
+	x_grab(c uint, own u32, w u32, mods u32, key u32, a u32, b u32) u32 = "xcb_grab_key_checked";
+	x_check(c uint, k u32) uint = "xcb_request_check";
+	x_poll(c uint) uint = "xcb_poll_for_event";
+	x_shut(c uint) = "xcb_disconnect";
+	x_free(p uint) = "free";
+}
+GRACE := 300.0
+ROOT := "org.mpris.MediaPlayer2"
+PLAYER := "org.mpris.MediaPlayer2.Player"
+PROPS := "org.freedesktop.DBus.Properties"
+WHERE := "/org/mpris/MediaPlayer2"
+VMAIN := "CanQuit CanRaise HasTrackList Identity DesktopEntry SupportedUriSchemes SupportedMimeTypes"
+VPLAY := "PlaybackStatus Rate MinimumRate MaximumRate Metadata Volume Position CanGoNext CanGoPrevious CanPlay CanPause CanSeek CanControl"
+XML := "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\"><node><interface name=\"org.freedesktop.DBus.Introspectable\"><method name=\"Introspect\"><arg type=\"s\" direction=\"out\"/></method></interface><interface name=\"org.freedesktop.DBus.Properties\"><method name=\"Get\"><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"v\" direction=\"out\"/></method><method name=\"GetAll\"><arg type=\"s\" direction=\"in\"/><arg type=\"a{sv}\" direction=\"out\"/></method><method name=\"Set\"><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"v\" direction=\"in\"/></method><signal name=\"PropertiesChanged\"><arg type=\"s\"/><arg type=\"a{sv}\"/><arg type=\"as\"/></signal></interface><interface name=\"org.mpris.MediaPlayer2\"><method name=\"Raise\"/><method name=\"Quit\"/><property name=\"CanQuit\" type=\"b\" access=\"read\"/><property name=\"CanRaise\" type=\"b\" access=\"read\"/><property name=\"HasTrackList\" type=\"b\" access=\"read\"/><property name=\"Identity\" type=\"s\" access=\"read\"/><property name=\"DesktopEntry\" type=\"s\" access=\"read\"/><property name=\"SupportedUriSchemes\" type=\"as\" access=\"read\"/><property name=\"SupportedMimeTypes\" type=\"as\" access=\"read\"/></interface><interface name=\"org.mpris.MediaPlayer2.Player\"><method name=\"Next\"/><method name=\"Previous\"/><method name=\"Pause\"/><method name=\"PlayPause\"/><method name=\"Stop\"/><method name=\"Play\"/><method name=\"Seek\"><arg type=\"x\" direction=\"in\"/></method><method name=\"SetPosition\"><arg type=\"o\" direction=\"in\"/><arg type=\"x\" direction=\"in\"/></method><method name=\"OpenUri\"><arg type=\"s\" direction=\"in\"/></method><signal name=\"Seeked\"><arg type=\"x\"/></signal><property name=\"PlaybackStatus\" type=\"s\" access=\"read\"/><property name=\"Rate\" type=\"d\" access=\"readwrite\"/><property name=\"MinimumRate\" type=\"d\" access=\"read\"/><property name=\"MaximumRate\" type=\"d\" access=\"read\"/><property name=\"Metadata\" type=\"a{sv}\" access=\"read\"/><property name=\"Volume\" type=\"d\" access=\"readwrite\"/><property name=\"Position\" type=\"x\" access=\"read\"/><property name=\"CanGoNext\" type=\"b\" access=\"read\"/><property name=\"CanGoPrevious\" type=\"b\" access=\"read\"/><property name=\"CanPlay\" type=\"b\" access=\"read\"/><property name=\"CanPause\" type=\"b\" access=\"read\"/><property name=\"CanSeek\" type=\"b\" access=\"read\"/><property name=\"CanControl\" type=\"b\" access=\"read\"/></interface></node>"
+ONE := 4607182418800017408
+BUS uint ~= 0
+XC uint ~= 0
+DEAD ~= false
+HELD ~= false
+SEEN byte[>..] ~= []
+PAUSED ~= 0.0
+TURN ~= 0
+plan(s core::Srv&, verb const byte[:]) byte[>..]:
+	if !core::in_call(s) || !s.mus.on || !musui::allowed(s) || find(s.mus.url[..], "spotify.com") >= 0: return str("")
+	if verb == "play" || verb == "pause": return if s.mus.play == (verb == "pause") { str(verb) } else { str("") }
+	if verb == "playpause": return str(if s.mus.play { "pause" } else { "play" })
+	if verb == "next": return if find(s.mus.url[..], "soundcloud.com") >= 0 || s.mus.q.len > 0 { str("next") } else { str("") }
+	if verb == "previous" { str("restart") } else { str("") }
+wanted(s core::Srv&, now real) bool: plan(s, "playpause").len > 0 && (s.mus.play || PAUSED > 0.0 && now - PAUSED < GRACE)
+press(s core::Srv&, verb const byte[:]) bool:
+	p := plan(s, verb)
+	if p.len == 0: return false
+	if p[..] == "play" || p[..] == "pause": core::mus_ctl(s, p[..] == "play")
+	if p[..] == "next": core::mus_done(s, true, s.mus.dur)
+	if p[..] == "restart": core::mus_seek(s, 0.0); s.mus.hint = str("media.music_seeked"); s.rev += 1
+	true
+clean(t const byte[:], other const byte[:]) byte[>..]: z := ptl::cz(t); if t.len > 0 && (q_utf(ffi::ptr(z[..]), 0 as uint) as int) != 0 { str(t) } else { str(other) }
+wrap(i byte[>..]&, ty const byte[:]) byte[>..]: g := ptl::cz(ty); w ~= ptl::it(); ptl::d_open(ffi::ptr(i[..]), 118 as i32, ffi::ptr(g[..]), ffi::ptr(w[..])); w
+rows(i byte[>..]&, inner const byte[:]) byte[>..]: g := ptl::cz(inner); w ~= ptl::it(); ptl::d_open(ffi::ptr(i[..]), 97 as i32, ffi::ptr(g[..]), ffi::ptr(w[..])); w
+names(i byte[>..]&, one const byte[:]):
+	w ~= wrap(i, "as"); l ~= rows(w, "s")
+	if one.len > 0: ptl::text(l, 115, one)
+	ptl::d_shut(ffi::ptr(w[..]), ffi::ptr(l[..])); ptl::d_shut(ffi::ptr(i[..]), ffi::ptr(w[..]))
+entry(a byte[>..]&, key const byte[:]) byte[>..]: e ~= ptl::it(); ptl::d_open(ffi::ptr(a[..]), 101 as i32, 0 as uint, ffi::ptr(e[..])); ptl::text(e, 115, key); e
+plain(i byte[>..]&, ty int, s const byte[:], v int):
+	g byte[>..] ~= []; g.push(ty as! byte); w ~= wrap(i, g[..])
+	if ty == 115 || ty == 111 { ptl::text(w, ty, s) } else { ptl::flat(w, ty, v) }
+	ptl::d_shut(ffi::ptr(i[..]), ffi::ptr(w[..]))
+about(i byte[>..]&, s core::Srv&):
+	w ~= wrap(i, "a{sv}"); a ~= rows(w, "{sv}"); ttl := clean(s.mus.title[..], page::tr("voice.music")[..]); by := clean(s.mus.by[..], "")
+	track := str("/org/haven/track/", TURN); ptl::opt(a, "mpris:trackid", 111, track[..], 0); ptl::opt(a, "xesam:title", 115, ttl[..], 0); ptl::opt(a, "xesam:album", 115, "Haven", 0)
+	e ~= entry(a, "xesam:artist"); names(e, by[..]); ptl::d_shut(ffi::ptr(a[..]), ffi::ptr(e[..]))
+	if s.mus.dur > 0.0: ptl::opt(a, "mpris:length", 120, "", (s.mus.dur * 1000000.0) as int)
+	ptl::d_shut(ffi::ptr(w[..]), ffi::ptr(a[..])); ptl::d_shut(ffi::ptr(i[..]), ffi::ptr(w[..]))
+value(i byte[>..]&, s core::Srv&, key const byte[:]) bool:
+	if key == "Identity": plain(i, 115, "Haven", 0)
+	else if key == "DesktopEntry": id := desk("haven-desktop"); plain(i, 115, id[..], 0)
+	else if key == "CanRaise" || key == "CanControl" || key == "CanPlay" || key == "CanPause" || key == "CanGoPrevious": plain(i, 98, "", 1)
+	else if key == "CanGoNext": plain(i, 98, "", if plan(s, "next").len > 0 { 1 } else { 0 })
+	else if key == "CanQuit" || key == "HasTrackList" || key == "CanSeek": plain(i, 98, "", 0)
+	else if key == "SupportedUriSchemes" || key == "SupportedMimeTypes": names(i, "")
+	else if key == "PlaybackStatus": plain(i, 115, if s.mus.play { "Playing" } else { "Paused" }, 0)
+	else if key == "Rate" || key == "MinimumRate" || key == "MaximumRate" || key == "Volume": plain(i, 100, "", ONE)
+	else if key == "Position": plain(i, 120, "", (core::mus_pos(s) * 1000000.0) as int)
+	else if key == "Metadata": about(i, s)
+	else: return false
+	true
+desk(other const byte[:]) byte[>..]: id byte[>..] ~= []; env("FLATPAK_ID", id); if id.len > 0 { id } else { str(other) }
+all(i byte[>..]&, s core::Srv&, face const byte[:]):
+	a ~= rows(i, "{sv}")
+	for key in split(if face == ROOT { VMAIN } else if face == PLAYER { VPLAY } else { "" }, ' '):
+		if key.len == 0: continue
+		e ~= entry(a, key); value(e, s, key); ptl::d_shut(ffi::ptr(a[..]), ffi::ptr(e[..]))
+	ptl::d_shut(ffi::ptr(i[..]), ffi::ptr(a[..]))
+changed(s core::Srv&):
+	p := ptl::cz(WHERE); f := ptl::cz(PROPS); n := ptl::cz("PropertiesChanged"); m := q_sig(ffi::ptr(p[..]), ffi::ptr(f[..]), ffi::ptr(n[..]))
+	if m == 0: return
+	i ~= ptl::it(); ptl::d_init(m, ffi::ptr(i[..])); ptl::text(i, 115, PLAYER); all(i, s, PLAYER); l ~= rows(i, "s"); ptl::d_shut(ffi::ptr(i[..]), ffi::ptr(l[..]))
+	ptl::d_send(BUS, m, 0 as uint); ptl::d_unref(m); ptl::d_flush(BUS)
+arg(i byte[>..]&) byte[>..]:
+	if ptl::kind_of(i) != 115: return str("")
+	t := ffi::cstr(ptl::word(i)); ptl::d_next(ffi::ptr(i[..])); t
+answer(s core::Srv&, m uint):
+	face := if q_face(m) == 0 { str("") } else { ffi::cstr(q_face(m)) }; verb := if q_verb(m) == 0 { str("") } else { ffi::cstr(q_verb(m)) }; spot := if ptl::d_path(m) == 0 { str("") } else { ffi::cstr(ptl::d_path(m)) }
+	r ~= q_back(m); i ~= ptl::it(); k ~= ptl::it(); bad ~= spot[..] != WHERE; ptl::d_init(r, ffi::ptr(i[..])); ptl::d_read(m, ffi::ptr(k[..]))
+	if bad: bad = true
+	else if verb[..] == "Introspect": ptl::text(i, 115, XML)
+	else if verb[..] == "GetAll": f := arg(k); all(i, s, f[..])
+	else if verb[..] == "Get": f := arg(k); key := arg(k); bad = !value(i, s, key[..])
+	else if verb[..] == "Set": bad = false
+	else if verb[..] == "Raise": shell::show()
+	else if verb[..] == "PlayPause" || verb[..] == "Play" || verb[..] == "Pause" || verb[..] == "Next" || verb[..] == "Previous": press(s, lower(verb[..])[..])
+	else if face[..] != PLAYER && verb[..] != "Quit": bad = true
+	if bad: ptl::d_unref(r); n := ptl::cz("org.freedesktop.DBus.Error.UnknownMethod"); t := ptl::cz("Not available"); r = q_err(m, ffi::ptr(n[..]), ffi::ptr(t[..]))
+	ptl::d_send(BUS, r, 0 as uint); ptl::d_unref(r)
+grab():
+	if XC != 0: return
+	wl byte[>..] ~= []; dp byte[>..] ~= []; dv byte[>..] ~= []; env("WAYLAND_DISPLAY", wl); env("DISPLAY", dp); env("SDL_VIDEO_DRIVER", dv)
+	if wl.len > 0 || dp.len == 0 || dv[..] == "offscreen": return
+	c := x_open(0 as uint, 0 as uint)
+	if c == 0: return
+	if (x_bad(c) as int) != 0: x_shut(c); return
+	root := ffi::bytes(x_roots(x_set(c)), 4); w := (root[0] as int) | ((root[1] as int) << 8) | ((root[2] as int) << 16) | ((root[3] as int) << 24); got ~= 0
+	for key in [172, 171, 173]:
+		for mods in [0, 2, 16, 18]:
+			e := x_check(c, x_grab(c, 1 as u32, w as! u32, mods as! u32, key as! u32, 1 as u32, 1 as u32))
+			if e == 0 { got += 1 } else { x_free(e) }
+	if got == 0 { x_shut(c) } else { XC = c }
+free():
+	if XC != 0: x_shut(XC)
+	XC = 0 as uint; HELD = false
+join():
+	if BUS != 0 || DEAD: return
+	c := ptl::d_get(0 as i32, 0 as uint)
+	if c == 0 || c == 0xffffffffffffffff: DEAD = true; return
+	ptl::d_exit(c, 0 as u32); id := desk("haven"); n := ptl::cz(str(ROOT, ".", id)[..])
+	if (q_name(c, ffi::ptr(n[..]), 4 as u32, 0 as uint) as int) != 1:
+		z := ptl::cz(str(ROOT, ".", id, ".instance", proc::pid())[..]); q_name(c, ffi::ptr(z[..]), 4 as u32, 0 as uint)
+	BUS = c; SEEN.clear()
+quit():
+	free()
+	if BUS != 0: ptl::d_flush(BUS); ptl::d_close(BUS); ptl::d_drop(BUS)
+	BUS = 0 as uint; SEEN.clear()
+tend(s core::Srv&):
+	if plan(s, "playpause").len == 0: PAUSED = 0.0; quit(); return
+	now := clock(); PAUSED = if s.mus.play { 0.0 } else if PAUSED == 0.0 { now } else { PAUSED }
+	if wanted(s, now) != HELD: if HELD { free() } else { HELD = true; grab() }
+	if XC != 0:
+		e ~= x_poll(XC)
+		while e != 0:
+			b := ffi::bytes(e, 2); key := b[1] as int; hit := ((b[0] as int) & 127) == 2; x_free(e)
+			if hit: press(s, if key == 172 { "playpause" } else if key == 171 { "next" } else { "previous" })
+			e = x_poll(XC)
+	join()
+	if BUS == 0: return
+	now_is := str(s.mus.play, "|", s.mus.tid, "|", s.mus.title, "|", s.mus.by, "|", plan(s, "next"), "|", s.mus.dur as int)
+	if now_is[..] != SEEN[..]:
+		TURN += if find(SEEN[..], str("|", s.mus.tid, "|")[..]) < 0 { 1 } else { 0 }; SEEN = copy(now_is); changed(s)
+	ptl::d_rw(BUS, 0 as i32)
+	for _ 32:
+		m := ptl::d_pop(BUS)
+		if m == 0: break
+		if (q_type(m) as int) == 1: answer(s, m); ptl::d_rw(BUS, 0 as i32)
+		ptl::d_unref(m)
+step(a app::App&):
+	k := dtop::call_of(a)
+	if k < 0 { PAUSED = 0.0; quit() } else { tend(a.srv[k]) }

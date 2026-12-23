@@ -55,6 +55,12 @@ extern "libfontconfig.so.1?" {
 	FcFontSort(config uint, p uint, trim i32, csp uint, result uint) uint;
 }
 struct Face { ft uint, hb uint, upem real, asc real, desc real, gap real, color bool, ppem real, ulpos real, ulth real, set int, boldfake bool, italfake bool, adjust real }
+extern "advapi32.dll?" {
+	RegOpenKeyExA(root uint, sub uint, opt u32, sam u32, out uint) i32;
+	RegEnumValueA(key uint, i u32, name uint, nlen uint, res uint, kind uint, data uint, dlen uint) i32;
+	RegCloseKey(key uint) i32;
+}
+struct Named { at i32, n i32, pat i32, plen i32, index i32 }
 struct Chain { at i32, n i32, weight i32, italic bool }
 struct Glyph { face i32, id u32, x f32, y f32, adv f32, cluster i32 }
 struct Run { at i32, n i32, width f32 }
@@ -74,6 +80,8 @@ SPECS ~= dictionary<int, i32>{}
 CPFACE ~= dictionary<int, i32>{}
 MONO ~= dictionary<int, i32>{}
 SORTED ~= 0 as uint
+NAMED Named[>..] ~= []
+NTXT byte[>..] ~= []
 CACHE ~= dictionary<int, i32>{}
 FALL i32[>..] ~= []
 zterm(s const byte[:]) byte[>..]:
@@ -204,52 +212,75 @@ try_path(p const byte[:], bold bool, italic bool) int:
 	if !file_exists(p): return -1
 	load(p, 0, bold, italic)
 envv(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
+squash(s const byte[:], o byte[>..]&):
+	for c s: if c != ' ' && c != '-' && c != '_': o.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+enlist(name const byte[:], path const byte[:], index int):
+	at := NTXT.len; squash(name, NTXT); p := NTXT.len; NTXT.append(path)
+	NAMED.push(Named{at as i32, (p - at) as i32, p as i32, (NTXT.len - p) as i32, index as i32})
+roster():
+	if NAMED.len > 0: return
+	if os_kind() == 2:
+		root := envv("WINDIR"); dir := str(if root.len > 0 { root[..] } else { "C:/Windows" }, "/Fonts/"); sub := zterm("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts")
+		for hive [0x7FFFFFFF, 0x7FFFFFFE]:
+			h byte[8] ~= [0; 8]
+			if RegOpenKeyExA((0 - hive) as uint, ffi::ptr(sub[..]), 0, 0x20019, ffi::ptr(h[..])) != 0: continue
+			key := upeek(ffi::ptr(h[..])); i ~= 0
+			while true:
+				nm byte[512] ~= [0; 512]; val byte[1024] ~= [0; 1024]; nl byte[4] ~= [0, 2, 0, 0]; vl byte[4] ~= [0, 4, 0, 0]
+				rc := RegEnumValueA(key, i as u32, ffi::ptr(nm[..]), ffi::ptr(nl[..]), 0, 0, ffi::ptr(val[..]), ffi::ptr(vl[..]))
+				i += 1
+				if rc == 234: continue
+				if rc != 0: break
+				full := ffi::cstr(ffi::ptr(nm[..])); file := ffi::cstr(ffi::ptr(val[..])); cut := find(full[..], " (")
+				if file.len < 5 || has_sub(file[..], ".fon"): continue
+				path := if find(file[..], ":") >= 0 || file[0] == '\\' { str(file[..]) } else { str(dir[..], file[..]) }
+				rest ~= str(full[0..if cut > 0 { cut } else { full.len }]); k ~= 0
+				while rest.len > 0:
+					amp := find(rest[..], " & "); one := str(rest[0..if amp > 0 { amp } else { rest.len }])
+					enlist(one[..], path[..], k); k += 1
+					rest = if amp > 0 { str(rest[amp + 3..rest.len]) } else { str("") }
+			RegCloseKey(key)
+		for p, i ["segoeui", "segoeuibold", "segoeuiitalic", "segoeuibolditalic", "segoeuiemoji", "segoeuisymbol", "consolas", "arial", "timesnewroman", "couriernew"]: enlist(p, str(dir[..], ["segoeui", "segoeuib", "segoeuii", "segoeuiz", "seguiemj", "seguisym", "consola", "arial", "times", "cour"][i], ".ttf")[..], 0)
+	else:
+		home := envv("HOME")
+		for d [str("/System/Library/Fonts"), str("/System/Library/Fonts/Supplemental"), str("/Library/Fonts"), str(home[..], "/Library/Fonts")]:
+			ls byte[>..] ~= []
+			if !list_dir(d[..], ls): continue
+			for f split(ls[..], '\n'): if f.len > 4 && (has_sub(f, ".ttf") || has_sub(f, ".ttc") || has_sub(f, ".otf")): enlist(f[0..f.len - 4], str(d[..], "/", f)[..], 0)
+	if NAMED.len == 0: enlist("none", "", 0)
+named(family const byte[:], weight int, italic bool) int:
+	roster()
+	key byte[>..] ~= []; squash(family, key)
+	if key.len == 0: return -1
+	best ~= -1; score ~= 1 << 30; heavy ~= 400; lean ~= false
+	for N, i NAMED:
+		nm := NTXT[(N.at as int)..(N.at + N.n) as int]
+		if nm.len < key.len || nm[0..key.len] != key[..]: continue
+		tail := nm[key.len..nm.len]; it := has_sub(tail, "italic") || has_sub(tail, "oblique"); body := if it { tail[0..max(find(tail, "italic"), find(tail, "oblique"))] } else { tail }
+		v ~= -1
+		for s, j ["", "regular", "thin", "extralight", "light", "semilight", "medium", "semibold", "demibold", "bold", "extrabold", "black"]: if body == s: v = [400, 400, 100, 200, 300, 350, 500, 600, 600, 700, 800, 900][j]
+		if v < 0: continue
+		d := (if v == weight { 0 } else if weight >= 400 && weight <= 500 { if v > weight && v <= 500 { v - weight } else if v < weight { 1000 + weight - v } else { 2000 + v - weight } } else if (v < weight) == (weight < 400) { abs(v - weight) } else { 1000 + abs(v - weight) }) + (if it != italic { 10000 } else { 0 })
+		if d < score: score = d; best = i; heavy = v; lean = it
+	if best < 0: return -1
+	N := NAMED[best]; path := NTXT[(N.pat as int)..(N.pat + N.plen) as int]
+	if !file_exists(path): return -1
+	load(path, N.index as int, weight >= 600 && heavy < 600, italic && !lean, if os_kind() == 1 { weight } else { 0 })
+spare(cp int, weight int, italic bool) int:
+	for n ["segoeuisymbol", "applesymbols", "segoeui", "sfns", "zapfdingbats", "arialunicode", "yugothicui", "yugothic", "msgothic", "hiraginosansgb", "pingfang", "microsoftyahei", "microsoftjhenghei", "simsun", "malgungothic", "applesdgothicneo", "nirmalaui", "leelawadeeui", "ebrima", "gadugi", "cambriamath", "segoeuihistoric", "stheitilight", "songti", "arial", "tahoma"]:
+		r := named(n, weight, italic)
+		if r >= 0 && has(r, cp): return r
+	-1
 sysfont(family const byte[:], weight int, italic bool) int:
-	ok := os_kind()
 	em := has_sub(family, "emoji")
 	mo := has_sub(family, "mono") || has_sub(family, "code") || has_sub(family, "consol") || has_sub(family, "menlo") || has_sub(family, "courier")
 	sr := has_sub(family, "serif") && !has_sub(family, "sans") || has_sub(family, "times") || has_sub(family, "georgia")
 	bd := weight >= 600
-	if ok == 1:
-		if em:
-			r := try_path("/System/Library/Fonts/Apple Color Emoji.ttc", false, false)
-			if r >= 0: return r
-		if mo:
-			for p ["/System/Library/Fonts/Menlo.ttc", "/System/Library/Fonts/SFNSMono.ttf", "/System/Library/Fonts/Monaco.ttf"]:
-				r := try_path(p, bd, italic)
-				if r >= 0: return r
-		if sr:
-			for p ["/System/Library/Fonts/Times.ttc", "/System/Library/Fonts/Supplemental/Times New Roman.ttf", "/System/Library/Fonts/NewYork.ttf"]:
-				r := try_path(p, bd, italic)
-				if r >= 0: return r
-		for p ["/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf"]:
-			r := try_path(p, bd, italic)
-			if r >= 0: return r
-		return -1
-	if ok == 2:
-		if em:
-			r := try_path("C:/Windows/Fonts/seguiemj.ttf", false, false)
-			if r >= 0: return r
-		if mo:
-			for p ["C:/Windows/Fonts/consola.ttf", "C:/Windows/Fonts/lucon.ttf", "C:/Windows/Fonts/cour.ttf"]:
-				r := try_path(p, bd, italic)
-				if r >= 0: return r
-		if sr:
-			for p ["C:/Windows/Fonts/times.ttf", "C:/Windows/Fonts/georgia.ttf"]:
-				r := try_path(p, bd, italic)
-				if r >= 0: return r
-		if bd && italic:
-			r := try_path("C:/Windows/Fonts/segoeuiz.ttf", false, false)
-			if r >= 0: return r
-		if bd:
-			r := try_path("C:/Windows/Fonts/segoeuib.ttf", false, false)
-			if r >= 0: return r
-		if italic:
-			r := try_path("C:/Windows/Fonts/segoeuii.ttf", false, false)
-			if r >= 0: return r
-		for p ["C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/tahoma.ttf"]:
-			r := try_path(p, bd, italic)
-			if r >= 0: return r
+	if os_kind() != 0:
+		if em: for n ["segoeuiemoji", "applecoloremoji"]: r := named(n, 400, false); if r >= 0 { return r }
+		if mo: for n ["menlo", "sfnsmono", "monaco", "consolas", "lucidaconsole", "couriernew"]: r := named(n, weight, italic); if r >= 0 { return r }
+		if sr: for n ["timesnewroman", "times", "newyork", "georgia"]: r := named(n, weight, italic); if r >= 0 { return r }
+		for n ["sfns", "segoeui", "helvetica", "arial", "tahoma"]: r := named(n, weight, italic); if r >= 0 { return r }
 		return -1
 	hd := envv("HN_FONTS")
 	if em:
@@ -311,6 +342,8 @@ matched(pat uint, strict const byte[:], weight int, italic bool) int:
 	load(path[..], index, bold, slant)
 query(family const byte[:], weight int, italic bool, strict bool) int:
 	init()
+	own := if os_kind() != 0 { named(family, weight, italic) } else { -1 }
+	if own >= 0: return own
 	if os_kind() != 0 || envv("HN_NO_FC").len > 0: return if strict && !has_sub(family, "emoji") && !has_sub(family, "mono") { -1 } else { sysfont(family, weight, italic) }
 	p := FcPatternCreate()
 	if p == 0: return sysfont(family, weight, italic)
@@ -377,6 +410,7 @@ nofc(cp int, weight int, italic bool) int:
 	if em >= 0 && has(em, cp): return em
 	s := sysfont("sans-serif", weight, italic)
 	if s >= 0 && has(s, cp): return s
+	if os_kind() != 0: return spare(cp, weight, italic)
 	hd := envv("HN_FONTS")
 	for p [if hd.len > 0 { str(hd[..], "/DejaVuSans.ttf") } else { str("") }, str("/system/fonts/Roboto-Regular.ttf"), str("/system/fonts/NotoSansCJK-Regular.ttc")]:
 		if p.len == 0: continue
@@ -443,6 +477,7 @@ mono(cp int, weight int, italic bool) int:
 			id = query(fam[..], weight, italic, true)
 			if id >= 0 && has(id, cp): break
 			id = -1
+	if id < 0 && os_kind() != 0: id = spare(cp, weight, italic)
 	MONO.insert(key, id as i32)
 	id
 emojiish(cp int) bool: cp >= 0x1F000 || (cp >= 0x231A && cp <= 0x231B) || (cp >= 0x23E9 && cp <= 0x23EC) || cp == 0x23F0 || cp == 0x23F3 || (cp >= 0x25FD && cp <= 0x25FE) || (cp >= 0x2614 && cp <= 0x2615) || (cp >= 0x2648 && cp <= 0x2653) || cp == 0x267F || cp == 0x2693 || cp == 0x26A1 || (cp >= 0x26AA && cp <= 0x26AB) || (cp >= 0x26BD && cp <= 0x26BE) || (cp >= 0x26C4 && cp <= 0x26C5) || cp == 0x26CE || cp == 0x26D4 || cp == 0x26EA || (cp >= 0x26F2 && cp <= 0x26F3) || cp == 0x26F5 || cp == 0x26FA || cp == 0x26FD || cp == 0x2705 || (cp >= 0x270A && cp <= 0x270B) || cp == 0x2728 || cp == 0x274C || cp == 0x274E || (cp >= 0x2753 && cp <= 0x2755) || cp == 0x2757 || (cp >= 0x2795 && cp <= 0x2797) || cp == 0x27B0 || cp == 0x27BF || (cp >= 0x2B1B && cp <= 0x2B1C) || cp == 0x2B50 || cp == 0x2B55
@@ -558,7 +593,7 @@ bitmap(f int, gid int, size real, sub int, bold bool, italic bool, out byte[>..]
 	B.scale = 1.0
 	out.clear()
 	goff := (if win { 120 } else { 152 }) as uint
-	if F.color:
+	if F.color && F.ppem > 0.0:
 		FT_Select_Size(F.ft, 0)
 		if FT_Load_Glyph(F.ft, gid as u32, 1048576) != 0: return B
 		slot := upeek(F.ft + goff)
@@ -566,7 +601,7 @@ bitmap(f int, gid int, size real, sub int, bold bool, italic bool, out byte[>..]
 	else:
 		px := round(size * F.adjust * 64.0) as int
 		FT_Set_Char_Size(F.ft, px, px, 72, 72)
-		if FT_Load_Glyph(F.ft, gid as u32, 65536) != 0: return B
+		if FT_Load_Glyph(F.ft, gid as u32, if F.color { 1114112 } else { 65536 }) != 0: return B
 		slot := upeek(F.ft + goff)
 		outline := slot + (if win { 152 } else { 200 }) as uint
 		if bold: FT_Outline_Embolden(outline, round(size * 64.0 / 24.0) as int)
@@ -596,7 +631,7 @@ bitmap(f int, gid int, size real, sub int, bold bool, italic bool, out byte[>..]
 	B.w = wid; B.h = rows
 	if mode == 7:
 		B.color = true
-		scale := size / max(F.ppem, 1.0)
+		scale := if F.ppem > 0.0 { size / F.ppem } else { 1.0 }
 		dw := max(round(wid * scale) as int, 1); dh := max(round(rows * scale) as int, 1)
 		out.resize(dw * dh * 4, 0)
 		for y dh:
