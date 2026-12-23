@@ -71,7 +71,7 @@ Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the ce
 | Area | Modules |
 | --- | --- |
 | Shell | `app` (servers, files, pickers on disk), `ctl` (input to action), `shell` (tray, badge, single instance), `dtop` (desktop settings, updater), `dsk` (menu bar, inspector), `rail` (server bar), `nav`, `qsw` |
-| Signed out | `gate` and `eyes` (password reveal): welcome, sign in, register, recovery, two-step codes, invites, captcha, single sign-on, linked servers, bans, terms. `brw` runs a Chrome app window for steps that need one and for games. `wiz` is the first-run setup |
+| Signed out | `gate` and `eyes` (password reveal): welcome, sign in, register, recovery, two-step codes, invites, captcha, single sign-on, linked servers, bans, terms. `brw` runs a Chrome app window for steps that need one and for games; each sign-in profile folder is wiped when its window closes, and leftovers from a crash at the next sign-in. `wiz` is the first-run setup |
 | Channel | `view` (header, list, history), `vmsg`, `vfmt` and `npv` (message markup and previews), `evt` (joins, bans, timeouts, pins), `mx`, `mdef`, `tstamp`, `lprev`, `lbox`, `pics`, `gal`, `tagp`, `srch`, `mvm`, `rcpt`, `pinp` (pins), `xlat` |
 | Composer | `suggest`, `pickers` (emoji and stickers), `gifs`, `rpick`, `mtools`, `vrec`, `colorpop`, `dlist`, `selpop` |
 | Threads and forums | `thr`, `thn`, `frm` |
