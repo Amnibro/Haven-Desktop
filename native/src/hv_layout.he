@@ -1829,7 +1829,7 @@ recursive place(b int, ox real, oy real, cx real, cy real, cw real, ch real):
 		host := if fixed { holder(b) } else { 0 }
 		bx ~= if fixed { 0.0 } else { cx }
 		by ~= if fixed { 0.0 } else { cy }
-		bw ~= if fixed { VW } else { cw }
+		bw ~= if fixed { span() } else { cw }
 		bh ~= if fixed { VH } else { ch }
 		if host != 0:
 			let H .= BOXES[host]
@@ -1897,6 +1897,7 @@ detach_oof(n int) bool:
 	BOXES[b].up = 0; BOXES[b].next = 0
 	clear_node_box(b)
 	true
+span() real: b := boxof(DOCROOT); if b > 0 { VW - BOXES[b].bar } else { VW }
 attach_oof(n int) bool:
 	if n <= 0 || n >= dom::NODES.len || n >= style::STY.len || dom::NODES[n].tag == 0: return false
 	let s .= style::STY[n]
@@ -1918,7 +1919,7 @@ attach_oof(n int) bool:
 	px, py := origin(pb)
 	psx, psy := scrolled(pb)
 	ox := px - psx; oy := py - psy
-	cx ~= 0.0; cy ~= 0.0; cw ~= VW; ch ~= VH
+	cx ~= 0.0; cy ~= 0.0; cw ~= span(); ch ~= VH
 	if s.position == style::P_ABS:
 		cb ~= pb
 		while cb != 0 && BOXES[cb].up != 0 && st(cb).position == style::P_STATIC && st(cb).xform == 0: cb = BOXES[cb].up as int
@@ -1974,7 +1975,7 @@ run(root int, w real, h real):
 	k ~= if c != 0 { dom::NODES[c].first as int } else { 0 }
 	while k != 0 && (dom::NODES[k].tag == 0 || dom::tagname(k) != "body"): k = dom::NODES[k].next
 	free := k != 0 && k < style::STY.len && style::STY[c].ovy == style::OV_VISIBLE && style::STY[k].ovy == style::OV_VISIBLE
-	if free: vs.ovy = style::OV_AUTO; vs.bar = style::STY[c].bar; vs.sthumb = style::STY[c].sthumb; vs.strack = style::STY[c].strack; vs.swidth = style::STY[c].swidth
+	if free: vs.ovy = style::OV_AUTO; vs.bar = style::STY[c].bar; vs.sthumb = style::STY[c].sthumb; vs.strack = style::STY[c].strack; vs.swidth = style::STY[c].swidth; vs.scheme = style::STY[c].scheme
 	r := newbox(root, vs, BLOCK, if free { SCROLLS } else { 0 })
 	c = dom::NODES[root].first as int
 	while c != 0:

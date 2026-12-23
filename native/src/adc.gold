@@ -173,6 +173,7 @@ pre(s core::Srv&, d json::Doc&, root int):
 	roles(s)
 cover(x int) int:
 	id byte[>..] ~= []; id.append(dom::attrv(x, "id"))
+	page::attr(x, "id", str(id[..], "-in")[..])
 	w := dom::element("span")
 	page::attr(w, "id", id[..])
 	page::attr(w, "data-file-for", id[..])
@@ -180,11 +181,11 @@ cover(x int) int:
 	own.append(dom::attrv(x, "style"))
 	page::attr(w, "style", str("display:inline-flex;align-items:flex-start;white-space:nowrap;overflow:hidden;cursor:pointer;font-size:0.6875rem;", own[..])[..])
 	dom::before(dom::NODES[x].up as int, w, x)
-	page::attr(x, "id", str(id[..], "-in")[..])
 	page::attr(x, "style", "display:none")
 	w
-face(w int, label const byte[:]):
-	page::fill(w, str("<span style=\"flex:none;display:inline-block;margin-right:0.5rem;padding:0.25rem 0.625rem;border:1px solid var(--amni-window-border);border-radius:var(--radius-sm,6px);background:var(--bg-tertiary);color:var(--text-primary)\">Choose File</span><span style=\"display:inline-block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:9rem;padding:0.3125rem 0\">", vfmt::e(if label.len > 0 { label } else { "No file chosen" })[..], "</span>")[..])
+face(w int, label const byte[:], plain bool = false):
+	if plain: page::fill(w, str("<span class=\"hv-pick\">Choose File</span><span class=\"hv-named\">", vfmt::e(if label.len > 0 { label } else { "No file chosen" })[..], "</span>")[..])
+	else: page::fill(w, str("<span style=\"flex:none;display:inline-block;margin-right:0.5rem;padding:0.25rem 0.625rem;border:1px solid var(--amni-window-border);border-radius:var(--radius-sm,6px);background:var(--bg-tertiary);color:var(--text-primary)\">Choose File</span><span style=\"display:inline-block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:9rem;padding:0.3125rem 0\">", vfmt::e(if label.len > 0 { label } else { "No file chosen" })[..], "</span>")[..])
 files(s core::Srv&):
 	found int[>..] ~= []
 	wraps int[>..] ~= []

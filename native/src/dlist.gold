@@ -82,4 +82,14 @@ key(name const byte[:]) bool:
 	while it != 0 && i < HOT: it = dom::NODES[it].next as int; i += 1
 	if it != 0: take(it)
 	it != 0
+put(id const byte[:], rows byte[>..][>..]&):
+	host := page::el(id)
+	if host == 0: return
+	o byte[>..] ~= []
+	for r rows:
+		cut := find(r[..], "\t")
+		v := vfmt::cp(if cut >= 0 { r[0..cut] } else { r[..] })
+		l := vfmt::cp(if cut >= 0 { r[cut + 1..r.len] } else { "" })
+		o.append(str("<option value=\"", vfmt::e(v[..])[..], "\" label=\"", vfmt::e(l[..])[..], "\"></option>")[..])
+	page::fill(host, o[..]); SIG.clear()
 ```

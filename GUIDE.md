@@ -221,12 +221,15 @@ All Haven shortcuts (Ctrl+F for search, Shift+Enter for new line, @ for mentions
 
 ### Desktop App Settings
 
-Haven Desktop stores its preferences (mode, server URL, window size) in the standard Electron config location:
+Haven Desktop stores its server list, window size and preferences in one folder:
 
 | OS | Location |
 |----|----------|
-| Windows | `%APPDATA%\haven-desktop\config.json` |
-| Linux | `~/.config/haven-desktop/config.json` |
+| Windows | `%APPDATA%\Haven` |
+| macOS | `~/Library/Application Support/Haven` |
+| Linux | `~/.config/haven-native` |
+
+The folder also holds sign-in tokens and encryption keys. Keep it private. `cache` and `web-cache` inside it are safe to delete.
 
 ### Haven Server Data
 
@@ -238,58 +241,7 @@ Your server data (messages, uploads, config) is stored separately in the Haven d
 
 > **Most users don't need this.** Just download the installer above.
 
-### Prerequisites
-
-- **Node.js** 18+
-- **npm** 9+
-- **C++ Build Tools:**
-  - **Windows:** Visual Studio Build Tools 2019+ with "Desktop development with C++"
-  - **Linux:** `build-essential`, `libpulse-dev`
-
-### Windows — No Terminal
-
-1. Double-click **`Setup.bat`** — installs Node dependencies and builds the native module
-2. Double-click **`Start Haven Desktop.bat`** — launches the app in dev mode
-3. Double-click **`Build Installer.bat`** — creates a distributable `.exe` in `dist/`
-
-### Terminal
-
-```bash
-git clone https://github.com/ancsemi/Haven-Desktop.git
-cd Haven-Desktop
-
-# Install dependencies
-npm install
-
-# Build the native audio addon
-npm run build:native
-
-# Run in dev mode
-npm run dev
-```
-
-### Build Installers
-
-```bash
-# Windows (NSIS one-click installer)
-npm run build:win
-
-# Linux (AppImage + .deb)
-npm run build:linux
-```
-
-Output goes to the `dist/` directory.
-
-### Automated Builds (CI)
-
-Push a version tag to build via GitHub Actions:
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
-
-GitHub Actions builds the Windows `.exe` and Linux `.AppImage` / `.deb`, then publishes them as a GitHub Release.
+Haven Desktop is written in Gold and Helium. Build steps for Linux, Windows and macOS are in the [README](README.md#build). Packaging and release steps follow in the same file.
 
 ---
 
@@ -304,47 +256,12 @@ GitHub Actions builds the Windows `.exe` and Linux `.AppImage` / `.deb`, then pu
 | No sound from per-app capture | Make sure the target app is actually producing audio. Try selecting a different application. |
 | App opens to blank screen | Check that the server is running and reachable at the configured URL. Try clearing settings by deleting the config file (see Configuration above). |
 | Tray icon missing (Linux) | Some desktop environments need an app indicator extension. On GNOME, install `gnome-shell-extension-appindicator`. |
-| Can't build native module | Ensure you have C++ build tools installed. On Windows: `npm install --global --production windows-build-tools`. On Linux: `sudo apt install build-essential libpulse-dev`. |
 
 ---
 
 ## 🏛️ Architecture
 
-```
-Haven-Desktop/
-├── src/
-│   ├── main/
-│   │   ├── main.js             # Electron main process (lifecycle, windows, tray)
-│   │   ├── preload.js          # Welcome window preload (IPC bridge)
-│   │   ├── app-preload.js      # App window preload (per-app audio, screen picker, notifications)
-│   │   ├── server-manager.js   # Detect, start, stop local Haven server
-│   │   └── audio-capture.js    # Native addon loader & manager
-│   └── renderer/
-│       ├── welcome.html        # Welcome / setup screen
-│       ├── welcome.css         # Welcome screen styles
-│       └── welcome.js          # Welcome screen logic
-├── native/
-│   ├── binding.gyp             # Native addon build config
-│   └── src/
-│       ├── addon.cpp           # N-API entry point
-│       ├── audio_capture.h     # Cross-platform interface
-│       ├── win/                # Windows WASAPI process loopback
-│       └── linux/              # Linux PulseAudio capture
-├── assets/                     # App icons
-├── electron-builder.yml        # Installer configuration
-└── package.json
-```
-
-### How Per-App Audio Works
-
-**Windows (WASAPI Process Loopback):**
-Uses `ActivateAudioInterfaceAsync` with `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK` to capture audio exclusively from a target process. The native addon runs in a background thread, captures 48 kHz float32 PCM, and streams it to the renderer via IPC.
-
-**Linux (PulseAudio):**
-Creates a virtual null sink, moves the target application's audio stream to it, records from the sink's monitor, and loops the audio back to the default output so the user still hears it.
-
-**In the Renderer:**
-PCM data arrives via IPC → `AudioWorkletNode` processes it → `MediaStreamDestination` produces a `MediaStreamTrack` → the track replaces the system-loopback audio on the screen-share `MediaStream`. Haven's existing `voice.js` requires zero modifications.
+[ARCHITECTURE.md](ARCHITECTURE.md) maps the page engine, network code, feature modules, stored files and tests.
 
 ---
 

@@ -193,9 +193,9 @@ masked(s const byte[:]) byte[>..]:
 		o.push(s[i]); i += 1
 	o
 preview(content const byte[:]) byte[>..]:
-	text := masked(content)
-	o byte[>..] ~= []
-	lines byte[>..][>..] ~= []
+	text ~= masked(content); o byte[>..] ~= []; lines byte[>..][>..] ~= []
+	open := if content.len >= 200 { find(text[..], "||") } else { -1 }
+	if open >= 0 && find(text[open..text.len], "\n") < 0: text = str(text[0..open], "▒▒▒")
 	a ~= 0
 	for k text.len + 1:
 		if k == text.len || text[k] == '\n':
@@ -215,9 +215,9 @@ preview(content const byte[:]) byte[>..]:
 		else:
 			nm byte[>..] ~= []; u byte[>..] ~= []; z byte[>..] ~= []
 			bare := if starts_with(l, "spoiler-img:") { l[12..l.len] } else { l }
-			alt2 := if nm.len > 0 { nm } else { page::tr("messages.preview_file") }
-			if vfmt::filematch(bare, nm, u, z): part = str("📎 ", alt2[..])
-			else if starts_with(l, "e2e-file:"): part = str("📎 ", page::tr("messages.preview_file")[..])
+			held := vfmt::filematch(bare, nm, u, z); sealed := starts_with(l, "e2e-file:")
+			if sealed: nm = e2e::field(l[9..l.len], "name")
+			if held || sealed: part = str("📎 ", if nm.len > 0 { nm[..] } else { page::tr("messages.preview_file")[..] })
 			else: part = vfmt::cp(l)
 			i += 1
 		if o.len > 0: o.push(' ')

@@ -183,8 +183,12 @@ dock():
 post(a app::App&, url const byte[:]) bool:
 	shut()
 	if DEST[..] != core::destination(a.srv[a.at])[..] || (!starts_with(url, "https://") && !starts_with(url, "http://")): return false
-	if TARGET == 1: thr::post_reply(a.srv[a.at], url); return false
-	if TARGET == 2: dmpip::quick(a.srv[a.at], url); return false
+	if TARGET == 1:
+		if thr::post_reply(a.srv[a.at], url): thr::reply_clear()
+		return false
+	if TARGET == 2:
+		if dmpip::quick(a.srv[a.at], url): dmpip::unreply()
+		return false
 	if a.srv[a.at].fuse:
 		box := page::el("message-input")
 		if box != 0: hin::setvalue(box, url)

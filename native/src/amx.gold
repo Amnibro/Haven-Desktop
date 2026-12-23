@@ -13,6 +13,7 @@ use mem
 use abk
 use adl
 use cty
+use dlist
 use vmsg
 use modals
 use panels
@@ -222,7 +223,6 @@ click(s core::Srv&, n int) bool:
 	if adl::hit(n, b, "admin-giphy-key-save"): giphy(s); return true
 	if adl::hit(n, b, "tag-admin-add-btn"): add(s); return true
 	if adl::hit(n, b, "server-shutdown-btn"): mem::askfor("amxshut|", page::tr("modals.common.confirm")[..], sa("shutdown_confirm")[..], page::tr("modals.common.confirm")[..], false, false, ""); return true
-	if adl::hit(n, b, "transfer-admin-member"): members(s); return false
 	if adl::hit(n, b, "transfer-admin-btn"):
 		if MEM.len > 0: transfer(s)
 		else: PICK = true; members(s)
@@ -290,6 +290,13 @@ step(s core::Srv&):
 		MB = -1
 		MEM.clear()
 		MEM.append(m[..])
+		md json::Doc ~= json::Doc{}; mr, me := json::parse(MEM[..], md); rows byte[>..][>..] ~= []
+		c ~= core::kids(md, json::member(md, mr, "members"))
+		while c >= 0:
+			un := core::gs(md, c, "username"); dn := core::gs(md, c, "displayName")
+			if core::gi(md, c, "id") != s.uid && !core::gb(md, c, "banned"): rows.push(str(un[..], "\t", if dn[..] == un[..] { "" } else { dn[..] }))
+			c = md.nodes[c].next
+		dlist::put("transfer-admin-members", rows)
 		if PICK: PICK = false; transfer(s)
 	r byte[>..] ~= []
 	if reply(s, XQ, r):

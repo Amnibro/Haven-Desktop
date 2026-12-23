@@ -2,7 +2,22 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
-## Local review build
+## Unreleased (v3.2.0)
+
+### Closer to the web client
+
+- **Reply with a GIF or sticker.** The GIF buttons in threads and pop-out chats open the picker again. A GIF or sticker answers the message you chose, then the reply bar closes. The reply bar names pictures and files.
+- **Sign-in page.** Login, registration, account recovery, two-step codes, forced password changes, ban appeals and guest access use the web client's layout, themes and language picker. Invites, robot checks, single sign-on, linked servers, avatar upload, terms and server branding are included.
+- **Forums, threads, search and pins.** Rebuilt to match the original, including message selection, reply banner jumps and reactions inside threads. Lines wrap where Chrome wraps them.
+- **Direct messages.** Read receipts, friend preferences, pop-out chats and the conversation list follow the web client. Encryption dialogs cover key checks, recovery and passphrase changes.
+- **Menus and notices.** Picture menus, message extras, role menus, tags, the attachment bar, the menu bar and the quick switcher match. Notifications, spoken messages, thread news and server notices do too.
+- **Voice and music.** The voice panel, stream tiles, soundboard and music player use the web client's layout.
+- **Server management.** Added personas, user groups, badges, bot accounts, webhooks, Discord bridge and import, channel permissions, member defaults, server updates, restore, templates, the setup wizard and layout editing.
+- **Suggestion lists.** Fields that offer known servers, tags or members now show them while you type.
+- Pickers and cards that float above the page keep the theme's colors.
+- Scroll position holds when messages above change size. State survives a page reload.
+
+### Speed, calls and fixes
 
 - Honor the server's relay-only setting when joining or reconnecting a call. Keep direct addresses out of relay offers and answers. Support UDP TURN endpoints from lists and reject unsupported relay-only configurations.
 - Revalidate cached page, language and layout files at launch. Load management data when Admin opens and cancel pending management requests when switching servers.

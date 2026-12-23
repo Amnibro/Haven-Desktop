@@ -716,4 +716,20 @@ changed(s core::Srv&, n int) bool:
 		dm_mode_set(s,v[..]); render_dm_org(s); return true
 	false
 step(s core::Srv&): sync_templates(s); cm_poll(s)
+tagset(s core::Srv&, id const byte[:], parent const byte[:], out byte[>..][>..]&):
+	seen byte[>..][>..] ~= []
+	add byte[>..][>..] ~= []
+	if id == "cm-tag": for r ROWS: add.push(vfmt::cp(r.tag[..]))
+	else if id == "organize-tag-input": for k org_list(s): add.push(vfmt::cp(s.chans[k].cat[..]))
+	else if id == "dm-organize-tag-input": for i s.chans.len: if s.chans[i].dm: add.push(dm_tag_of(s, s.chans[i].code[..]))
+	else:
+		p := core::find_chan(s, parent)
+		if p >= 0: for i s.chans.len: if s.chans[i].parent == s.chans[p].id: add.push(vfmt::cp(s.chans[i].cat[..]))
+	for t add:
+		l := vfmt::lower(t[..]); dup ~= t.len == 0
+		for x seen: if x[..] == l[..]: dup = true
+		if dup: continue
+		seen.push(l); out.push(vfmt::cp(t[..]))
+		j ~= out.len - 1
+		while j > 0 && vfmt::lower(out[j][..])[..] < vfmt::lower(out[j - 1][..])[..]: swap(out[j], out[j - 1]); j -= 1
 ```

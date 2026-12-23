@@ -508,13 +508,20 @@ EXTRA byte[>..] ~= []
 OWN byte[>..] ~= []
 HOMES ~= dictionary<i32, int>{}
 AFTERS ~= dictionary<i32, int>{}
+trunk() int:
+	h ~= dom::NODES[ROOT].first as int
+	while h != 0 && (dom::NODES[h].tag == 0 || dom::tagname(h) != "html"): h = dom::NODES[h].next as int
+	if h == 0: return ROOT
+	b ~= dom::NODES[h].first as int
+	while b != 0 && (dom::NODES[b].tag == 0 || dom::tagname(b) != "body"): b = dom::NODES[b].next as int
+	if b == 0 { h } else { b }
 lift(g int, left int, edge const byte[:], v int):
 	if g == 0: return
 	if HOMES.get(g as i32, 0) == 0:
 		HOMES.insert(g as i32, dom::NODES[g].up as int)
 		AFTERS.insert(g as i32, dom::NODES[g].next as int)
 		dom::detach(g)
-		dom::before(ROOT, g, 0)
+		dom::before(trunk(), g, 0)
 	setstyle(g, "position", "fixed")
 	setstyle(g, "z-index", "100030")
 	setstyle(g, "left", str(left, "px")[..])

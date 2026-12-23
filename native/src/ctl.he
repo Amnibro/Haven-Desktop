@@ -1,5 +1,6 @@
 namespace ctl
 use adc
+use dlist
 use dmpip
 use prefs
 use rpick
@@ -407,11 +408,7 @@ reply(a app::App&, id int):
 	k := core::find_msg(a.srv[a.at], id)
 	if k < 0: return
 	a.reply = id; a.edit = 0
-	text ~= vfmt::cp(a.srv[a.at].msgs[k].text[..])
-	for i text.len: if text[i] == '\n': text[i] = ' '
-	cut ~= min(text.len, 60)
-	while cut > 0 && cut < text.len && ((text[cut] as int) & 0xc0) == 0x80: cut -= 1
-	preview := str(vfmt::e(text[0..cut])[..], if cut < text.len { "…" } else { "" })
+	text := vmsg::preview(a.srv[a.at].msgs[k].text[..]); brief := vmsg::cut(text[..], 60); preview := vfmt::e(brief[..])
 	bar := page::el("reply-bar")
 	if bar == 0: return
 	page::setstyle(bar, "display", "flex")
@@ -957,6 +954,7 @@ recursive click(a app::App&, n int):
 		if wh != 0: ask(1, num(dom::attrv(wh, "data-msg-id")), page::tr("app.messages.delete_welcome_confirm")[..], "", page::tr("msg_toolbar.delete")[..], true)
 		return
 	if lprev::click(a.srv[a.at], n): return
+	if dlist::click(n): return
 	g := gifpick::click(a, n)
 	if g == 2: unreply(a)
 	if g > 0: return
@@ -1127,6 +1125,7 @@ keys(a app::App&, e gfx::Event) bool:
 	if colorpop::key(kn[..]): return true
 	if selpop::key(kn[..]) || locp::key(kn[..]): return true
 	if suggest::key(kn[..]): return true
+	if dlist::key(kn[..]): return true
 	if gifpick::key(a, kn[..]): return true
 	if vrec::key(a.srv[a.at], kn[..]): return true
 	if cmenu::key(kn[..]): return true
@@ -1177,7 +1176,7 @@ events(a app::App&):
 		else if o.kind == hin::SUBMIT: submit(a, n)
 		else if o.kind == hin::BLUR && cfn::blur(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::CHANGE && (mvm::changed(a.srv[a.at], n) || frm::changed(a.srv[a.at], n) || bdg::changed(a.srv[a.at], n) || sadm::changed(a.srv[a.at], n)): FIX = 3
-		else if o.kind == hin::CHANGE && org::changed(a.srv[a.at], n): FIX = 3
+		else if o.kind == hin::CHANGE && (rail::known(a, n) || org::changed(a.srv[a.at], n)): FIX = 3
 		else if o.kind == hin::CHANGE && vcui::changed(a, n): FIX = 3
 		else if o.kind == hin::CHANGE && mtools::changed(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::CHANGE && prof::changed(a.srv[a.at], n): FIX = 3
@@ -1374,7 +1373,8 @@ tick(a app::App&, g app::Art&, n int) bool:
 		if st.len > 0:
 			if ETARGET == 0: core::say(a.srv[a.at], st[..], a.reply); unreply(a)
 			else if ETARGET == dmpip::input(): dmpip::quick(a.srv[a.at], st[..])
-			else if ETARGET == page::el("thread-input"): thr::post_reply(a.srv[a.at], st[..])
+			else if ETARGET == page::el("thread-input"):
+				if thr::post_reply(a.srv[a.at], st[..]): thr::reply_clear()
 			ETARGET = 0
 		if wheeled || gfx::mouse_down(1): scrolling(a.srv[a.at])
 		if wheeled && modal::MMSG != 0: modal::menu_close()
@@ -1435,7 +1435,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		LASTPOST = clock()
 		land(a)
 		fit()
-		pick::settle(); modal::settle(a.srv[a.at]); cmenu::fit(); thn::step(a.srv[a.at]); thr::step(a.srv[a.at]); gal::step(a.srv[a.at]); sett::step(a.srv[a.at]); eyes::step(); look::step(a.srv[a.at]); nav::step(a.srv[a.at]); tzm::step(a.srv[a.at]); thm::step(a.srv[a.at]); fx::step(a.srv[a.at]); thc::step(a.srv[a.at]); avt::step(a.srv[a.at]); colorpop::step(); for ni a.srv.len { thn::heard(a.srv[ni]); ntf::step(a.srv[ni]); acct::step(a.srv[ni]) }; lprev::step(a.srv[a.at]); xlat::step(a.srv[a.at], a.lang[..]); rpts::step(a.srv[a.at]); bots::step(a.srv[a.at]); avail::step(a.srv[a.at]); packs::step(a.srv[a.at], app::dir()[..]); if packs::ASKED { packs::ASKED = false; ask(70, 0, packs::ASKT[..], packs::ASKB[..], page::tr("modals.common.confirm")[..], false) }; dmpip::step(a.srv[a.at]); if acct::GONE { acct::GONE = false; core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1 }; adm::step(a.srv[a.at]); mem::step(a.srv[a.at]); ctx::step(a.srv[a.at]); abk::step(a.srv[a.at]); alg::step(a.srv[a.at]); mlg::step(a.srv[a.at]); usr::step(a.srv[a.at]); rac::step(a.srv[a.at]); pend(); adt::step(a.srv[a.at]); sdat::step(a.srv[a.at]); mdef::step(a.srv[a.at]); if a.srv[a.at].uid > 0 && RESTORED && view::LNOW[..] != view::laykey(a.srv[a.at])[..] { view::laywear(a.srv[a.at]) }; gifpick::step(a.srv[a.at]); vrec::step(a.srv[a.at]); aplay::step(a.srv[a.at])
+		pick::settle(); modal::settle(a.srv[a.at]); cmenu::fit(); thn::step(a.srv[a.at]); thr::step(a.srv[a.at]); gal::step(a.srv[a.at]); sett::step(a.srv[a.at]); eyes::step(); offer(a); dlist::step(); look::step(a.srv[a.at]); nav::step(a.srv[a.at]); tzm::step(a.srv[a.at]); thm::step(a.srv[a.at]); fx::step(a.srv[a.at]); thc::step(a.srv[a.at]); avt::step(a.srv[a.at]); colorpop::step(); for ni a.srv.len { thn::heard(a.srv[ni]); ntf::step(a.srv[ni]); acct::step(a.srv[ni]) }; lprev::step(a.srv[a.at]); xlat::step(a.srv[a.at], a.lang[..]); rpts::step(a.srv[a.at]); bots::step(a.srv[a.at]); avail::step(a.srv[a.at]); packs::step(a.srv[a.at], app::dir()[..]); if packs::ASKED { packs::ASKED = false; ask(70, 0, packs::ASKT[..], packs::ASKB[..], page::tr("modals.common.confirm")[..], false) }; dmpip::step(a.srv[a.at]); if acct::GONE { acct::GONE = false; core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1 }; adm::step(a.srv[a.at]); mem::step(a.srv[a.at]); ctx::step(a.srv[a.at]); abk::step(a.srv[a.at]); alg::step(a.srv[a.at]); mlg::step(a.srv[a.at]); usr::step(a.srv[a.at]); rac::step(a.srv[a.at]); pend(); adt::step(a.srv[a.at]); sdat::step(a.srv[a.at]); mdef::step(a.srv[a.at]); if a.srv[a.at].uid > 0 && RESTORED && view::LNOW[..] != view::laykey(a.srv[a.at])[..] { view::laywear(a.srv[a.at]) }; gifpick::step(a.srv[a.at]); vrec::step(a.srv[a.at]); aplay::step(a.srv[a.at])
 		if sdat::want(a.srv[a.at]): app::open_url(a.srv[a.at], sdat::OPEN[..])
 		if a.ask == 4 || a.ask == 5 || a.ask == 6:
 			code := a.ask
@@ -1457,3 +1457,18 @@ tick(a app::App&, g app::Art&, n int) bool:
 	if !painted && !moved && ev.len == 0: idle(core::in_call(a.srv[a.at]))
 	painted
 editrow(id int) int: if view::message(id) != 0 { view::message(id) } else if dmpip::message(id) != 0 { dmpip::message(id) } else { thr::row(id) }
+OFFN ~= 0
+offer(a app::App&):
+	n := hin::FOCUSED
+	if n == OFFN: return
+	OFFN = n
+	if n == 0 || !dom::valid(n) || dom::NODES[n].tag == 0 || !dom::hasattr(n, "list"): return
+	id := vfmt::cp(dom::attrv(n, "id")); host := vfmt::cp(dom::attrv(n, "list"))
+	rows byte[>..][>..] ~= []
+	if id == "transfer-admin-member": amx::members(a.srv[a.at]); return
+	if id == "server-url-input":
+		for i a.srv.len:
+			nm := rail::label(a.srv[i])
+			if a.srv[i].base.len > 0: rows.push(str(a.srv[i].base[..], "\t", if nm[..] == a.srv[i].base[..] { "" } else { nm[..] }))
+	else: org::tagset(a.srv[a.at], id[..], chm::CODE[..], rows)
+	dlist::put(host[..], rows)

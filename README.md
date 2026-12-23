@@ -11,6 +11,8 @@ Join your Haven server from Windows, Linux or macOS. The Helium client uses SDL3
 
 ## Layout
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full module map.
+
 - `native/src/*.gold` -> `native/src/*.he`: pure Helium native client (DOM/CSS/layout engine, Vulkan/Metal GPU renderer, Socket.IO & REST transport, E2E encrypted DMs, voice/video/screen share, tray, notifications, single-instance lock, server manager, plugins, and security tests `t_sec.he`).
 - `native/plat/`: minimal platform C ABI shims for macOS (`haven_mac*.{h,c}`) and Windows (`haven_win*.{h,c}`).
 - `res/dist/` & `res/i18n/`: onboarding/welcome markup and message catalogs (`en`, `pt-BR`).

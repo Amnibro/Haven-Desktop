@@ -9,7 +9,7 @@ use hv_css
 use hv_value
 use hv_font
 struct Stop { color u32, pct f32, px f32, auto bool }
-struct Layer { kind byte, shape byte, angle f32, at i32, n i32, url i32, size byte, repeat byte, ok bool, sx value::Len, sy value::Len, posx value::Len, posy value::Len }
+struct Layer { kind byte, shape byte, angle f32, at i32, n i32, url i32, size byte, repeat byte, ok bool, fix bool, sx value::Len, sy value::Len, posx value::Len, posy value::Len }
 struct Shadow { x f32, y f32, blur f32, spread f32, color u32, inset bool }
 struct Xform { tx value::Len, ty value::Len, sx f32, sy f32, rot f32, ox value::Len, oy value::Len, quad i32 = 0 }
 struct Track { kind byte, bk byte, a f32, b f32 }
@@ -81,6 +81,7 @@ UA_END ~= 0
 PSIZE byte[>..] ~= []
 PPOS byte[>..] ~= []
 PREP byte[>..] ~= []
+PATT byte[>..] ~= []
 FONTPHASE ~= 0
 ROOT_SIZE ~= 16.0
 initial() Style:
@@ -532,11 +533,12 @@ longhands(s Style&):
 		if PSIZE.len > 0: sizeone(L, nth(PSIZE[..], i), s.fsize)
 		if PPOS.len > 0: position(nth(PPOS[..], i), s.fsize, L.posx, L.posy)
 		if PREP.len > 0 && L.repeat != 7: L.repeat = rep(nth(PREP[..], i)) as byte
+		if PATT.len > 0: L.fix = nth(PATT[..], i) == "fixed"
 held(box byte[>..]&, v const byte[:]):
 	box.clear()
 	box.append(v)
 forget():
-	PSIZE.clear(); PPOS.clear(); PREP.clear()
+	PSIZE.clear(); PPOS.clear(); PREP.clear(); PATT.clear()
 shadowlist(v const byte[:], fs real, cur u32) int, int:
 	at := SHADOWS.len
 	if v == "none" || v == "initial" || v == "unset": return at, 0
@@ -832,6 +834,7 @@ decls_apply(s Style&, parent Style, key const byte[:], v const byte[:], n int):
 	if key == "background-size": held(PSIZE, v); return
 	if key == "background-position": held(PPOS, v); return
 	if key == "background-repeat": held(PREP, v); return
+	if key == "background-attachment": held(PATT, v); return
 	if key == "width": s.w = value::length(v, fs); return
 	if key == "height": s.h = value::length(v, fs); return
 	if key == "min-width": s.minw = value::length(v, fs); return

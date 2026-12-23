@@ -121,11 +121,7 @@ reply(s core::Srv&, id int):
 	k := index(s, id)
 	if k < 0: return
 	REPLY = id
-	t byte[>..] ~= []; t.append(s.pipm[k].text[..])
-	cut ~= min(t.len, 60)
-	while cut > 0 && cut < t.len && ((t[cut] as int) & 192) == 128: cut -= 1
-	pre byte[>..] ~= []; pre.append(t[0..cut])
-	if t.len > cut: pre.append("…")
+	t := vmsg::preview(s.pipm[k].text[..]); pre := vmsg::cut(t[..], 60)
 	view::show("dm-pip-reply-bar", true, "flex")
 	page::fill(page::el("dm-pip-reply-preview-text"), page::sub(page::t1("thread_runtime.replying_to", "author", vfmt::e(who(s, k)[..])[..])[..], "preview", vfmt::e(pre[..])[..])[..])
 	hin::focus(input(), false)

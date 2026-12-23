@@ -1,0 +1,135 @@
+# Haven Desktop architecture map
+
+Haven Desktop is one native Helium program. It downloads the web client's own HTML, CSS, themes and language files from the Haven server and draws them with its own layout engine on Vulkan or Metal. Behavior that the web client keeps in JavaScript is written in Helium here. There is no browser engine and no JavaScript runtime.
+
+```
+Haven server ──REST / Socket.IO──► core ──► view, thr, dmpip, feature modules ──► hv_dom
+      │                              ▲                                              │
+      └─ app.html, CSS, i18n ─► page │                                 hv_css + hv_style
+                                     │                                              │
+window events ─► hv_input ─► ctl ────┘                    hv_layout ─► hv_paint ─► GPU
+```
+
+## Source rules
+
+- `native/src/*.gold` is the source. `gold build x.gold` writes `x.he`; commit both. Each file is one namespace.
+- A namespace matches its file name except these: `hv_anim` `anim`, `hv_css` `css`, `hv_dom` `dom`, `hv_font` `font`, `hv_img` `img`, `hv_input` `hin`, `hv_keep` `keep`, `hv_layout` `layout`, `hv_paint` `paint`, `hv_style` `style`, `hv_svg` `svg`, `hv_ua` `ua`, `hv_value` `value`, `gifs` `gifpick`, `modals` `modal`, `pickers` `pick`.
+- The entry point is `haven.gold`. `mob_*.gold` belongs to the phone preview and `t_*.gold` to the tests.
+- User-visible text comes from `page::tr("key")`, which reads the server's language files through `lang` and `langs`. `res/i18n` covers the text shown before a server is reachable.
+
+## One frame
+
+`haven::main` opens the window and calls `ctl::tick` until the window closes. Everything runs on that thread. Slow work uses non-blocking sockets that are polled each frame or a child process.
+
+1. `core::pump` reads Socket.IO packets, HTTP replies and call packets for every signed-in server.
+2. `ctl` reads window events. Shortcuts, the lightbox, the theme navigator and recorders get first refusal; `hv_input` handles the rest (hover, focus, selection, editing, scrolling) and queues clicks.
+3. Each feature module gets its `step(s)`. A module compares a generation counter or its own flag before touching the page.
+4. `page::loadstep` advances downloads. `STAGE` moves from -1 (failed) through 0–2 (loading) to 3 (ready).
+5. `page::render` does the least work that is correct: restyle when `dom::DIRTY` is set, lay out when `hin::RELAYOUT` is set, paint when `hin::REPAINT` is set or an animation is due.
+6. `ctl::idle` sleeps until input or the next network check when nothing changed.
+
+Signed-out screens take the `ctl::front` path, which hands the frame to `gate`.
+
+## Page engine
+
+| Module | Role |
+| --- | --- |
+| `hv_dom` | Node table, HTML parser, attributes, class and id lookup. `DIRTY` marks a structural change |
+| `hv_css`, `hv_value`, `hv_ua` | Stylesheet parser, selector index, media queries, `calc`, colors and the default stylesheet |
+| `hv_style` | Cascade, custom properties, computed styles, partial restyles for hover and class changes |
+| `hv_layout`, `hv_font`, `md` | Block, inline, flex, grid, table and positioned layout; line breaking; FreeType and HarfBuzz text |
+| `hv_paint`, `hv_anim`, `shaders/` | Layers, clipping, blur, shadows, gradients, transitions and keyframes drawn as GPU instances |
+| `hv_img`, `hv_svg`, `gif`, `emo` | Picture decoding and budgets, vector icons, GIF frames, color emoji |
+| `hv_input`, `input_hook` | Pointer, focus, selection, editing, IME; global shortcuts on Linux |
+| `hv_keep`, `wfill` | Hold the scroll position while content above it changes size; fit panels to a resized window |
+| `page` | Downloads and caches the page, styles, fonts and pictures; `el`, `tr`, `lift`, `trunk`, `render` |
+| `clips`, `aplay` | Video through an `ffmpeg` child process, voice notes and audio files |
+
+Floating panels attach to `page::trunk()` (the `<body>` node) so they inherit theme colors.
+
+## Network and security
+
+| Module | Role |
+| --- | --- |
+| `core` | `Srv` holds one server's session, channels, messages, members, calls and uploads. Every server event is handled here |
+| `prefs`, `fprefs`, `delivery` | Account preferences, friend preferences, read and delivery rules |
+| `sec_vault` | Certificate pins, protected tokens, `http_open` |
+| `e2e`, `e2ui` | Encrypted direct messages (P-256 with ML-KEM), key storage and the passphrase dialogs |
+| `grp`, `dsa` | Group encryption epochs and ML-DSA signatures |
+| `rtc`, `dtls`, `vpx`, `cam`, `gnm` | WebRTC transport, Opus audio, VP8 video, camera and screen frames, 3D avatar |
+| `dstr`, `safe` | String checks and link safety: blocked hosts, look-alike addresses, spoofed links |
+
+## Screens
+
+| Area | Modules |
+| --- | --- |
+| Shell | `app` (servers, files, pickers on disk), `ctl` (input to action), `shell` (tray, badge, single instance), `dtop` (desktop settings, updater), `dsk` (menu bar, inspector), `rail` (server bar), `nav`, `qsw` |
+| Signed out | `gate` and `eyes` (password reveal): welcome, sign in, register, recovery, two-step codes, invites, captcha, single sign-on, linked servers, bans, terms. `brw` runs a browser window for steps that need one. `wiz` is the first-run setup |
+| Channel | `view` (header, list, history), `vmsg`, `vfmt` and `npv` (message markup and previews), `evt` (joins, bans, timeouts, pins), `mx`, `mdef`, `tstamp`, `lprev`, `lbox`, `pics`, `gal`, `tagp`, `srch`, `mvm`, `rcpt`, `pinp` (pins), `xlat` |
+| Composer | `suggest`, `pickers` (emoji and stickers), `gifs`, `rpick`, `mtools`, `vrec`, `colorpop`, `dlist`, `selpop` |
+| Threads and forums | `thr`, `thn`, `frm` |
+| Direct messages | `dmm`, `dmpip` and `pipbox` (pop-out window), `calls` |
+| Special channels | `cview` (calendar, bracket), `avail`, `dcv` (documents), `cty` (channel types) |
+| Voice | `vcui`, `tiles`, `musui`, `sbx` (soundboard), `snd` |
+| People | `usr`, `pcard`, `prof`, `avt`, `pers`, `bdg`, `ugrp`, `panels` |
+| Settings | `sett`, `sdat`, `look`, `ntf`, `tzm`, `locp` (language picker), `acct`, `modm`, `thm` and `thc` (themes), `ptheme`, `fx`, `fxp` |
+| Channel management | `org`, `chm`, `cfn`, `cmenu`, `ssrv`, `ivl`, `packs` |
+| Administration | `adm`, `adl`, `adc`, `adt`, `mem`, `ctx` (member actions), `roles`, `perm`, `rac`, `rtool`, `alg`, `mlg`, `rpts`, `amx`, `mgr`, `sadm`, `abk`, `extu`, `impd`, `fry` |
+| Bots and plugins | `bots`, `botm`, `bpart` |
+| Plain interface | `app::tick` with `sheet` and `defs`, used by the phone preview and by `HN_OLD=1` |
+
+A feature module usually has the same shape: `click(s, node)` returns true when it owned the click, `changed(s, node)` handles inputs, `step(s)` follows server data, `reset()` clears state on a server or page change.
+
+## Sending a message
+
+1. `ctl::send` reads the composer and handles slash commands and link warnings. `app::tail` sends the text.
+2. Staged files go through `core::flush_att` and the upload queue (`core::up_run`). The destination channel, thread and reply are captured when the send starts, so changing channels cannot redirect it.
+3. Encrypted conversations seal text and files in `core` through `e2e` or `grp` first.
+4. GIFs and stickers use the same reply target as text: `core::say` in a channel, `thr::post_reply` in a thread, `dmpip::quick` in a pop-out. The bar closes after the send.
+5. The server's echo adds the message. `core::caught` marks what has been read.
+
+## Files on disk
+
+The data folder is `~/.config/haven-native` on Linux, `~/Library/Application Support/Haven` on macOS and `%APPDATA%\Haven` on Windows. `--user-data-dir` or `HN_DIR` overrides it.
+
+| File | Content |
+| --- | --- |
+| `servers.json` | Server list and protected sign-in tokens |
+| `settings.json`, `shell.json` | Window, desktop options, welcome choices |
+| `prefs-*` | Account preferences per server |
+| `e2e-*.json` | Encryption keys per account |
+| `cert_pins.json` | Accepted certificates for self-hosted servers |
+| `gif.favs` | Favorite GIFs |
+| `web-cache/`, `cache/` | Page files and pictures, safe to delete |
+
+Tokens and keys stay out of logs, commits and bug reports.
+
+## Platforms and packaging
+
+- Linux builds directly. macOS, Windows and Linux ARM64 compile the emitted C with `native/plat/haven_mac.c` or `native/plat/haven_win.c`, which fill the gaps in the operating system's C interface.
+- `native/plat/haven_gnm.c` builds the optional library behind 3D avatars. See [docs/gnm-v4.md](docs/gnm-v4.md).
+- `tools/pack.gold` builds and signs archives. `tools/haven-release.gold` updates the update feed, Amni OS, AUR and pacman. `tools/haven-runtime.gold` prepares the runtime that returns freed memory to Linux.
+- `packaging/` holds the Arch, AUR and Flathub recipes.
+- Builds and tests run locally.
+
+## Tests
+
+| Test | Covers |
+| --- | --- |
+| `t_parity`, `t_npv`, `t_lines` | Offline checks of page behavior, message previews and line breaking |
+| `t_hv*`, `t_page`, `t_view`, `t_vmsg`, `t_vfmt`, `t_speed` | Page engine, markup and restyle cost |
+| `t_sec`, `t_e2e`, `t_e2f`, `t_grp`, `t_dsa`, `t_seal` | Encryption, key files, path and address guards |
+| `t_dtls`, `t_rtc`, `t_stun`, `t_turn`, `t_voice`, `t_vpx`, `t_cam`, `t_vcall` | Calls |
+| `t_ctl` | Drives the real client from a script in the `CTL` variable: click, type, hover, dump the tree, save a screenshot |
+
+Live tests need a loopback server, a throwaway account and a disposable `HOME`. `testguard` stops them otherwise. Details are in [docs/parity-review.md](docs/parity-review.md).
+
+## Where to start
+
+| Task | Look at |
+| --- | --- |
+| Something looks wrong | Compare the same element in the web client, then `hv_style`, `hv_layout`, `hv_paint` |
+| A button does nothing | `ctl::events`, then the module that owns the button's id |
+| New server event | `core::on_event`, then a generation counter and a `step` |
+| Page fails to load | `page::loadstep`, `web-cache/` |
+| High memory or CPU | `ctl::idle`, `hv_img` budgets, modules that set `dom::DIRTY` each frame |

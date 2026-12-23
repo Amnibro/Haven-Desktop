@@ -512,11 +512,11 @@ lutrow(at int, n int, len real, repeating bool, period f32&) real:
 	(r as real + 0.5) / 128.0
 layers(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, bl real, r float4, ctx int, node int):
 	if s.nlayers <= 0: return
-	ax := x + bl; ay := y + bt
-	aw := w - bl - br; ah := h - bt - bb
 	i ~= s.layers + s.nlayers - 1
 	while i >= s.layers:
 		L := style::LAYERS[i]
+		ax := if L.fix { 0.0 } else { x + bl }; ay := if L.fix { 0.0 } else { y + bt }
+		aw := if L.fix { layout::span() } else { w - bl - br }; ah := if L.fix { layout::VH } else { h - bt - bb }
 		i -= 1
 		lw ~= aw; lh ~= ah
 		if L.size == 3:
@@ -1096,7 +1096,7 @@ scrollbar(b int, x real, y real, ctx int):
 	view := B.h - B.bt - B.bb - B.low
 	content := max(B.sh as real, view)
 	bx := x + B.w - B.br - B.bar
-	track := (if s.strack != 0 { s.strack } else { 0 as u32 }) as u32
+	track := (if s.strack != 0 { s.strack } else if B.node == layout::DOCROOT { if s.scheme == 1 { 0xff121212 as u32 } else { 0xffffffff as u32 } } else { 0 as u32 }) as u32
 	fill(bx, y + B.bt, B.bar, view, zero(), track, ctx)
 	if content <= view + 0.5: return
 	sx, sy := layout::scrolled(b)
