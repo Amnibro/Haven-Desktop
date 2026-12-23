@@ -17,6 +17,7 @@ use hv_layout
 use hv_paint
 use modals
 use ntf
+use ovl
 use page
 use panels
 use pics
@@ -160,6 +161,7 @@ run(a app::App&, act const byte[:]):
 	else if act == "close": gfx::QUIT = true
 	else if act == "update": dtop::ask()
 	else if starts_with(act, "lang:"): speak(act[5..act.len])
+	else if starts_with(act, "ov:"): ovl::act(act[3..act.len])
 	else if act == "show": shell::show(); a.hid = false; a.idle = 3
 	else if act == "home": shell::home(); a.hid = false; a.idle = 3
 	else if act == "keep": a.tray = !a.tray; a.vdirty = true
@@ -336,7 +338,7 @@ tray(a app::App&):
 	row("", str("Haven Desktop v", dtop::VERSION)[..], "", 0, false, true); row("update", dstr::t("menu.checkForUpdates")[..]); row("-", "")
 	row("home", dstr::t("tray.moveToMainScreen")[..]); row("show", dstr::t("tray.show")[..]); row("keep", dstr::t("tray.keepInTray")[..], "", 1, a.tray)
 	if gate::MODE != 1: row(if a.at > 0 { "back" } else { "welcome" }, dstr::t(if a.at > 0 { "tray.backToServer" } else { "tray.changeServer" })[..])
-	row("-", ""); row("sub", dstr::t("menu.language")[..]); tongues(); row("end", ""); row("-", "")
+	row("-", ""); row("sub", dstr::t("voiceOverlay.title")[..]); ovl::menu(); row("end", ""); row("sub", dstr::t("menu.language")[..]); tongues(); row("end", ""); row("-", "")
 	row("", str(if gate::HPID > 0 { "● " } else { "○ " }, dstr::t(if gate::HPID > 0 { "tray.serverRunning" } else { "tray.serverStopped" }))[..], "", 0, false, true); row("-", "")
 	row("quit", dstr::t("tray.quit")[..])
 	shell::arm(ROWS); ROWS = ROWS2
@@ -351,7 +353,7 @@ step(a app::App&):
 	mount()
 	hit := shell::poll()
 	if hit.len > 0: run(a, hit[..])
-	again(a)
+	again(a); ovl::step(a)
 	if clock() - SLOW < 0.25: return
 	SLOW = clock()
 	marks(a); tray(a)

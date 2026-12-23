@@ -7,6 +7,8 @@ use dsk
 use testguard
 use app
 use cap
+use ovl
+use ovw
 use look
 use ntf
 use ctl
@@ -314,6 +316,9 @@ step(s const byte[:]):
 		c := A.srv[A.at].call
 		print("call ", core::in_call(A.srv[A.at]), " mute ", if core::in_call(A.srv[A.at]) { c[0].mute } else { false }, " deaf ", if core::in_call(A.srv[A.at]) { c[0].deaf } else { false })
 	else if verb == "chan": core::enter(A.srv[A.at], arg); run(77)
+	else if verb == "act": dsk::run(A, arg); settle()
+	else if verb == "tray":
+		dsk::ROWS.clear(); ovl::menu(); for r dsk::ROWS: print("ROW ", r.act, " | ", r.label, " | mark ", r.mark, " on ", r.on, " off ", r.off)
 	else if verb == "join":
 		core::call_join(A.srv[A.at], 0.0, false)
 	else if verb == "key": key(arg)
@@ -388,7 +393,7 @@ benchmark():
 	print("BENCH matched ",pass," frames, update us ",(quick*1000000.0/max(pass,1) as real) as int," full paint us ",(slow*1000000.0/max(pass,1) as real) as int," patches ",paint::PATCHED)
 	paint::forget_scene(); hin::REPAINT = true; tick()
 main():
-	for a args() { if a == "--share" { cap::run(); exit(0) } }
+	for a args() { if a == "--share" { cap::run(); exit(0) } if a == "--overlay" { ovw::run(); exit(0) } }
 	testguard::check()
 	app::prepare()
 	A.keep = false; A.srv.push(core::Srv{})

@@ -1636,6 +1636,7 @@ resolve(a int, z int, avail real, row bool):
 struct Cell { box i32, col i32, row i32, span i32 }
 CELLS Cell[>..<] ~= []
 TW f32[>..<] ~= []
+across(c int, s style::Style&) int: j := st(c).jself as int; if j == 9 { 0 } else if j != 0 { j } else { s.jitem as int }
 recursive gridflow(b int, cw real, ch real) real:
 	s := st(b)
 	from, n := ordered(b)
@@ -1735,11 +1736,11 @@ recursive gridflow(b int, cw real, ch real) real:
 			if uniform:
 				d := min(max(1, cs.rowspan as int), rows - r)
 				high := unit * d + rgap * (d - 1)
-				fw := if cs.w.k == value::AUTO && cs.jself == 0 && !rigid(c) { limitw(c, w - BOXES[c].ml - BOXES[c].mr, w) } else { -1.0 }
+				fw := if cs.w.k == value::AUTO && across(c, s) == 0 && !rigid(c) { limitw(c, w - BOXES[c].ml - BOXES[c].mr, w) } else { -1.0 }
 				fh := if cs.h.k == value::AUTO && alignof(c, s) == 0 && !rigid(c) { limith(c, high - BOXES[c].mt - BOXES[c].mb, high) } else { -1.0 }
 				layout(c, w, high, fw, fh, fw < 0.0)
 				continue
-			stretch := cs.w.k == value::AUTO && cs.jself == 0 && !rigid(c)
+			stretch := cs.w.k == value::AUTO && across(c, s) == 0 && !rigid(c)
 			fwc ~= -1.0
 			if stretch: fwc = limitw(c, w - BOXES[c].ml - BOXES[c].mr, w)
 			layout(c, w, -1.0, fwc, -1.0, !stretch)
@@ -1754,6 +1755,10 @@ recursive gridflow(b int, cw real, ch real) real:
 		need ~= (BOXES[c].h + BOXES[c].mt + BOXES[c].mb) as real - rgap * (d - 1)
 		for q r..r + d: need -= tall[q]
 		for q r..r + d: tall[q] += max(0.0, need) / d
+	if !uniform && rows > 1 && ch >= 0.0 && s.ac == 0:
+		used ~= rgap * (rows - 1); grow ~= 0
+		for r rows: used += tall[r]; grow += if s.nrows > r && style::TRACKS[s.rows + r].kind == 1 { 0 } else { 1 }
+		if grow > 0 && used < ch: for r rows: tall[r] += if s.nrows > r && style::TRACKS[s.rows + r].kind == 1 { 0.0 } else { (ch - used) / grow }
 	for r rows:
 		h := tall[r]
 		for k cb..CELLS.len:
@@ -1771,11 +1776,12 @@ recursive gridflow(b int, cw real, ch real) real:
 			high ~= h
 			for q r + 1..min(r + max(1, cs.rowspan as int), rows): high += tall[q] + rgap
 			if !uniform && a == 0 && cs.h.k == value::AUTO && !rigid(c): layout(c, w, high, C.w, limith(c, high - C.mt - C.mb, -1.0), false)
+			if !uniform && cs.h.k != value::AUTO && cs.h.pct != 0.0: layout(c, w, high, C.w, -1.0, false)
 			dy ~= 0.0
 			if a == 1: dy = (high - C.h - C.mt - C.mb) / 2.0
 			if a == 2: dy = high - C.h - C.mt - C.mb
 			dx ~= 0.0
-			j := cs.jself
+			j := across(c, s)
 			if j == 1: dx = (w - C.w - C.ml - C.mr) / 2.0
 			if j == 2: dx = w - C.w - C.ml - C.mr
 			C.x = (P.pl + P.bl + x + C.ml + dx) as f32

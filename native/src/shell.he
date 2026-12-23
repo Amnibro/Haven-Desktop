@@ -90,16 +90,16 @@ arm(rows Row[>..]&):
 	SIG = sig
 	for e TOPS: t_cut(e as uint)
 	TOPS.clear(); ACTS.clear()
-	to ~= MENU as uint
+	to ~= MENU as uint; back uint[>..] ~= []
 	for i rows.len:
 		ACTS.push(str(rows[i].act[..]))
-		if rows[i].act[..] == "end": to = MENU as uint; continue
+		if rows[i].act[..] == "end": to = if back.len > 0 { back.pop() } else { MENU as uint }; continue
 		z := cz(rows[i].label[..]); sub := rows[i].act[..] == "sub"; line := rows[i].act[..] == "-"
 		fl := (if sub { 4 } else if rows[i].mark > 0 { 2 } else { 1 }) | (if rows[i].off { 0x80000000 } else { 0 }) | (if rows[i].on { 0x40000000 } else { 0 })
 		e := t_add(to, -1 as i32, if line { 0 as uint } else { ffi::ptr(z[..]) }, fl as! u32)
 		if e == 0: continue
 		if to == MENU as uint: TOPS.push(e as int)
-		if sub: to = t_sub(e)
+		if sub: back.push(to); to = t_sub(e)
 		else if !line: t_call(e, c_callback(pressed), i as uint)
 poll() byte[>..]:
 	o byte[>..] ~= []

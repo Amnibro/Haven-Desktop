@@ -1,0 +1,196 @@
+into ovw.he
+lang he
+namespace ovw
+use std, os, ffi, gfx, json
+
+```he
+use cap
+use core
+use hv_anim
+use hv_css
+use hv_dom
+use hv_input
+use hv_paint
+use hv_ua
+use modals
+use page
+use proc
+use shr
+use vfmt
+use vmsg
+use hv_img
+extern "libSDL3.so.0" {
+	ow_init(what u32) bool = "SDL_InitSubSystem";
+	ow_hint(k uint, v uint) bool = "SDL_SetHint";
+	ow_bare(k uint) bool = "SDL_ResetHint";
+	ow_win(t uint, w i32, h i32, how uint) uint = "SDL_CreateWindow";
+	ow_drop(w uint) = "SDL_DestroyWindow";
+	ow_show(w uint) bool = "SDL_ShowWindow";
+	ow_spot(w uint, x uint, y uint) bool = "SDL_GetWindowPosition";
+	ow_mouse(x uint, y uint) u32 = "SDL_GetGlobalMouseState";
+	ow_place(w uint, x i32, y i32) bool = "SDL_SetWindowPosition";
+	ow_main() u32 = "SDL_GetPrimaryDisplay";
+	ow_on(w uint) u32 = "SDL_GetDisplayForWindow";
+	ow_list(n uint) uint = "SDL_GetDisplays";
+	ow_free(p uint) = "SDL_free";
+	ow_area(d u32, r uint) bool = "SDL_GetDisplayUsableBounds";
+	ow_zoom(d u32) f32 = "SDL_GetDisplayContentScale";
+	ow_face(w uint) uint = "SDL_GetWindowSurface";
+	ow_turn(w i32, h i32, sf u32, src uint, sp i32, df u32, dst uint, dp i32) bool = "SDL_ConvertPixels";
+	ow_push(w uint) bool = "SDL_UpdateWindowSurface";
+	ow_props(w uint) u32 = "SDL_GetWindowProperties";
+	ow_ptr(p u32, k uint, d uint) uint = "SDL_GetPointerProperty";
+	ow_num(p u32, k uint, d int) int = "SDL_GetNumberProperty";
+	ow_hit(w uint, f uint, u uint) bool = "SDL_SetWindowHitTest";
+	ow_watch(f uint, u uint) bool = "SDL_AddEventWatch";
+	ow_blank(w i32, h i32, f u32) uint = "SDL_CreateSurface";
+	ow_shape(w uint, s uint) bool = "SDL_SetWindowShape";
+	ow_loose(s uint) = "SDL_DestroySurface";
+}
+extern "libX11.so.6?" {
+	x_atom(d uint, k uint, only i32) uint = "XInternAtom";
+	x_prop(d uint, w uint, k uint, t uint, f i32, m i32, b uint, n i32) i32 = "XChangeProperty";
+	x_flush(d uint) i32 = "XFlush";
+}
+extern "libXext.so.6?" {
+	x_shape(d uint, w uint, k i32, x i32, y i32, r uint, n i32, op i32, ord i32) = "XShapeCombineRectangles";
+}
+struct Row { id byte[>..] = [], n int = 0, seen real = 0.0, look byte[>..] = [] }
+WIDTH := 340
+HEIGHT := 620
+STAY := 12.0
+W uint ~= 0 as uint; HOLD ~= false; GX ~= 0; GY ~= 0; SC ~= 1.0; WX ~= 0; WY ~= 0; SET ~= false; EDIT ~= false; ONLY ~= false; TALKS ~= true; HINT byte[>..] ~= []; MOVED ~= 0.0; STALE ~= false; TICK ~= 0.0; SR ~= -1; PRIMED byte[>..] ~= []; D json::Doc ~= json::Doc{}; USERS Row[>..] ~= []; NOTES Row[>..] ~= []
+HTML := "<!doctype html><html lang=\"en\"><head></head><body><div id=\"root\"><div id=\"edit-bar\"><span id=\"edit-hint\"></span><button id=\"done\" type=\"button\"></button></div><div id=\"header\"></div><div id=\"users\"></div><div id=\"messages\"></div><div id=\"hint\"></div></div></body></html>"
+CSS := ":root{--accent:#7c5cfc;--talk:#43d17a;--pill:rgba(16,17,28,.78);--pill-talk:rgba(18,30,24,.86);--text:#f3f2ff;--muted:#ff6b6b;--scale:1}*{box-sizing:border-box}html,body{margin:0;background:transparent;overflow:hidden;font:600 calc(14px * var(--scale)) / 1.25 -apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,\"Noto Sans\",sans-serif;color:var(--text);user-select:none}#root{position:absolute;inset:0;padding:10px;display:flex;flex-direction:column;align-items:flex-start;gap:calc(5px * var(--scale));border:2px dashed transparent;border-radius:12px}body.right #root{align-items:flex-end}body.editing #root{border-color:var(--accent);background:rgba(124,92,252,.14)}#edit-bar{display:none;width:100%;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;background:var(--accent);font-size:13px}body.editing #edit-bar{display:flex}#edit-bar button{font:inherit;color:var(--accent);background:#fff;border:0;border-radius:6px;padding:3px 12px;cursor:pointer}#header{display:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.78em;letter-spacing:.04em;text-transform:uppercase;color:rgba(243,242,255,.85);padding:2px 10px;border-radius:999px;background:var(--pill)}#header.show{display:block}#users,#messages{display:flex;flex-direction:column;align-items:inherit;gap:calc(5px * var(--scale));width:100%}.user{display:flex;align-items:center;gap:calc(8px * var(--scale));max-width:100%;padding:calc(3px * var(--scale)) calc(12px * var(--scale)) calc(3px * var(--scale)) calc(3px * var(--scale));border-radius:999px;background:var(--pill);opacity:.72;transition:opacity 120ms ease,background 120ms ease}body.right .user{flex-direction:row-reverse;padding:calc(3px * var(--scale)) calc(3px * var(--scale)) calc(3px * var(--scale)) calc(12px * var(--scale))}.user.talking{opacity:1;background:var(--pill-talk)}.avatar{flex:none;width:calc(30px * var(--scale));height:calc(30px * var(--scale));border-radius:50%;display:grid;place-items:center;font-size:.9em;background:var(--c,#5b5f7a);box-shadow:0 0 0 2px transparent;transition:box-shadow 100ms ease}.avatar img{width:100%;height:calc(30px * var(--scale));border-radius:50%;object-fit:cover}.user.talking .avatar{box-shadow:0 0 0 2px var(--talk),0 0 10px 2px rgba(67,209,122,.55)}.name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(200px * var(--scale));text-shadow:0 1px 2px rgba(0,0,0,.6)}.bot{flex:none;font-size:.68em;padding:1px 4px;border-radius:4px;background:var(--accent)}.icons{display:flex;gap:3px;flex:none}.icons svg{width:1em;height:1em;fill:var(--muted)}.msg{max-width:100%;padding:calc(5px * var(--scale)) calc(10px * var(--scale));border-radius:10px;border-left:3px solid var(--accent);background:var(--pill);font-weight:500;font-size:.92em;overflow-wrap:anywhere;transition:opacity 600ms ease}body.right .msg{border-left:0;border-right:3px solid var(--accent);text-align:right}.msg .who{font-weight:700;color:var(--c,#c9c2ff)}.msg .body{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.msg.fading{opacity:0}#hint{display:none;font-weight:500;font-size:.85em;padding:6px 10px;border-radius:8px;background:var(--pill)}body.editing #hint.show{display:block}"
+QUIET := "<svg viewBox=\"0 0 24 24\"><path d=\"M19 11a7 7 0 0 1-1.1 3.8l-1.5-1.5c.4-.7.6-1.5.6-2.3h2zM15 11V5a3 3 0 0 0-5.9-.8L15 10.1V11zM4.3 3 3 4.3l6 6V11a3 3 0 0 0 4.4 2.6l1.6 1.6A5 5 0 0 1 7 11H5a7 7 0 0 0 6 6.9V21h2v-3.1c1-.1 1.9-.5 2.7-1l3.9 4 1.4-1.3L4.3 3z\"></path></svg>"
+DEAF := "<svg viewBox=\"0 0 24 24\"><path d=\"M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 0 1 11.8-5.1l1.4-1.4A9 9 0 0 0 12 3zm7.9 4.5-1.5 1.5c.4.9.6 1.9.6 3v1h-3v8h3a2 2 0 0 0 2-2v-7c0-1.6-.4-3.1-1.1-4.5zM2.7 2 1.3 3.4l19.3 19.3 1.4-1.4L2.7 2z\"></path></svg>"
+cz(s const byte[:]) byte[>..]: o byte[>..] ~= []; o.append(s); o.push(0); o
+hint(k const byte[:], v const byte[:]): a := cz(k); b := cz(v); if v.len > 0 { ow_hint(ffi::ptr(a[..]), ffi::ptr(b[..])) } else { ow_bare(ffi::ptr(a[..])) }
+sg(b const byte[:], i int) int: v := shr::le(b, i); if v > 0x7fffffff { v - 0x100000000 } else { v }
+wide() int: (WIDTH as real * SC + 0.5) as int
+tall() int: (HEIGHT as real * SC + 0.5) as int
+area(d int) int4: b byte[16] ~= [0; 16]; ow_area(d as! u32, ffi::ptr(b[..])); int4{sg(b[..], 0) as i32, sg(b[..], 4) as i32, sg(b[..], 8) as i32, sg(b[..], 12) as i32}
+spot():
+	b byte[8] ~= [0; 8]; at := ffi::ptr(b[..])
+	if W != 0 as uint && ow_spot(W, at, at + 4 as uint): WX = sg(b[..], 0); WY = sg(b[..], 4)
+corner(k int):
+	a := area(if W != 0 as uint { ow_on(W) } else { ow_main() }); m := (24.0 * SC + 0.5) as int
+	WX = if (k & 1) == 1 { a.x as int + a.z as int - wide() - m } else { a.x as int + m }
+	WY = if k > 1 { a.y as int + a.w as int - tall() - m } else { a.y as int + m }
+home():
+	nb byte[4] ~= [0; 4]; l := ow_list(ffi::ptr(nb[..])); ids byte[>..] ~= []; ids.resize(shr::le(nb[..], 0) * 4, 0); seen ~= false
+	if l != 0: ffi::read(l, ids[..]); ow_free(l)
+	for i ids.len / 4: a := area(shr::le(ids[..], i * 4)); seen = seen || WX + 10 >= a.x as int && WY + 10 >= a.y as int && WX + 10 < a.x as int + a.z as int && WY + 10 < a.y as int + a.w as int
+	if !SET || !seen: corner(0)
+inside(x real, y real) bool: r := modal::rectof(page::el("done")); x >= r[0] && y >= r[1] && x < r[2] && y < r[3]
+grip(w uint, p uint, u uint) i32: b byte[8] ~= [0; 8]; ffi::read(p, b[..]); (if inside(sg(b[..], 0) as real / SC, sg(b[..], 4) as real / SC) { 0 } else { 1 }) as i32
+seen(u uint, e uint) i32: b byte[4] ~= [0; 4]; ffi::read(e, b[..]); STALE = STALE || shr::le(b[..], 0) == 516; 1 as i32
+through():
+	p := ow_props(W); kd := cz("SDL.window.x11.display"); kw := cz("SDL.window.x11.window"); d := ow_ptr(p as! u32, ffi::ptr(kd[..]), 0 as uint); w := ow_num(p as! u32, ffi::ptr(kw[..]), 0)
+	if d != 0 && w != 0:
+		all byte[8] ~= [255, 255, 255, 255, 0, 0, 0, 0]; k := cz("_NET_WM_DESKTOP"); kt := cz("_NET_WM_WINDOW_TYPE"); kn := cz("_NET_WM_WINDOW_TYPE_NOTIFICATION"); kind byte[8] ~= [0; 8]; at := x_atom(d, ffi::ptr(kn[..]), 0 as i32)
+		for i 8 { kind[i] = ((at >> ((i * 8) as uint)) & 255 as uint) as! byte }
+		x_prop(d, w as uint, x_atom(d, ffi::ptr(k[..]), 0 as i32), 6 as uint, 32 as i32, 0 as i32, ffi::ptr(all[..]), 1 as i32)
+		if !EDIT: x_prop(d, w as uint, x_atom(d, ffi::ptr(kt[..]), 0 as i32), 4 as uint, 32 as i32, 0 as i32, ffi::ptr(kind[..]), 1 as i32); x_shape(d, w as uint, 2 as i32, 0 as i32, 0 as i32, 0 as uint, 0 as i32, 0 as i32, 0 as i32)
+		x_flush(d)
+	else if !EDIT && os_kind() == 0: s := ow_blank(wide() as i32, tall() as i32, 0x16362004 as! u32); ow_shape(W, s); ow_loose(s)
+open():
+	if W != 0 as uint: spot(); ow_drop(W); W = 0 as uint
+	else: home()
+	t := cz("Haven Voice Overlay"); W = ow_win(ffi::ptr(t[..]), wide() as i32, tall() as i32, (0x40032018 | (if EDIT { 0 } else { 0x80000000 })) as uint)
+	if W == 0 as uint: cap::OPEN = false; return
+	ow_place(W, WX as i32, WY as i32); through()
+	if EDIT && loose(): ow_hit(W, c_callback(grip), 0 as uint)
+	blit(); ow_show(W); through(); ow_place(W, WX as i32, WY as i32); MOVED = 0.0; STALE = true
+blit():
+	px := gfx::read_pixels(gfx::screen()); f := ow_face(W); h byte[32] ~= [0; 32]
+	if f == 0: return
+	ffi::read(f, h[..]); k := shr::le(h[..], 4); w := shr::le(h[..], 8); t := shr::le(h[..], 12); at := (shr::le(h[..], 24) | (shr::le(h[..], 28) << 32)) as uint
+	to := if k == 0x16161804 { 0x16362004 } else if k == 0x16561804 { 0x16762004 } else { k }
+	ow_turn(min(w, wide()) as i32, min(t, tall()) as i32, 0x16762004 as! u32, ffi::ptr(px[..]), (wide() * 4) as i32, to as! u32, at, shr::le(h[..], 16) as i32); ow_push(W); STALE = false
+row(l Row[>..]&, id const byte[:]) int:
+	for i l.len: if l[i].id[..] == id: return i
+	-1
+face(u int) byte[>..]:
+	name := core::gs(D, u, "name"); c := core::gs(D, u, "color"); pic := core::gs(D, u, "avatar"); b byte[>..] ~= []; url := str("file:", pic)
+	ok := pic.len > 0 && (img::known(dom::atom(url[..])) || read_file(pic[..], b) && img::admit(url[..], b[..]))
+	str("<div class=\"avatar\"", if c.len > 0 { str(" style=\"--c:", vfmt::e(c[..]), "\"") } else { str("") }, ">", if ok { str("<img alt=\"\" src=\"", vfmt::e(url[..]), "\">") } else { vfmt::e(vmsg::initial(name[..])[..]) }, "</div><div class=\"name\">", vfmt::e(name[..]), "</div>", if core::gb(D, u, "bot") { "<span class=\"bot\">BOT</span>" } else { "" }, "<div class=\"icons\">", if core::gb(D, u, "muted") { QUIET } else { "" }, if core::gb(D, u, "deafened") { DEAF } else { "" }, "</div>")
+people():
+	box := page::el("users"); u ~= if SR >= 0 { core::kids(D, json::member(D, SR, "users")) } else { -1 }; at ~= dom::NODES[box].first as int; kept int[>..] ~= []
+	while u >= 0:
+		me := u; talk := core::gb(D, me, "talking"); u = D.nodes[me].next as int
+		if ONLY && !talk: continue
+		id := core::gs(D, me, "id"); k ~= row(USERS, id[..])
+		if k < 0: n := dom::element("div"); dom::setattr(n, "class", "user"); USERS.push(Row{id: id, n: n}); k = USERS.len - 1
+		n := USERS[k].n; kept.push(n)
+		if at == n: at = dom::NODES[n].next as int
+		else: dom::detach(n); dom::before(box, n, at)
+		h := face(me); if USERS[k].look[..] != h[..]: USERS[k].look = copy(h); page::fill(n, h[..])
+		page::cls(n, "talking", talk)
+	i ~= USERS.len
+	while i > 0:
+		i -= 1; stay ~= false
+		for k kept: stay = stay || k == USERS[i].n
+		if !stay: dom::drop(USERS[i].n); remove_at(USERS, i)
+	page::text(page::el("header"), (if SR >= 0 { str("🔊 ", core::gs(D, SR, "channel")) } else { str("") })[..])
+	page::cls(page::el("header"), "show", SR >= 0 && (kept.len > 0 || EDIT))
+	page::text(page::el("hint"), if SR >= 0 { "" } else { HINT[..] }); page::cls(page::el("hint"), "show", SR < 0)
+notes(now real):
+	box := page::el("messages"); live int[>..] ~= []; m ~= if SR >= 0 && TALKS { core::kids(D, json::member(D, SR, "messages")) } else { -1 }
+	if SR >= 0 && TALKS:
+		key := core::gs(D, SR, "key"); old := PRIMED[..] != key[..]; PRIMED = copy(key)
+		while m >= 0:
+			id := str(key, "#", core::gi(D, m, "seq")); k ~= row(NOTES, id[..]); c := core::gs(D, m, "color")
+			if k < 0: NOTES.push(Row{id: id, seen: if old { now - STAY } else { now }, look: str("<div class=\"who\"", if c.len > 0 { str(" style=\"--c:", vfmt::e(c[..]), "\"") } else { str("") }, ">", vfmt::e(core::gs(D, m, "name")[..]), "</div><div class=\"body\">", vfmt::e(core::gs(D, m, "content")[..]), "</div>")}); k = NOTES.len - 1
+			if now - NOTES[k].seen < STAY: live.push(k)
+			m = D.nodes[m].next as int
+	while live.len > 4: remove_at(live, 0)
+	for i NOTES.len:
+		on ~= false; for k live: on = on || k == i
+		if !on && NOTES[i].n != 0: dom::drop(NOTES[i].n); NOTES[i].n = 0
+		if on && NOTES[i].n == 0: n := dom::element("div"); dom::setattr(n, "class", "msg"); dom::attach(box, n); NOTES[i].n = n; h := copy(NOTES[i].look); page::fill(n, h[..])
+		if on: page::cls(NOTES[i].n, "fading", now - NOTES[i].seen > STAY - 0.7)
+	while NOTES.len > 200 && NOTES[0].n == 0: remove_at(NOTES, 0)
+side(): a := area(ow_on(W)); page::cls(body(), "right", WX + wide() / 2 > a.x as int + a.z as int / 2)
+body() int: dom::NODES[page::el("root")].up as int
+order(l const byte[:]):
+	p := split(l, '\t' as byte); c := p[0]
+	if c == "quit": cap::OPEN = false
+	if c == "at" && p.len > 2: x, xk := parse_int(p[1]); y, yk := parse_int(p[2]); if xk && yk { WX = x; WY = y; SET = true }
+	if c == "snap" && p.len > 1 && W != 0 as uint: k, ok := parse_int(p[1]); corner(k); ow_place(W, WX as i32, WY as i32); cap::tell('M', WX, WY, ""); MOVED = 0.0; side()
+	if c == "view" && p.len > 8:
+		swap := W == 0 as uint || (p[5] == "1") != EDIT; ONLY = p[1] == "1"; TALKS = p[2] == "1"; EDIT = p[5] == "1"; HINT = str(p[8])
+		page::setstyle(dom::NODES[body()].up as int, "--scale", p[3]); page::setstyle(body(), "opacity", p[4]); page::cls(body(), "editing", EDIT)
+		page::text(page::el("edit-hint"), p[6]); page::text(page::el("done"), p[7]); people(); notes(clock()); dom::DIRTY = 1
+		if swap: held := W != 0 as uint; page::render(); open(); side(); if held { cap::tell('M', WX, WY, "") }
+	if c == "state": D = json::Doc{}; r, e := json::parse(l[6..l.len], D); SR = if r >= 0 && json::kind(D, r) == json::K_OBJ { r } else { -1 }; people(); notes(clock())
+loose() bool: os_kind() == 0 && proc::get_env("DISPLAY").len == 0
+whole(u int) int: e := ((u >> 23) & 255) - 150; m := (u & 0x7fffff) | 0x800000; v := if e >= 0 { m << min(e, 24) } else if e < -24 { 0 } else { m >> (0 - e) }; if (u >> 31) != 0 { 0 - v } else { v }
+mouse() int, int: b byte[8] ~= [0; 8]; at := ffi::ptr(b[..]); ow_mouse(at, at + 4 as uint); return whole(shr::le(b[..], 0)), whole(shr::le(b[..], 4))
+input():
+	gfx::frame()
+	for e gfx::events():
+		if EDIT && e.kind == gfx::EVENT_MOUSE_BUTTON && e.down && !inside(e.x as real / SC, e.y as real / SC): x, y := mouse(); HOLD = !loose(); GX = x - WX; GY = y - WY
+		if EDIT && (e.kind == gfx::EVENT_MOUSE_BUTTON && !e.down && !HOLD && inside(e.x as real / SC, e.y as real / SC) || e.kind == gfx::EVENT_KEY && e.down && (e.scancode == 40 || e.scancode == 41 || e.scancode == 88)): cap::tell('D', 0, 0, "")
+		if e.kind == gfx::EVENT_MOUSE_BUTTON && !e.down: HOLD = false
+	if HOLD && EDIT: x, y := mouse(); if x - GX != WX || y - GY != WY { ow_place(W, (x - GX) as i32, (y - GY) as i32) }
+	if gfx::QUIT: gfx::QUIT = false; cap::tell('D', 0, 0, "")
+moves(now real):
+	x := WX; y := WY; spot()
+	if x != WX || y != WY: MOVED = now + 0.3
+	if MOVED > 0.0 && now >= MOVED: MOVED = 0.0; side(); if EDIT { cap::tell('M', WX, WY, "") }
+run():
+	cap::soft(); if os_kind() == 0 && proc::get_env("DISPLAY").len > 0: proc::set_env("SDL_VIDEO_DRIVER", "x11", true)
+	hint("SDL_FRAMEBUFFER_ACCELERATION", "0"); ow_init(32 as! u32); z := ow_zoom(ow_main() as! u32) as real; SC = if z >= 1.0 && z <= 4.0 { z } else { 1.0 }
+	if !gfx::open_headless(wide(), tall()): return
+	paint::SHEER = true; ow_watch(c_callback(seen), 0 as uint); page::begin(SC); ua::load(); css::sheet(CSS); page::ROOT = dom::document(HTML); page::STAGE = 3; css::viewport(WIDTH as real, HEIGHT as real); dom::DIRTY = 1
+	while cap::OPEN:
+		got := cap::lines(); for l got: order(l[..])
+		cap::flush()
+		if W != 0 as uint:
+			input(); now := clock(); moves(now)
+			if now >= TICK: TICK = now + 0.5; notes(now)
+			if page::render() || STALE: blit()
+		sleep_ms(if anim::FINITE { 7 } else { 30 })
+	gfx::close()
+```

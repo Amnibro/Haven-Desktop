@@ -21,6 +21,7 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - **Voice and music.** The voice panel, stream tiles, soundboard and music player use the web client's layout.
 - **Call settings.** Test your microphone and camera under Settings → Voice & video, with a live level meter and an option to hear yourself. Choose the input, output, camera and camera quality before or during a call. Noise reduction offers a gate or AI suppression, matched to the web client. Screen share resolution, frame rate and bitrate are saved here too.
 - **Sharing your screen.** The original share dialog is back: choose silence, all sound except Haven or a single app, then pick the screen or window in your system's own chooser. Your tile previews what others see and names the sound being shared. Backing out shows a notice.
+- **Voice overlay.** A small see-through window above your games shows who is in the call, who is talking or muted and the latest chat messages. Clicks pass through it. Turn it on from the tray menu, then drag it anywhere or snap it to a corner and pick its size and opacity. Available on Linux.
 - **Calls on weak connections.** Camera and screen pictures shrink and sharpen with the line instead of freezing. Lost pieces are sent again, and a viewer who falls behind gets a fresh picture at once. Each viewer receives the size that suits their own connection. Video works in both directions with the web client when either side starts it.
 - **Server management.** Added personas, user groups, badges, bot accounts, webhooks, Discord bridge and import, channel permissions, member defaults, server updates, restore, templates, the setup wizard and layout editing.
 - **Member administration.** Clean up many accounts at once with filters, a preview and a confirmation. Handing the server to someone else asks for an authenticator code when you sign in through SSO, and shows why a transfer was refused.
@@ -35,6 +36,7 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - Scale, convert and encode shared screens in a separate helper process, so the window stays responsive while you share. The helper carries the sound of the whole computer or one app and leaves Haven's own sound out.
 - Move a call to the next microphone or speaker when the current one is unplugged. Turn the camera off when it is unplugged, and say so when your chosen camera is missing.
 - Keep saved choices when a menu refreshes itself. A camera that was unplugged stays your choice for next time.
+- Center items across a grid cell, share spare height between grid rows and read line heights written with spaces.
 - Center wrapped rows inside a minimum height and size drop-down menus as Chrome does.
 - Redraw animated names only when their next step is due.
 - Shortened text backs up a word when the dots don't fit. Escape clears the member search and the × keeps the cursor in the box.

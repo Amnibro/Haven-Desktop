@@ -65,6 +65,7 @@ Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the ce
 | `grp`, `dsa` | Group encryption epochs and ML-DSA signatures |
 | `rtc`, `dtls`, `vpx`, `cam`, `gnm` | WebRTC transport, Opus audio, VP8 video, camera and screen frames, 3D avatar. `rtc::watch` replaces a lost microphone or speaker; `cam::gone` reports a lost camera |
 | `pkr`, `shr`, `cap`, `ptl`, `pwc` | Screen share. `pkr` is the share dialog. `shr` starts the helper process and feeds its pictures and sound to the call. `cap` is the helper: it scales, encodes and paces up to two sizes. `ptl` asks the Linux desktop portal for a screen; `pwc` reads the picture and app sound from PipeWire |
+| `ovl`, `ovw` | Voice overlay. `ovl` runs in the app: the tray menu, its settings and a report of the call every 0.15 s when something changed. `ovw` is a second helper process (`--overlay`): it draws the overlay page with the same page engine and copies it to a transparent, click-through window |
 | `mic` | Microphone chain: echo removal, noise gate or AI suppression (weights in `rnnoise.bin`), level meter |
 | `dstr`, `safe` | String checks and link safety: blocked hosts, look-alike addresses, spoofed links |
 

@@ -1,0 +1,140 @@
+into ovl.he
+lang he
+namespace ovl
+use std, os, json
+
+```he
+use app
+use core
+use dsk
+use dstr
+use dtop
+use gate
+use hv_img
+use hv_layout
+use page
+use proc
+use shell
+use shr
+use usr
+use vfmt
+use vmsg
+C shr::Cast ~= shr::Cast{}
+EDIT ~= false
+SEEN byte[>..] ~= []
+LAST byte[>..] ~= []
+DUE ~= 0.0
+BACK ~= 0.0
+SEQ ~= 0
+NEWS core::Heard[>..] ~= []
+SIZES := ["0.85", "1", "1.2", "1.4"]
+LEVELS := ["1", "0.85", "0.7", "0.5"]
+set(i int, v const byte[:]): dtop::load(); dtop::CFG[i] = str(v); dtop::save()
+bound() bool: os_kind() == 0 && proc::get_env("WAYLAND_DISPLAY").len > 0 && proc::get_env("DISPLAY").len == 0
+menu():
+	on := dtop::flag(16)
+	dsk::row("ov:show", dstr::t("voiceOverlay.show")[..], "", 1, on)
+	if bound(): dsk::row("", dstr::t("voiceOverlay.waylandNote")[..], "", 0, false, true)
+	dsk::row("-", ""); dsk::row("ov:move", dstr::t("voiceOverlay.move")[..], "", 1, EDIT, !on)
+	dsk::row("sub", dstr::t("voiceOverlay.corner")[..], "", 0, false, !on)
+	for k, i ["topLeft", "topRight", "bottomLeft", "bottomRight"]: dsk::row(str("ov:at:", i)[..], dstr::t(str("voiceOverlay.corner.", k)[..])[..])
+	dsk::row("end", ""); dsk::row("-", "")
+	dsk::row("ov:only", dstr::t("voiceOverlay.onlySpeaking")[..], "", 1, dtop::flag(19)); dsk::row("ov:msgs", dstr::t("voiceOverlay.showMessages")[..], "", 1, dtop::flag(20))
+	dsk::row("sub", dstr::t("voiceOverlay.size")[..])
+	for k, i ["small", "normal", "large", "extraLarge"]: dsk::row(str("ov:size:", SIZES[i])[..], dstr::t(str("voiceOverlay.size.", k)[..])[..], "", 2, dtop::CFG[21][..] == SIZES[i])
+	dsk::row("end", ""); dsk::row("sub", dstr::t("voiceOverlay.opacity")[..])
+	for k, i ["100%", "85%", "70%", "50%"]: dsk::row(str("ov:fade:", LEVELS[i])[..], k, "", 2, dtop::CFG[22][..] == LEVELS[i])
+	dsk::row("end", "")
+act(a const byte[:]):
+	if a == "show": set(16, if dtop::flag(16) { "0" } else { "1" })
+	if a == "only": set(19, if dtop::flag(19) { "0" } else { "1" })
+	if a == "msgs": set(20, if dtop::flag(20) { "0" } else { "1" })
+	if a == "move" && C.p != 0: EDIT = !EDIT
+	if starts_with(a, "at:") && C.p != 0: shr::say(C, str("snap\t", a[3..a.len])[..])
+	if starts_with(a, "size:"): set(21, a[5..a.len])
+	if starts_with(a, "fade:"): set(22, a[5..a.len])
+	BACK = 0.0; DUE = 0.0
+view() byte[>..]:
+	z := dtop::CFG[21][..]; f := dtop::CFG[22][..]
+	str("view\t", dtop::CFG[19], "\t", dtop::CFG[20], "\t", if find(SIZES[..], z) >= 0 { z } else { "1" }, "\t", if find(LEVELS[..], f) >= 0 { f } else { "1" }, "\t", if EDIT { "1" } else { "0" }, "\t", dstr::t("voiceOverlay.dragHint"), "\t", dstr::t("voiceOverlay.done"), "\t", dstr::t("voiceOverlay.idle"))
+cut(s const byte[:], most int) byte[>..]:
+	n ~= 0
+	for i s.len:
+		if ((s[i] as int) & 192) != 128: n += 1
+		if n > most: return str(s[..i])
+	str(s)
+emo(t const byte[:]) int:
+	from := if starts_with(t, "<a:") { 3 } else if starts_with(t, "<:") { 2 } else { 0 }; i ~= from
+	while from > 0 && i < t.len && (layout::alnum(t[i] as int) || t[i] == '_'): i += 1
+	z ~= i + 1
+	if from == 0 || i - from < 2 || i - from > 32 || i >= t.len || t[i] != ':': return 0
+	while z < t.len && t[z] >= '0' && t[z] <= '9': z += 1
+	if z < t.len && t[z] == '>' && z - i - 1 >= 15 && z - i - 1 <= 25 { z + 1 } else { 0 }
+plain(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < t.len:
+		e := if i + 1 < t.len && t[i..i + 2] == "||" { find(t[i + 2..t.len], "||") } else { -1 }; z := if t[i] == '<' { emo(t[i..t.len]) } else { 0 }
+		if e >= 0: o.append("▒▒▒"); i += e + 4
+		else if z > 0: at := i + (if t[i + 1] == 'a' { 2 } else { 1 }); o.append(t[at..at + 2 + find(t[at + 1..t.len], ":")]); i += z
+		else: o.push(t[i]); i += 1
+	o
+tint(s core::Srv&, uid int, role const byte[:]) byte[>..]:
+	k := vmsg::member(s, uid); d json::Doc ~= json::Doc{}; own byte[>..] ~= str(role)
+	if own.len == 0 && k >= 0: r, e := json::parse(s.users[k].js[..], d); if r >= 0 { own = core::gs(d, r, "roleColor") }
+	c := vmsg::safecolor(own[..], ""); if starts_with(c, "#") || starts_with(c, "rgb") { c } else { str("") }
+pic(s core::Srv&, uid int) byte[>..]:
+	k := vmsg::member(s, uid); d json::Doc ~= json::Doc{}
+	if k < 0: return str("")
+	r, e := json::parse(s.users[k].js[..], d); u := if r >= 0 { core::gs(d, r, "avatar") } else { str("") }
+	if !starts_with(u, "/uploads/"): return str("")
+	was := copy(page::BASE); page::BASE = copy(s.base); f := page::cachefile(u[..]); page::BASE = was
+	if file_exists(f[..]): return f
+	if was[..] == s.base[..]: img::want(u[..]); page::images()
+	str("")
+person(s core::Srv&, v core::Voice&, talk bool) byte[>..]:
+	own := v.id == s.uid; name := cut(usr::nick(s, v.id, v.name[..])[..], 64)
+	str("{\"id\":\"", v.id, "\",\"name\":", core::jq((if name.len > 0 { name } else { str("?") })[..]), ",\"color\":", core::jq(tint(s, v.id, v.role[..])[..]), ",\"avatar\":", core::jq(pic(s, v.id)[..]), ",\"bot\":", if v.bot { "true" } else { "false" }, ",\"talking\":", if talk { "true" } else { "false" }, ",\"muted\":", if own && s.call[0].mute || !own && v.mute { "true" } else { "false" }, ",\"deafened\":", if own && s.call[0].deaf || !own && v.deaf { "true" } else { "false" }, "}")
+scene(s core::Srv&) byte[>..]:
+	k := core::find_chan(s, s.call[0].code[..]); name := if k < 0 { str("") } else if s.chans[k].dm && s.chans[k].peer > 0 { usr::nick(s, s.chans[k].peer, s.chans[k].name[..]) } else { copy(s.chans[k].name) }
+	o byte[>..] ~= str("{\"key\":", core::jq(s.base[..]), ",\"channel\":", core::jq(cut(name[..], 100)[..]), ",\"users\":["); n ~= 0; mine ~= false
+	for i s.vu.len: mine = mine || s.vu[i].id == s.uid
+	if !mine: v := core::Voice{id: s.uid, name: copy(s.me)}; o.append(person(s, v, s.call[0].talk)[..]); n = 1
+	for i s.vu.len: if n < 50: v := copy(s.vu[i]); o.append(str(if n > 0 { "," } else { "" }, person(s, v, core::talking(s, i)))[..]); n += 1
+	o.append("],\"messages\":["); n = 0
+	for i NEWS.len:
+		if NEWS[i].base[..] != s.base[..] || NEWS[i].code[..] != s.call[0].code[..] || clock() < NEWS[i].at + 0.4: continue
+		name2 := cut(usr::nick(s, NEWS[i].uid, NEWS[i].name[..])[..], 64); o.append(str(if n > 0 { "," } else { "" }, "{\"seq\":", NEWS[i].seq, ",\"name\":", core::jq((if name2.len > 0 { name2 } else { str("?") })[..]), ",\"color\":", core::jq(tint(s, NEWS[i].uid, "")[..]), ",\"content\":", core::jq(cut(NEWS[i].text[..], 300)[..]), "}")[..]); n += 1
+	o.append("]}"); o
+heard(a app::App&):
+	for i core::HEAR.len:
+		h := copy(core::HEAR[i]); k ~= -1
+		for j a.srv.len: if a.srv[j].base[..] == h.base[..]: k = j
+		if k < 0 || core::coded(a.srv[k], 0, h.code[..]) || usr::muted(a.srv[k], h.uid): continue
+		SEQ += 1; NEWS.push(core::Heard{base: h.base, code: h.code, uid: h.uid, name: h.name, text: plain(h.text[..]), seq: SEQ, at: h.at})
+	core::HEAR.clear()
+	while NEWS.len > 10: remove_at(NEWS, 0)
+step(a app::App&):
+	core::LISTEN = dtop::flag(16) && page::STAGE == 3 && gate::MODE != 1 && !app::LEAVE; now := clock()
+	if !core::LISTEN:
+		if C.p != 0: shr::stop(C)
+		EDIT = false; core::HEAR.clear(); return
+	if core::HEAR.len > 0: heard(a)
+	if now < DUE: return
+	DUE = now + 0.15
+	if C.p == 0:
+		if now < BACK: return
+		BACK = now + 7.0; EDIT = false; SEEN.clear(); LAST.clear()
+		if !shr::begin(C, "--overlay"): return
+		if dtop::CFG[17].len > 0: shr::say(C, str("at\t", dtop::CFG[17], "\t", dtop::CFG[18])[..])
+	shr::poll(C)
+	for i C.q.len:
+		if C.q[i].kind == 'M': dtop::CFG[17] = str(C.q[i].ts); dtop::CFG[18] = str(C.q[i].lane); dtop::save()
+		if C.q[i].kind == 'D': EDIT = false
+	C.q.clear()
+	if C.st < 0: shr::stop(C); return
+	v := view(); k ~= -1
+	if v[..] != SEEN[..]: shr::say(C, v[..]); SEEN = v
+	for i a.srv.len: if core::in_call(a.srv[i]) && (k < 0 || i == a.at): k = i
+	st := if k >= 0 { scene(a.srv[k]) } else { str("null") }
+	if st[..] != LAST[..]: shr::say(C, str("state\t", st)[..]); LAST = st
+```

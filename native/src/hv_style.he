@@ -14,7 +14,7 @@ struct Style {
 	display byte, position byte, boxs byte, appear byte, swidth byte, scheme byte, sthumb u32, strack u32, vis byte, ovx byte, ovy byte, fdir byte, fwrap byte,
 	jc byte, ai byte, selfa byte, ac byte, ofit byte, tover byte, deco byte, valign byte,
 	talign byte, ttrans byte, ws byte, wbreak byte, cursor byte, pe byte, italic byte, zauto byte, iso byte, hold byte, poly int, mask int, anim int,
-	fabs byte, list byte, usel byte, bst byte, bsr byte, bsb byte, bsl byte, bcur byte, jself byte,
+	fabs byte, list byte, usel byte, bst byte, bsr byte, bsb byte, bsl byte, bcur byte, jself byte, jitem byte,
 	weight i32, family i32, fsize f32, lh f32, lhm f32, ls f32, indent f32,
 	color u32, bg u32, caret u32, fill u32, stroke u32, strokew f32, accent u32,
 	w value::Len, h value::Len, minw value::Len, minh value::Len, maxw value::Len, maxh value::Len,
@@ -798,7 +798,7 @@ fontshort(s Style&, v const byte[:], parent Style):
 		if y <= x: break
 		t := v[x..y]
 		if got:
-			if t[0] == '/': lineheight(s, trim(t[1..])); a = y; continue
+			if t[0] == '/': i, j := value::token(v, x + 1); lineheight(s, trim(v[i..j])); a = j; continue
 			s.family = dom::atom(trim(v[x..]))
 			break
 		a = y
@@ -984,9 +984,9 @@ decls_apply(s Style&, parent Style, key const byte[:], v const byte[:], n int):
 	if key == "align-items": s.ai = alignword(v); return
 	if key == "align-self": s.selfa = if v == "auto" { 0 } else if v == "stretch" { 9 } else { alignword(v) }; return
 	if key == "align-content": s.ac = alignword(v); return
-	if key == "justify-self": s.jself = alignword(v); return
-	if key == "justify-items": return
-	if key == "place-items": s.ai = alignword(v); return
+	if key == "justify-self": s.jself = if v == "auto" { 0 } else if v == "stretch" { 9 } else { alignword(v) }; return
+	if key == "justify-items": s.jitem = alignword(v); return
+	if key == "place-items": gap := find(v, " "); s.ai = alignword(if gap > 0 { v[..gap] } else { v }); s.jitem = alignword(if gap > 0 { v[gap + 1..v.len] } else { v }); return
 	if key == "place-content": s.ac = alignword(v); s.jc = alignword(v); return
 	if key == "gap" || key == "grid-gap":
 		x, y := value::token(v, 0)
@@ -1132,6 +1132,8 @@ inheritone(s Style&, p Style, key const byte[:]):
 	else if key == "border-color": s.bct = p.bct; s.bcr = p.bcr; s.bcb = p.bcb; s.bcl = p.bcl; s.bcur = p.bcur
 	else if key == "flex-direction": s.fdir = p.fdir
 	else if key == "gap": s.rgap = p.rgap; s.cgap = p.cgap
+	else if key == "align-items": s.ai = p.ai
+	else if key == "justify-content": s.jc = p.jc
 gather(n int):
 	MKEY.clear(); MRULE.clear()
 	d := dom::NODES[n]
@@ -1341,7 +1343,7 @@ tracks_eq(a0 int, an int, b0 int, bn int) bool:
 	true
 recursive layout_diff(a Style&, b Style&) bool:
 	if a.display != b.display || a.position != b.position || a.boxs != b.boxs || a.appear != b.appear || a.swidth != b.swidth || a.ovx != b.ovx || a.ovy != b.ovy || a.fdir != b.fdir || a.fwrap != b.fwrap: return true
-	if a.jc != b.jc || a.ai != b.ai || a.selfa != b.selfa || a.ac != b.ac || a.tover != b.tover || a.valign != b.valign || a.talign != b.talign || a.ttrans != b.ttrans || a.ws != b.ws || a.wbreak != b.wbreak || a.italic != b.italic || a.fabs != b.fabs || a.list != b.list || a.jself != b.jself: return true
+	if a.jc != b.jc || a.ai != b.ai || a.selfa != b.selfa || a.ac != b.ac || a.tover != b.tover || a.valign != b.valign || a.talign != b.talign || a.ttrans != b.ttrans || a.ws != b.ws || a.wbreak != b.wbreak || a.italic != b.italic || a.fabs != b.fabs || a.list != b.list || a.jself != b.jself || a.jitem != b.jitem: return true
 	if a.weight != b.weight || a.family != b.family || a.fsize != b.fsize || a.lh != b.lh || a.lhm != b.lhm || a.ls != b.ls || a.indent != b.indent: return true
 	if a.bt != b.bt || a.br != b.br || a.bb != b.bb || a.bl != b.bl || a.grow != b.grow || a.shrink != b.shrink || a.order != b.order || a.content != b.content || a.aspect != b.aspect || a.clampn != b.clampn: return true
 	if a.colstart != b.colstart || a.colspan != b.colspan || a.rowstart != b.rowstart || a.rowspan != b.rowspan: return true

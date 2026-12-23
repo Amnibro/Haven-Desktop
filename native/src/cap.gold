@@ -108,12 +108,14 @@ order(l const byte[:]):
 		STORM = p[1] == "storm"; BK = if p[1] == "bars" || STORM { 5 } else { 1 }; HOW = if BK == 5 { 2 } else { 1 }
 		if BK == 5: tell('O', 1920, 1080, "")
 		if BK == 1 && !ptl::open(0): HOW = 0; word(ptl::WHY[..])
-inbox():
-	b byte[>..] ~= []; b.resize(4096, 0); n := c_read(0 as i32, ffi::ptr(b[..]), 4096 as uint)
-	if n == 0: OPEN = false; return
+lines() byte[>..][>..]:
+	b byte[>..] ~= []; b.resize(65536, 0); n := c_read(0 as i32, ffi::ptr(b[..]), 65536 as uint); o byte[>..][>..] ~= []; from ~= 0
+	if n == 0: OPEN = false; return o
 	if n > 0: IN.append(b[..n])
-	at ~= find(IN[..], "\n")
-	while at >= 0: l := str(IN[..at]); rest := copy(IN); IN.clear(); IN.append(rest[at + 1..rest.len]); order(l[..]); at = find(IN[..], "\n")
+	for i IN.len: if IN[i] == '\n': o.push(str(IN[from..i])); from = i + 1
+	if from > 0: rest := copy(IN); IN.clear(); IN.append(rest[from..rest.len])
+	o
+soft(): for f 2 { c_fcntl(f as i32, 4 as i32, (if os_kind() == 1 { 4 } else { 2048 }) as i32) }
 portal(now real):
 	s := ptl::poll()
 	if s < 0: HOW = 0; BK = 0; word(ptl::WHY[..]); pwc::shut(); ptl::shut(); return
@@ -122,10 +124,10 @@ portal(now real):
 	if HOW == 2: pwc::frame()
 	if HOW > 1 && pwc::broken(): HOW = 0; BK = 0; word("ended")
 run():
-	T0 = clock(); for f 2 { c_fcntl(f as i32, 4 as i32, (if os_kind() == 1 { 4 } else { 2048 }) as i32) }
+	T0 = clock(); soft()
 	if os_kind() == 0: c_fcntl(1 as i32, 1031 as i32, 1048576 as i32)
 	while OPEN:
-		now := clock(); inbox(); flush(); peek()
+		now := clock(); got := lines(); for l got { order(l[..]) } flush(); peek()
 		if BK == 1: portal(now)
 		if HOW == 3: pwc::drain(); sound(now); video(now)
 		t := clock(); left := if HOW == 3 { min(DUEV, if DUEA > 0.0 { DUEA } else { t }) - t } else { 0.02 }; ms := max(0, min(if OUT.len > 0 || PAT < PIC.len { 2 } else { 10 }, (left * 1000.0) as int))

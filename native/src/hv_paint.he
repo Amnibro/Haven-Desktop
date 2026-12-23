@@ -73,6 +73,7 @@ POSTER := 1 << 29
 AVATAR ~= 1
 CHAT ~= 0
 REDUCED ~= false
+SHEER ~= false
 GATES int[>..] ~= []
 REPLAYS ~= 0
 hovergate(n int) bool:
@@ -1458,7 +1459,7 @@ draw(target gfx::Texture, clear u32, replay bool = false):
 		if to != open || B.fresh:
 			if open >= 0: gfx::end_pass()
 			wipe := B.fresh || (to == 0 && !cleared)
-			d ~= gfx::PassDesc{clear_color: wipe, color_value: if to == 0 { float4{c.x, c.y, c.z, 1.0} } else { float4{0.0, 0.0, 0.0, 0.0} }, cycle: 2}
+			d ~= gfx::PassDesc{clear_color: wipe, color_value: if to == 0 && !SHEER { float4{c.x, c.y, c.z, 1.0} } else { float4{0.0, 0.0, 0.0, 0.0} }, cycle: 2}
 			d.color[0] = surface(to, main, target)
 			if !gfx::begin_pass(d): return
 			if to == 0: cleared = true
@@ -1471,5 +1472,5 @@ draw(target gfx::Texture, clear u32, replay bool = false):
 		gfx::bind_texture(gfx::FRAGMENT, 2, if B.tex >= POSTER { IMGS[B.tex - POSTER - 1].tex } else if B.tex > 0 { if IMGS[B.tex - 1].frame.id != 0 { IMGS[B.tex - 1].frame } else { IMGS[B.tex - 1].tex } } else if B.tex < 0 { surface(-B.tex - 1, main, target) } else { BLANK }, SMP)
 		gfx::draw(4, B.count, 0, B.first)
 	if open >= 0: gfx::end_pass()
-	else if !cleared && gfx::begin_pass(target, gfx::Texture{0}, float4{c.x, c.y, c.z, 1.0}): gfx::end_pass()
+	else if !cleared && gfx::begin_pass(target, gfx::Texture{0}, if SHEER { float4{0.0, 0.0, 0.0, 0.0} } else { float4{c.x, c.y, c.z, 1.0} }): gfx::end_pass()
 	if !reuse && cut > 0 && cut == BATCHES.len: transfer(main, STILL); SAVED = cut

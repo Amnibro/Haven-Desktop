@@ -27,8 +27,8 @@ say(c Cast&, line const byte[:]):
 stop(c Cast&):
 	if c.p != 0: say(c, "quit"); s_kill(c.p, false); s_wait(c.p, false, 0 as uint); s_drop(c.p)
 	c = Cast{}
-begin(c Cast&) bool:
-	stop(c); a := shell::exe(); a1 byte[>..] ~= []; a1.append(a[..]); a1.push(0); a2 byte[>..] ~= []; a2.append("--share"); a2.push(0); list byte[>..] ~= []
+begin(c Cast&, how const byte[:] = "--share") bool:
+	stop(c); a := shell::exe(); a1 byte[>..] ~= []; a1.append(a[..]); a1.push(0); a2 byte[>..] ~= []; a2.append(how); a2.push(0); list byte[>..] ~= []
 	for v [ffi::ptr(a1[..]), ffi::ptr(a2[..]), 0 as uint] { for i 8 { list.push(((v >> ((i * 8) as uint)) & 255 as uint) as! byte) } }
 	c.p = s_new(ffi::ptr(list[..]), true); c.st = if c.p != 0 { 1 } else { 0 }; say(c, "probe"); c.p != 0
 open(c Cast&, src const byte[:]): c.st = 1; say(c, str("open\t", src)[..])
@@ -41,6 +41,7 @@ note(c Cast&, kind int, a int, b int, d const byte[:]):
 		e := find(d, "\n"); top := if e >= 0 { d[..e] } else { d }; c.grid = starts_with(top, "grid"); c.sound = ends_with(top, "\t1"); c.apps = str(if e >= 0 { d[e + 1..d.len] } else { d[..0] }); c.told = true
 	if kind == 'O': c.w = a; c.h = b; c.st = 2
 	if kind == 'E': c.err = str(d); c.st = -1
+	if kind == 'M' || kind == 'D': c.q.push(Pack{kind: kind, ts: if a > 0x7fffffff { a - 0x100000000 } else { a }, lane: if b > 0x7fffffff { b - 0x100000000 } else { b }})
 	if kind == 'P':
 		w := a & 65535; h := (a >> 16) & 65535
 		if b == 0: c.part.clear()
