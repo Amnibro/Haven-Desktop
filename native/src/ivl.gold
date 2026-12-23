@@ -145,7 +145,7 @@ fresh(s core::Srv&, whole bool):
 open(s core::Srv&):
 	if page::el("invite-links-modal") == 0: return
 	m ~= vmsg::me(s)
-	if !m.admin && !vmsg::has(m, "manage_server") && !vmsg::has(m, "invite_users"): core::note(s, page::tr("settings.admin.invite_links_no_permission")[..]); return
+	if !m.admin && !vmsg::has(m, "manage_server") && !vmsg::has(m, "invite_users"): core::note(s, page::tr("settings.admin.invite_links_no_permission")[..], true); return
 	fresh(s, false)
 	SEEN = -1
 	net::sio_emit(s.ss[0], "get-invite-codes", "")
@@ -249,7 +249,7 @@ act(s core::Srv&, n int) bool:
 	if b == 0 || cd == 0: return false
 	id, ok := parse_int(dom::attrv(cd, "data-id"))
 	what := dom::attrv(b, "data-act")
-	if what == "copy": gfx::set_clipboard(dom::attrv(cd, "data-link")); core::note(s, il("copied")[..])
+	if what == "copy": gfx::set_clipboard(dom::attrv(cd, "data-link")); core::good(s, il("copied")[..])
 	else if what == "copy_card": mail(s, cd)
 	else if what == "toggle": net::sio_emit(s.ss[0], "update-invite-code", str("{\"id\":", id, ",\"enabled\":", str(if dom::attrv(cd, "data-on") == "1" { "false" } else { "true" })[..], "}")[..])
 	else if what == "delete": mem::askfor(str("ivdel|", id)[..], page::tr("modals.common.confirm")[..], page::t1("settings.admin.invite_links.delete_confirm", "code", dom::attrv(cd, "data-code"))[..], page::tr("msg_toolbar.delete")[..], true, false, "")

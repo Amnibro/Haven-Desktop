@@ -30,6 +30,8 @@ use acct
 use rac
 use ivl
 use amx
+use bkc
+use panels
 use frm
 use mvm
 use evt
@@ -53,6 +55,8 @@ MD byte[>..] ~= []
 MQ ~= -1
 LQ byte[>..] ~= []
 LF byte[>..] ~= []
+SB ~= -1
+SU byte[>..] ~= []
 mods() const byte[:]: "view-all-members-btn||\naml-view-bans-btn|bans-modal|get-bans\naml-view-deleted-btn|deleted-users-modal|get-deleted-users\nview-bans-btn|bans-modal|get-bans\nview-ip-bans-btn|ip-bans-modal|get-ip-bans\nview-deleted-users-btn|deleted-users-modal|get-deleted-users\nclose-bans-btn|bans-modal|\nclose-ip-bans-btn|ip-bans-modal|\nclose-deleted-users-btn|deleted-users-modal|\nclose-all-members-btn|all-members-modal|"
 askpass(code const byte[:], title const byte[:], text const byte[:], ok const byte[:]):
 	askfor(code, title, text, ok, false, true, "")
@@ -306,7 +310,28 @@ mopen(s core::Srv&):
 	LF.append("all")
 	pl := if s.cur.len > 0 { str("{\"channelCode\":", core::jq(s.cur[..])[..], "}") } else { str("{}") }
 	MQ = net::sio_call(s.ss[0], "get-all-members", pl[..])
+titled(n int) int:
+	if n == 0 || dom::attrv(n, "data-i18n") == "modals.all_members.title": return n
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		f := titled(c)
+		if f != 0: return f
+		c = dom::NODES[c].next as int
+	0
+scrubber() int:
+	l int[>..] ~= []; modal::all(page::el("bans-list"), "btn-scrub-user", l)
+	for n l:
+		if dom::attrv(n, "data-uid") == SU[..]: return n
+	0
 step(s core::Srv&):
+	bkc::step(s)
+	sr byte[>..] ~= []
+	if amx::reply(s, SB, sr):
+		SB = -1
+		sd json::Doc ~= json::Doc{}; so, se := json::parse(sr[..], sd); why := if so >= 0 { core::gs(sd, so, "error") } else { str("") }; n := if so >= 0 { core::gi(sd, so, "deleted") } else { 0 }
+		page::flag(scrubber(), "disabled", false)
+		said := if why.len > 0 { str(why[..]) } else if so < 0 { page::tr("settings.admin.scrub_failed") } else if n > 0 { page::t1("settings.admin.scrub_done", "n", str(n)[..]) } else { page::tr("settings.admin.scrub_none") }
+		panels::toast(said[..], if so < 0 || why.len > 0 { "error" } else { "success" })
 	mb byte[>..] ~= []
 	if MQ >= 0 && net::sio_ack(s.ss[0], MQ, mb):
 		MQ = -1
@@ -320,6 +345,7 @@ step(s core::Srv&):
 			bn := page::el(look::fld(ln, 0))
 			ok := core::gb(d0, pm0, "isAdmin") || (look::fld(ln, 1).len > 0 && core::gb(d0, pm0, look::fld(ln, 1)))
 			page::setstyle(bn, "display", if ok { "" } else { "none" })
+		page::text(titled(page::el("all-members-modal")), page::tr(if core::gb(d0, root0, "channelOnly") { "modals.all_members.channel_title" } else { "modals.all_members.title" })[..])
 		sm := json::member(d0, root0, "storageSummary")
 		live := if sm >= 0 { core::gi(d0, sm, "liveBytes") } else { 0 }
 		se := page::el("all-members-storage-summary")
@@ -371,6 +397,7 @@ step(s core::Srv&):
 			avail::event(s, nm[..], d, a)
 		dom::DIRTY = 1
 click(s core::Srv&, n int) bool:
+	if bkc::click(s, n): return true
 	cd := dom::up_cls(n, "ct-delete")
 	if cd != 0:
 		cc := dom::up_cls(cd, "ct-card")
@@ -413,7 +440,7 @@ click(s core::Srv&, n int) bool:
 		else if dom::iscls(mb, "aml-btn-remch"): usr::openpick(s, ui, dom::attrv(mb, "data-uname"), 1, true)
 		else if dom::iscls(mb, "aml-btn-unban"):
 			net::sio_emit(s.ss[0], "unban-user", str("{\"userId\":", uid, "}")[..])
-			core::note(s, page::tr("settings.admin.user_unbanned")[..])
+			panels::toast(page::tr("settings.admin.user_unbanned")[..], "success")
 			MQ = net::sio_call(s.ss[0], "get-all-members", "{}")
 		return true
 	ub := dom::up_cls(n, "btn-unban")
@@ -431,7 +458,7 @@ click(s core::Srv&, n int) bool:
 		return true
 	xb := dom::up_cls(n, "btn-delete-user")
 	if xb != 0:
-		askfor(str("del|", dom::attrv(xb, "data-uid"))[..], page::t1("settings.admin.confirm_delete_user", "name", dom::attrv(xb, "data-uname"))[..], "", page::tr("modals.common.delete")[..], true, false, "")
+		askfor(str("del|", dom::attrv(xb, "data-uid"))[..], page::tr("modals.common.confirm")[..], page::t1("settings.admin.confirm_delete_user", "name", dom::attrv(xb, "data-uname"))[..], page::tr("msg_toolbar.delete")[..], true, false, "")
 		return true
 	ab := dom::up_cls(n, "ip-ban-add-btn")
 	if dom::attrv(n, "id") == "ip-ban-add-btn" || ab != 0:
@@ -451,7 +478,8 @@ confirmed(s core::Srv&, code const byte[:], typed const byte[:]):
 	if k < 0: return
 	w := code[0..k]
 	v := code[k + 1..code.len]
-	if w == "scrub": net::sio_emit(s.ss[0], "scrub-user-messages", str("{\"userId\":", v, "}")[..])
+	if w == "scrub": SU.clear(); SU.append(v); page::flag(scrubber(), "disabled", true); SB = net::sio_call(s.ss[0], "scrub-user-messages", str("{\"userId\":", v, "}")[..])
+	else if w == "bkc": bkc::commit(s)
 	else if w == "del": net::sio_emit(s.ss[0], "delete-user", str("{\"userId\":", v, "}")[..])
 	else if w == "gtrust": g := core::gfind(s, v); if g >= 0: core::gtrust(s, g)
 	else if w == "ctxdel": ctx::finish(s)

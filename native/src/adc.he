@@ -253,7 +253,7 @@ vanity(s core::Srv&, v const byte[:]):
 		if !((k >= 48 && k <= 57) || (k >= 65 && k <= 90) || (k >= 97 && k <= 122) || k == 95 || k == 45): ok = false
 	if !ok: core::note(s, page::tr("settings.admin.vanity_invalid")[..], true); return
 	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"vanity_code\",\"value\":", core::jq(v)[..], "}")[..])
-	core::note(s, page::tr(if v.len > 0 { "settings.admin.vanity_saved" } else { "settings.admin.vanity_cleared" })[..])
+	core::good(s, page::tr(if v.len > 0 { "settings.admin.vanity_saved" } else { "settings.admin.vanity_cleared" })[..])
 instant(s core::Srv&, n int):
 	amx::changed(s, n)
 	mgr::changed(s, n)
@@ -261,7 +261,7 @@ instant(s core::Srv&, n int):
 		if dom::attrv(n, "id") != look::fld(ln, 0): continue
 		lb := page::el(look::fld(ln, 1))
 		if lb != 0: page::text(lb, str(hin::value(n)[..], look::fld(ln, 2))[..])
-		if hin::SLIDE == 0: net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"", look::fld(ln, 3), "\",\"value\":", core::jq(hin::value(n)[..])[..], "}")[..]); core::note(s, page::tr("settings.admin.banner_default_saved")[..])
+		if hin::SLIDE == 0: net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"", look::fld(ln, 3), "\",\"value\":", core::jq(hin::value(n)[..])[..], "}")[..]); core::good(s, page::tr("settings.admin.banner_default_saved")[..])
 	for ln split("login-show-icon|c|login_show_icon\nlogin-show-banner|c|login_show_banner\nlogin-message-input|t|login_message\nlogin-css-input|t|login_css", '\n'):
 		if dom::attrv(n, "id") != look::fld(ln, 0): continue
 		v := if look::fld(ln, 1) == "c" { str(if dom::hasattr(n, "checked") { "true" } else { "false" }) } else if look::fld(ln, 0) == "login-css-input" { str(hin::value(n)[..]) } else { str(modal::clean(hin::value(n)[..])[..]) }
@@ -274,10 +274,10 @@ actions(s core::Srv&, n int, b int) bool:
 		else: command(s, look::fld(ln, 1))
 		return true
 	if adl::hit(n, b, "copy-server-code-btn"):
-		if SC.len > 0: gfx::set_clipboard(SC[..]); core::note(s, page::tr("toasts.server_code_copied")[..])
+		if SC.len > 0: gfx::set_clipboard(SC[..]); core::good(s, page::tr("toasts.server_code_copied")[..])
 		return true
 	if adl::hit(n, b, "copy-registration-token-btn"):
-		if RT.len > 0: gfx::set_clipboard(RT[..]); core::note(s, page::tr("settings.admin.registration.copied")[..])
+		if RT.len > 0: gfx::set_clipboard(RT[..]); core::good(s, page::tr("settings.admin.registration.copied")[..])
 		return true
 	if adl::hit(n, b, "vanity-code-save-btn"): vanity(s, modal::clean(hin::value(page::el("vanity-code-input"))[..])[..]); return true
 	if adl::hit(n, b, "vanity-code-clear-btn"): hin::setvalue(page::el("vanity-code-input"), ""); vanity(s, ""); return true
@@ -348,7 +348,7 @@ step(s core::Srv&):
 	if RRQ >= 0 && net::sio_ack(s.ss[0], RRQ, ab):
 		RRQ = -1
 		if find(ab[..], "\"error\"") >= 0: core::note(s, str(ab[..])[..], true)
-		else: core::note(s, page::tr("settings.admin.roles_reset_success")[..]); net::sio_emit(s.ss[0], "get-roles", "{}")
+		else: core::good(s, page::tr("settings.admin.roles_reset_success")[..]); net::sio_emit(s.ss[0], "get-roles", "{}")
 	if VQ >= 0 && net::sio_ack(s.ss[0], VQ, ab):
 		VQ = -1
 		qd json::Doc ~= json::Doc{}
@@ -363,7 +363,7 @@ step(s core::Srv&):
 			VS.clear()
 			VS.append(core::node(qd, json::member(qd, qr, "status"))[..])
 			VG += 1
-			core::note(s, page::tr("settings.admin.large_server.saved")[..])
+			core::good(s, page::tr("settings.admin.large_server.saved")[..])
 	ad byte[>..] ~= []
 	if VD >= 0 && net::sio_ack(s.ss[0], VD, ad):
 		VD = -1
@@ -382,7 +382,7 @@ step(s core::Srv&):
 		lg := page::el("voice-relay-install-log")
 		if core::gb(id, ir, "ok"):
 			if lg != 0: page::text(lg, "")
-			core::note(s, page::tr("settings.admin.large_server.installed")[..])
+			core::good(s, page::tr("settings.admin.large_server.installed")[..])
 			net::sio_emit(s.ss[0], "voice-relay-status", "")
 		else if lg != 0:
 			er2 := core::gs(id, ir, "error")

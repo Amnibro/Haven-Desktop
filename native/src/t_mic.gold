@@ -1,0 +1,53 @@
+into t_mic.he
+lang he
+use std, os, math
+
+```he
+use os
+use math
+use vfmt
+use rtc
+use mic
+FAILED ~= false
+ok(t bool, what const byte[:]): FAILED = FAILED || !t; print(if t { "PASS " } else { "FAIL " }, what); flush_stdout()
+want() byte[>..]: str("359,11116,15019,15372,16787,19611,16100,15747,17870,18846,15290,17546,18823,15186,18462,17357,15777,19656,15171,18278,17162,16326,18977,15338,19527,15080,19638,15132,19474,15397,19052,15617,18931,15681,18916,15793,18895,15856,19091,15883,18882,15753,2437,433,316,209,140,125,90,105,107,76,72,66,62,78,48,61,38,51,38,39,33,29,27,22,26,20,21,18,15,17,22,15,704,10153,16731,17593,17627,19045,18452,17583,16978,16975,16944,17102,17201,17221,17387,17384,17437,17437,17652,17695,17761,17797,17819,17522,16636,14582,16951,17089,17407,17603,17843,18046,18237,18135,17481,16024,15024,17049,17559,17682,17916,17993,18043,17844,16896,682,449,236,143,94,75,63,47,54,35,28,22,19,25,17,14,15,12,9,8,8,7,6,6,5,5,5,4,8,9,15,18,634,6723,18283,15490,17571,19491,15346,18761,17455,16187,19745,15279,19383,16321,17494,18474,16303,19104,15652,19478,15530,19607,15283,19660,15390,19669,15234,19717,15328,19711,15353,19722,15262,19620,15312,19806,15345,19669,15503,19238,16220,17550,18121,16462,16066,2858,396,408,204,121,113,109,88,95,101,111,84,71,58,64,65,47,83,51,74,90,76,68,47,42,47,62,41,64,56,33,37,358,12683,17930,17637,17199,17106,16554,16337,17388,17122,17269,17146,17328,17585,17734,18013,18127,18048,17798,17087,14414,16801,17320,17583,17762,18092,18333,18201,17999,17356,16302,15008,17086,17379,17442,17537,17499,17749,17589,17618,17521,17519,17340,17344,16918,1734,331,284,120,110,80,97,80,92,79,79,126,118,77,101,90,106,98,54,74,72,63,62,57,89,41,79")
+rnd(seed int) int: (seed * 1103515245 + 12345) & 0x7fffffff
+noise(seed int) real: (((seed >> 8) & 0xffff) as real) / 32768.0 - 1.0
+speech(n int, hiss real) f32[>..]:
+	o f32[>..] ~= []; seed ~= 7; ph ~= 0.0
+	for i n:
+		t := (i as real) / 48000.0; f := 120.0 + 30.0 * sin(mic::P2 * 0.7 * t); v ~= 0.0
+		ph += mic::P2 * f / 48000.0
+		for k 1..19 { z := ((k as real) * f - 600.0) / 900.0; v += sin((k as real) * ph) / (k as real) * exp(0.0 - z * z * 0.5) }
+		seed = rnd(seed); o.push((0.22 * (if sin(mic::P2 * 1.3 * t) > -0.2 { v } else { 0.0 }) + hiss * noise(seed)) as f32)
+	o
+rms(b const f32[:]) real:
+	e ~= 0.0
+	for v b { e += (v * v) as real }
+	sqrt(e / (max(b.len, 1) as real))
+main():
+	x ~= speech(144000, 0.03); r mic::Rn ~= mic::fresh(); worst ~= 0.0; used ~= 0; w := want(); at ~= 0; t0 := clock()
+	for k 300 { mic::denoise(r, x, k * 480) }
+	took := clock() - t0
+	for k 300:
+		z ~= at
+		while z < w.len && w[z] != 44 { z += 1 }
+		v := int(w[at..z]) as real; at = z + 1; used += 1
+		worst = max(worst, abs(rms(x[k * 480..k * 480 + 480]) * 100000.0 - v) / max(v, 100.0))
+	ok(used == 300 && worst < 0.02, str("the noise remover matches the original's output in all ", used, " frames, worst ", (worst * 10000.0) as int, " parts in 10000")[..]); ok(took < 1.0, str("3 seconds of sound are cleaned in ", (took * 1000.0) as int, " ms")[..])
+	h real[>..] ~= []; s1 real[>..] ~= []; s2 real[>..] ~= []; far ~= 0.0; gold real[>..] ~= [2.1221, 7.9570, 2.2715, 8.8242, 2.3125, 9.3008]; g ~= 0; mic::prep(); s1.resize(mic::BL.len / 2, 0.0); s2.resize(mic::BS.len / 2, 0.0)
+	for q [48000, 49024, 49920]:
+		h.clear()
+		for i 2048 { t := mic::P2 * ((q - 2048 + i) as real) / 48000.0; h.push(0.1 * sin(440.0 * t) + 0.02 * sin(3000.0 * t) + 0.004 * sin(9100.0 * t)) }
+		far = max(far, abs(mic::bytes(h[..], mic::BL[..], s1, 0.3) - gold[g])); far = max(far, abs(mic::bytes(h[..], mic::BS[..], s2, 0.5) - gold[g + 1])); g += 2
+	ok(far < 0.0002, "the loudness meter equals the browser's")
+	c mic::Chain ~= mic::Chain{}; mic::start(c, true); src ~= speech(480000, 0.0); buf f32[>..] ~= []; echo f32[>..] ~= []; ein ~= 0.0; eout ~= 0.0
+	for k 499:
+		buf.clear(); echo.clear()
+		for i 960 { j := k * 960 + i; echo.push(src[j]); buf.push(if j >= 1900 { src[j - 1900] * 0.35 + (if j >= 2600 { src[j - 2600] * 0.12 } else { 0.0 as f32 }) } else { 0.0 as f32 }) }
+		if k >= 300: ein += rms(buf[..])
+		mic::clean(c, buf, echo[..])
+		if k >= 300: eout += rms(buf[..])
+	ok(ein > 0.0 && eout < ein * 0.2, str("echo of the other person is removed: ", (eout * 100.0 / ein) as int, "% left")[..]); mic::stop(c)
+	if FAILED: exit(1)
+```

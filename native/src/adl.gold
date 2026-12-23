@@ -259,7 +259,7 @@ wsave(s core::Srv&):
 		o.append(str(if o.len > 0 { "," } else { "" }, "{\"name\":", core::jq(nn[..])[..], ",\"strikes\":", sk, ",\"words\":[", wj[..], "]}")[..])
 	js := str("[", o[..], "]")
 	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"automod_words\",\"value\":", core::jq(js[..])[..], "}")[..])
-	core::note(s, page::tr("settings.admin.automod_words_saved")[..])
+	core::good(s, page::tr("settings.admin.automod_words_saved")[..])
 apply(s core::Srv&, d json::Doc&, root int):
 	joinl(s, d, root)
 	guestl(s, d, root)
@@ -371,14 +371,14 @@ click(s core::Srv&, n int) bool:
 		val := if pk == tot { str("") } else { str("[", ps[..], "]") }
 		net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"default_join_channels\",\"value\":", core::jq(val[..])[..], "}")[..])
 		tm := if pk == tot { page::tr("settings.admin.default_join.all") } else { page::t1(if pk == 1 { "settings.admin.default_join.one" } else { "settings.admin.default_join.other" }, "count", str(pk)[..]) }
-		core::note(s, tm[..])
+		core::good(s, tm[..])
 		return true
 	if hit(n, b, "guest-channels-save-btn"):
 		pk := count("guest-channel-cb", "guest-channels-list", true)
 		ps := picked("guest-channel-cb", "guest-channels-list", ",")
 		net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"guest_channels\",\"value\":", core::jq(ps[..])[..], "}")[..])
 		tm := if pk == 0 { page::tr("settings.admin.guest_access.zero") } else { page::t1(if pk == 1 { "settings.admin.guest_access.one" } else { "settings.admin.guest_access.other" }, "count", str(pk)[..]) }
-		core::note(s, tm[..])
+		core::good(s, tm[..])
 		return true
 	false
 watch():

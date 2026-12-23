@@ -283,7 +283,7 @@ optval(c int) byte[>..]:
 	while b > a && (t[b - 1] == ' ' || t[b - 1] == '\n' || t[b - 1] == '\t'): b -= 1
 	o.append(t[a..b])
 	o
-choose(n int, opt int):
+choose(n int, opt int, quiet bool = false):
 	c ~= dom::step(n, n)
 	while c != 0:
 		if dom::NODES[c].tag != 0 && dom::tagname(c) == "option":
@@ -292,7 +292,7 @@ choose(n int, opt int):
 		c = dom::step(c, n)
 	RELAYOUT = true
 	REPAINT = true
-	emit(CHANGE, n)
+	if !quiet: emit(CHANGE, n)
 value(n int) byte[>..]:
 	v byte[>..] ~= []
 	if n == 0: return v
@@ -330,7 +330,7 @@ setvalue(n int, v const byte[:]):
 		while c != 0:
 			if dom::NODES[c].tag != 0 && dom::tagname(c) == "option":
 				ov := optval(c)
-				if ov[..] == v: choose(n, c); return
+				if ov[..] == v: choose(n, c, true); return
 			c = dom::step(c, n)
 		return
 	c byte[>..] ~= []

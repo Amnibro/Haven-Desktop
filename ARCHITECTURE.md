@@ -63,7 +63,8 @@ Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the ce
 | `sec_vault` | Certificate pins, protected tokens, `http_open` |
 | `e2e`, `e2ui` | Encrypted direct messages (P-256 with ML-KEM), key storage and the passphrase dialogs |
 | `grp`, `dsa` | Group encryption epochs and ML-DSA signatures |
-| `rtc`, `dtls`, `vpx`, `cam`, `gnm` | WebRTC transport, Opus audio, VP8 video, camera and screen frames, 3D avatar |
+| `rtc`, `dtls`, `vpx`, `cam`, `gnm` | WebRTC transport, Opus audio, VP8 video, camera and screen frames, 3D avatar. `rtc::watch` replaces a lost microphone or speaker; `cam::gone` reports a lost camera |
+| `mic` | Microphone chain: echo removal, noise gate or AI suppression (weights in `rnnoise.bin`), level meter |
 | `dstr`, `safe` | String checks and link safety: blocked hosts, look-alike addresses, spoofed links |
 
 ## Screens
@@ -75,14 +76,14 @@ Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the ce
 | Channel | `view` (header, list, history), `vmsg`, `vfmt` and `npv` (message markup and previews), `evt` (joins, bans, timeouts, pins), `mx`, `mdef`, `tstamp`, `lprev`, `lbox`, `pics`, `gal`, `tagp`, `srch`, `mvm`, `rcpt`, `pinp` (pins), `xlat` |
 | Composer | `suggest`, `pickers` (emoji and stickers), `gifs`, `rpick`, `mtools`, `vrec`, `colorpop`, `dlist`, `selpop` |
 | Threads and forums | `thr`, `thn`, `frm` |
-| Direct messages | `dmm`, `dmpip` and `pipbox` (pop-out window), `calls` |
+| Direct messages | `dmm`, `dmpip` and `pipbox` (pop-out window) |
 | Special channels | `cview` (calendar, bracket), `avail`, `dcv` (documents), `cty` (channel types) |
-| Voice | `vcui`, `tiles`, `musui`, `sbx` (soundboard), `snd` |
+| Voice | `calls` (call settings in every panel, microphone and camera tests), `vcui`, `tiles`, `musui`, `sbx` (soundboard), `snd` |
 | Activity | `games` (server's game list, one Chrome window per game, scores), `rich` (listens for rich presence from other apps). Both stop with the app |
-| People | `usr`, `pcard`, `prof`, `avt`, `pers`, `bdg`, `ugrp`, `panels` |
+| People | `usr`, `pcard`, `prof`, `avt`, `pers`, `bdg`, `ugrp`, `panels` (notices; `core::note`, `good` and `tell` feed them) |
 | Settings | `sett`, `sdat`, `look`, `ntf`, `tzm`, `locp` (language picker), `acct`, `modm`, `thm` and `thc` (themes), `ptheme`, `fx`, `fxp` |
 | Channel management | `org` (manage and organize windows), `chord`, `dnd`, `chm`, `cfn`, `cmenu`, `ssrv`, `ivl`, `packs` |
-| Administration | `adm`, `adl`, `adc`, `adt`, `mem`, `ctx` (member actions), `roles`, `perm`, `rac`, `rtool`, `alg`, `mlg`, `rpts`, `amx`, `mgr`, `sadm`, `abk`, `extu`, `impd`, `fry` |
+| Administration | `adm`, `adl`, `adc`, `adt`, `mem` (member list), `bkc` (bulk account cleanup), `ctx` (member actions), `roles`, `perm`, `rac`, `rtool`, `alg`, `mlg`, `rpts`, `amx` (transfer, tags), `mgr`, `sadm`, `abk`, `extu`, `impd`, `fry` |
 | Bots and plugins | `bots`, `botm`, `bpart` |
 | Plain interface | `app::tick` with `sheet` and `defs`, used by the phone preview and by `HN_OLD=1` |
 
@@ -141,7 +142,7 @@ Tokens and keys stay out of logs, commits and bug reports.
 | `t_parity`, `t_npv`, `t_lines` | Offline checks of page behavior, message previews and line breaking |
 | `t_hv*`, `t_page`, `t_view`, `t_vmsg`, `t_vfmt`, `t_speed` | Page engine, markup and restyle cost |
 | `t_sec`, `t_e2e`, `t_e2f`, `t_grp`, `t_dsa`, `t_seal` | Encryption, key files, path and address guards |
-| `t_dtls`, `t_rtc`, `t_stun`, `t_turn`, `t_voice`, `t_vpx`, `t_cam`, `t_vcall` | Calls |
+| `t_dtls`, `t_rtc`, `t_stun`, `t_turn`, `t_voice`, `t_mic`, `t_vpx`, `t_cam`, `t_vcall` | Calls |
 | `t_ctl` | Drives the real client from a script in the `CTL` variable: click, type, hover, dump the tree, save a screenshot |
 
 Live tests need a loopback server, a throwaway account and a disposable `HOME`. `testguard` stops them otherwise. Details are in [docs/parity-review.md](docs/parity-review.md).

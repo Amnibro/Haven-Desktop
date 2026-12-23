@@ -7,6 +7,7 @@ use std, json, gfx
 use core
 use bdg
 use page
+use panels
 use hv_dom
 use hv_input
 use vfmt
@@ -26,6 +27,7 @@ GH int[>..] ~= []
 GP int[>..] ~= []
 GL ~= -1
 GR ~= -1
+RX int[>..] ~= []
 GT ~= 0.0
 GW byte[>..] ~= []
 UX byte[>..] ~= []
@@ -138,7 +140,7 @@ tmute(s core::Srv&, uid int, nm const byte[:]):
 	else: net::sio_emit(s.ss[0], "delete-preference", "{\"key\":\"muted_users\"}")
 	net::sio_emit(s.ss[0], "get-preferences", "")
 	k := if was { "mute.unmuted_member" } else { "mute.muted_member" }
-	core::note(s, page::t1(k, "name", nm)[..])
+	core::good(s, page::t1(k, "name", nm)[..])
 tblock(s core::Srv&, uid int, nm const byte[:]):
 	BN.clear(); BN.append(nm); UU = uid
 	if blocked(s, uid):
@@ -279,13 +281,13 @@ pickgo(s core::Srv&):
 			if dom::hasattr(cb, "checked"):
 				id := dom::attrv(cb, "value")
 				if PM == 0: net::sio_emit(s.ss[0], "invite-to-channel", str("{\"targetUserId\":", UU, ",\"channelId\":", id, "}")[..])
-				else: net::sio_emit(s.ss[0], "remove-from-channel", str("{\"userId\":", UU, ",\"channelId\":", id, "}")[..])
+				else: RX.push(net::sio_call(s.ss[0], "remove-from-channel", str("{\"userId\":", UU, ",\"channelId\":", id, "}")[..]))
 				n += 1
 		r = dom::NODES[r].next as int
-	if n == 0: return
+	if n == 0: panels::toast(page::tr("settings.admin.select_channel_warning")[..], "warning"); return
 	k := if PM == 0 { if n == 1 { "settings.admin.channels_added_one" } else { "settings.admin.channels_added_other" } } else { if n == 1 { "settings.admin.channels_removed_one" } else { "settings.admin.channels_removed_other" } }
 	close()
-	core::note(s, page::t1(k, "count", str(n)[..])[..])
+	core::good(s, page::t1(k, "count", str(n)[..])[..])
 	PO = clock() + 0.8
 frame(kind int, html const byte[:], cls const byte[:], sty const byte[:]):
 	close()
@@ -357,10 +359,10 @@ nsave(s core::Srv&, clear bool):
 		if clear: core::note(s, page::tr("users.display_name_reset")[..])
 		else:
 			dn := if v.len > 0 { str(v[..]) } else { str(UD[..]) }
-			core::note(s, page::t1("users.display_name_updated", "name", dn[..])[..])
+			core::good(s, page::t1("users.display_name_updated", "name", dn[..])[..])
 	else:
 		setnick(s, uid, v[..])
-		if v.len > 0: core::note(s, page::t1("users.nickname_set", "name", v[..])[..])
+		if v.len > 0: core::good(s, page::t1("users.nickname_set", "name", v[..])[..])
 		else: core::note(s, page::tr("users.nickname_cleared")[..])
 	close()
 openwarn(s core::Srv&, uid int, name const byte[:]):
@@ -658,10 +660,10 @@ badpoll(s core::Srv&):
 						else: dom::setattr(cb, "checked", "")
 						GH[i] = 1 - GH[i]
 						msg := if er.len > 0 { er } else { page::tr("badges.save_failed") }
-						core::note(s, msg[..])
+						core::note(s, msg[..], true)
 					else:
 						bdg::AT = 0.0
-						core::note(s, page::tr(if GH[i] == 1 { "badges.given" } else { "badges.taken_back" })[..])
+						core::good(s, page::tr(if GH[i] == 1 { "badges.given" } else { "badges.taken_back" })[..])
 					dom::DIRTY = 1
 			else:
 				on := dom::hasattr(cb, "checked")
@@ -704,12 +706,19 @@ resetdone(s core::Srv&, buf const byte[:]):
 	if r < 0 || er.len > 0:
 		if r >= 0 && core::gs(d, r, "code")[..] == "mfa_required": resetmfa(s)
 		else:
-			msg := if er.len > 0 { er } else { str("Failed to reset password") }
-			core::note(s, msg[..])
+			msg := if er.len > 0 { er } else { page::tr("modals.admin_reset_pw.errors.generic") }
+			core::note(s, msg[..], true)
 		return
 	resetshow(s, core::gs(d, r, "username")[..], core::gs(d, r, "tempPassword")[..])
 step(s core::Srv&):
 	nickgl(s)
+	k ~= 0
+	while k < RX.len:
+		pb byte[>..] ~= []
+		if !net::sio_ack(s.ss[0], RX[k], pb): k += 1; continue
+		remove_at(RX, k)
+		pd json::Doc ~= json::Doc{}; pr := alg::top(pb[..], pd); pe := if pr >= 0 { core::gs(pd, pr, "error") } else { str("") }
+		if pe.len > 0: core::note(s, pe[..], true)
 	if UK == 6: pickpoll(s)
 	if UK == 7: badpoll(s)
 	if GT > 0.0 && clock() > GT:
@@ -748,7 +757,7 @@ step(s core::Srv&):
 		if WID == -2:
 			WID = -1
 			msg := if ok { page::t1("settings.admin.member_sessions_done", "name", UN[..]) } else { page::tr("settings.admin.member_sessions_failed") }
-			core::note(s, msg[..], !ok)
+			core::note(s, msg[..], !ok, ok)
 			if ok: close()
 		else if UK == 3: reload(s)
 	b4 byte[>..] ~= []
@@ -764,7 +773,7 @@ step(s core::Srv&):
 			pt := core::gi(d4, r4, "points")
 			nm := str(UN[..])
 			close()
-			core::note(s, page::sub(page::t1("mod_cases.warned", "name", nm[..])[..], "points", str(pt)[..])[..])
+			core::good(s, page::sub(page::t1("mod_cases.warned", "name", nm[..])[..], "points", str(pt)[..])[..])
 		else if UK == 3:
 			dom::unset(dom::firstcls(UO, "mod-case-input"), "value")
 			hin::setvalue(dom::firstcls(UO, "mod-case-input"), "")

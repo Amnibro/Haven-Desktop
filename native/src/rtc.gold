@@ -8,6 +8,7 @@ use dtls
 use vpx
 use cam
 use gnm
+use mic
 struct Spec { format i32, channels i32, freq i32 }
 extern "libSDL3.so.0" {
 	a_init(flags u32) bool = "SDL_InitSubSystem";
@@ -24,17 +25,6 @@ extern "libSDL3.so.0" {
 	a_name(id u32) uint = "SDL_GetAudioDeviceName";
 	a_free(p uint) = "SDL_free";
 }
-extern "libspeexdsp.so.1?" {
-	sp_new(frame i32, rate i32) uint = "speex_preprocess_state_init";
-	sp_ctl(st uint, req i32, p uint) i32 = "speex_preprocess_ctl";
-	sp_run(st uint, x uint) i32 = "speex_preprocess_run";
-	sp_free(st uint) = "speex_preprocess_state_destroy";
-	se_new(frame i32, tail i32) uint = "speex_echo_state_init";
-	se_ctl(st uint, req i32, p uint) i32 = "speex_echo_ctl";
-	se_play(st uint, x uint) = "speex_echo_playback";
-	se_cap(st uint, rec uint, out uint) = "speex_echo_capture";
-	se_free(st uint) = "speex_echo_state_destroy";
-}
 extern "libc.so.6?" {
 	x_socket(d i32, t i32, p i32) i32 = "socket";
 	x_connect(fd i32, a uint, l u32) i32 = "connect";
@@ -43,8 +33,10 @@ extern "libc.so.6?" {
 }
 struct Vs { ssrc int = 0, ts int = -1, buf byte[>..] = [], good bool = false, seq int = 0, d vpx::Dec[>..] = [], key bool = false, rgba byte[>..] = [], w int = 0, h int = 0, n int = 0, at real = 0.0, seen real = 0.0 }
 struct Peer { rty byte[>..] = [], hush bool = false, svol f32 = 1.0, ass int[>..] = [], asn byte[>..][>..] = [], srx net::SrtpCtx[>..] = [], ssr int = 0, sdec codec::OpusDec[>..] = [], splay uint = 0, sat real = 0.0, sfar f32[>..] = [], sfarn int = 0, heard real = 0.0, ldn bool = false, tip int = 0, tpt int = 0, tu byte[>..] = [], tw byte[>..] = [], trl byte[>..] = [], tnc byte[>..] = [], tk byte[>..] = [], tst int = 0, trip int = 0, trpt int = 0, ttx real = 0.0, tn int = 0, trn int = 0, tref real = 0.0, tpm int[>..] = [], tpa real = 0.0, via bool = false, ro bool = false, tlc byte[>..] = [], ekk int[>..] = [], ekd byte[>..][>..] = [], ekn int = 0, sen bool = false, rxq int[>..] = [], rk byte[>..] = [], rs byte[>..] = [], txv net::SrtpCtx[>..] = [], vsq int = 0, vok bool = false, vpo int = 96, mp int[>..] = [], md int[>..] = [], sv real = 0.0, vfk bool = false, id int = 0, fd int = -1, lu byte[>..] = [], lp byte[>..] = [], ru byte[>..] = [], rp byte[>..] = [], rfp byte[>..] = [], rip int[>..] = [], rport int[>..] = [], sip int = 0, sport int = 0, d dtls::Dtls[>..] = [], tx net::SrtpCtx[>..] = [], rx net::SrtpCtx[>..] = [], rxv net::SrtpCtx[>..] = [], dec codec::OpusDec[>..] = [], seq int = 0, ts int = 0, ssrc int = 0, pt int = 111, ctl bool = false, tie byte[>..] = [], chk real = 0.0, play uint = 0, rxn int = 0, rxz int = 0, rxs int = 0, rxe real = 0.0, neg bool = false, mls byte[>..][>..] = [], mids byte[>..][>..] = [], bad bool = false, why byte[>..] = [], mv int[>..] = [], vpt int = 0, vs Vs[>..] = [], vss int[>..] = [], vsn byte[>..][>..] = [], pli real = 0.0, vn int = 0, vpk int = 0, vmk int = 0, vbad int = 0, vlost int = 0, vat real = 0.0, vol f32 = 1.0, lvl f32 = 0.0, spk real = 0.0, deaf bool = false, out f32 = 1.0, far f32[>..] = [], farn int = 0, now real = 0.0, stip int = 0, stpt int = 0, stx real = 0.0, stn int = 0, sgot bool = false, lc byte[>..] = [], face gnm::Head = gnm::Head{} }
-struct Call { video_due real = 0.0, frame_due real = 0.0, tuh byte[>..] = [], tup int = 3478, tuu byte[>..] = [], tuw byte[>..] = [], tip int = 0, ro bool = false, sb f32[>..] = [], sbp int = 0, sk byte[>..] = [], skid int = 0, sctr int = 1, sen bool = false, uid int = 0, eku int[>..] = [], ekk int[>..] = [], ekd byte[>..][>..] = [], e2 bool = false, vid int = 0, vsid byte[>..] = [], src cam::Src[>..] = [], venc vpx::Enc[>..] = [], vkey bool = false, vkt real = 0.0, vfn int = 0, vdir byte[>..] = [], code byte[>..] = [], on bool = false, peers Peer[>..] = [], mic uint = 0, enc codec::OpusEnc[>..] = [], sig byte[>..][>..] = [], tone real = 0.0, ph real = 0.0, next real = 0.0, lip int = 0, mute bool = false, txn int = 0, quiet bool = false, deaf bool = false, dm bool = false, ptt bool = false, hold bool = false, mode int = 1, sens int = 10, lvl f32 = 0.0, spk real = 0.0, talk bool = false, out int = 100, ec bool = false, listen bool = false, din byte[>..] = [], dout byte[>..] = [], pp uint = 0, es uint = 0, at real = 0.0, sth byte[>..] = [], stp int = 3478, stip int = 0, face gnm::Head = gnm::Head{} }
+struct Call { video_due real = 0.0, frame_due real = 0.0, tuh byte[>..] = [], tup int = 3478, tuu byte[>..] = [], tuw byte[>..] = [], tip int = 0, ro bool = false, sb f32[>..] = [], sbp int = 0, sk byte[>..] = [], skid int = 0, sctr int = 1, sen bool = false, uid int = 0, eku int[>..] = [], ekk int[>..] = [], ekd byte[>..][>..] = [], e2 bool = false, vid int = 0, vsid byte[>..] = [], src cam::Src[>..] = [], venc vpx::Enc[>..] = [], vkey bool = false, vkt real = 0.0, vfn int = 0, vdir byte[>..] = [], code byte[>..] = [], on bool = false, peers Peer[>..] = [], mic uint = 0, enc codec::OpusEnc[>..] = [], sig byte[>..][>..] = [], tone real = 0.0, ph real = 0.0, next real = 0.0, lip int = 0, mute bool = false, txn int = 0, quiet bool = false, deaf bool = false, dm bool = false, ptt bool = false, hold bool = false, mode int = 1, sens int = 10, lvl real = 0.0, talk bool = false, out int = 100, ec bool = true, listen bool = false, din byte[>..] = [], dout byte[>..] = [], mid int = 4294967294, chk real = 0.0, ch mic::Chain = mic::Chain{}, cdev byte[>..] = [], cq byte[>..] = [], sres int = 1080, sfps int = 30, sbit int = 8000, at real = 0.0, sth byte[>..] = [], stp int = 3478, stip int = 0, face gnm::Head = gnm::Head{} }
 OUT ~= 4294967295
+LENT uint[>..] ~= []
+LENTAT int[>..<] ~= []
 rnd(n int) byte[>..]:
 	b := crypto::random_bytes(n); x := "0123456789abcdef"; o byte[>..] ~= []
 	for i n { o.push(x[(b[i] as int) >> 4]); o.push(x[(b[i] as int) & 15]) }
@@ -66,8 +58,8 @@ local_ip() int:
 	if fd < 0: return 0x7f000001
 	pa := ffi::ptr(a[..]); pl := ffi::ptr(l[..]); r1 := x_connect(fd as i32, pa, 16 as! u32) as int; r2 := x_name(fd as i32, pa, pl) as int; x_close(fd as i32); ok := r1 == 0 && r2 == 0
 	if ok { ((a[4] as int) << 24) | ((a[5] as int) << 16) | ((a[6] as int) << 8) | (a[7] as int) } else { 0x7f000001 }
-speaker() uint:
-	sp ~= Spec{format: 0x8120 as i32, channels: 1 as i32, freq: 48000 as i32}; s := a_open(OUT as! u32, sp, 0 as uint, 0 as uint)
+speaker(id int) uint:
+	sp ~= Spec{format: 0x8120 as i32, channels: 1 as i32, freq: 48000 as i32}; s := a_open(id as! u32, sp, 0 as uint, 0 as uint)
 	if s != 0: a_resume(s)
 	s
 devs(rec bool, ids int[>..]&) byte[>..]:
@@ -96,42 +88,20 @@ lookup(host const byte[:], port int) int:
 		if r == 0 && o >= 8 && ((a[o] == 2 && a[o + 1] == 0) || (a[o] == 16 && a[o + 1] == 2)): r = ((a[o + 4] as int) << 24) | ((a[o + 5] as int) << 16) | ((a[o + 6] as int) << 8) | (a[o + 7] as int)
 	r
 le4(v int) byte[>..]: o byte[>..] ~= []; o.push((v & 255) as! byte); o.push(((v >> 8) & 255) as! byte); o.push(((v >> 16) & 255) as! byte); o.push(((v >> 24) & 255) as! byte); o
-fx_off(c Call&):
-	if c.pp != 0: sp_free(c.pp)
-	if c.es != 0: se_free(c.es)
-	c.pp = 0 as uint; c.es = 0 as uint
-fx_on(c Call&):
-	on := le4(1); off := le4(0); rate := le4(48000); db := le4(-21)
-	fx_off(c)
-	if c.mic == 0 || c.mode != 2 && !c.ec: return
-	c.pp = sp_new(960 as i32, 48000 as i32)
-	if c.pp == 0: return
-	sp_ctl(c.pp, 0 as i32, ffi::ptr(if c.mode == 2 { on[..] } else { off[..] })); sp_ctl(c.pp, 18 as i32, ffi::ptr(db[..]))
-	if !c.ec: return
-	c.es = se_new(960 as i32, 9600 as i32)
-	if c.es != 0: se_ctl(c.es, 24 as i32, ffi::ptr(rate[..])); sp_ctl(c.pp, 24 as i32, c.es)
-pack(buf const f32[:], o byte[>..]&):
-	o.resize(buf.len * 2, 0)
-	for i buf.len { v := (buf[i] * 32767.0) as int; x := if v > 32767 { 32767 } else if v < -32767 { -32767 } else { v }; o[i * 2] = (x & 255) as! byte; o[i * 2 + 1] = ((x >> 8) & 255) as! byte }
 fx(c Call&, buf f32[>..]&):
-	a byte[>..] ~= []; b byte[>..] ~= []; r byte[>..] ~= []; m f32[>..] ~= []; m.resize(960, 0.0)
-	if c.pp == 0 || buf.len != 960: return
-	pack(buf[..], a)
-	if c.es != 0:
-		for k c.peers.len:
-			if c.peers[k].farn > 0 && c.peers[k].far.len == 960:
-				for i 960 { m[i] += c.peers[k].far[i] }
-				c.peers[k].farn = 0
-			if c.peers[k].sfarn > 0 && c.peers[k].sfar.len == 960:
-				for i 960 { m[i] += c.peers[k].sfar[i] }
-				c.peers[k].sfarn = 0
-		pack(m[..], r); b.resize(1920, 0); se_play(c.es, ffi::ptr(r[..])); se_cap(c.es, ffi::ptr(a[..]), ffi::ptr(b[..])); a = b
-	sp_run(c.pp, ffi::ptr(a[..]))
-	for i 960 { x := (a[i * 2] as int) | ((a[i * 2 + 1] as int) << 8); buf[i] = ((if x >= 32768 { x - 65536 } else { x }) as f32) / 32767.0 }
+	m f32[>..] ~= []; m.resize(960, 0.0)
+	for k c.peers.len:
+		if c.peers[k].farn > 0 && c.peers[k].far.len == 960:
+			for i 960 { m[i] += c.peers[k].far[i] }
+			c.peers[k].farn = 0
+		if c.peers[k].sfarn > 0 && c.peers[k].sfar.len == 960:
+			for i 960 { m[i] += c.peers[k].sfar[i] }
+			c.peers[k].sfarn = 0
+	mic::clean(c.ch, buf, m[..])
 make(id int, ctl bool, quiet bool, relay bool = false) Peer:
 	p ~= Peer{id: id, ctl: ctl, ro: relay}; b := crypto::random_bytes(8); dec, ok := codec::opus_dec_open(48000, 1)
 	p.fd = net::udp_open(0); p.lu = rnd(4); p.lp = rnd(12); p.tie = crypto::random_bytes(8); p.ssrc = ((b[0] as int) << 24 | (b[1] as int) << 16 | (b[2] as int) << 8 | (b[3] as int)) & 0x7fffffff; p.seq = ((b[4] as int) << 8 | (b[5] as int)) & 0x7fff; p.ts = ((b[6] as int) << 16) | ((b[7] as int) << 8)
-	p.d.push(dtls::Dtls{}); dtls::prep(p.d[0]); p.dec.push(dec); p.play = if quiet { 0 as uint } else { speaker() }; p.bad = !ok || p.fd < 0
+	p.d.push(dtls::Dtls{}); dtls::prep(p.d[0]); p.dec.push(dec); p.play = if quiet { 0 as uint } else { speaker(OUT) }; p.bad = !ok || p.fd < 0
 	p
 drop(p Peer&):
 	if p.fd >= 0: net::udp_close(p.fd)
@@ -237,7 +207,7 @@ shared(p Peer&, k const byte[:], sr int):
 	if p.sdec.len == 0:
 		dec, dok := codec::opus_dec_open(48000, 1)
 		if !dok: return
-		p.sdec.push(dec); p.splay = if p.play == 0 { 0 as uint } else { speaker() }
+		p.sdec.push(dec); p.splay = if p.play == 0 { 0 as uint } else { speaker(OUT) }
 	if p.srx.len == 0 || p.ssr != sr: p.srx.clear(); p.srx.push(net::srtp_init(p.rk[..], p.rs[..])); p.ssr = sr
 	r, ok := net::srtp_unprotect(p.srx[0], k); hl := if ok { net::rtp_hdr_len(r[..]) } else { -1 }
 	if hl < 12 || r.len <= hl: return
@@ -529,16 +499,38 @@ on_answer(c Call&, id int, sdp const byte[:]):
 on_cand(c Call&, id int, line const byte[:]):
 	k := find_peer(c, id)
 	if k >= 0 && line.len > 0: cand(c.peers[k], line)
+listener(id int) uint:
+	sp ~= Spec{format: 0x8120 as i32, channels: 1 as i32, freq: 48000 as i32}; s := a_open(id as! u32, sp, 0 as uint, 0 as uint)
+	if s != 0: a_resume(s)
+	s
+live(rec bool, id int) bool:
+	if id >= 4294967294: return true
+	ids int[>..] ~= []; devs(rec, ids)
+	for k ids { if k == id { return true } }
+	false
+recall(s uint):
+	if s == 0: return
+	a_destroy(s)
+	for i LENT.len: if LENT[i] == s: remove_at(LENT, i); remove_at(LENTAT, i); return
+lend(s uint) uint:
+	for i LENT.len: if LENT[i] == s && LENTAT[i] == OUT: return s
+	recall(s); a_init(0x10 as! u32); n := speaker(OUT)
+	if n != 0: LENT.push(n); LENTAT.push(OUT)
+	n
+hears(c Call&) bool: !(c.tone > 0.0 || c.quiet || c.listen)
+watch(c Call&, now real):
+	if c.quiet || now - c.chk < 1.0: return
+	c.chk = now; none int[>..] ~= []; lost := c.mic == 0 && hears(c) && devs(true, none).len > 0
+	if lost || hears(c) && !live(true, c.mid) || !live(false, OUT): reopen(c)
 reopen(c Call&):
-	sp ~= Spec{format: 0x8120 as i32, channels: 1 as i32, freq: 48000 as i32}
 	OUT = if c.quiet { 4294967295 } else { dev_id(false, c.dout[..]) }
 	for i c.peers.len:
 		if c.peers[i].play == 0: continue
-		a_destroy(c.peers[i].play); c.peers[i].play = speaker()
+		a_destroy(c.peers[i].play); c.peers[i].play = speaker(OUT)
+		if c.peers[i].splay != 0: a_destroy(c.peers[i].splay); c.peers[i].splay = speaker(OUT)
 	if c.mic != 0: a_destroy(c.mic)
-	c.mic = if c.tone > 0.0 || c.quiet || c.listen { 0 as uint } else { a_open(dev_id(true, c.din[..]) as! u32, sp, 0 as uint, 0 as uint) }
-	if c.mic != 0: a_resume(c.mic)
-	fx_on(c)
+	c.mid = dev_id(true, c.din[..]); c.mic = if hears(c) { listener(c.mid) } else { 0 as uint }
+	mic::start(c.ch, c.ec)
 route(c Call&, quiet bool) bool:
 	c.lip = if c.ro { 0 } else { local_ip() }
 	c.stip = if c.ro || quiet || c.sth.len == 0 { 0 } else { lookup(c.sth[..], c.stp) }
@@ -547,7 +539,7 @@ route(c Call&, quiet bool) bool:
 join(c Call&, code const byte[:], now real):
 	enc, ok := codec::opus_enc_open(48000, 1, 2048)
 	c.code = str(code); c.on = true; c.next = now; c.enc.clear(); c.enc.push(enc); a_init(0x10 as! u32)
-	reopen(c); c.talk = false; c.spk = 0.0
+	reopen(c); c.talk = false
 	say(c, "voice-join", str("{\"code\":\"", c.code, "\"", if c.e2 { ",\"voiceE2ee\":true" } else { "" }, "}")[..])
 video_off(c Call&):
 	was := c.vid; c.vid = 0; c.video_due = 0.0; c.frame_due = 0.0; gnm::reset(c.face)
@@ -558,10 +550,16 @@ video_off(c Call&):
 		if was > 0 && c.peers[i].vok: c.peers[i].vok = false; desc(c, i, true, "")
 video_on(c Call&, kind int, dir const byte[:]) bool:
 	video_off(c); c.src.push(cam::Src{}); id := rnd(4)
+	dv := str(c.cdev[..]); cq := str(c.cq[..]); cam::want(c.src[0], dv[..], cq[..])
 	if !cam::open(c.src[0], kind, dir): c.src.clear(); return false
 	c.frame_due = clock() + 7.0; c.vid = kind; c.vsid = str("haven-", if kind == 2 { "screen" } else { "cam" }, "-", id[0] as int, id[1] as int, id[2] as int, id[3] as int); c.vkey = true; c.vfn = 0; if kind == 1: gnm::bind(c.face)
 	for i c.peers.len { c.peers[i].sv = 0.0 }
 	true
+cam_cfg(c Call&, dev const byte[:], q const byte[:]) bool:
+	same := c.cdev[..] == dev && c.cq[..] == q; c.cdev = str(dev); c.cq = str(q)
+	if same || c.vid != 1 || c.src.len == 0 || c.src[0].kind != 1: return true
+	dir := copy(c.src[0].dir); dv := str(dev); nq := str(q); cam::close(c.src[0]); cam::want(c.src[0], dv[..], nq[..]); c.vkey = true; c.frame_due = clock() + 7.0
+	cam::open(c.src[0], 1, dir[..])
 vstep(c Call&, now real):
 	buf byte[>..] ~= []
 	for i c.peers.len:
@@ -571,7 +569,7 @@ vstep(c Call&, now real):
 	if c.vid == 1: face_step(c)
 	if c.venc.len == 0 || c.venc[0].w != c.src[0].w || c.venc[0].h != c.src[0].h:
 		if c.venc.len > 0: vpx::eclose(c.venc[0])
-		c.venc.clear(); c.venc.push(vpx::Enc{}); vpx::eopen(c.venc[0], c.src[0].w, c.src[0].h, if c.vid == 2 { 1200 } else { 700 }); c.vkey = true
+		c.venc.clear(); c.venc.push(vpx::Enc{}); vpx::eopen(c.venc[0], c.src[0].w, c.src[0].h, if c.vid == 2 { 1200 } else if c.src[0].h > 720 { 2500 } else if c.src[0].h > 480 { 2000 } else { 1000 }); c.vkey = true
 	key := c.vkey || now - c.vkt > 2.0
 	if !vpx::encode(c.venc[0], c.src[0].px[..], (now * 1000.0) as int, key, buf): return
 	if key: c.vkt = now; c.vkey = false
@@ -585,25 +583,23 @@ leave(c Call&):
 	for i c.peers.len { drop(c.peers[i]) }
 	c.peers.clear()
 	c.sk.clear(); c.sen = false; c.sctr = 1; c.eku.clear(); c.ekk.clear(); c.ekd.clear()
-	fx_off(c)
+	mic::stop(c.ch)
 	if c.mic != 0: a_destroy(c.mic)
 	if c.enc.len > 0: codec::opus_enc_close(c.enc[0])
 	c.enc.clear(); c.mic = 0 as uint
 	if c.on: say(c, "voice-leave", str("{\"code\":\"", c.code, "\"}")[..])
 	c.on = false
 sb_put(c Call&, pcm const f32[:]): c.sb.clear(); c.sb.append(pcm); c.sbp = 0
-frame(c Call&, pcm const f32[:]):
-	e ~= 0.0; thr := if c.mode == 1 && c.sens > 0 { 0.003 + (c.sens as real) * 0.0005 } else { 0.01 }; mix f32[>..] ~= []; z f32 ~= 0.0
-	for i pcm.len { e += (pcm[i] * pcm[i]) as real }
-	c.lvl = sqrt(e / (max(pcm.len, 1) as real)) as f32
-	if (c.lvl as real) > thr: c.spk = c.at
-	loud := c.at - c.spk < 0.25; open := !c.mute && (!c.ptt || c.hold) && (c.mode != 1 || c.sens == 0 || loud); c.talk = open && loud; sbon := c.sbp < c.sb.len
+frame(c Call&, raw const f32[:]):
+	pcm f32[>..] ~= []; mix f32[>..] ~= []; z f32 ~= 0.0; live := !c.mute && (!c.ptt || c.hold); sbon := c.sbp < c.sb.len
+	for v raw { pcm.push(if live { v } else { z }) }
+	c.ch.mode = c.mode; c.ch.sens = c.sens; at := c.at; mic::gate(c.ch, pcm, at); c.lvl = c.ch.lvl; c.talk = live && c.ch.loud; open := live && (c.mode != 1 || c.sens == 0 || c.ch.gain > 0.001)
 	if c.enc.len == 0 || (!open && !sbon): return
 	if sbon:
 		for i pcm.len { mix.push((if open { pcm[i] } else { z }) + (if c.sbp + i < c.sb.len { c.sb[c.sbp + i] } else { z })) }
 		c.sbp += pcm.len
 	if c.sb.len > 0 && c.sbp >= c.sb.len: c.sb.clear(); c.sbp = 0
-	op, ok := codec::opus_encode_f32(c.enc[0], if sbon { mix[..] } else { pcm }, 960, 1200)
+	op, ok := codec::opus_encode_f32(c.enc[0], if sbon { mix[..] } else { pcm[..] }, 960, 1200)
 	if !ok: return
 	c.txn += 1; sf := if c.sen && c.sk.len == 44 { eseal(c, op[..], false) } else { copy(op) }
 	if sf.len == 0: return
@@ -619,7 +615,7 @@ step(c Call&, now real):
 		if c.peers[i].tlc.len > 0: tb := str("{\"code\":\"", c.code, "\",\"targetUserId\":", c.peers[i].id, ",\"candidate\":{\"candidate\":\"", c.peers[i].tlc, "\",\"sdpMid\":null,\"sdpMLineIndex\":0}}"); c.peers[i].tlc.clear(); say(c, "voice-ice-candidate", tb[..])
 		if c.ro || c.peers[i].lc.len == 0: continue
 		cb.append(str("{\"code\":\"", c.code, "\",\"targetUserId\":", c.peers[i].id, ",\"candidate\":{\"candidate\":\"", c.peers[i].lc, "\",\"sdpMid\":null,\"sdpMLineIndex\":0}}")[..]); c.peers[i].lc.clear(); say(c, "voice-ice-candidate", cb[..])
-	vstep(c, now)
+	watch(c, now); vstep(c, now)
 	if c.next < now - 0.2: c.next = now
 	while c.tone > 0.0 && now >= c.next && n < 5:
 		buf.resize(960, 0.0)

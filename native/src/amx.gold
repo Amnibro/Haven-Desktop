@@ -187,30 +187,40 @@ transfer(s core::Srv&):
 		dn := core::gs(d, c, "displayName")
 		if (vfmt::lower(un[..])[..] == want[..] || vfmt::lower(dn[..])[..] == want[..]) && core::gi(d, c, "id") != s.uid && !core::gb(d, c, "banned"):
 			UID = core::gi(d, c, "id")
-			sheet(if dn.len > 0 { dn[..] } else { un[..] })
+			sheet(abk::sso(s), if dn.len > 0 { dn[..] } else { un[..] })
 			return
 		c = d.nodes[c].next
-	core::note(s, sa("transfer_pick")[..])
+	panels::toast(sa("transfer_pick")[..], "error")
 ta(k const byte[:]) byte[>..]: page::tr(str("modals.transfer_admin.", k)[..])
-sheet(name const byte[:]):
+oops(line int, t const byte[:]):
+	pw := page::el("transfer-admin-pw"); page::text(line, t); page::setstyle(line, "display", "block"); hin::setvalue(pw, ""); hin::focus(pw, false)
+busy(on bool):
+	b := dom::firstcls(page::el("transfer-admin-overlay"), "transfer-admin-confirm"); page::flag(b, "disabled", on); page::text(b, ta(if on { "transferring" } else { "confirm_btn" })[..])
+sheet(sso bool, name const byte[:]):
 	warn := page::t1("modals.transfer_admin.warning", "username", vfmt::e(name)[..])
 	o byte[>..] ~= []
 	o.append(str("<div class=\"modal transfer-admin-modal\"><div class=\"modal-header\"><h4>🔑 ", vfmt::e(ta("title")[..])[..], "</h4><button class=\"modal-close-btn transfer-admin-close\">&times;</button></div><div class=\"modal-body\"><div class=\"transfer-admin-warning\"><div class=\"transfer-admin-warning-icon\">⚠️</div><div class=\"transfer-admin-warning-text\">", warn[..], "</div></div><p class=\"transfer-admin-note\">", ta("note")[..], "</p>")[..])
-	o.append(str("<div class=\"form-group\"><label class=\"form-label\">", vfmt::e(ta("password_label")[..])[..], "</label><input type=\"password\" id=\"transfer-admin-pw\" class=\"form-input\" placeholder=\"", vfmt::e(ta("password_placeholder")[..])[..], "\"></div><p id=\"transfer-admin-error\" class=\"transfer-admin-error\" style=\"display:none\"></p></div><div class=\"modal-actions\"><button class=\"btn-sm transfer-admin-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button class=\"btn-sm btn-danger transfer-admin-confirm\">", vfmt::e(ta("confirm_btn")[..])[..], "</button></div></div>")[..])
+	o.append(str("<div class=\"form-group\"><label class=\"form-label\">", vfmt::e(ta(if sso { "totp_label" } else { "password_label" })[..])[..], "</label><input type=\"", if sso { "text\" inputmode=\"numeric\" maxlength=\"6" } else { "password" }, "\" id=\"transfer-admin-pw\" class=\"form-input\" placeholder=\"", vfmt::e(ta(if sso { "totp_placeholder" } else { "password_placeholder" })[..])[..], "\"></div><p id=\"transfer-admin-error\" class=\"transfer-admin-error\" style=\"display:none\"></p></div><div class=\"modal-actions\"><button class=\"btn-sm transfer-admin-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button class=\"btn-sm btn-danger transfer-admin-confirm\">", vfmt::e(ta("confirm_btn")[..])[..], "</button></div></div>")[..])
 	cty::pop("transfer-admin-overlay", o[..])
+	hin::focus(page::el("transfer-admin-pw"), false)
 send(s core::Srv&):
-	v := hin::value(page::el("transfer-admin-pw"))
-	if v.len == 0: return
-	XQ = net::sio_call(s.ss[0], "transfer-admin", str("{\"userId\":", UID, ",\"password\":", core::jq(v[..])[..], "}")[..])
+	v := hin::value(page::el("transfer-admin-pw")); k := vfmt::trim(v[..]); sso := abk::sso(s)
+	if k.len == 0: oops(page::el("transfer-admin-error"), ta(if sso { "error_totp_required" } else { "error_required" })[..]); return
+	busy(true)
+	XQ = net::sio_call(s.ss[0], "transfer-admin", str("{\"userId\":", UID, if sso { ",\"totpCode\":" } else { ",\"password\":" }, core::jq(k)[..], "}")[..])
+submit(s core::Srv&, n int) bool:
+	if dom::attrv(n, "id") != "transfer-admin-pw": return false
+	if XQ < 0: send(s)
+	true
 giphy(s core::Srv&):
 	inp := page::el("admin-giphy-key-input")
 	v := hin::value(inp)
 	k := vfmt::trim(v[..])
 	if k.len == 0: return
-	if k.len < 10 || k.len > 100: core::note(s, sa("gif_key_invalid")[..]); return
+	if k.len < 10 || k.len > 100: core::note(s, sa("gif_key_invalid")[..], true); return
 	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"giphy_api_key\",\"value\":", core::jq(k[..])[..], "}")[..])
 	hin::setvalue(inp, "")
-	core::note(s, sa("gif_key_saved")[..])
+	core::good(s, sa("gif_key_saved")[..])
 hours(s core::Srv&):
 	h := hin::value(page::el("idle-online-hours"))
 	v, ok := parse_int(h[..])
@@ -305,11 +315,6 @@ step(s core::Srv&):
 		root, e := json::parse(r[..], d)
 		why := core::gs(d, root, "error")
 		line := page::el("transfer-admin-error")
-		if why.len > 0 && line != 0:
-			page::text(line, why[..])
-			page::setstyle(line, "display", "")
-			hin::setvalue(page::el("transfer-admin-pw"), "")
-		else:
-			modal::close("transfer-admin-overlay")
-			core::note(s, ta("success")[..])
+		if why.len > 0 && line != 0: busy(false); oops(line, why[..])
+		else if why.len == 0: modal::close("transfer-admin-overlay"); panels::toast(ta("success")[..], "info")
 ```

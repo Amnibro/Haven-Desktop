@@ -17,6 +17,7 @@ use cam
 use impd
 use npv
 use rail
+use calls
 use codec.wav
 use os
 use gfx
@@ -100,7 +101,7 @@ cue(a App&, ev const byte[:]):
 	if a.svol == 0 || a.quiet && k >= 0 && k != 1 || ev == "message" && !a.sall || k < 0 && !a.scue: return
 	name := if k >= 0 { snd::pick(a.sn[k]) } else { ev }
 	if name.len == 0: return
-	if a.sst == 0: rtc::a_init(0x10 as! u32); a.sst = rtc::speaker()
+	a.sst = rtc::lend(a.sst)
 	snd::play(a.sst, name, (a.svol as f32) / 100.0); a.slast = clock()
 DIR_OV byte[>..] ~= []
 WINW ~= 1280
@@ -300,7 +301,7 @@ sb_step(g Art&, s core::Srv&, open bool):
 		pcm f32[>..] ~= []; dir := if s.kdir.len > 0 { copy(s.kdir) } else { str("/tmp") }; good := g.sbf[0].status == 200
 		if good: sb_decode(g.sbf[0].body[..], dir[..], pcm)
 		g.sbf.clear()
-		if pcm.len == 0: core::note(s, lang::t("That sound could not be played")); return
+		if pcm.len == 0: core::note(s, lang::t("That sound could not be played"), true); return
 		ns := prefs::get(s, "ctl.notif-volume", "50"); ms := prefs::get(s, "ctl.soundboard-master-volume", "100")
 		nv, nok := parse_int(ns[..]); mv, mok := parse_int(ms[..])
 		nf := (nv as f32) / 100.0
@@ -325,7 +326,7 @@ sb_step(g Art&, s core::Srv&, open bool):
 	if g.sbq >= 0 && g.sbf.len == 0:
 		q := g.sbq; g.sbq = -1; ck := if core::in_call(s) { core::find_chan(s, s.call[0].code[..]) } else { -1 }
 		if q >= g.sbu.len: return
-		if ck >= 0 && s.chans[ck].nosb: core::note(s, lang::t("The soundboard is turned off in this channel")); return
+		if ck >= 0 && s.chans[ck].nosb: core::note(s, lang::t("The soundboard is turned off in this channel"), true); return
 		u := copy(g.sbu[q]); g.sbl = (g.sbv[q] as f32) / 100.0
 		if u.len < 2 || u[0] != '/' || find(u[..], "..") >= 0: return
 		g.sbf.push(net::http_start("GET", str(s.base, u)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
@@ -398,7 +399,7 @@ mus_step(g Art&, s core::Srv&, vol f32):
 		if g.mp > 0 || g.mend: mus_kill(g); g.mend = false
 		return
 	have ~= g.mp0 + (g.mfed as real) / 48000.0; fresh := g.mp == 0 && !g.mend
-	if g.mout == 0: rtc::a_init(0x10 as! u32); g.mout = rtc::speaker()
+	g.mout = rtc::lend(g.mout)
 	if fresh || have > p + 2.0 || (p - have > 20.0 && !g.mend):
 		if !fresh && g.mout != 0: rtc::a_clear(g.mout)
 		mus_open(g, p); have = p
@@ -472,7 +473,7 @@ grab_step(g Art&, s core::Srv&) bool:
 		if net::http_pump(g.gh[0]) == net::HTTP_PENDING: return true
 		pl byte[>..] ~= []; hm byte[>..] ~= []; env("HOME", hm); nm := dl_name(core::up_name(g.gm[..])[..]); good := g.gh[0].status == 200 && core::blob_get(s, g.gm[..], g.gh[0].body[..], pl); dir := str(hm, "/Downloads"); path ~= str(dir, "/", nm); probe byte[>..] ~= []; n ~= 1
 		g.gh.clear(); g.gm.clear()
-		if !good: core::note(s, lang::t("That file could not be opened")); return true
+		if !good: core::note(s, lang::t("That file could not be opened"), true); return true
 		make_dir(dir[..])
 		while read_file(path[..], probe) && n < 999: probe.clear(); path = str(dir, "/", n, "-", nm); n += 1
 		write_file_atomic(path[..], pl[..]); core::note(s, str(lang::t("Saved to Downloads:"), " ", nm)[..]); return true
@@ -837,12 +838,12 @@ cyc(rec bool, cur const byte[:]) byte[>..]:
 	o
 vapply(a App&):
 	di := copy(a.vdin); dn := copy(a.vdout)
-	if a.srv.len > 0: core::call_cfg(a.srv[a.at], a.vptt, a.vmode, a.vsens, a.vout, a.vec, a.vlis, di[..], dn[..])
+	if a.srv.len > 0: core::call_cfg(a.srv[a.at], a.vptt, a.vmode, a.vsens, a.vout, a.vec, a.vlis, di[..], dn[..]); calls::cfg(a.srv[a.at])
 voicewin(c ui::Context, a App&, W f32, H f32):
 	if !ui::begin(c, lang::t("Voice"), ui::rect((W - 480.0) / 2.0, (H - 644.0) / 2.0, 480.0, 644.0), (ui::WINDOW_BORDER | ui::WINDOW_TITLE) as int): ui::end(c); return
 	live := a.srv.len > 0 && core::in_call(a.srv[a.at]); ch ~= false; sens f32 ~= a.vsens as f32; out f32 ~= a.vout as f32; lv ~= 0; kick ~= 0; vset ~= 0; vv ~= 0; act ~= 0; rt f32[>..] ~= []; rt.push(0.44); rt.push(0.36); rt.push(0.2); nd byte[>..] ~= []
 	if live:
-		ui::layout_row_dynamic(c, 32.0, 2); lv = min(100, (a.srv[a.at].call[0].lvl * 500.0) as int)
+		ui::layout_row_dynamic(c, 32.0, 2); lv = min(100, a.srv[a.at].call[0].lvl as int)
 		if ui::button_label(c, if a.srv[a.at].call[0].mute { lang::t("Unmute") } else { lang::t("Mute") }): act = 3
 		if ui::button_label(c, if a.srv[a.at].call[0].deaf { lang::t("Undeafen") } else { lang::t("Deafen") }): act = 7
 		ui::layout_row_dynamic(c, 32.0, 2)
@@ -922,7 +923,7 @@ soundwin(c ui::Context, a App&, W f32, H f32):
 	if ui::button_label(c, lang::t("Close")): a.swin = false
 	ui::end(c)
 	if hear >= 0 && snd::pick(a.sn[hear]).len > 0:
-		if a.sst == 0: rtc::a_init(0x10 as! u32); a.sst = rtc::speaker()
+		a.sst = rtc::lend(a.sst)
 		snd::play(a.sst, snd::pick(a.sn[hear]), (a.svol as f32) / 100.0); a.slast = clock()
 	if ch: a.vdirty = true
 themewin(c ui::Context, a App&, W f32, H f32):
@@ -1371,6 +1372,7 @@ camera_step(s core::Srv&, now real):
 		if s.call[0].vid != 1: core::call_leave(s); core::note(s,"Camera unavailable. Check permissions or start a voice call.",true)
 		return
 	if s.call[0].vid != 1 || s.call[0].src.len == 0: return
+	if cam::gone(s.call[0].src[0], now): core::call_video(s, 0); return
 	handle := s.call[0].src[0].cam
 	denied := handle != 0 && cam::c_perm(handle) < 0
 	if denied || (s.call[0].frame_due > 0.0 && now >= s.call[0].frame_due):
@@ -1393,7 +1395,7 @@ step(a App&, g Art&, n int, panel int = 0) int:
 	look := if gfx::focused() { a.at } else { -1 }
 	if look != LOOK: a.foc = gfx::focused(); LOOK = look; for i a.srv.len { core::focus(a.srv[i], i == look) }
 	if g.sbpl.len > 0:
-		if a.sst == 0: rtc::a_init(0x10 as! u32); a.sst = rtc::speaker()
+		a.sst = rtc::lend(a.sst)
 		rtc::a_put(a.sst, bytes_of(g.sbpl[..])); a.slast = clock() + (g.sbpl.len as real) / 48000.0; g.sbpl.clear()
 	if live && GO.len > 0: go_link(a.srv[a.at]); a.idle = 3
 	if live && cust_step(g, a.srv[a.at], a.at):
@@ -1436,7 +1438,7 @@ tail(a App&, g Art&):
 	if live && a.ring == 3: core::call_mute(a.srv[a.at])
 	a.ring = 0
 	a.todo = 0
-	if a.sst != 0 && clock() - a.slast > 3.0 && !(a.srv.len > 0 && core::in_call(a.srv[a.at])): rtc::a_destroy(a.sst); a.sst = 0 as uint
+	if a.sst != 0 && clock() - a.slast > 3.0 && !(a.srv.len > 0 && core::in_call(a.srv[a.at])): rtc::recall(a.sst); a.sst = 0 as uint
 	if a.bye && a.srv.len > 0: core::leave(a.srv[a.at]); remove_at(a.srv, a.at); a.at = 0; a.conf = false; a.menu = 0
 	a.bye = false
 tick(c ui::Context, a App&, g Art&, n int) bool:

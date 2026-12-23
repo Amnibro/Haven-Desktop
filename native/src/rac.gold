@@ -394,7 +394,7 @@ got(s core::Srv&, buf const byte[:]):
 	if r < 0: return
 	er := core::gs(d, r, "error")
 	if er.len > 0:
-		core::note(s, er[..])
+		core::note(s, er[..], true)
 		return
 	RT.clear()
 	RT.append(buf)
@@ -435,10 +435,10 @@ save(s core::Srv&):
 	SN = SI.len
 	SD = clock() + 10.0
 finish(s core::Srv&, ok bool):
-	if !ok: core::note(s, page::tr("toasts.role_server_no_response")[..])
-	else if SE.len > 0: core::note(s, page::sub(page::sub(page::tr("settings.admin.roles_save_errors")[..], "count", str(SE.len)[..])[..], "error", SE[0][..])[..])
+	if !ok: core::note(s, page::tr("toasts.role_server_no_response")[..], true)
+	else if SE.len > 0: core::note(s, page::sub(page::sub(page::tr("settings.admin.roles_save_errors")[..], "count", str(SE.len)[..])[..], "error", SE[0][..])[..], true)
 	else:
-		core::note(s, page::t1(if SN == 1 { "settings.admin.roles_changes_saved_one" } else { "settings.admin.roles_changes_saved_other" }, "count", str(SN)[..])[..])
+		core::good(s, page::t1(if SN == 1 { "settings.admin.roles_changes_saved_one" } else { "settings.admin.roles_changes_saved_other" }, "count", str(SN)[..])[..])
 		modal::close("role-assign-center-modal")
 		RO = false
 	SI.clear()

@@ -4,6 +4,7 @@ use app
 use look
 use ntf
 use ctl
+use calls
 use pics
 use dtop
 use input_hook
@@ -36,7 +37,7 @@ run(k int):
 settle():
 	quiet ~= 0
 	t0 := clock()
-	while quiet < 25 && clock()-t0 < 20.0:
+	while quiet < 25 && clock()-t0 < (if calls::T.src.len > 0 { 0.7 } else { 20.0 }):
 		geom := page::GEOMETRY
 		tick()
 		quiet = if page::STAGE == 3 && page::PENDING == 0 && page::GEOMETRY == geom { quiet+1 } else { 0 }
@@ -291,6 +292,8 @@ step(s const byte[:]):
 		if hin::field(hin::FOCUSED): hin::commit_run(list[..], 0)
 		settle()
 	else if verb == "drag": pull(arg)
+	else if verb == "down": if aim(arg): hin::press(1, 1, false)
+	else if verb == "up": hin::release(1); run(3)
 	else if verb == "ih":
 		p := split(arg, ',')
 		code, ok := parse_int(p[0])
@@ -314,7 +317,7 @@ step(s const byte[:]):
 	else if verb == "switches": switches(ctl::num(arg))
 	else if verb == "wait": run(ctl::num(arg))
 	else if verb == "secs":
-		until := clock() + ctl::num(arg) as real
+		dot := find(arg, "."); until := clock() + (if dot < 0 { ctl::num(arg) as real } else { ctl::num(arg[0..dot]) as real + ctl::num(arg[dot + 1..]) as real / 10.0 })
 		while clock() < until: run(1); sleep(0.05)
 	else if verb == "dump": dump(arg)
 	else if verb == "tree": wood ~= str(""); recall(page::ROOT, 0, wood); write_file(arg, wood[..])
@@ -406,5 +409,8 @@ main():
 	print("READY stage ", page::STAGE, " servers ", A.srv.len)
 	script := envs("CTL")
 	steps := cut(script[..], ';')
-	for i steps.len: step(steps[i][..])
+	loudly := envs("HN_STEPS").len > 0
+	for i steps.len:
+		if loudly: print("STEP ", (clock() * 10.0) as int, " ", steps[i]); flush_stdout()
+		step(steps[i][..])
 	gfx::close()

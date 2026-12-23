@@ -1,0 +1,285 @@
+into mic.he
+lang he
+namespace mic
+use std, math, ffi
+
+```he
+use ffi
+use math
+extern "libspeexdsp.so.1?" {
+	sp_new(frame i32, rate i32) uint = "speex_preprocess_state_init";
+	sp_ctl(st uint, req i32, p uint) i32 = "speex_preprocess_ctl";
+	sp_run(st uint, x uint) i32 = "speex_preprocess_run";
+	sp_free(st uint) = "speex_preprocess_state_destroy";
+	se_new(frame i32, tail i32) uint = "speex_echo_state_init";
+	se_ctl(st uint, req i32, p uint) i32 = "speex_echo_ctl";
+	se_play(st uint, x uint) = "speex_echo_playback";
+	se_cap(st uint, rec uint, out uint) = "speex_echo_capture";
+	se_free(st uint) = "speex_echo_state_destroy";
+}
+struct Tw { n int = 0, c real[>..] = [], s real[>..] = [] }
+struct Rn { an real[>..] = [], syn real[>..] = [], pb real[>..] = [], cep real[>..] = [], at int = 0, per int = 0, pg real = 0.0, h0 real = 0.0, h1 real = 0.0, lg real[>..] = [], sv real[>..] = [], sn real[>..] = [], sd real[>..] = [], prob real = 0.0 }
+struct Chain { pp uint = 0, es uint = 0, on bool = false, mode int = 1, sens int = 10, ec bool = true, hist real[>..] = [], sm real[>..] = [], th real[>..] = [], ts real[>..] = [], lvl real = 0.0, avg real = 0.0, gain real = 1.0, open bool = false, shut bool = false, above int = 0, held real = -1.0, said real = -1.0, loud bool = false, cold bool = false, rn Rn[>..] = [] }
+WG f32[>..] ~= []
+TWS Tw[>..] ~= []
+HALF real[>..] ~= []
+DCT real[>..] ~= []
+BL real[>..] ~= []
+BS real[>..] ~= []
+EB int[>..] ~= []
+P2 := 6.283185307179586
+twid(n int) int:
+	for i TWS.len: if TWS[i].n == n: return i
+	t Tw ~= Tw{n: n}
+	for i n { t.c.push(cos(P2 * (i as real) / (n as real))); t.s.push(0.0 - sin(P2 * (i as real) / (n as real))) }
+	TWS.push(t)
+	TWS.len - 1
+fft(re real[>..]&, im real[>..]&):
+	n := re.len; w := twid(n); a real[>..] ~= []; b real[>..] ~= []; m ~= n; s ~= 1
+	a.resize(n, 0.0); b.resize(n, 0.0)
+	while m > 1:
+		r := if m % 4 == 0 { 4 } else if m % 2 == 0 { 2 } else if m % 3 == 0 { 3 } else { 5 }; q := m / r; step := n / r
+		for p q:
+			for j r:
+				for k s:
+					x ~= 0.0; y ~= 0.0; o ~= (s * p * j) % n; at ~= k + s * p
+					for t r:
+						c := TWS[w].c[o]; d := TWS[w].s[o]; x += re[at] * c - im[at] * d; y += re[at] * d + im[at] * c; o += step * j; at += s * q
+						while o >= n { o -= n }
+					a[k + s * (r * p + j)] = x; b[k + s * (r * p + j)] = y
+		for i n { re[i] = a[i]; im[i] = b[i] }
+		m = q; s = s * r
+prep():
+	if WG.len > 0: return
+	raw := embed_file("rnnoise.bin")
+	for i raw.len { v := raw[i] as int; WG.push((if v > 127 { v - 256 } else { v }) as f32) }
+	for i 480 { h := sin(P2 / 4.0 * ((i as real) + 0.5) / 480.0); HALF.push(sin(P2 / 4.0 * h * h)) }
+	for i 22 { for j 22 { DCT.push(cos(((i as real) + 0.5) * (j as real) * P2 / 44.0) * (if j == 0 { sqrt(0.5) } else { 1.0 })) } }
+	for e [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 34, 40, 48, 60, 78, 100]: EB.push(e * 4)
+	for i 2048 { x := P2 * (i as real) / 2048.0; BL.push(0.42 - 0.5 * cos(x) + 0.08 * cos(2.0 * x)) }
+	for i 512 { x := P2 * (i as real) / 512.0; BS.push(0.42 - 0.5 * cos(x) + 0.08 * cos(2.0 * x)) }
+win(x real[>..]&):
+	for i 480 { x[i] = x[i] * HALF[i]; x[959 - i] = x[959 - i] * HALF[i] }
+fwd(x const real[:], re real[>..]&, im real[>..]&):
+	re.clear(); im.clear(); im.resize(960, 0.0)
+	for v x { re.push(v / 960.0) }
+	fft(re, im)
+corr(ar const real[:], ai const real[:], br const real[:], bi const real[:], o real[>..]&):
+	o.clear(); o.resize(22, 0.0)
+	for i 21:
+		z := EB[i + 1] - EB[i]
+		for j z { f := (j as real) / (z as real); k := EB[i] + j; v := ar[k] * br[k] + ai[k] * bi[k]; o[i] += (1.0 - f) * v; o[i + 1] += f * v }
+	o[0] = o[0] * 2.0; o[21] = o[21] * 2.0
+spread(e const real[:], g real[>..]&):
+	g.clear(); g.resize(481, 0.0)
+	for i 21:
+		z := EB[i + 1] - EB[i]
+		for j z { f := (j as real) / (z as real); g[EB[i] + j] = (1.0 - f) * e[i] + f * e[i + 1] }
+dct(x const real[:], o real[>..]&):
+	o.clear()
+	for i 22:
+		v ~= 0.0
+		for j 22 { v += x[j] * DCT[j * 22 + i] }
+		o.push(v * sqrt(2.0 / 22.0))
+dot(x const real[:], a int, y const real[:], b int, n int) real:
+	v ~= 0.0
+	for i n { v += x[a + i] * y[b + i] }
+	v
+best(xc const real[:], y const real[:], ln int, mx int) int, int:
+	syy ~= 1.0; n0 ~= -1.0; n1 ~= -1.0; d0 ~= 0.0; d1 ~= 0.0; b0 ~= 0; b1 ~= 1
+	for j ln { syy += y[j] * y[j] }
+	for i mx:
+		if xc[i] > 0.0:
+			v := xc[i] * 0.000000000001; u := v * v
+			if u * d1 > n1 * syy:
+				if u * d0 > n0 * syy { n1 = n0; d1 = d0; b1 = b0; n0 = u; d0 = syy; b0 = i } else { n1 = u; d1 = syy; b1 = i }
+		syy = max(1.0, syy + y[i + ln] * y[i + ln] - y[i] * y[i])
+	return b0, b1
+lower(x const real[:], o real[>..]&):
+	n := x.len / 2; ac real[>..] ~= []; lp real[>..] ~= []; er ~= 0.0; k ~= 1.0; m real[>..] ~= []; src real[>..] ~= []
+	src.push((x[1] * 0.5 + x[0]) * 0.5)
+	for i 1..n { src.push(((x[2 * i - 1] + x[2 * i + 1]) * 0.5 + x[2 * i]) * 0.5) }
+	for g 5 { ac.push(dot(src[..], g, src[..], 0, n - g)) }
+	ac[0] = ac[0] * 1.0001
+	for i 1..5 { ac[i] = ac[i] - ac[i] * (0.008 * (i as real)) * (0.008 * (i as real)) }
+	lp.resize(4, 0.0); er = ac[0]
+	if ac[0] != 0.0:
+		for i 4:
+			rr ~= ac[i + 1]
+			for j i { rr += lp[j] * ac[i - j] }
+			r := 0.0 - rr / er; lp[i] = r
+			for j (i + 1) / 2 { t1 := lp[j]; t2 := lp[i - 1 - j]; lp[j] = t1 + r * t2; lp[i - 1 - j] = t2 + r * t1 }
+			er = er - r * r * er
+			if er < 0.001 * ac[0]: break
+	for i 4 { k = k * 0.9; lp[i] = lp[i] * k }
+	f := [lp[0] + 0.8, lp[1] + 0.8 * lp[0], lp[2] + 0.8 * lp[1], lp[3] + 0.8 * lp[2], 0.8 * lp[3]]
+	o.clear()
+	for i n:
+		v ~= src[i]
+		for t 5 { if i > t { v += f[t] * src[i - 1 - t] } }
+		o.push(v)
+seek(x const real[:], at int, y const real[:], ln int, mx int) int:
+	x4 real[>..] ~= []; y4 real[>..] ~= []; xc real[>..] ~= []
+	for j ln / 4 { x4.push(x[at + 2 * j]) }
+	for j (ln + mx) / 4 { y4.push(y[2 * j]) }
+	y4.push(0.0)
+	for i mx / 4 { xc.push(dot(x4[..], 0, y4[..], i, ln / 4)) }
+	b0, b1 := best(xc[..], y4[..], ln / 4, mx / 4)
+	xc.clear()
+	for i mx / 2 { xc.push(if abs(i - 2 * b0) > 2 && abs(i - 2 * b1) > 2 { 0.0 } else { max(-1.0, dot(x, at, y, i, ln / 2)) }) }
+	c0, c1 := best(xc[..], y, ln / 2, mx / 2)
+	off ~= 0
+	if c0 > 0 && c0 < mx / 2 - 1:
+		a := xc[c0 - 1]; b := xc[c0]; c := xc[c0 + 1]
+		off = if c - a > 0.7 * (b - a) { 1 } else if a - c > 0.7 * (b - c) { -1 } else { 0 }
+	2 * c0 - off
+gainof(xy real, xx real, yy real) real: xy / sqrt(1.0 + xx * yy)
+double(x const real[:], first int, was int, wg real) int, real:
+	mx := 384; mn := 30; n := 480; t0 := min(first / 2, mx - 1); pp := was / 2; t ~= t0; yl real[>..] ~= []; sc := [0, 0, 3, 2, 3, 2, 5, 2, 3, 2, 3, 2, 5, 2, 3, 2]
+	xx := dot(x, mx, x, mx, n); xy ~= dot(x, mx, x, mx - t0, n); yy ~= xx; yl.push(xx)
+	for i 1..mx + 1 { yy = yy + x[mx - i] * x[mx - i] - x[mx + n - i] * x[mx + n - i]; yl.push(max(0.0, yy)) }
+	bxy ~= xy; byy ~= yl[t0]; g0 := gainof(xy, xx, byy); g ~= g0
+	for k 2..16:
+		t1 := (2 * t0 + k) / (2 * k)
+		if t1 < mn: break
+		tb := if k == 2 { if t1 + t0 > mx { t0 } else { t0 + t1 } } else { (2 * sc[k] * t0 + k) / (2 * k) }
+		v := (dot(x, mx, x, mx - t1, n) + dot(x, mx, x, mx - tb, n)) * 0.5; u := (yl[t1] + yl[tb]) * 0.5; g1 := gainof(v, xx, u); gap := abs(t1 - pp)
+		cont := if gap <= 1 { wg } else if gap <= 2 && 5 * k * k < t0 { wg * 0.5 } else { 0.0 }
+		lim := if t1 < 3 * mn { max(0.4, 0.85 * g0 - cont) } else { max(0.3, 0.7 * g0 - cont) }
+		if g1 > lim: bxy = v; byy = u; t = t1; g = g1
+	bxy = max(0.0, bxy); pg := if byy <= bxy { 1.0 } else { bxy / (byy + 1.0) }
+	a := dot(x, mx, x, mx - t + 1, n); b := dot(x, mx, x, mx - t, n); c := dot(x, mx, x, mx - t - 1, n)
+	off := if c - a > 0.7 * (b - a) { 1 } else if a - c > 0.7 * (b - c) { -1 } else { 0 }
+	return max(2 * t + off, 60), min(pg, g)
+sig(x real) real: 0.5 + 0.5 * tanh(0.5 * x)
+dense(b int, w int, ni int, nn int, x const real[:], o real[>..]&, squash bool):
+	o.clear()
+	for i nn:
+		v ~= WG[b + i] as real
+		for j ni { v += (WG[w + j * nn + i] as real) * x[j] }
+		o.push(if squash { sig(v / 256.0) } else { tanh(v / 256.0) })
+gru(b int, w int, r int, ni int, nn int, x const real[:], st real[>..]&):
+	z real[>..] ~= []; q real[>..] ~= []; h real[>..] ~= []; sd := 3 * nn; acc real[>..] ~= []
+	acc.resize(sd, 0.0)
+	for i sd { acc[i] = WG[b + i] as real }
+	for j ni { if x[j] != 0.0 { for i sd { acc[i] += (WG[w + j * sd + i] as real) * x[j] } } }
+	for j nn { if st[j] != 0.0 { for i 2 * nn { acc[i] += (WG[r + j * sd + i] as real) * st[j] } } }
+	for i nn { z.push(sig(acc[i] / 256.0)); q.push(sig(acc[nn + i] / 256.0)) }
+	for j nn { if st[j] != 0.0 { for i nn { acc[2 * nn + i] += (WG[r + j * sd + 2 * nn + i] as real) * st[j] * q[j] } } }
+	for i nn { h.push(z[i] * st[i] + (1.0 - z[i]) * max(0.0, acc[2 * nn + i] / 256.0)) }
+	for i nn { st[i] = h[i] }
+fresh() Rn:
+	r Rn ~= Rn{}
+	r.an.resize(480, 0.0); r.syn.resize(480, 0.0); r.pb.resize(1728, 0.0); r.cep.resize(176, 0.0); r.lg.resize(22, 0.0); r.sv.resize(24, 0.0); r.sn.resize(48, 0.0); r.sd.resize(96, 0.0)
+	r
+denoise(r Rn&, pcm f32[>..]&, at int):
+	x real[>..] ~= []; w real[>..] ~= []; xr real[>..] ~= []; xi real[>..] ~= []; pr real[>..] ~= []; pi real[>..] ~= []; ex real[>..] ~= []; ep real[>..] ~= []; ec real[>..] ~= []; ds real[>..] ~= []; ly real[>..] ~= []; ft real[>..] ~= []; cf real[>..] ~= []; g real[>..] ~= []; gf real[>..] ~= []
+	prep(); tot ~= 0.0; lm ~= -2.0; fo ~= -2.0
+	for i 480:
+		v := (pcm[at + i] as real) * 32768.0; y := v + r.h0
+		r.h0 = r.h1 + (-2.0 * v + 1.99599 * y); r.h1 = v - 0.996 * y; x.push(y)
+	for i 480 { w.push(r.an[i]) }
+	for i 480 { w.push(x[i]); r.an[i] = x[i] }
+	win(w); fwd(w[..], xr, xi); corr(xr[..], xi[..], xr[..], xi[..], ex)
+	for i 1248 { r.pb[i] = r.pb[i + 480] }
+	for i 480 { r.pb[1248 + i] = x[i] }
+	lower(r.pb[..], ds); sub real[>..] ~= copy(ds); sub.push(0.0)
+	first := 768 - seek(ds[..], 384, sub[..], 960, 588); per, pg := double(ds[..], first, r.per, r.pg); r.per = per; r.pg = pg
+	w.clear()
+	for i 960 { w.push(r.pb[768 - per + i]) }
+	win(w); fwd(w[..], pr, pi); corr(pr[..], pi[..], pr[..], pi[..], ep); corr(xr[..], xi[..], pr[..], pi[..], ec)
+	for i 22 { ec[i] = ec[i] / sqrt(0.001 + ex[i] * ep[i]); v := max(lm - 7.0, max(fo - 1.5, log10(0.01 + ex[i]))); ly.push(v); lm = max(lm, v); fo = max(fo - 1.5, v); tot += ex[i] }
+	if tot >= 0.04:
+		c1 := (r.at + 7) % 8; c2 := (r.at + 6) % 8; o1 real[>..] ~= []; o2 real[>..] ~= []; va ~= 0.0; in1 real[>..] ~= []; in2 real[>..] ~= []; den real[>..] ~= []
+		dct(ec[..], o1); dct(ly[..], cf); cf[0] = cf[0] - 12.0; cf[1] = cf[1] - 4.0
+		for i 22 { r.cep[r.at * 22 + i] = cf[i] }
+		for i 22 { ft.push(if i < 6 { cf[i] + r.cep[c1 * 22 + i] + r.cep[c2 * 22 + i] } else { cf[i] }) }
+		for i 6 { ft.push(cf[i] - r.cep[c2 * 22 + i]) }
+		for i 6 { ft.push(cf[i] - 2.0 * r.cep[c1 * 22 + i] + r.cep[c2 * 22 + i]) }
+		for i 6 { ft.push(o1[i] - (if i == 0 { 1.3 } else if i == 1 { 0.9 } else { 0.0 })) }
+		ft.push(0.01 * ((per - 300) as real)); r.at = (r.at + 1) % 8
+		for i 8:
+			md ~= 1000000000000000.0
+			for j 8:
+				if j == i: continue
+				dd ~= 0.0
+				for k 22 { u := r.cep[i * 22 + k] - r.cep[j * 22 + k]; dd += u * u }
+				md = min(md, dd)
+			va += md
+		ft.push(va / 8.0 - 2.1)
+		dense(0, 24, 42, 24, ft[..], den, false); gru(1032, 1104, 2832, 24, 24, den[..], r.sv); dense(87478, 87479, 24, 1, r.sv[..], o2, true); r.prob = o2[0]
+		in1.append(den[..]); in1.append(r.sv[..]); in1.append(ft[..]); gru(4560, 4704, 17664, 90, 48, in1[..], r.sn)
+		in2.append(r.sv[..]); in2.append(r.sn[..]); in2.append(ft[..]); gru(24576, 24864, 57696, 114, 96, in2[..], r.sd); dense(85344, 85366, 96, 22, r.sd[..], g, true)
+		pf real[>..] ~= []; ne real[>..] ~= []; nm real[>..] ~= []
+		for i 22:
+			e := ec[i]; q := if e > g[i] { 1.0 } else { e * e * (1.0 - g[i] * g[i]) / (0.001 + g[i] * g[i] * (1.0 - e * e)) }
+			pf.push(sqrt(min(1.0, max(0.0, q))) * sqrt(ex[i] / (0.00000001 + ep[i])))
+		spread(pf[..], gf)
+		for i 481 { xr[i] = xr[i] + gf[i] * pr[i]; xi[i] = xi[i] + gf[i] * pi[i] }
+		corr(xr[..], xi[..], xr[..], xi[..], ne)
+		for i 22 { nm.push(sqrt(ex[i] / (0.00000001 + ne[i]))); g[i] = max(g[i], 0.6 * r.lg[i]); r.lg[i] = g[i] }
+		spread(nm[..], gf); fin real[>..] ~= []; spread(g[..], fin)
+		for i 481 { xr[i] = xr[i] * gf[i] * fin[i]; xi[i] = xi[i] * gf[i] * fin[i] }
+	for i 481..960 { xr[i] = xr[960 - i]; xi[i] = 0.0 - xi[960 - i] }
+	fft(xr, xi); w.clear(); w.push(xr[0])
+	for i 1..960 { w.push(xr[960 - i]) }
+	win(w)
+	for i 480 { pcm[at + i] = ((w[i] + r.syn[i]) / 32768.0) as f32; r.syn[i] = w[480 + i] }
+bytes(h const real[:], shape const real[:], smooth real[>..]&, keep real) real:
+	n := shape.len; re real[>..] ~= []; im real[>..] ~= []; v ~= 0.0
+	im.resize(n, 0.0)
+	for i n { re.push(h[h.len - n + i] * shape[i]) }
+	fft(re, im)
+	for i n / 2 { m := keep * smooth[i] + (1.0 - keep) * sqrt(re[i] * re[i] + im[i] * im[i]) / (n as real); smooth[i] = m; v += floor(clamp((20.0 * log10(max(m, 0.0000000001)) + 100.0) * 255.0 / 70.0, 0.0, 255.0)) }
+	v / ((n / 2) as real)
+hear(h real[>..]&, pcm const f32[:]):
+	h.resize(2048, 0.0); k := 2048 - pcm.len
+	for i k { h[i] = h[i + pcm.len] }
+	for i pcm.len { h[k + i] = pcm[i] as real }
+le4(v int) byte[>..]: o byte[>..] ~= []; o.push((v & 255) as! byte); o.push(((v >> 8) & 255) as! byte); o.push(((v >> 16) & 255) as! byte); o.push(((v >> 24) & 255) as! byte); o
+stop(c Chain&):
+	if c.pp != 0: sp_free(c.pp)
+	if c.es != 0: se_free(c.es)
+	c.pp = 0 as uint; c.es = 0 as uint; c.on = false; c.rn.clear(); c.hist.clear(); c.sm.clear(); c.th.clear(); c.ts.clear(); c.lvl = 0.0; c.avg = 0.0; c.loud = false; c.open = false; c.shut = false; c.above = 0; c.held = -1.0; c.gain = 1.0
+start(c Chain&, ec bool):
+	yes := le4(1); no := le4(0); rate := le4(48000); cut := le4(-15); aim := le4(8000); top := le4(18)
+	stop(c); prep(); c.on = true; c.ec = ec; c.pp = sp_new(960 as i32, 48000 as i32)
+	if c.pp == 0: return
+	sp_ctl(c.pp, 0 as i32, ffi::ptr(yes[..])); sp_ctl(c.pp, 18 as i32, ffi::ptr(cut[..])); sp_ctl(c.pp, 2 as i32, ffi::ptr(yes[..])); sp_ctl(c.pp, 46 as i32, ffi::ptr(aim[..])); sp_ctl(c.pp, 30 as i32, ffi::ptr(top[..])); sp_ctl(c.pp, 4 as i32, ffi::ptr(no[..]))
+	if !ec: return
+	c.es = se_new(960 as i32, 9600 as i32)
+	if c.es != 0: se_ctl(c.es, 24 as i32, ffi::ptr(rate[..])); sp_ctl(c.pp, 24 as i32, c.es)
+pack(buf const f32[:], o byte[>..]&):
+	o.resize(buf.len * 2, 0)
+	for i buf.len { v := (buf[i] * 32767.0) as int; x := if v > 32767 { 32767 } else if v < -32767 { -32767 } else { v }; o[i * 2] = (x & 255) as! byte; o[i * 2 + 1] = ((x >> 8) & 255) as! byte }
+clean(c Chain&, buf f32[>..]&, far const f32[:]):
+	a byte[>..] ~= []; b byte[>..] ~= []; r byte[>..] ~= []
+	if c.pp == 0 || buf.len != 960: return
+	pack(buf[..], a)
+	if c.es != 0 && far.len == 960: pack(far, r); b.resize(1920, 0); se_play(c.es, ffi::ptr(r[..])); se_cap(c.es, ffi::ptr(a[..]), ffi::ptr(b[..])); a = b
+	sp_run(c.pp, ffi::ptr(a[..]))
+	for i 960 { x := (a[i * 2] as int) | ((a[i * 2 + 1] as int) << 8); buf[i] = ((if x >= 32768 { x - 65536 } else { x }) as f32) / 32767.0 }
+gate(c Chain&, buf f32[>..]&, now real):
+	prep(); c.sm.resize(BL.len / 2, 0.0); c.ts.resize(BS.len / 2, 0.0); hear(c.hist, buf[..]); c.avg = bytes(c.hist[..], BL[..], c.sm, 0.3); c.lvl = min(100.0, c.avg * 2.0)
+	if c.mode != 2: c.cold = true
+	else:
+		if c.rn.len == 0: c.rn.push(fresh())
+		else if c.cold: c.rn[0] = fresh()
+		c.cold = false
+		for k buf.len / 480 { denoise(c.rn[0], buf, k * 480) }
+	free := c.mode != 1 || c.sens == 0
+	if free: c.open = false; c.shut = false; c.above = 0; c.held = -1.0
+	else if c.avg > 2.0 + (c.sens as real) * 0.38:
+		c.above += 1; c.held = -1.0
+		if c.above > 1 { c.open = true; c.shut = false }
+	else:
+		c.above = 0
+		if c.open && c.held < 0.0 { c.held = now }
+		if c.open && now - c.held >= 0.25 { c.open = false; c.held = -1.0 }
+		c.shut = !c.open
+	aim := if free || c.open { 1.0 } else if c.shut { 0.0 } else { c.gain }; pull := 1.0 - exp(-1.0 / (48000.0 * (if free { 0.01 } else if aim > c.gain { 0.015 } else { 0.12 })))
+	for i buf.len { c.gain += (aim - c.gain) * pull; buf[i] = buf[i] * (c.gain as f32) }
+	hear(c.th, buf[..])
+	if bytes(c.th[..], BS[..], c.ts, 0.5) > 15.0: c.said = now
+	c.loud = c.said >= 0.0 && now - c.said < 0.3
+```

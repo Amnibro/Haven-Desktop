@@ -17,9 +17,11 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - **Sign-in page.** Login, registration, account recovery, two-step codes, forced password changes, ban appeals and guest access use the web client's layout, themes and language picker. Invites, robot checks, single sign-on, linked servers, avatar upload, terms and server branding are included. Known servers are suggested on the first click. The temporary browser profile used for single sign-on is deleted once you are in.
 - **Forums, threads, search and pins.** Rebuilt to match the original, including message selection, reply banner jumps and reactions inside threads. Lines wrap where Chrome wraps them.
 - **Direct messages.** Read receipts, friend preferences, pop-out chats and the conversation list follow the web client. Encryption dialogs cover key checks, recovery and passphrase changes.
-- **Menus and notices.** Picture menus, message extras, role menus, tags, the attachment bar, the menu bar and the quick switcher match. Notifications, spoken messages, thread news and server notices do too.
+- **Menus and notices.** Picture menus, message extras, role menus, tags, the attachment bar, the menu bar and the quick switcher match. Notifications, spoken messages, thread news and server notices do too. Notices use the same colors for success, warnings and errors.
 - **Voice and music.** The voice panel, stream tiles, soundboard and music player use the web client's layout.
+- **Call settings.** Test your microphone and camera under Settings → Voice & video, with a live level meter and an option to hear yourself. Choose the input, output, camera and camera quality before or during a call. Noise reduction offers a gate or AI suppression, matched to the web client. Screen share resolution, frame rate and bitrate are saved here too.
 - **Server management.** Added personas, user groups, badges, bot accounts, webhooks, Discord bridge and import, channel permissions, member defaults, server updates, restore, templates, the setup wizard and layout editing.
+- **Member administration.** Clean up many accounts at once with filters, a preview and a confirmation. Handing the server to someone else asks for an authenticator code when you sign in through SSO, and shows why a transfer was refused.
 - **Suggestion lists.** Fields that offer known servers, tags or members now show them while you type.
 - **Server sync.** Syncing the server list spins its button and reports the result.
 - Pickers and cards that float above the page keep the theme's colors.
@@ -27,6 +29,9 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 
 ### Speed, calls and fixes
 
+- Move a call to the next microphone or speaker when the current one is unplugged. Turn the camera off when it is unplugged, and say so when your chosen camera is missing.
+- Keep saved choices when a menu refreshes itself. A camera that was unplugged stays your choice for next time.
+- Center wrapped rows inside a minimum height and size drop-down menus as Chrome does.
 - Redraw animated names only when their next step is due.
 - Shortened text backs up a word when the dots don't fit. Escape clears the member search and the × keeps the cursor in the box.
 - Honor the server's relay-only setting when joining or reconnecting a call. Keep direct addresses out of relay offers and answers. Support UDP TURN endpoints from lists and reject unsupported relay-only configurations.

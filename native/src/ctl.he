@@ -90,6 +90,7 @@ use org
 use dnd
 use chord
 use vcui
+use calls
 use e2ui
 use mtools
 use mvm
@@ -802,7 +803,7 @@ submit(a app::App&, n int):
 	else if srch::submit(a.srv[a.at], n): FIX = 3
 	else if n == page::el("channel-code-input"): join(a)
 	else if adl::submit(a.srv[a.at], n): return
-	else if abk::submit(a.srv[a.at], n): return
+	else if abk::submit(a.srv[a.at], n) || amx::submit(a.srv[a.at], n): return
 	else if alg::submit(a.srv[a.at], n): return
 	else if usr::submit(a.srv[a.at], n) || pers::submit(a.srv[a.at], n) || botm::submit(a.srv[a.at], n): return
 	else if n == page::el("new-channel-name"): create(a)
@@ -833,7 +834,7 @@ brand(a app::App&, n int) bool:
 			return true
 		if named(n, str(key, "-remove-btn")[..]):
 			net::sio_emit(a.srv[a.at].ss[0], "update-server-setting", str("{\"key\":\"", if key == "server-icon" { "server_icon" } else { "server_banner" }, "\",\"value\":\"\"}")[..])
-			core::note(a.srv[a.at], page::tr(if key == "server-icon" { "settings.admin.server_icon_removed" } else { "settings.admin.server_banner_removed" })[..]); return true
+			core::good(a.srv[a.at], page::tr(if key == "server-icon" { "settings.admin.server_icon_removed" } else { "settings.admin.server_banner_removed" })[..]); return true
 	if named(n, "banner-use-default-btn"):
 		prefs::set(a.srv[a.at], "ctl.banner-height-slider", ""); prefs::set(a.srv[a.at], "ctl.banner-offset-slider", ""); a.srv[a.at].rev += 1; return true
 	false
@@ -924,6 +925,7 @@ recursive click(a app::App&, n int):
 		return
 	if frm::click(a.srv[a.at], n): topic(a); return
 	if org::click(a.srv[a.at], n): return
+	if calls::click(a.srv[a.at], n): return
 	if vcui::click(a, n): return
 	if e2ui::click(a.srv[a.at], n): return
 	if mtools::click(a, n): return
@@ -1095,6 +1097,7 @@ recursive click(a app::App&, n int):
 	if row != 0 && upto(n, "channel-more-btn") == 0:
 		dm_open(a, row, false); return
 escape(a app::App&):
+	if calls::escape(a.srv[a.at]): return
 	if mobile_close(): return
 	if bpart::close(a.srv[a.at]): return
 	if close(): return
@@ -1172,6 +1175,7 @@ events(a app::App&):
 		if o.kind == hin::CHANGE && (n == page::el("thread-input") || n == page::el("dm-pip-input") || dom::iscls(n, "edit-textarea")): suggest::input(a.srv[a.at], n)
 		if o.kind == hin::CONTEXT: rcpt::shut(); modal::menu_close()
 		if o.kind == hin::CLICK: click(a, n)
+		else if (o.kind == hin::CHANGE && calls::changed(a.srv[a.at], n)) || ((o.kind == hin::BLUR || o.kind == hin::SUBMIT) && calls::commit(a.srv[a.at], n)): FIX = 3
 		else if o.kind == hin::CHANGE && qsw::changed(a.srv[a.at], n): FIX = 3
 		else if o.kind == hin::CONTEXT && qsw::context(a, n, o.x as int, o.y as int): FIX = 3
 		else if o.kind == hin::DOUBLE && upto(n, "dm-item") != 0: dm_open(a, upto(n, "dm-item"), true)
@@ -1398,6 +1402,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		frm::step(a.srv[a.at])
 		org::step(a.srv[a.at])
 		dnd::step(a)
+		calls::step(a.srv[a.at])
 		vcui::step(a)
 		e2ui::step(a.srv[a.at]); pend()
 		mtools::step(a.srv[a.at])
