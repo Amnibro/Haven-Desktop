@@ -252,8 +252,9 @@ dress(s core::Srv&, i int):
 	page::setstyle(t.node, "display", if t.hid { "none" } else { "" })
 	if t.hid { page::attr(t.node, "data-hidden", "true") } else { page::noattr(t.node, "data-hidden") }
 	sk := core::vst_find(s, t.uid)
-	aud := if own { 2 } else if sk >= 0 { s.vst[sk].aud } else { 0 }
-	chip(t.node, "stream-audio-badge", aud == 1, "div", str("🔊 ", vfmt::e(page::tr("voice_runtime.audio")[..])[..])[..], "")
+	live := own && s.call.len > 0 && s.call[0].saud; md := if live { s.call[0].cast.mode } else { 0 }; app := if live { vfmt::e(s.call[0].cast.app[..]) } else { str("") }; aud := if own { if live { 1 } else { 2 } } else if sk >= 0 { s.vst[sk].aud } else { 0 }
+	heard := if md == 2 { page::t1("voice_runtime.app_audio_detail", "detail", app[..]) } else if md == 1 { page::tr("voice_runtime.system_audio") } else { str("🔊 ", vfmt::e(page::tr("voice_runtime.audio")[..])) }; tip := if md == 2 { page::t1("voice_runtime.app_audio_tip", "app", s.call[0].cast.app[..]) } else if md == 1 { page::tr("voice_runtime.system_audio_tip") } else { str("") }
+	chip(t.node, "stream-audio-badge", aud == 1, "div", heard[..], tip[..]); bd := kid(t.node, "stream-audio-badge"); if bd != 0: page::cls(bd, "mode-app", md == 2); page::cls(bd, "mode-system-clean", md == 1)
 	chip(t.node, "stream-no-audio-badge", aud == 2, "div", str("🔇 ", vfmt::e(page::tr("voice_runtime.no_audio")[..])[..])[..], "")
 	ctl := kid(t.node, "stream-audio-controls")
 	page::setstyle(ctl, "display", if aud == 2 { "none" } else { "" })

@@ -21,7 +21,7 @@ extern "libc.so.6?" {
 extern "libopus.so.0?" {
 	o_ctl(st uint, req i32, v i32) i32 = "opus_encoder_ctl";
 }
-STORM ~= false; SEED ~= 77; BK ~= 0; HOW ~= 0; RES ~= 1080; FPS ~= 30; KBPS ~= 8000; CAPS ~= [900, 0]; VIEW ~= 0; KEYS ~= [true, true]; FRESH ~= [false, false]; SENT ~= [0.0, 0.0]; STILL ~= [0, 0]; EASE vpx::Ease[>..] ~= []; IN byte[>..] ~= []; OPEN ~= true
+STORM ~= false; STALE ~= false; SEED ~= 77; BK ~= 0; HOW ~= 0; RES ~= 1080; FPS ~= 30; KBPS ~= 8000; CAPS ~= [900, 0]; VIEW ~= 0; KEYS ~= [true, true]; FRESH ~= [false, false]; SENT ~= [0.0, 0.0]; STILL ~= [0, 0]; EASE vpx::Ease[>..] ~= []; IN byte[>..] ~= []; OPEN ~= true
 ENC vpx::Enc[>..] ~= []; AENC codec::OpusEnc[>..] ~= []; BUF byte[>..] ~= []; PIC byte[>..] ~= []; PAT ~= 0; PW ~= 0; PH ~= 0; OUT byte[>..] ~= []; SENTO ~= 0; NOISE f32[>..] ~= []; TEST byte[>..] ~= []
 DUEV ~= 0.0; DUEA ~= 0.0; SEEN ~= 0.0; MOVED ~= 0.0; HUSH ~= 0; TN ~= 0; T0 ~= 0.0; WAS_W ~= 0; WAS_H ~= 0
 le(o byte[>..]&, v int): for i 4 { o.push(((v >> (i * 8)) & 255) as! byte) }
@@ -65,7 +65,8 @@ bars(now real):
 	take(ffi::ptr(TEST[..]), w, h, w * 4, vpx::BGRX, now)
 grab(now real):
 	if BK == 5: bars(now); return
-	if BK == 1 && pwc::frame(): take(pwc::V.ptr + ((pwc::V.y * pwc::V.stride + pwc::V.x * 4) as uint), pwc::V.cw, pwc::V.ch, pwc::V.stride, tint(pwc::V.fmt), now)
+	if BK != 1: return
+	newer := pwc::frame(); if (newer || STALE) && pwc::V.ptr != 0: STALE = false; take(pwc::V.ptr + ((pwc::V.y * pwc::V.stride + pwc::V.x * 4) as uint), pwc::V.cw, pwc::V.ch, pwc::V.stride, tint(pwc::V.fmt), now)
 tint(f int) int: if f == 7 { 374740996 } else if f == 11 { vpx::RGBA } else if f == 12 { 372645892 } else { vpx::BGRX }
 video(now real):
 	if now < DUEV: return
@@ -102,7 +103,7 @@ order(l const byte[:]):
 	if c == "view": VIEW = num(p, 1, 0)
 	if c == "probe": info()
 	if c == "cfg" || c == "go": RES = num(p, 1, 1080); FPS = max(1, min(120, num(p, 2, 30))); KBPS = num(p, 3, 8000)
-	if c == "go": HOW = 3; KEYS[0] = true; KEYS[1] = true; DUEV = clock(); DUEA = 0.0; pwc::hear(num(p, 4, 0), if p.len > 5 { p[5] } else { "" }, c_parent() as int)
+	if c == "go": HOW = 3; STALE = true; KEYS[0] = true; KEYS[1] = true; DUEV = clock(); DUEA = 0.0; pwc::hear(num(p, 4, 0), if p.len > 5 { p[5] } else { "" }, c_parent() as int)
 	if c == "open" && p.len > 1:
 		STORM = p[1] == "storm"; BK = if p[1] == "bars" || STORM { 5 } else { 1 }; HOW = if BK == 5 { 2 } else { 1 }
 		if BK == 5: tell('O', 1920, 1080, "")
@@ -118,6 +119,7 @@ portal(now real):
 	if s < 0: HOW = 0; BK = 0; word(ptl::WHY[..]); pwc::shut(); ptl::shut(); return
 	if HOW == 1 && s == 4 && pwc::V.st == 0 && !pwc::see(ptl::FD, ptl::NODE, 60): HOW = 0; word("stream"); return
 	if HOW == 1 && pwc::V.w > 0 && pwc::frame(): HOW = 2; MOVED = now; tell('O', pwc::V.cw, pwc::V.ch, "")
+	if HOW == 2: pwc::frame()
 	if HOW > 1 && pwc::broken(): HOW = 0; BK = 0; word("ended")
 run():
 	T0 = clock(); for f 2 { c_fcntl(f as i32, 4 as i32, (if os_kind() == 1 { 4 } else { 2048 }) as i32) }

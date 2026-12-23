@@ -64,7 +64,7 @@ Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the ce
 | `e2e`, `e2ui` | Encrypted direct messages (P-256 with ML-KEM), key storage and the passphrase dialogs |
 | `grp`, `dsa` | Group encryption epochs and ML-DSA signatures |
 | `rtc`, `dtls`, `vpx`, `cam`, `gnm` | WebRTC transport, Opus audio, VP8 video, camera and screen frames, 3D avatar. `rtc::watch` replaces a lost microphone or speaker; `cam::gone` reports a lost camera |
-| `shr`, `cap`, `ptl`, `pwc` | Screen share. `shr` starts the helper process and feeds its pictures and sound to the call. `cap` is the helper: it scales, encodes and paces up to two sizes. `ptl` asks the Linux desktop portal for a screen; `pwc` reads the picture and app sound from PipeWire |
+| `pkr`, `shr`, `cap`, `ptl`, `pwc` | Screen share. `pkr` is the share dialog. `shr` starts the helper process and feeds its pictures and sound to the call. `cap` is the helper: it scales, encodes and paces up to two sizes. `ptl` asks the Linux desktop portal for a screen; `pwc` reads the picture and app sound from PipeWire |
 | `mic` | Microphone chain: echo removal, noise gate or AI suppression (weights in `rnnoise.bin`), level meter |
 | `dstr`, `safe` | String checks and link safety: blocked hosts, look-alike addresses, spoofed links |
 
@@ -100,8 +100,8 @@ A feature module usually has the same shape: `click(s, node)` returns true when 
 
 ## Sharing a screen
 
-1. `shr::open` runs Haven again as a helper (`cap::run`) and talks to it over a pipe. A crash there cannot take the call down.
-2. `ptl` opens the desktop's own chooser. `pwc` receives the picture and mixes the sound of every app except Haven, or of the one app chosen.
+1. `pkr::press` starts it. `shr::open` runs Haven again as a helper (`cap::run`) and talks to it over a pipe. A crash there cannot take the call down.
+2. `ptl` opens the desktop's own chooser, then `pkr` shows the sound and encoder choices. The sound mode is remembered, the chosen app is not. `pwc` receives the picture and mixes the sound of every app except Haven, or of the one app chosen.
 3. `cap` encodes a large and a small size. `vpx::ease` lowers the resolution when the picture gets too busy for the bitrate and raises it again later.
 4. `rtc::spread` gives each viewer the size their line can carry. `told`, `trip` and `remb` estimate that line from losses, round-trip time and the browser's own reports.
 5. `rtc::flow` paces packets. They are numbered and encrypted as they leave, so a dropped queue leaves no gap. After a drop nothing is sent until the next full picture.

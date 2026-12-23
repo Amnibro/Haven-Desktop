@@ -1094,27 +1094,35 @@ isolated(b int) bool:
 transparent_top(b int) bool:
 	let B .= BOXES[b]
 	!isolated(b) && B.pt == 0.0 && B.bt == 0.0
-firstflow(b int) int:
-	c ~= BOXES[b].first as int
+firstflow(b int) int: flowfrom(BOXES[b].first as int)
+flowfrom(at int) int:
+	c ~= at
 	while c != 0:
 		if blocklevel(c): return c
 		if inlinelevel(c) && !spaces(c): return 0
 		c = BOXES[c].next
 	0
-lastflow(b int) int:
-	found ~= 0
+recursive hollow(b int, cbw real) bool:
+	let s .= st(b)
+	if isolated(b) || s.display == style::D_ITEM || detailsbox(b): return false
+	if s.h.k != value::AUTO && (s.h.k != value::FIXED || value::percentish(s.h) || value::solve(s.h, 0.0) != 0.0): return false
+	if s.minh.k == value::EXPR || (s.minh.k == value::FIXED && value::solve(s.minh, 0.0) != 0.0): return false
+	edges(b, cbw)
+	if BOXES[b].pt != 0.0 || BOXES[b].bt != 0.0 || BOXES[b].pb != 0.0 || BOXES[b].bb != 0.0: return false
 	c ~= BOXES[b].first as int
 	while c != 0:
-		if blocklevel(c): found = c
-		else if inlinelevel(c) && !spaces(c): found = 0
+		if (inlinelevel(c) && !spaces(c)) || (blocklevel(c) && !hollow(c, cbw)): return false
 		c = BOXES[c].next
-	found
+	true
 recursive topmargin(b int, cbw real) real:
 	edges(b, cbw)
 	m ~= BOXES[b].mt as real
 	if transparent_top(b):
-		f := firstflow(b)
-		if f != 0: m = collapse(m, topmargin(f, cbw))
+		f ~= firstflow(b)
+		while f != 0:
+			m = collapse(m, topmargin(f, cbw))
+			if !hollow(f, cbw): break
+			m = collapse(m, BOXES[f].mb as real); f = flowfrom(BOXES[f].next as int)
 	m
 recursive bottommargin(b int, cbw real) real:
 	edges(b, cbw)
@@ -1122,12 +1130,19 @@ recursive bottommargin(b int, cbw real) real:
 	let s .= st(b)
 	m ~= B.mb as real
 	if !isolated(b) && B.pb == 0.0 && B.bb == 0.0 && s.h.k == value::AUTO:
-		f := lastflow(b)
-		if f != 0: m = collapse(m, bottommargin(f, cbw))
+		c ~= B.first as int; run ~= 0.0; lead ~= transparent_top(b)
+		while c != 0:
+			if blocklevel(c):
+				thin := hollow(c, cbw); low := bottommargin(c, cbw)
+				run = if !thin { low } else if lead { 0.0 } else { collapse(run, collapse(topmargin(c, cbw), low)) }
+				if !thin: lead = false
+			else if inlinelevel(c) && !spaces(c): run = 0.0; lead = false
+			c = BOXES[c].next
+		m = collapse(m, run)
 	m
 recursive blockflow(b int, cw real, ch real) real:
 	y ~= 0.0
-	pending ~= 0.0
+	hi ~= 0.0; lo ~= 0.0
 	first ~= true
 	let P .= BOXES[b]
 	let ps .= st(b)
@@ -1140,7 +1155,7 @@ recursive blockflow(b int, cw real, ch real) real:
 		let C .= BOXES[c]
 		if (C.flags & OOF) != 0:
 			C.x = ox
-			C.y = (oy + y + pending) as f32
+			C.y = (oy + y + hi + lo) as f32
 			c = C.next
 			continue
 		if inlinelevel(c):
@@ -1148,8 +1163,9 @@ recursive blockflow(b int, cw real, ch real) real:
 			continue
 		mt := topmargin(c, cw)
 		mb := bottommargin(c, cw)
-		gap ~= collapse(pending, mt)
-		if first && collapse_top: gap = 0.0
+		hi = max(hi, mt); lo = min(lo, mt)
+		if first && collapse_top: hi = 0.0; lo = 0.0
+		gap := hi + lo
 		layout(c, cw, ch, -1.0, -1.0, false)
 		let s .= st(c)
 		x ~= C.ml as real
@@ -1158,13 +1174,15 @@ recursive blockflow(b int, cw real, ch real) real:
 		else if s.ml.k == value::AUTO && free > 0.0: x = free
 		C.x = (ox + x) as f32
 		C.y = (oy + y + gap) as f32
-		y += gap + C.h
-		pending = mb
-		first = false
+		thin := C.h == 0.0 && hollow(c, cw)
+		y += if thin { 0.0 } else { gap + C.h }
+		if !thin: hi = 0.0; lo = 0.0
+		if !thin || !first || !collapse_top: hi = max(hi, mb); lo = min(lo, mb)
+		first = first && thin
 		if C.base >= 0.0 && s.ovy == style::OV_VISIBLE: P.base = (C.y + C.base) as f32
 		if P.fbase < 0.0 && C.fbase >= 0.0: P.fbase = C.y + C.fbase
 		c = C.next
-	if !collapse_bottom: y += pending
+	if !collapse_bottom: y += hi + lo
 	y
 isinlineblock(b int) bool:
 	c ~= BOXES[b].first as int

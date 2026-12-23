@@ -20,11 +20,13 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - **Menus and notices.** Picture menus, message extras, role menus, tags, the attachment bar, the menu bar and the quick switcher match. Notifications, spoken messages, thread news and server notices do too. Notices use the same colors for success, warnings and errors.
 - **Voice and music.** The voice panel, stream tiles, soundboard and music player use the web client's layout.
 - **Call settings.** Test your microphone and camera under Settings → Voice & video, with a live level meter and an option to hear yourself. Choose the input, output, camera and camera quality before or during a call. Noise reduction offers a gate or AI suppression, matched to the web client. Screen share resolution, frame rate and bitrate are saved here too.
+- **Sharing your screen.** The original share dialog is back: choose silence, all sound except Haven or a single app, then pick the screen or window in your system's own chooser. Your tile previews what others see and names the sound being shared. Backing out shows a notice.
 - **Calls on weak connections.** Camera and screen pictures shrink and sharpen with the line instead of freezing. Lost pieces are sent again, and a viewer who falls behind gets a fresh picture at once. Each viewer receives the size that suits their own connection. Video works in both directions with the web client when either side starts it.
 - **Server management.** Added personas, user groups, badges, bot accounts, webhooks, Discord bridge and import, channel permissions, member defaults, server updates, restore, templates, the setup wizard and layout editing.
 - **Member administration.** Clean up many accounts at once with filters, a preview and a confirmation. Handing the server to someone else asks for an authenticator code when you sign in through SSO, and shows why a transfer was refused.
 - **Suggestion lists.** Fields that offer known servers, tags or members now show them while you type.
 - **Server sync.** Syncing the server list spins its button and reports the result.
+- Empty lines no longer add extra space between paragraphs and headings.
 - Pickers and cards that float above the page keep the theme's colors.
 - Scroll position holds when messages above change size. State survives a page reload.
 
