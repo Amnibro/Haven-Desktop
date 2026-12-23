@@ -171,6 +171,20 @@ pre(s core::Srv&, d json::Doc&, root int):
 	RSEEN.clear()
 	RSEEN.append(s.roles[..])
 	roles(s)
+cover(x int) int:
+	id byte[>..] ~= []; id.append(dom::attrv(x, "id"))
+	w := dom::element("span")
+	page::attr(w, "id", id[..])
+	page::attr(w, "data-file-for", id[..])
+	own byte[>..] ~= []
+	own.append(dom::attrv(x, "style"))
+	page::attr(w, "style", str("display:inline-flex;align-items:flex-start;white-space:nowrap;overflow:hidden;cursor:pointer;font-size:0.6875rem;", own[..])[..])
+	dom::before(dom::NODES[x].up as int, w, x)
+	page::attr(x, "id", str(id[..], "-in")[..])
+	page::attr(x, "style", "display:none")
+	w
+face(w int, label const byte[:]):
+	page::fill(w, str("<span style=\"flex:none;display:inline-block;margin-right:0.5rem;padding:0.25rem 0.625rem;border:1px solid var(--amni-window-border);border-radius:var(--radius-sm,6px);background:var(--bg-tertiary);color:var(--text-primary)\">Choose File</span><span style=\"display:inline-block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:9rem;padding:0.3125rem 0\">", vfmt::e(if label.len > 0 { label } else { "No file chosen" })[..], "</span>")[..])
 files(s core::Srv&):
 	found int[>..] ~= []
 	wraps int[>..] ~= []
@@ -179,19 +193,7 @@ files(s core::Srv&):
 		if dom::NODES[m].tag != 0 && dom::tagname(m) == "input" && dom::attrv(m, "type") == "file" && dom::attrv(m, "id").len > 0 && find(dom::attrv(m, "style"), "none") < 0: found.push(m)
 		if dom::NODES[m].tag != 0 && dom::hasattr(m, "data-file-for"): wraps.push(m)
 		m = dom::step(m, page::ROOT)
-	for i found.len:
-		x := found[i]
-		id byte[>..] ~= []; id.append(dom::attrv(x, "id"))
-		w := dom::element("span")
-		page::attr(w, "id", id[..])
-		page::attr(w, "data-file-for", id[..])
-		wraps.push(w)
-		own byte[>..] ~= []
-		own.append(dom::attrv(x, "style"))
-		page::attr(w, "style", str("display:inline-flex;align-items:flex-start;white-space:nowrap;overflow:hidden;cursor:pointer;font-size:0.6875rem;", own[..])[..])
-		dom::before(dom::NODES[x].up as int, w, x)
-		page::attr(x, "id", str(id[..], "-in")[..])
-		page::attr(x, "style", "display:none")
+	for x found: wraps.push(cover(x))
 	for i wraps.len:
 		w := wraps[i]
 		key byte[>..] ~= []; key.append(dom::attrv(w, "data-file-for"))
@@ -199,7 +201,7 @@ files(s core::Srv&):
 		c ~= chosen.len
 		while c > 0 && (chosen[c - 1] as int) != 47: c -= 1
 		label := if chosen.len > 0 { str(chosen[c..chosen.len]) } else { str(if key[..] == "server-icon-file" { "No fil...hosen" } else if key[..] == "sound-file-input" { "N...en" } else { "No file chosen" }) }
-		page::fill(w, str("<span style=\"flex:none;display:inline-block;margin-right:0.5rem;padding:0.25rem 0.625rem;border:1px solid var(--amni-window-border);border-radius:var(--radius-sm,6px);background:var(--bg-tertiary);color:var(--text-primary)\">Choose File</span><span style=\"display:inline-block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:9rem;padding:0.3125rem 0\">", vfmt::e(label[..])[..], "</span>")[..])
+		face(w, label[..])
 codes(d json::Doc&, root int):
 	for ln split("banner-default-height-slider|banner-default-height-value|px\nbanner-default-offset-slider|banner-default-offset-value|%", '\n'):
 		sl := page::el(look::fld(ln, 0))

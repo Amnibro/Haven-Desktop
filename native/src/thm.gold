@@ -14,6 +14,7 @@ use hv_input
 use modals
 use pickers
 use vfmt
+use prefs
 BUILT byte[>..][>..] ~= []
 SHUT byte[>..] ~= []
 FILES byte[>..] ~= []
@@ -29,7 +30,12 @@ isopen() bool:
 	p != 0 && dom::attrv(p, "data-shown") == "1"
 saved(s core::Srv&, key const byte[:], fallback const byte[:]) byte[>..]:
 	v := look::prefstr(s, key)
-	if v.len > 0: vfmt::cp(v[..]) else: str(fallback)
+	if v.len > 0: return vfmt::cp(v[..])
+	if key != "theme": return str(fallback)
+	own := prefs::get(s, "haven_theme", "")
+	base := standard(s)
+	if own.len > 0 && (base.len == 0 || s.uid <= 0 || s.pref.len == 0): return own
+	if base.len > 0 { base } else { str(fallback) }
 save(s core::Srv&, key const byte[:], v const byte[:]):
 	net::sio_emit(s.ss[0], "set-preference", str("{\"key\":", core::jq(key)[..], ",\"value\":", core::jq(v)[..], "}")[..])
 	look::prefpatch(s, key, v)
@@ -356,6 +362,11 @@ wear(s core::Srv&):
 	if THEME_PAGE != page::PAGES:
 		THEME_PAGE = page::PAGES; WORN.clear(); FILES.clear(); REQ.clear(); SEEN.clear(); SHEETS.clear()
 	t := saved(s, "theme", "haven")
+	if s.uid > 0 && s.pref.len > 0:
+		mark := str(s.base[..], "\n", s.uid, "\n", t[..])
+		if mark[..] != KEPT[..]:
+			KEPT = str(mark[..])
+			if prefs::get(s, "haven_theme", "")[..] != t[..]: prefs::set(s, "haven_theme", t[..])
 	if t[..] != WORN[..]:
 		WORN = vfmt::cp(t[..])
 		SHEETS.clear(); page::extra("")
@@ -400,4 +411,14 @@ step(s core::Srv&):
 	if now[..] != SEEN[..]:
 		SEEN = vfmt::cp(now[..])
 		render(s)
+STDAT byte[>..] ~= []
+STD byte[>..] ~= []
+KEPT byte[>..] ~= []
+standard(s core::Srv&) byte[>..]:
+	mark := str(s.base[..], "\n", s.setgen, "\n", s.settings.len)
+	if mark[..] != STDAT[..]:
+		d json::Doc ~= json::Doc{}
+		root, err := json::parse(s.settings[..], d)
+		STDAT = str(mark[..]); STD = core::gs(d, root, "default_theme")
+	vfmt::cp(STD[..])
 ```

@@ -321,8 +321,9 @@ marks(a app::App&):
 		r, e := json::parse(a.srv[a.at].settings[..], d)
 		WNAME = if r >= 0 { core::gs(d, r, "server_name") } else { str("") }
 	n := if app::signed(a) && !gate::showing() { heard(a.srv[a.at], true) } else { 0 }
-	named := WNAME.len > 0 && vfmt::lower(WNAME[..])[..] != "haven"
-	tt := str(if n > 0 { str("(", n, ") ") } else { str("") }, if named { str("Haven: ", WNAME[..]) } else { str("Haven") })
+	own := if gate::MODE == 2 { copy(gate::NAME) } else if gate::MODE == 1 { str("") } else { copy(WNAME) }
+	named := own.len > 0 && vfmt::lower(own[..])[..] != "haven"
+	tt := str(if n > 0 { str("(", n, ") ") } else { str("") }, if named { str("Haven: ", own[..]) } else { str("Haven") })
 	if tt[..] != TITLE[..]: gfx::set_title(tt[..]); TITLE = tt
 	dot ~= 0
 	for i a.srv.len: if heard(a.srv[i], false) > 0: dot = 1

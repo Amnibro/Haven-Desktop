@@ -1972,15 +1972,21 @@ run(root int, w real, h real):
 	newbox(0, style::initial(), BLOCK, 0)
 	vs ~= style::initial()
 	vs.display = style::D_BLOCK
-	r := newbox(root, vs, BLOCK, 0)
 	c ~= dom::NODES[root].first as int
+	while c != 0 && (dom::NODES[c].tag == 0 || dom::tagname(c) != "html"): c = dom::NODES[c].next
+	k ~= if c != 0 { dom::NODES[c].first as int } else { 0 }
+	while k != 0 && (dom::NODES[k].tag == 0 || dom::tagname(k) != "body"): k = dom::NODES[k].next
+	free := k != 0 && k < style::STY.len && style::STY[c].ovy == style::OV_VISIBLE && style::STY[k].ovy == style::OV_VISIBLE
+	if free: vs.ovy = style::OV_AUTO; vs.bar = style::STY[c].bar; vs.sthumb = style::STY[c].sthumb; vs.strack = style::STY[c].strack; vs.swidth = style::STY[c].swidth
+	r := newbox(root, vs, BLOCK, if free { SCROLLS } else { 0 })
+	c = dom::NODES[root].first as int
 	while c != 0:
 		build(c, r)
 		c = dom::NODES[c].next
 	fixup(r)
 	layout(r, w, h, w, h, false)
 	BOXES[r].x = 0.0; BOXES[r].y = 0.0
-	place(r, 0.0, 0.0, 0.0, 0.0, w, h)
+	place(r, 0.0, 0.0, 0.0, 0.0, w - BOXES[r].bar, h)
 	BASE_BOXES = BOXES.len
 	r
 note(q int, x real, y real, w real, h real, out real[>..]&, seen int[>..]&):

@@ -1,0 +1,80 @@
+namespace dlist
+use page
+use view
+use vfmt
+use hv_dom
+use hv_layout
+use hv_input
+BOX ~= 0
+AT ~= 0
+HOT ~= -1
+OPEN ~= false
+LASTV byte[>..] ~= []
+SIG byte[>..] ~= []
+shut():
+	OPEN = false; HOT = -1
+	if BOX != 0 && dom::valid(BOX): page::setstyle(BOX, "display", "none")
+	SIG.clear()
+offers(n int, out byte[>..][>..]&):
+	host := page::el(dom::attrv(n, "list"))
+	if host == 0: return
+	want := vfmt::lower(LASTV[..])
+	m ~= dom::NODES[host].first as int
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::tagname(m) == "option":
+			t byte[>..] ~= []; dom::content(m, t)
+			v := vfmt::cp(if dom::hasattr(m, "value") { dom::attrv(m, "value") } else { t[..] }); l := vfmt::cp(if dom::hasattr(m, "label") { dom::attrv(m, "label") } else { t[..] })
+			if v.len > 0 && (find(vfmt::lower(v[..])[..], want[..]) >= 0 || find(vfmt::lower(l[..])[..], want[..]) >= 0): out.push(str(v[..], "\t", l[..]))
+		m = dom::NODES[m].next as int
+draw(n int):
+	rows byte[>..][>..] ~= []
+	offers(n, rows)
+	b := layout::boxof(n)
+	if rows.len == 0 || b == 0:
+		if BOX != 0 && dom::valid(BOX): page::setstyle(BOX, "display", "none")
+		SIG.clear(); return
+	x, y := layout::origin(b); w := layout::BOXES[b].w as int; h := layout::BOXES[b].h as int
+	if HOT >= rows.len: HOT = rows.len - 1
+	sig byte[>..] ~= str(n, "|", x as int, "|", y as int, "|", w, "|", HOT, "|", page::PAGES)
+	for r rows: sig.append(r[..]); sig.push('\n')
+	if sig[..] == SIG[..]: return
+	SIG = str(sig[..])
+	if BOX == 0 || !dom::valid(BOX) || dom::attrv(BOX, "id") != "hv-datalist":
+		BOX = dom::element("div"); page::attr(BOX, "id", "hv-datalist"); dom::before(view::body(), BOX, 0)
+	o byte[>..] ~= []
+	for r, i in rows:
+		cut := find(r[..], "\t"); v := r[0..cut]; l := r[cut + 1..r.len]
+		o.append(str("<div class=\"hv-dl-item\" data-value=\"", vfmt::e(v)[..], "\" style=\"padding:4px 8px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis", if i == HOT { ";background:var(--bg-hover)" } else { "" }, "\">", vfmt::e(v)[..], if l.len > 0 && l != v { str("<span style=\"float:right;margin-left:12px;color:var(--text-muted)\">", vfmt::e(l)[..], "</span>") } else { str("") }, "</div>")[..])
+	page::attr(BOX, "style", str("position:fixed;z-index:2147483000;left:", x as int, "px;top:", y as int + h + 1, "px;width:", w, "px;max-height:210px;overflow-y:auto;box-sizing:border-box;background:var(--bg-card);color:var(--text-primary);border:1px solid var(--border);border-radius:4px;font-size:13px;box-shadow:0 4px 12px rgba(0,0,0,.4)")[..])
+	page::fill(BOX, o[..])
+	dom::DIRTY = 1
+step():
+	n := hin::FOCUSED
+	if n == 0 || !dom::valid(n) || dom::NODES[n].tag == 0 || !dom::hasattr(n, "list") || !page::visible(n):
+		if OPEN || SIG.len > 0: shut()
+		AT = 0; return
+	v := hin::value(n)
+	if n != AT: AT = n; LASTV = vfmt::cp(v[..]); OPEN = false; SIG.clear()
+	if v[..] != LASTV[..]: LASTV = vfmt::cp(v[..]); OPEN = true; HOT = -1
+	if OPEN: draw(n)
+take(it int):
+	n := AT
+	v := vfmt::cp(dom::attrv(it, "data-value"))
+	hin::setvalue(n, v[..]); LASTV = vfmt::cp(v[..]); shut()
+	hin::emit(hin::CHANGE, n)
+click(n int) bool:
+	it := dom::up_cls(n, "hv-dl-item")
+	if it != 0 && AT != 0: take(it); return true
+	if n == AT && AT != 0: OPEN = !OPEN; HOT = -1
+	if OPEN && n != AT || !OPEN: shut()
+	false
+key(name const byte[:]) bool:
+	if !OPEN || AT == 0 || SIG.len == 0: return false
+	if name == "Escape" || name == "Tab": shut(); return name == "Escape"
+	if name == "Down": HOT += 1; draw(AT); return true
+	if name == "Up": HOT = max(HOT - 1, 0); draw(AT); return true
+	if name != "Return" || HOT < 0: return false
+	it ~= dom::NODES[BOX].first as int; i ~= 0
+	while it != 0 && i < HOT: it = dom::NODES[it].next as int; i += 1
+	if it != 0: take(it)
+	it != 0

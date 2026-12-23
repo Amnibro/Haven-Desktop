@@ -1,0 +1,137 @@
+into brw.he
+lang he
+namespace brw
+use std, json, os, net.http, net.ws
+```he
+use core
+use proc
+PID ~= 0
+ST ~= 0
+SEQ ~= 0
+AT real ~= 0.0
+DIR byte[>..] ~= []
+URL byte[>..] ~= []
+CODE byte[>..] ~= []
+STOP byte[>..] ~= []
+GOT byte[>..] ~= []
+SOCK net::Ws[>..] ~= []
+ASK net::Http[>..] ~= []
+DEAD int[>..] ~= []
+DEADDIR byte[>..][>..] ~= []
+busy() bool: ST != 0
+browser() byte[>..]:
+	if os_kind() == 1:
+		for p ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"]: if file_exists(p): return str(p)
+		return str("")
+	if os_kind() == 2:
+		for k ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]:
+			root := proc::get_env(k)
+			for t ["/Microsoft/Edge/Application/msedge.exe", "/Google/Chrome/Application/chrome.exe", "/BraveSoftware/Brave-Browser/Application/brave.exe"]:
+				p := str(root[..], t)
+				if root.len > 0 && file_exists(p[..]): return str(p[..])
+		return str("")
+	dirs := proc::get_env("PATH")
+	for nm ["google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "brave", "brave-browser", "microsoft-edge-stable", "microsoft-edge", "vivaldi-stable"]:
+		for d split(dirs[..], ':'):
+			p := str(d, "/", nm)
+			if d.len > 0 && file_exists(p[..]): return str(p[..])
+	str("")
+recursive wipe(dir const byte[:]):
+	ents byte[>..] ~= []
+	if !list_dir(dir, ents): return
+	for nm split(ents[..], '\n'):
+		if nm.len == 0 || nm == "." || nm == "..": continue
+		p := str(dir, "/", nm)
+		delete_file(p[..])
+		if file_exists(p[..]): wipe(p[..])
+	delete_dir(dir)
+sweep(root const byte[:]):
+	ents byte[>..] ~= []
+	if ST != 0 || !list_dir(root, ents): return
+	for nm split(ents[..], '\n'):
+		if !starts_with(nm, "signin-"): continue
+		dash := find(nm[7..nm.len], "-")
+		own, ok := parse_int(nm[7..if dash >= 0 { 7 + dash } else { nm.len }])
+		if ok && own != proc::pid() && !proc::alive(own): wipe(str(root, "/", nm)[..])
+shut():
+	if SOCK.len > 0: tell("Browser.close", "{}"); net::ws_pump(SOCK[0]); net::ws_close(SOCK[0], 1000)
+	SOCK.clear(); ASK.clear(); ST = 0
+	if PID > 0: DEAD.push(PID); DEADDIR.push(copy(DIR)); AT = clock()
+	PID = 0; DIR.clear()
+open(root const byte[:], url const byte[:], code const byte[:], stop const byte[:]) bool:
+	shut(); GOT.clear(); KNOWN.clear()
+	exe := browser()
+	if exe.len == 0: return false
+	sweep(root)
+	DIR = str(root, "/signin-", proc::pid(), "-", (clock() * 1000.0) as int)
+	make_dir(DIR[..])
+	h := find(url, "://") + 3; cut := find(url[h..url.len], "/")
+	ORIGIN = str(if cut < 0 { url } else { url[0..h + cut] })
+	URL = str(url); CODE = str(code); STOP = str(stop); SEQ = 0; AT = clock(); ST = 1
+	PID = proc::spawn([exe[..], str("--user-data-dir=", DIR)[..], "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--window-size=520,740", "--app=about:blank"], "")
+	if PID <= 0: ST = 0; wipe(DIR[..]); DIR.clear()
+	PID > 0
+tell(method const byte[:], params const byte[:]):
+	SEQ += 1
+	net::ws_send(SOCK[0], str("{\"id\":", SEQ, ",\"method\":\"", method, "\",\"params\":", params, "}")[..], false)
+finish(v const byte[:]):
+	GOT = str(v)
+	shut()
+result(out byte[>..]&) bool:
+	if GOT.len == 0: return false
+	out.clear(); out.append(GOT[..]); GOT.clear()
+	true
+heard(m const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(m, d)
+	how := core::gs(d, r, "method"); p := if core::obj(d, r) { json::member(d, r, "params") } else { -1 }
+	if how[..] == "Runtime.executionContextsCleared": KNOWN.clear(); return
+	cx := if core::obj(d, p) { json::member(d, p, "context") } else { -1 }
+	if how[..] == "Runtime.executionContextCreated": if core::gs(d, cx, "origin")[..] == ORIGIN[..]: KNOWN.push(core::gi(d, cx, "id")); return
+	if how[..] == "Runtime.bindingCalled":
+		pay := core::gs(d, p, "payload"); id := core::gi(d, p, "executionContextId")
+		for k KNOWN: if k == id: finish(pay[..]); return
+		return
+	fr := if core::obj(d, p) { json::member(d, p, "frame") } else { -1 }
+	if how[..] != "Page.frameNavigated" || fr < 0 || STOP.len == 0: return
+	u := core::gs(d, fr, "url"); at := find(u[..], STOP[..])
+	if at >= 0 && starts_with(u[..], ORIGIN[..]): finish(str("!", u[at + STOP.len..u.len])[..])
+step():
+	i ~= 0
+	while i < DEAD.len:
+		code, gone := proc::wait(DEAD[i], false)
+		if !gone && clock() - AT > 2.0: proc::kill(DEAD[i])
+		if gone: wipe(DEADDIR[i][..]); remove_at(DEAD, i); remove_at(DEADDIR, i)
+		else: i += 1
+	if ST == 0: return
+	code, gone := proc::wait(PID, false)
+	if gone: wipe(DIR[..]); PID = 0; finish("!closed"); return
+	if ST == 1:
+		t byte[>..] ~= []
+		if !read_file(str(DIR, "/DevToolsActivePort")[..], t): return
+		nl := find(t[..], "\n")
+		if nl <= 0: return
+		URLBASE = str("http://127.0.0.1:", t[0..nl], "/json/list"); ASK.clear(); ASK.push(net::http_start("GET", URLBASE[..], "", "")); ST = 2
+	if ST == 2:
+		if net::http_pump(ASK[0]) == net::HTTP_PENDING: return
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(ASK[0].body[..], d); k ~= core::kids(d, r); to byte[>..] ~= []
+		while k >= 0:
+			if to.len == 0 && core::gs(d, k, "type")[..] == "page": to = core::gs(d, k, "webSocketDebuggerUrl")
+			k = d.nodes[k].next
+		ASK.clear()
+		if to.len == 0: ASK.push(net::http_start("GET", URLBASE[..], "", "")); return
+		SOCK.clear(); SOCK.push(net::ws_open(to[..], "")); ST = 3
+	st := net::ws_pump(SOCK[0])
+	if st == net::WS_ERR || st == net::WS_CLOSED: finish("!closed"); return
+	if ST == 3 && st == net::WS_OPEN:
+		ST = 4
+		tell("Page.enable", "{}"); tell("Runtime.enable", "{}"); tell("Runtime.addBinding", "{\"name\":\"hvn\"}")
+		tell("Page.addScriptToEvaluateOnNewDocument", str("{\"source\":", core::jq(CODE[..]), "}")[..])
+		tell("Page.navigate", str("{\"url\":", core::jq(URL[..]), "}")[..])
+	m byte[>..] ~= []
+	while ST == 4 && net::ws_next(SOCK[0], m) != 0: heard(m[..]); m.clear()
+URLBASE byte[>..] ~= []
+ORIGIN byte[>..] ~= []
+KNOWN int[>..] ~= []
+```

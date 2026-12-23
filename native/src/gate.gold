@@ -21,6 +21,17 @@ use panels
 use dsk
 use dstr
 use dtop
+use abk
+use adc
+use adt
+use brw
+use dlist
+use fx
+use prefs
+use thc
+use thm
+use vfmt
+use hv_style
 MODE ~= 0
 HOLD ~= false
 showing() bool: MODE != 0
@@ -303,6 +314,12 @@ sumsg() byte[>..]:
 	x := page::sub(t[..], "added", n[..]); y := page::sub(x[..], "removed", "0")
 	page::sub(y[..], "renamed", "0")
 synced(a app::App&):
+	if a.srv.len > 0 && a.srv[a.at].uid > 0 && a.srv[a.at].token.len > 0:
+		prefs::seat(a.srv[a.at])
+		if MODE == 2: SIGNED = true
+		if SIGNED: SIGNED = false; brw::shut(); if prefs::get(a.srv[a.at], "haven_eula_accepted", "")[..] != "2.0": prefs::set(a.srv[a.at], "haven_eula_accepted", "2.0")
+		if INVITE.len > 0 && a.srv[a.at].st == core::S_LIVE && same(IBASE[..], a.srv[a.at].base[..]): core::fire(a.srv[a.at], "join-channel", str("{\"code\":", core::jq(INVITE[..]), "}")[..]); INVITE.clear()
+	brw::step()
 	if a.srv.len > 0 && SSTEP == 0 && a.srv[a.at].uid > 0 && a.srv[a.at].token.len > 0 && a.srv[a.at].wrap.len > 0:
 		key := str(a.srv[a.at].base, "\n", a.srv[a.at].uid)
 		if among(SDONE, key[..]) < 0: SDONE.push(key); sync(a, false)
@@ -373,11 +390,14 @@ legacy():
 	if u >= 0: HDIR = core::gs(d, u, "serverPath")
 	flush(url[..], if u >= 0 && url.len > 0 && core::gb(d, u, "skipWelcome") { "1" } else { "" })
 reset():
-	BOUND = false; PICK = false
-	REQ.clear(); WHAT.clear(); SEEN.clear()
+	BOUND = false; PICK = false; SWAIT = false; ASKS = 0; AVMAX = 0; EKIND = 0; BACKUP = false; TPAGE = -1
+	REQ.clear(); WHAT.clear(); SEEN.clear(); LSTEP.clear(); CFG.clear(); NAME.clear(); SITE.clear(); CAPS.clear(); AVATAR.clear(); SPROF.clear(); RNAME.clear(); APASS.clear()
+	CAPS.push(str("")); CAPS.push(str(""))
+	brw::shut(); dlist::shut()
 welcome():
 	MODE = 1; JOINING = false
 	reset()
+	page::OWN.clear()
 	page::PLUGINS.clear()
 	r := root()
 	page::open(r[..], "", "/index.html", sheet(r[..])[..], if dstr::PTBR { "/../i18n/own-PT_BR.json" } else { "/../i18n/own-EN.json" }, str(app::dir(), "/web-cache")[..])
@@ -387,14 +407,13 @@ login(raw const byte[:]):
 	reset()
 	url := neat(raw)
 	URL = copy(url)
+	device()
 	page::OWN = str(pickcss())
 	page::PLUGINS.clear()
 	page::open(url[..], "", "/index.html", "/css/style.css", "auto", str(app::dir(), "/web-cache")[..])
 	view::reset()
-	k ~= 0
-	for p ["/api/public-config", "/api/version", "/api/auth/registration-info", "/api/auth/guest-info"]:
-		REQ.push(net::http_start("GET", str(url[..], p)[..], "", "")); WHAT.push(k)
-		k += 1
+	for p, k in ["/api/public-config", "/api/version", "/api/auth/registration-info", "/api/auth/guest-info"]: ask(k, "GET", p, "")
+	ask(7, "GET", "/api/themes", "")
 start(a app::App&):
 	legacy()
 	if HDIR.len == 0: HDIR = pref("serverPath")
@@ -411,7 +430,7 @@ error(msg const byte[:], good bool = false):
 	if n == 0: return
 	page::text(n, msg)
 	page::setstyle(n, "display", if msg.len > 0 { "block" } else { "none" })
-	page::setstyle(n, "color", if good { "var(--success)" } else { "" })
+	page::setstyle(n, "color", if good { "var(--success, #2ecc71)" } else { "" })
 	dom::DIRTY = 1
 say(key const byte[:]): error(page::tr(key)[..])
 panel(id const byte[:]):
@@ -421,17 +440,16 @@ panel(id const byte[:]):
 	dom::DIRTY = 1
 form(id const byte[:]):
 	for f ["login-form", "register-form", "sso-form", "totp-form", "recover-form", "guest-form", "forced-change-form", "e2e-pass-form", "ban-appeal-form"]:
-		show(f, f == id)
+		show(f, f == id, if f == "e2e-pass-form" { "block" } else { "flex" })
 	tabs := view::classed(view::body(), "auth-tabs")
-	if tabs != 0: page::setstyle(tabs, "display", if id == "login-form" || id == "register-form" || id == "sso-form" { "" } else { "none" })
-	show("eula-notice", id == "register-form" || id == "sso-form" || id == "guest-form", "")
+	plain := id == "register-form" || id == "sso-form" || id == "guest-form"
+	if tabs != 0: page::setstyle(tabs, "display", if plain || id == "login-form" { "" } else { "none" })
+	show("eula-notice", plain, "")
 	error("")
-tab(n int):
-	target := str(dom::attrv(n, "data-tab"))
-	m ~= dom::NODES[dom::NODES[n].up as int].first as int
-	while m != 0:
-		if dom::NODES[m].tag != 0: dom::cls(m, "active", m == n)
-		m = dom::NODES[m].next as int
+	dlist::shut()
+tab(target const byte[:]):
+	l int[>..] ~= []; modal::all(view::body(), "auth-tab", l)
+	for m l: page::cls(m, "active", dom::attrv(m, "data-tab") == target)
 	form(str(target, "-form")[..])
 val(id const byte[:]) byte[>..]:
 	n := page::el(id)
@@ -443,18 +461,15 @@ agreed() bool:
 	if !ticked("eula-checkbox"): say("auth.errors.must_accept_tos"); return false
 	true
 auth(a app::App&, mode int, user const byte[:], pass const byte[:], extra const byte[:]):
-	at ~= -1; HOLD = false
-	for i a.srv.len:
-		if mode < 4 && a.srv[i].token.len == 0 && same(a.srv[i].base[..], URL[..]): at = i
-	if at >= 0: a.at = at
-	else if a.srv.len == 0 || (mode < 4 && (a.srv[a.at].token.len > 0 || a.srv[a.at].base.len > 0)):
-		a.srv.push(core::Srv{}); a.at = a.srv.len - 1; a.srv[a.at].kdir = app::dir()
+	slot(a, mode)
 	SEEN.clear()
+	if mode < 4: LSTEP.clear(); EKIND = 1
 	error("")
+	a.srv[a.at].park = mode == 1 && AVATAR.len > 0
 	core::auth(a.srv[a.at], URL[..], mode, user, pass, extra)
 submit(a app::App&, f const byte[:]):
 	if f == "login-form":
-		u := val("login-username")
+		u := trimmed("login-username")
 		p := val("login-password")
 		if u.len == 0 || p.len == 0: say("auth.errors.fill_all_fields"); return
 		af_commit()
@@ -462,44 +477,58 @@ submit(a app::App&, f const byte[:]):
 		auth(a, 0, u[..], p[..], "")
 	else if f == "register-form":
 		if !agreed(): return
-		u := val("reg-username")
+		u := trimmed("reg-username")
 		p := val("reg-password")
 		c := val("reg-confirm")
 		if u.len == 0 || p.len == 0 || c.len == 0: say("auth.errors.fill_all_fields"); return
 		if p[..] != c[..]: say("auth.errors.passwords_no_match"); return
-		if p.len < 8: say("auth.errors.password_too_short"); return
+		if wide(p[..]) < 8: say("auth.errors.password_too_short"); return
+		if AVATAR.len > 0:
+			raw byte[>..] ~= []; got := read_file(AVATAR[..], raw); kind := core::mime(AVATAR[..])
+			if !got || (kind[..] != "image/jpeg" && kind[..] != "image/png" && kind[..] != "image/gif" && kind[..] != "image/webp"): say("toasts.not_an_image"); return
+			if raw.len > AVMAX * 1048576: error(page::sub(page::tr("toasts.image_too_large")[..], "max", str(AVMAX)[..])[..]); return
+		if SITE.len > 0 && CAPS[0].len == 0: say("auth.errors.captcha_incomplete"); return
 		af_commit()
-		auth(a, 1, u[..], p[..], str("\n", val("reg-token"))[..])
+		auth(a, 1, u[..], p[..], str(if same(IBASE[..], URL[..]) { INVITE[..] } else { "" }, "\n", trimmed("reg-token"), "\n", stamp(0))[..])
 	else if f == "guest-form":
 		if !agreed(): return
-		u := val("guest-username")
-		if u.len == 0: say("auth.errors.fill_all_fields"); return
+		u := trimmed("guest-username")
+		if u.len == 0: say("auth.guest.errors.empty"); return
 		auth(a, 2, u[..], "", "")
 	else if f == "recover-form":
-		u := val("recover-username")
-		c := val("recover-code")
+		u := trimmed("recover-username")
+		c := vfmt::upper(trimmed("recover-code")[..])
 		p := val("recover-new-password")
 		q := val("recover-confirm-password")
-		if u.len == 0 || c.len == 0 || p.len == 0: say("auth.errors.fill_all_fields"); return
-		if p[..] != q[..]: say("auth.errors.passwords_no_match"); return
-		if p.len < 8: say("auth.errors.password_too_short"); return
+		if u.len == 0 || c.len == 0 || p.len == 0 || q.len == 0: say("auth.errors.all_fields_required"); return
+		if !fresh(p[..], q[..]): return
+		RNAME = copy(u)
 		auth(a, 3, u[..], p[..], c[..])
 	else if f == "totp-form":
-		c := val("totp-code")
-		if c.len > 0: auth(a, 4, "", "", c[..])
+		c := trimmed("totp-code")
+		if a.srv.len == 0 || a.srv[a.at].chal.len == 0: say("auth.errors.session_expired"); return
+		if c.len == 0: say("auth.errors.enter_auth_code"); return
+		auth(a, 4, "", "", c[..])
 	else if f == "forced-change-form":
 		p := val("forced-new-password")
 		q := val("forced-confirm-password")
 		old := val("forced-old-password")
-		if p[..] != q[..]: say("auth.errors.passwords_no_match"); return
-		if old.len == 0 && p.len < 8: say("auth.errors.password_too_short"); return
+		if a.srv.len == 0 || a.srv[a.at].hold.len == 0: say("auth.errors.session_expired"); return
+		if old.len == 0 && wide(p[..]) < 8: say("auth.forced_change.errors.too_short"); return
+		if old.len == 0 && p[..] != q[..]: say("auth.forced_change.errors.mismatch"); return
 		auth(a, 5, old[..], p[..], "")
+	else if f == "e2e-pass-form":
+		p := val("e2e-pass-input")
+		if wide(p[..]) < 8: say("auth.e2e_pass.errors.too_short"); return
+		if EKIND == 3 && p[..] != val("e2e-pass-confirm")[..]: say("auth.e2e_pass.errors.mismatch"); return
+		error(""); core::unlocked(a.srv[a.at], p[..])
 	else if f == "ban-appeal-form":
-		ap := str(trim(val("ban-appeal-text")[..]))
-		if ap.len == 0: say("auth.ban_appeal.errors.empty"); return
+		ap := trimmed("ban-appeal-text")
 		if BUSER.len == 0 || BPASS.len == 0: say("auth.errors.session_expired"); return
+		if ap.len == 0: say("auth.ban_appeal.errors.empty"); return
+		error("")
 		b byte[>..] ~= []; b.append("{\"username\":"); json::format_string(b, BUSER[..]); b.append(",\"password\":"); json::format_string(b, BPASS[..]); b.append(",\"appeal\":"); json::format_string(b, ap[..]); b.push('}')
-		REQ.push(net::http_start("POST", str(URL[..], "/api/auth/ban-appeal")[..], "Content-Type: application/json\r\n", b[..])); WHAT.push(5)
+		ask(5, "POST", "/api/auth/ban-appeal", b[..])
 formof(n int) byte[>..]:
 	m ~= n
 	while m != 0:
@@ -521,6 +550,7 @@ address(a app::App&):
 	if o.len == 0:
 		if trim(t[..]).len > 0: say("welcome.error.invalidUrl")
 		return
+	bid(t[..], o[..])
 	keep(o[..], ticked("chk-remember"))
 	j := listed(a, o[..])
 	if j >= 0 && a.srv[j].token.len > 0: a.at = j; HOLD = false; return
@@ -577,6 +607,7 @@ hop(a app::App&, raw const byte[:]):
 		er := page::el("hsp-error")
 		if er != 0 && trim(raw).len > 0: page::text(er, lang::t("Please enter a valid server URL.")); page::setstyle(er, "display", "block"); dom::DIRTY = 1
 		return
+	bid(raw, o[..])
 	sk := pref("skip")
 	visit(o[..], "")
 	flush(o[..], sk[..])
@@ -585,9 +616,11 @@ hop(a app::App&, raw const byte[:]):
 	if j >= 0 && a.srv[j].token.len > 0: HOLD = false; return
 	login(o[..])
 key(e gfx::Event) bool:
-	if MODE != 2 || e.kind != gfx::EVENT_KEY || !e.down: return false
+	if MODE == 0 || e.kind != gfx::EVENT_KEY || !e.down: return false
 	m := e.mods as int
 	kn := gfx::key_name(e.scancode as int)
+	if dlist::key(kn[..]): return true
+	if MODE != 2: return false
 	if PICK && kn[..] == "Escape": picker(false); return true
 	if locp::key(kn[..]): return true
 	if kn[..] != "S" || (m & ((gfx::MOD_CTRL | gfx::MOD_GUI) as int)) == 0 || (m & (gfx::MOD_SHIFT as int)) == 0: return false
@@ -617,6 +650,7 @@ web(url const byte[:]):
 	t ~= core::Srv{}
 	app::open_url(t, url)
 click(a app::App&, n int):
+	if dlist::click(n): return
 	if eyes::click(n): return
 	speech := locp::click(n)
 	if speech.len > 0:
@@ -638,6 +672,13 @@ click(a app::App&, n int):
 			hin::setvalue(page::el("server-url"), dom::attrv(near(n, "recent-server-item"), "data-url"))
 			address(a)
 		return
+	sum := tagged(n, "summary")
+	if sum != 0 && dom::tagname(dom::NODES[sum].up as int) == "details":
+		dt := dom::NODES[sum].up as int
+		if dom::hasattr(dt, "open") { page::noattr(dt, "open") } else { page::attr(dt, "open", "") }
+		dom::DIRTY = 1; return
+	link := tagged(n, "a"); btn := tagged(n, "button")
+	if btn != 0 && dom::hasattr(btn, "disabled"): return
 	if held(n, "haven-switch-server-btn"): picker(true)
 	else if held(n, "hsp-cancel-btn") || (PICK && n == page::el("haven-server-picker-overlay")): picker(false)
 	else if held(n, "hsp-welcome-btn"): welcome()
@@ -653,24 +694,35 @@ click(a app::App&, n int):
 	else if near(n, "hsp-server-info") != 0:
 		u := str(dom::attrv(near(n, "hsp-server-item"), "data-url"))
 		hop(a, u[..])
-	else if near(n, "auth-tab") != 0: tab(near(n, "auth-tab"))
+	else if near(n, "theme-btn") != 0 && held(n, "auth-theme-bar"): prefs::set(DEVS[0], "haven_theme", str(dom::attrv(near(n, "theme-btn"), "data-theme"))[..])
+	else if near(n, "auth-tab") != 0: tab(str(dom::attrv(near(n, "auth-tab"), "data-tab"))[..])
 	else if held(n, "forgot-password-show"): form("recover-form")
-	else if held(n, "recover-back-btn") || held(n, "totp-back-btn") || held(n, "guest-back-btn") || held(n, "ban-appeal-back-btn") || held(n, "sso-back-btn"): form("login-form")
-	else if held(n, "guest-login-show-btn"): form("guest-form")
-	else if held(n, "admin-recover-show"): show("admin-recover-section", true, "block")
+	else if held(n, "recover-back-btn") || held(n, "totp-back-btn") || held(n, "guest-back-btn") || held(n, "ban-appeal-back-btn"): leave(a)
+	else if held(n, "guest-login-show-btn"): form("guest-form"); hin::focus(page::el("guest-username"), false)
+	else if held(n, "totp-use-backup"): backup(!BACKUP)
+	else if held(n, "e2e-pass-skip"): core::unlocked(a.srv[a.at], "")
+	else if held(n, "oidc-login-btn"): oidcgo()
+	else if held(n, "sso-connect-btn"): ssogo()
+	else if held(n, "sso-register-btn"): ssojoin(a)
+	else if held(n, "sso-back-btn"): ssoreset()
+	else if near(n, "hv-captcha") != 0: capgo(if dom::attrv(near(n, "hv-captcha"), "data-cap") == "1" { 1 } else { 0 })
+	else if held(n, "reg-avatar"): slot(a, 1); a.srv[a.at].base = copy(URL); a.pickfor = 25; app::pick_file(a)
+	else if held(n, "admin-recover-show"): links(false); show("admin-recover-section", true, "")
 	else if held(n, "admin-recover-btn"):
-		u := val("login-username"); p := val("login-password"); cd := val("admin-recover-code")
+		error("")
+		u := trimmed("login-username"); p := val("login-password"); cd := trimmed("admin-recover-code")
 		if u.len == 0 || p.len == 0: say("auth.errors.enter_admin_credentials"); return
+		APASS = copy(p)
 		b byte[>..] ~= []; b.append("{\"username\":"); json::format_string(b, u[..]); b.append(",\"password\":"); json::format_string(b, p[..])
 		if cd.len > 0: b.append(",\"code\":"); json::format_string(b, cd[..])
 		b.push('}')
-		REQ.push(net::http_start("POST", str(URL[..], "/api/auth/admin-recover")[..], "Content-Type: application/json\r\n", b[..])); WHAT.push(4)
+		ask(4, "POST", "/api/auth/admin-recover", b[..])
 	else if held(n, "login-tos-link") || held(n, "eula-link"): show("eula-modal", true)
-	else if held(n, "eula-decline-btn"): show("eula-modal", false)
-	else if held(n, "eula-accept-btn"):
-		for id ["age-checkbox", "eula-checkbox"]: dom::setattr(page::el(id), "checked", "")
-		show("eula-modal", false)
-	else if tagged(n, "button") != 0 && dom::attrv(tagged(n, "button"), "type") == "submit": submit(a, formof(n)[..])
+	else if held(n, "eula-decline-btn"): eula(false)
+	else if held(n, "eula-accept-btn"): eula(true)
+	else if n == page::el("eula-modal"): show("eula-modal", false); dom::DIRTY = 1
+	else if btn != 0 && dom::attrv(btn, "type") == "submit": submit(a, formof(n)[..])
+	else if link != 0 && starts_with(dom::attrv(link, "href"), "http"): web(str(dom::attrv(link, "href"))[..])
 held(n int, id const byte[:]) bool:
 	m ~= n
 	while m != 0:
@@ -767,7 +819,7 @@ hosting(a app::App&):
 	panel("page-join")
 	hin::setvalue(page::el("server-url"), str(if tls { "https" } else { "http" }, "://localhost:", port)[..])
 	address(a)
-bind():
+bind(a app::App&):
 	BOUND = true
 	if MODE == 1:
 		page::fill(view::classed(page::el("card-host"),"card-icon"),view::brsvg("<rect x=\"3\" y=\"3\" width=\"18\" height=\"7\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"18\" height=\"7\" rx=\"2\"/><path d=\"M7 6.5h1M7 17.5h1\"/>",33)[..])
@@ -785,55 +837,110 @@ bind():
 			hin::setvalue(page::el("server-url"), URL[..])
 			say("welcome.error.connectionFailed")
 		return
-	for id ["login-username", "login-password", "reg-username", "reg-password", "reg-confirm", "reg-token", "guest-username", "recover-username", "recover-code", "recover-new-password", "recover-confirm-password", "totp-code", "forced-new-password", "forced-confirm-password", "forced-old-password"]:
+	for id ["login-username", "login-password", "admin-recover-code", "reg-username", "reg-password", "reg-confirm", "reg-token", "guest-username", "recover-username", "recover-code", "recover-new-password", "recover-confirm-password", "totp-code", "forced-new-password", "forced-confirm-password", "forced-old-password", "e2e-pass-input", "e2e-pass-confirm"]:
 		if page::el(id) != 0: page::attr(page::el(id), "data-submit", "1")
-	form("login-form")
+	if prefs::get(DEVS[0], "haven_eula_accepted", "")[..] == "2.0": for id ["age-checkbox", "eula-checkbox"]: dom::setattr(page::el(id), "checked", "")
+	h byte[>..] ~= []
+	for s a.srv: if s.base.len > 0 && s.token.len > 0: h.append(str("<option value=\"", vfmt::e(s.base[..]), "\" label=\"", vfmt::e(s.alias[..]), "\"></option>")[..])
+	page::fill(page::el("sso-recent-servers"), h[..])
+	fi := page::el("reg-avatar")
+	if fi != 0: adc::face(adc::cover(fi), "")
+	tab(if INVITE.len > 0 && same(IBASE[..], URL[..]) { "register" } else { "login" })
 	switcher()
 apply(k int, body const byte[:]):
 	d json::Doc ~= json::Doc{}
 	r, e := json::parse(body, d)
 	if k == 0:
+		CFG = str(body); DEVS[0].settings = str(body); DEVS[0].setgen += 1; NAME = core::gs(d, r, "server_name")
 		t := core::gs(d, r, "server_title")
 		if t.len > 0 && page::el("server-title") != 0: page::text(page::el("server-title"), t[..])
 		lead := pref("serverUrl"); skip := pref("skip")
 		visit(URL[..], t[..])
 		flush(lead[..], skip[..])
+		logo := core::gs(d, r, "login_logo"); im := page::el("auth-server-logo")
+		if logo.len > 0 && im != 0: page::attr(im, "src", logo[..]); page::noattr(im, "hidden")
+		note := core::gs(d, r, "login_message"); ms := page::el("auth-login-message")
+		if note.len > 0 && ms != 0: page::text(ms, note[..]); page::noattr(ms, "hidden")
+		bg := core::gs(d, r, "login_background"); clean byte[>..] ~= []
+		for c bg: if c != '"' && c != '\\': clean.push(c)
+		if starts_with(bg[..], "/uploads/"): page::cls(view::body(), "auth-has-background", true); page::setstyle(view::body(), "--auth-background", str("url(\"", clean, "\")")[..])
+		css := core::gs(d, r, "login_css")
+		if css.len > 0: page::OWN = str(pickcss(), "\n", css); page::resheet()
+		tos := core::gs(d, r, "custom_tos"); box := page::el("custom-tos-content")
+		if tos.len > 0 && box != 0:
+			page::fill(box, paras(tos[..])[..]); show("custom-tos-section", true, "block")
+		if core::gb(d, r, "oidc_enabled"):
+			label := core::gs(d, r, "oidc_button_label")
+			if label.len > 0: page::text(page::el("oidc-login-btn"), label[..])
+			show("oidc-login-section", true, "")
 	else if k == 1:
 		v := core::gs(d, r, "version")
 		if v.len > 0 && page::el("auth-version") != 0: page::text(page::el("auth-version"), str("v", v)[..])
 	else if k == 2:
-		if core::gb(d, r, "requiresToken"): show("reg-token-group", true, "")
-	else if core::gb(d, r, "guestsEnabled"): show("guest-login-section", true, "block")
+		if core::gb(d, r, "requiresToken") && (INVITE.len == 0 || !same(IBASE[..], URL[..]) || !core::gb(d, r, "invitesBypassToken")): show("reg-token-group", true, "")
+		if core::gb(d, r, "captchaEnabled"): SITE = core::gs(d, r, "turnstileSiteKey"); capbox(0); capbox(1)
+		AVMAX = core::gi(d, r, "maxAvatarMb")
+		if AVMAX > 0: page::text(page::el("reg-avatar-hint"), page::sub(page::tr("auth.register.avatar_hint")[..], "max", str(AVMAX)[..])[..]); show("reg-avatar-group", true, "")
+	else if k == 3: if core::gb(d, r, "guestsEnabled"): show("guest-login-section", true, "")
+	else if k == 7: themebar(body)
 	dom::DIRTY = 1
 fetched(a app::App&):
-	for i REQ.len:
-		if WHAT[i] >= 0 && net::http_pump(REQ[i]) != net::HTTP_PENDING:
-			b := copy(REQ[i].body); st := REQ[i].status; w := WHAT[i]; WHAT[i] = -1
-			if w == 4:
-				d json::Doc ~= json::Doc{}; r, e := json::parse(b[..], d)
-				if core::gb(d, r, "needsCode"): show("admin-recover-code", true, ""); hin::focus(page::el("admin-recover-code"), false)
-				if st == 200:
-					tok := core::gs(d, r, "token")
-					if tok.len > 0:
-						a.srv.push(core::Srv{base: copy(URL), token: tok, st: core::S_OFF, retry: 0.0, kdir: app::dir()}); a.at = a.srv.len - 1; HOLD = false; app::save(a)
-				else:
-					em := core::gs(d, r, "error"); fallback := page::tr("auth.errors.recovery_failed"); error(if em.len > 0 { em[..] } else { fallback[..] })
-			else if w == 5:
-				d json::Doc ~= json::Doc{}; r, e := json::parse(b[..], d)
-				if st == 200:
-					BUSER.clear(); BPASS.clear(); hin::setvalue(page::el("ban-appeal-text"), ""); error(page::tr("auth.ban_appeal.submitted")[..], true)
-				else:
-					em := core::gs(d, r, "error"); fallback := page::tr("auth.ban_appeal.errors.failed"); error(if em.len > 0 { em[..] } else { fallback[..] })
-			else if st == 200: apply(w, b[..])
+	i ~= 0
+	while i < REQ.len:
+		if net::http_pump(REQ[i]) == net::HTTP_PENDING: i += 1; continue
+		b := copy(REQ[i].body); st := REQ[i].status; w := WHAT[i]
+		remove_at(REQ, i); remove_at(WHAT, i)
+		d json::Doc ~= json::Doc{}; r, e := json::parse(if w >= 4 && w != 7 { b[..] } else { "{}" }, d); em := core::gs(d, r, "error")
+		if w == 4:
+			if core::gb(d, r, "needsCode"): show("admin-recover-code", true, ""); hin::focus(page::el("admin-recover-code"), false)
+			tok := core::gs(d, r, "token"); u := if core::obj(d, r) { json::member(d, r, "user") } else { -1 }
+			if st == 200 && tok.len > 0:
+				enter(a, tok[..]); EKIND = 1
+				if !core::gb(d, u, "e2ePassphrase"): core::unlocked(a.srv[a.at], APASS[..])
+			else if em.len > 0: error(em[..]) else: say(if st == 0 { "auth.errors.connection_error" } else { "auth.errors.recovery_failed" })
+			APASS.clear()
+		else if w == 5:
+			if st == 200: BUSER.clear(); BPASS.clear(); hin::setvalue(page::el("ban-appeal-text"), ""); page::attr(page::el("ban-appeal-text"), "disabled", ""); error(page::tr("auth.ban_appeal.submitted")[..], true)
+			else if em.len > 0: error(em[..]) else: say(if st == 0 { "auth.errors.connection_error" } else { "auth.ban_appeal.errors.failed" })
+		else if w == 8 || w == 9:
+			if !SWAIT: continue
+			if st >= 200 && st < 300: profile(b[..])
+			else if w == 9 && st == 0: say("auth.sso.unreachable")
+			else if w == 9 && st != 404: if em.len > 0: error(em[..]) else: say("auth.sso.failed")
+		else if w == 10: if a.srv.len > 0: core::unlocked(a.srv[a.at], "", true)
+		else if st == 200: apply(w, b[..])
 watch(a app::App&):
 	if MODE != 2 || a.srv.len == 0: return
-	s := str(a.srv[a.at].err)
-	step := str(if a.srv[a.at].chal.len > 0 { "totp-form" } else if a.srv[a.at].hold.len > 0 { "forced-change-form" } else { "" })
-	mark := str(step, "|", s)
+	if !same(a.srv[a.at].base[..], URL[..]) || a.srv[a.at].token.len > 0 || a.srv[a.at].st == core::S_LOGIN: return
+	let s .= a.srv[a.at]
+	step := str(if s.late.len > 0 { if s.gate == 1 { "e2e-pass-form" } else { "-" } } else if s.hold.len > 0 { "forced-change-form" } else if s.chal.len > 0 { "totp-form" } else { "" })
+	mark := str(step, "|", s.errk, "|", s.err, "|", s.reply.len)
 	if mark[..] == SEEN[..]: return
 	SEEN = copy(mark)
-	if step.len > 0: form(step[..])
-	error(s[..], starts_with(s[..], "Password reset") || step.len > 0)
+	if step[..] != LSTEP[..]:
+		LSTEP = copy(step)
+		if step[..] == "-": REQ.push(abk::form(core::Srv{base: copy(s.base), token: copy(s.late)}, "/api/upload-avatar", "avatar", AVATAR[..], "signup=1")); WHAT.push(10); return
+		if step[..] == "e2e-pass-form": passform(); return
+		if step[..] == "totp-form": form(step[..]); backup(false); return
+		if step[..] == "forced-change-form":
+			form(step[..])
+			for id ["forced-new-password", "forced-confirm-password", "forced-old-password"]: hin::setvalue(page::el(id), "")
+			page::noattr(page::el("forced-change-recall"), "open"); hin::focus(page::el("forced-new-password"), false); return
+	if s.errk[..] == "auth.errors.password_reset_success":
+		nm := copy(RNAME)
+		leave(a); hin::setvalue(page::el("login-username"), nm[..]); error(page::tr("auth.errors.password_reset_success")[..], true); SEEN = str("|||0"); return
+	d json::Doc ~= json::Doc{}; r, e := json::parse(if s.reply.len > 0 { s.reply[..] } else { "{}" }, d); code := core::gs(d, r, "code")
+	if s.mode == 0 && core::gb(d, r, "banned"):
+		why := core::gs(d, r, "reason")
+		form("ban-appeal-form")
+		page::text(page::el("ban-appeal-reason"), (if why.len > 0 { str(page::tr("auth.ban_appeal.reason_prefix"), " ", why) } else { page::tr("auth.ban_appeal.no_reason") })[..])
+		hin::setvalue(page::el("ban-appeal-text"), ""); hin::focus(page::el("ban-appeal-text"), false); return
+	sso := page::visible(page::el("sso-step-register"))
+	if s.mode == 1 && (s.err.len > 0 || s.errk.len > 0): CAPS[if sso { 1 } else { 0 }] = str(""); capbox(if sso { 1 } else { 0 })
+	if s.mode == 1 && !sso && INVITE.len > 0 && find(vfmt::lower(s.err[..])[..], "invite link") >= 0: INVITE.clear(); ask(2, "GET", "/api/auth/registration-info", "")
+	if s.mode == 1 && sso && code[..] == "username_unavailable": hin::focus(page::el("sso-username"), false); say("auth.sso.username_unavailable"); return
+	if code[..] == "old_password_invalid": say("auth.forced_change.errors.old_invalid"); return
+	if s.errk.len > 0: say(s.errk[..]) else: error(s.err[..])
 events(a app::App&):
 	for i hin::OUT.len:
 		o := hin::OUT[i]
@@ -877,12 +984,266 @@ tick(a app::App&):
 			delete_file(lkp[..]); u := app::norm_url(lk[..])
 			if u.len > 0: login(u[..])
 	if page::STAGE == 3:
-		if !BOUND: bind()
-		eyes::step(); locp::step()
+		if !BOUND: bind(a)
+		eyes::step(); locp::step(); dlist::step()
 		af_poll()
 		events(a)
-		watch(a)
-	fetched(a)
+		if MODE == 2 && page::STAGE == 3 && BOUND: tint(); ssotick(); chosen(a); asked(a); watch(a); fetched(a)
 	failed(a)
 	hosting(a)
+	brw::step()
+DEVS core::Srv[>..] ~= []
+CFG byte[>..] ~= []
+NAME byte[>..] ~= []
+INVITE byte[>..] ~= []
+IBASE byte[>..] ~= []
+AVATAR byte[>..] ~= []
+AVMAX ~= 0
+SITE byte[>..] ~= []
+CAPS byte[>..][>..] ~= []
+CAPW ~= 0
+ASKS ~= 0
+EKIND ~= 0
+LSTEP byte[>..] ~= []
+RNAME byte[>..] ~= []
+APASS byte[>..] ~= []
+BACKUP ~= false
+SCODE byte[>..] ~= []
+SURL byte[>..] ~= []
+SPROF byte[>..] ~= []
+SWAIT ~= false
+SNEXT ~= 0.0
+SEND ~= 0.0
+FOC ~= true
+SIGNED ~= false
+TINT byte[>..] ~= []
+TPAGE ~= -1
+wide(p const byte[:]) int:
+	n ~= 0
+	for i p.len: n += if ((p[i] as int) & 192) == 128 { 0 } else if (p[i] as int) >= 240 { 2 } else { 1 }
+	n
+paras(t const byte[:]) byte[>..]:
+	o ~= str("<p>"); i ~= 0
+	while i < t.len:
+		j ~= i
+		while j < t.len && t[j] == '\n': j += 1
+		if j > i: o.append(if j - i > 1 { "</p><p>" } else { "<br>" }); i = j; continue
+		while j < t.len && t[j] != '\n': j += 1
+		o.append(vfmt::e(t[i..j])[..]); i = j
+	o.append("</p>"); o
+device():
+	if DEVS.len == 0: DEVS.push(core::Srv{uid: -1, kdir: app::dir()})
+	if DEVS[0].base[..] == URL[..]: return
+	DEVS[0].base = copy(URL); DEVS[0].uid = -1; DEVS[0].uid = prefs::last(DEVS[0]); DEVS[0].settings.clear(); DEVS[0].setgen += 1
+ask(k int, how const byte[:], path const byte[:], body const byte[:]):
+	REQ.push(net::http_start(how, (if starts_with(path, "http") { str(path) } else { str(URL[..], path) })[..], if body.len > 0 { "Content-Type: application/json\r\n" } else { "" }, body)); WHAT.push(k)
+trimmed(id const byte[:]) byte[>..]: str(trim(val(id)[..]))
+slot(a app::App&, mode int):
+	at ~= -1; HOLD = false
+	for i a.srv.len:
+		if mode < 4 && a.srv[i].token.len == 0 && same(a.srv[i].base[..], URL[..]): at = i
+	if at >= 0: a.at = at
+	else if a.srv.len == 0 || (mode < 4 && (a.srv[a.at].token.len > 0 || a.srv[a.at].base.len > 0)):
+		a.srv.push(core::Srv{}); a.at = a.srv.len - 1; a.srv[a.at].kdir = app::dir()
+stamp(which int) byte[>..]:
+	b byte[>..] ~= []
+	if SITE.len > 0: b.append("\"captchaToken\":"); json::format_string(b, CAPS[which][..])
+	b
+fresh(p const byte[:], c const byte[:]) bool:
+	if wide(p) < 8: say("auth.errors.password_too_short"); return false
+	if p != c: say("auth.errors.passwords_no_match"); return false
+	true
+bid(raw const byte[:], host const byte[:]):
+	for mark ["/invite/", "?invite=", "&invite="]:
+		k := find(raw, mark)
+		if k < 0: continue
+		e ~= k + mark.len
+		while e < raw.len && raw[e] != '/' && raw[e] != '?' && raw[e] != '#' && raw[e] != '&' && raw[e] != ' ': e += 1
+		if e > k + mark.len: INVITE = str(raw[k + mark.len..e]); IBASE = str(host); return
+busybtn(id const byte[:], word const byte[:], on bool):
+	b := page::el(id)
+	if b == 0: return
+	if word.len > 0: page::text(b, page::tr(word)[..])
+	if on { page::attr(b, "disabled", "") } else { page::noattr(b, "disabled") }
+	dom::DIRTY = 1
+ssoreset():
+	SWAIT = false; SCODE.clear(); SURL.clear(); SPROF.clear()
+	show("sso-step-server", true, ""); show("sso-step-register", false)
+	page::text(page::el("sso-preview-avatar"), "?"); page::text(page::el("sso-preview-username"), "-")
+	for id ["sso-username", "sso-password", "sso-confirm"]: hin::setvalue(page::el(id), "")
+	error("")
+ssogo():
+	error("")
+	raw ~= trimmed("sso-server-url")
+	if raw.len == 0: say("auth.sso.enter_address"); return
+	while raw.len > 0 && raw[raw.len - 1] == '/': raw.pop()
+	low := vfmt::lower(raw[..])
+	SURL = if starts_with(low[..], "http://") || starts_with(low[..], "https://") { copy(raw) } else { str(if starts_with(raw[..], "localhost") || starts_with(raw[..], "127.0.0.1") { "http://" } else { "https://" }, raw) }
+	SCODE = e2e::hex(crypto::random_bytes(32)[..])
+	web(str(SURL, "/api/auth/SSO?authCode=", SCODE, "&origin=", thm::escaped(origin(URL[..])[..]))[..])
+	SWAIT = true; SNEXT = clock() + 2.0; SEND = clock() + 90.0; FOC = true
+	busybtn("sso-connect-btn", "auth.sso.waiting", true)
+ssotick():
+	if !SWAIT: return
+	now := clock(); f := gfx::focused(); back := f && !FOC
+	FOC = f
+	if now > SEND: SWAIT = false; busybtn("sso-connect-btn", "auth.sso.connect", false); say("auth.sso.timeout"); return
+	if !back && now < SNEXT: return
+	SNEXT = now + 2.0
+	ask(if back { 9 } else { 8 }, "GET", str(SURL, "/api/auth/SSO/authenticate?authCode=", SCODE)[..], "")
+handle(raw const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c trim(raw):
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if ok: o.push(c) else if ((c as int) & 192) != 128 && o.len > 0 && o[o.len - 1] != '_': o.push('_')
+	while o.len > 0 && o[o.len - 1] == '_': o.pop()
+	if o.len > 20: o.resize(20, 0)
+	o
+profile(body const byte[:]):
+	SPROF = str(body); SWAIT = false
+	busybtn("sso-connect-btn", "auth.sso.connect", false)
+	d json::Doc ~= json::Doc{}; r, e := json::parse(body, d)
+	un := str(trim(core::gs(d, r, "username")[..])); dn := str(trim(core::gs(d, r, "displayName")[..])); pic := core::gs(d, r, "profilePicture")
+	pv := if dn.len > 0 { copy(dn) } else { copy(un) }; low := vfmt::lower(pic[..])
+	src := if starts_with(pic[..], "/") && !starts_with(pic[..], "//") && !starts_with(pic[..], "/\\") { str(origin(SURL[..]), pic) } else if starts_with(low[..], "http://") || starts_with(low[..], "https://") { copy(pic) } else { str("") }
+	box := page::el("sso-preview-avatar")
+	first ~= 1
+	while first < pv.len && ((pv[first] as int) & 192) == 128: first += 1
+	if src.len > 0: page::fill(box, str("<img src=\"", vfmt::e(src[..]), "\" alt=\"\" style=\"width:100%;height:100%;object-fit:cover\">")[..])
+	else: page::text(box, vfmt::upper(if pv.len > 0 { pv[0..first] } else { "?" })[..])
+	page::text(page::el("sso-preview-username"), if pv.len > 0 { pv[..] } else { "-" })
+	nm ~= handle(un[..])
+	if nm.len < 3: nm = handle(dn[..])
+	hin::setvalue(page::el("sso-username"), nm[..])
+	show("sso-step-server", false); show("sso-step-register", true, "")
+	error("")
+ssojoin(a app::App&):
+	error("")
+	if !agreed(): return
+	if SPROF.len == 0: say("auth.sso.connect_first"); return
+	p := val("sso-password"); c := val("sso-confirm")
+	if p.len == 0 || c.len == 0: say("auth.errors.fill_all_fields"); return
+	if !fresh(p[..], c[..]): return
+	u := trimmed("sso-username"); same_name := handle(u[..])
+	fine ~= u.len >= 3 && u.len <= 20
+	for ch u: if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'): fine = false
+	if !fine: hin::focus(page::el("sso-username"), false); say("auth.sso.invalid_username"); return
+	if SITE.len > 0 && CAPS[1].len == 0: say("auth.errors.captcha_incomplete"); return
+	d json::Doc ~= json::Doc{}; r, e := json::parse(SPROF[..], d); pic := core::gs(d, r, "profilePicture")
+	x byte[>..] ~= []; x.append("\"ssoProfilePicture\":")
+	if pic.len > 0: json::format_string(x, (if pic[0] == '/' { str(SURL, pic) } else { copy(pic) })[..]) else: x.append("null")
+	if SITE.len > 0: x.push(','); x.append(stamp(1)[..])
+	AVATAR.clear()
+	auth(a, 1, u[..], p[..], str("\n", trimmed("reg-token"), "\n", x)[..])
+capbox(which int):
+	host := page::el(if which == 0 { "reg-captcha" } else { "sso-captcha" })
+	if host == 0 || SITE.len == 0: return
+	show(if which == 0 { "reg-captcha-group" } else { "sso-captcha-group" }, true, "")
+	dark := dom::attrv(view::htmlel(), "data-color-scheme") != "light"; got := CAPS[which].len > 0; busy := ASKS == 2 && CAPW == which
+	page::fill(host, str("<div class=\"hv-captcha\" role=\"checkbox\" tabindex=\"0\" aria-checked=\"", if got { "true" } else { "false" }, "\" data-cap=\"", which, "\" style=\"width:300px;height:65px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:0 12px;cursor:pointer;font-size:14px;border:1px solid ", if dark { "#797979;background:#232323;color:#fff" } else { "#e0e0e0;background:#fafafa;color:#232323" }, "\"><span style=\"width:24px;height:24px;box-sizing:border-box;flex:none;display:flex;align-items:center;justify-content:center;border-radius:3px;border:2px solid ", if got { "#038127;background:#038127;color:#fff" } else if dark { "#999" } else { "#6d6d6d" }, "\">", if got { "✓" } else { "" }, "</span><span style=\"flex:1\">", lang::t(if got { "Success!" } else if busy { "Verifying..." } else { "Verify you are human" }), "</span><span style=\"font-size:9px;font-weight:700;letter-spacing:.04em\">CLOUDFLARE</span></div>")[..])
+	dom::DIRTY = 1
+capgo(which int):
+	if CAPS[which].len > 0 || ASKS != 0: return
+	CAPW = which; ASKS = 2
+	code := str("(()=>{window.stop();const r=document.documentElement||document.appendChild(document.createElement('html'));r.replaceChildren(document.createElement('head'),document.createElement('body'));document.title='Haven';document.body.style.cssText='margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#14141f';const b=document.createElement('div');document.body.append(b);const s=document.createElement('script');s.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';s.onload=()=>turnstile.render(b,{sitekey:", core::jq(SITE[..]), ",theme:'auto',callback:t=>hvn(t)});s.onerror=()=>hvn('!failed');document.head.append(s)})()")
+	if !brw::open(app::dir()[..], str(URL, "/")[..], code[..], ""): ASKS = 0; say("auth.errors.captcha_incomplete")
+	capbox(which)
+oidcgo():
+	error("")
+	code := "(()=>{const f=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k==='haven_oidc_handoff'){hvn(String(v));return}return f.call(this,k,v)}})()"
+	if !brw::open(app::dir()[..], str(URL, "/api/auth/oidc/start")[..], code, "oidc_error="): say("auth.oidc.errors.failed"); return
+	ASKS = 1
+	busybtn("oidc-login-btn", "", true)
+asked(a app::App&):
+	if ASKS == 0: return
+	brw::step()
+	r byte[>..] ~= []
+	if !brw::result(r): return
+	kind := ASKS; ASKS = 0
+	if kind == 2:
+		if r[0] != '!': CAPS[CAPW] = copy(r)
+		capbox(CAPW); return
+	busybtn("oidc-login-btn", "", false)
+	if r[0] == '!':
+		cut := find(r[..], "&"); why := r[1..if cut > 0 { cut } else { r.len }]
+		if why == "closed": return
+		known ~= false
+		for w ["cancelled", "disabled", "no_account", "banned", "expired", "provider_unreachable"]: if why == w: known = true
+		say(str("auth.oidc.errors.", if known { why } else { "failed" })[..]); return
+	d json::Doc ~= json::Doc{}; root, e := json::parse(r[..], d); tok := core::gs(d, root, "token")
+	if tok.len == 0: say("auth.oidc.errors.failed"); return
+	enter(a, tok[..]); EKIND = if core::gb(d, root, "e2eReady") { 2 } else { 3 }
+enter(a app::App&, tok const byte[:]):
+	slot(a, 0)
+	park(a.srv[a.at], tok)
+	SEEN.clear(); LSTEP.clear()
+passform():
+	form("e2e-pass-form")
+	for id ["e2e-pass-input", "e2e-pass-confirm"]: hin::setvalue(page::el(id), "")
+	own := EKIND == 3
+	page::text(page::el("e2e-pass-title"), page::tr(if own { "auth.e2e_pass.title" } else { "auth.e2e_pass.unlock_title" })[..])
+	page::text(page::el("e2e-pass-blurb"), page::tr(if own { "auth.e2e_pass.desc" } else if EKIND == 2 { "auth.e2e_pass.unlock_desc" } else { "auth.e2e_pass.unlock_desc_own" })[..])
+	page::text(page::el("e2e-pass-hint"), page::tr(if own { "auth.e2e_pass.hint" } else { "auth.e2e_pass.unlock_hint" })[..])
+	show("e2e-pass-confirm-group", own, "")
+backup(on bool):
+	BACKUP = on
+	n := page::el("totp-code")
+	page::attr(n, "placeholder", if on { "XXXX-XXXX" } else { "000000" }); page::attr(n, "maxlength", if on { "9" } else { "6" }); page::attr(n, "inputmode", if on { "text" } else { "numeric" })
+	if on: page::noattr(n, "pattern") else: page::attr(n, "pattern", "[0-9]*")
+	page::text(page::el("totp-use-backup"), page::tr(if on { "auth.totp.use_authenticator" } else { "auth.totp.use_backup" })[..])
+	hin::setvalue(n, ""); hin::focus(n, false)
+	dom::DIRTY = 1
+eula(on bool):
+	for id ["age-checkbox", "eula-checkbox"]: if on: dom::setattr(page::el(id), "checked", "") else: dom::unset(page::el(id), "checked")
+	prefs::set(DEVS[0], "haven_eula_accepted", if on { "2.0" } else { "" })
+	show("eula-modal", false)
+	dom::DIRTY = 1
+links(on bool): n := view::classed(view::body(), "auth-recovery-links"); if n != 0: page::setstyle(n, "display", if on { "" } else { "none" }); dom::DIRTY = 1
+leave(a app::App&):
+	if a.srv.len > 0 && a.srv[a.at].token.len == 0: a.srv[a.at].chal.clear(); a.srv[a.at].hold.clear(); a.srv[a.at].late.clear(); a.srv[a.at].err.clear(); a.srv[a.at].errk.clear(); a.srv[a.at].reply.clear()
+	SEEN.clear(); LSTEP.clear(); BUSER.clear(); BPASS.clear()
+	page::noattr(page::el("ban-appeal-text"), "disabled")
+	links(true)
+	tab("login")
+themebar(body const byte[:]):
+	bar_box := page::el("auth-theme-bar")
+	d json::Doc ~= json::Doc{}; r, e := json::parse(body, d)
+	if bar_box == 0 || r < 0 || json::kind(d, r) != json::K_ARR: return
+	old int[>..] ~= []; m ~= dom::NODES[bar_box].first as int
+	while m != 0:
+		if dom::NODES[m].tag != 0 && dom::hasattr(m, "data-custom-theme"): old.push(m)
+		m = dom::NODES[m].next as int
+	for o old: dom::detach(o)
+	want := prefs::get(DEVS[0], "haven_theme", ""); kept ~= false
+	for late 2:
+		c ~= core::kids(d, r); any ~= false
+		while c >= 0:
+			sc := core::gs(d, c, "section"); cg := core::gs(d, c, "category"); lw := vfmt::lower(if sc.len > 0 { sc[..] } else { cg[..] }); sea := lw[..] == "seasonal" || lw[..] == "holiday"
+			fl := core::gs(d, c, "file"); nm := core::gs(d, c, "name"); ic := core::gs(d, c, "icon"); fine := !adt::bad(d, c)
+			if fine && str("file:", fl)[..] == want[..]: kept = true
+			if core::gb(d, c, "published") && fine && sea == (late == 1):
+				if sea && !any: sp := dom::element("span"); page::attr(sp, "class", "theme-bar-sep"); page::attr(sp, "data-custom-theme", "1"); page::attr(sp, "title", page::tr("app.theme.seasonal")[..]); page::text(sp, "•"); dom::attach(bar_box, sp)
+				any = true
+				b := dom::element("button"); page::attr(b, "type", "button"); page::attr(b, "class", "theme-btn"); page::attr(b, "data-theme", str("file:", fl)[..]); page::attr(b, "data-custom-theme", "1"); page::attr(b, "title", if nm.len > 0 { nm[..] } else { fl[..] })
+				dom::attach(bar_box, b); page::fill(b, str("<span class=\"theme-icon\">", vfmt::e(if ic.len > 0 { ic[..] } else { "🎨" }), "</span>")[..])
+			c = d.nodes[c].next
+	if starts_with(want[..], "file:") && !kept: prefs::set(DEVS[0], "haven_theme", "haven")
+	TPAGE = -1; dom::DIRTY = 1
+tint():
+	thm::wear(DEVS[0]); thc::step(DEVS[0]); fx::step(DEVS[0])
+	t := thm::saved(DEVS[0], "theme", "haven")
+	if t[..] == TINT[..] && TPAGE == page::PAGES: return
+	TINT = copy(t); TPAGE = page::PAGES
+	l int[>..] ~= []; modal::all(page::el("auth-theme-bar"), "theme-btn", l)
+	for m l: page::cls(m, "active", dom::attrv(m, "data-theme") == t[..])
+chosen(a app::App&):
+	if a.pick: app::picked(a)
+	if a.srv.len == 0 || a.srv[a.at].fpick.len == 0: return
+	got ~= str("")
+	for f a.srv[a.at].fpick: if starts_with(f[..], "25|"): got = str(f[3..f.len])
+	a.srv[a.at].fpick.clear()
+	if got.len == 0: return
+	AVATAR = copy(got)
+	adc::face(page::el("reg-avatar"), got[max(rfind(got[..], "/"), rfind(got[..], "\\")) + 1..got.len]); dom::DIRTY = 1
+park(s core::Srv&, tok const byte[:]): s.base = copy(URL); s.late = str(tok); s.gate = 1; s.err.clear(); s.errk.clear(); s.reply.clear(); s.chal.clear(); s.hold.clear(); s.friends.clear(); s.friendready = false; s.st = core::S_AUTH
 ```

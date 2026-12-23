@@ -45,6 +45,9 @@ find_class(cls const byte[:]) int:
 	list int[>..] ~= []
 	modal::all(page::ROOT, cls, list)
 	if list.len > 0 { list[0] } else { 0 }
+host() int:
+	m := find_class("main")
+	if m != 0 { m } else { find_class("auth-page") }
 child(parent int, html const byte[:]) int:
 	if parent == 0: return 0
 	node := dom::element("div")
@@ -67,12 +70,12 @@ apply(s core::Srv&, names byte[>..][>..]):
 	dom::setattr(root, "data-fx-custom", "")
 	page::cls(root, "fx-crt", false)
 	page::cls(root, "fx-cyberpunk", false)
-	main := find_class("main")
+	main := host()
 	layers ~= 0
 	if names.len > 0: layers = child(main, "")
 	if layers != 0:
 		page::attr(layers, "id", "fx-layers")
-		page::attr(layers, "class", "hv-fx")
+		page::attr(layers, "class", if dom::iscls(main, "auth-page") { "hv-fx fx-layers-page" } else { "hv-fx" })
 		dom::detach(layers)
 		dom::before(main, layers, dom::NODES[main].first as int)
 	FX_NODE = layers
@@ -160,7 +163,7 @@ step(s core::Srv&):
 		if !REDUCED: names = thm::chosen(s)
 		sig byte[>..] ~= []
 		for n names: sig.append(str(n[..], ",")[..])
-		if FX_MAIN <= 0 || FX_MAIN >= dom::NODES.len || dom::NODES[FX_MAIN].up == 0: FX_MAIN = find_class("main")
+		if FX_MAIN <= 0 || FX_MAIN >= dom::NODES.len || dom::NODES[FX_MAIN].up == 0: FX_MAIN = host()
 		if sig[..] != SIG[..] || (miss && FX_MAIN != 0):
 			SIG = vfmt::cp(sig[..])
 			apply(s, names)

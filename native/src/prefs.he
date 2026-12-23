@@ -32,16 +32,15 @@ findk(k const byte[:]) int:
 	if at < K.len && K[at][..] == k: return at
 	for i K.len: if K[i][..] == k: return i
 	-1
-path(s core::Srv&) byte[>..]:
+path(s core::Srv&, uid int) byte[>..]:
 	o byte[>..] ~= []; o.append(s.kdir[..]); o.append("/prefs-")
 	for i s.base.len: if (s.base[i] >= 'a' && s.base[i] <= 'z') || (s.base[i] >= '0' && s.base[i] <= '9') || s.base[i] == '.': o.push(s.base[i])
-	o.append("-"); o.append(str(s.uid)[..]); o
+	o.append("-"); o.append(str(uid)[..]); o
 load(s core::Srv&):
 	if LOADED == s.uid && LBASE[..] == s.base[..]: return
 	LOADED = s.uid; LBASE.clear(); LBASE.append(s.base[..])
 	DATA.clear()
-	if !read_file(path(s)[..], DATA):
-		if !read_file(str(s.kdir[..], "/prefs-", (hash(s.base[..]) as int) & 0xffffffff, "-", s.uid)[..], DATA): read_file(str(s.kdir[..], "/prefs-", s.uid)[..], DATA)
+	if !read_file(path(s, s.uid)[..], DATA) && !read_file(str(s.kdir[..], "/prefs-", (hash(s.base[..]) as int) & 0xffffffff, "-", s.uid)[..], DATA) && !read_file(str(s.kdir[..], "/prefs-", s.uid)[..], DATA): read_file(path(s, -1)[..], DATA)
 	rebuild()
 has(s core::Srv&, k const byte[:]) bool:
 	load(s)
@@ -62,4 +61,15 @@ set(s core::Srv&, k const byte[:], v const byte[:]):
 	nw.append(str(k, "=", v)[..]); nw.push('\n')
 	DATA.clear(); DATA.append(nw[..])
 	rebuild()
-	if s.uid > 0 && s.kdir.len > 0: write_file_atomic(path(s)[..], DATA[..])
+	if s.uid != 0 && s.kdir.len > 0: write_file_atomic(path(s, s.uid)[..], DATA[..])
+SEAT byte[>..] ~= []
+seat(s core::Srv&):
+	mark := str(s.base[..], "\n", s.uid)
+	if s.uid <= 0 || s.kdir.len == 0 || mark[..] == SEAT[..]: return
+	SEAT = str(mark[..])
+	write_file_atomic(str(path(s, -1)[..], "-last")[..], str(s.uid)[..])
+last(s core::Srv&) int:
+	b byte[>..] ~= []
+	if !read_file(str(path(s, -1)[..], "-last")[..], b): return -1
+	n, ok := parse_int(trim(b[..]))
+	if ok && n > 0 { n } else { -1 }
