@@ -262,7 +262,7 @@ main():
 	relayed.quiet = true; relayed.lip = 0xc0000207; relayed.code = str("test")
 	rtc::offer_to(relayed, 7)
 	check(relayed.peers[0].ro && find(relayed.sig[1][..], " typ host") < 0 && find(relayed.sig[1][..], "192.0.2.7") < 0 && find(relayed.sig[1][..], "end-of-candidates") < 0, "no direct address or premature end of candidates in a relay offer")
-	answer := rtc::local(relayed.peers[0], relayed.lip, false, "")
+	quiet byte[>..][>..] ~= []; for z 3 { quiet.push(str("")) }; answer := rtc::local(relayed.peers[0], relayed.lip, false, quiet[..])
 	check(find(answer[..], " typ host") < 0 && find(answer[..], "192.0.2.7") < 0, "no direct address in a relay answer")
 	rtc::gone(relayed, 7)
 	check(!core::ice_settings(relayed, "{\"iceTransportPolicy\":\"relay\",\"iceServers\":[{\"urls\":\"turns:localhost:5349\"}]}") && relayed.ro && relayed.tuh.len == 0, "unsupported relay cannot fall back to direct")

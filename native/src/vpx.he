@@ -1,4 +1,5 @@
 namespace vpx
+use ffi
 extern "libSDL3.so.0" {
 	x_flat(w i32, h i32, sf u32, src uint, sp i32, df u32, dst uint, dp i32) bool = "SDL_ConvertPixels";
 	x_from(w i32, h i32, f u32, px uint, pitch i32) uint = "SDL_CreateSurfaceFrom";
@@ -17,6 +18,7 @@ extern "libvpx.so.12?" {
 	e_default(iface uint, cfg uint, usage u32) i32 = "vpx_codec_enc_config_default";
 	e_init(ctx uint, iface uint, cfg uint, flags int, ver i32) i32 = "vpx_codec_enc_init_ver";
 	e_ctl(ctx uint, id i32, v i32) i32 = "vpx_codec_control_";
+	e_get(ctx uint, id i32, v uint) i32 = "vpx_codec_control_";
 	e_wrap(img uint, fmt i32, w u32, h u32, align u32, data uint) uint = "vpx_img_wrap";
 	e_set(ctx uint, cfg uint) i32 = "vpx_codec_enc_config_set";
 	e_encode(ctx uint, img uint, pts int, dur uint, flags int, deadline uint) i32 = "vpx_codec_encode";
@@ -52,10 +54,17 @@ decode(d Dec&, data const byte[:], px byte[>..]&) int, int, bool:
 	for y ch { ffi::read(pu + ((y * su) as uint), d.yuv[uo + y * cw..uo + y * cw + cw]); ffi::read(pv + ((y * sv) as uint), d.yuv[vo + y * cw..vo + y * cw + cw]) }
 	return W, H, x_flat(W as i32, H as i32, YUV as u32, ffi::ptr(d.yuv[..]), W as i32, RGBA as u32, ffi::ptr(px[..]), (W * 4) as i32)
 p32(b byte[>..]&, i int, v int): b[i] = (v & 255) as! byte; b[i + 1] = ((v >> 8) & 255) as! byte; b[i + 2] = ((v >> 16) & 255) as! byte; b[i + 3] = ((v >> 24) & 255) as! byte
+struct Ease { div int = 1, q real = 30.0, t real = 0.0, hold real = 1.4, rose bool = false }
+ease(z Ease&, e Enc&, sent bool, now real):
+	b byte[>..] ~= []; b.resize(4, 0); g := if sent { e_get(ffi::ptr(e.ctx[..]), 20 as i32, ffi::ptr(b[..])) as int } else { 1 }; q := if g == 0 { b[0] as real } else { 63.0 }
+	z.q += (q - z.q) * 0.1; z.t = if z.t == 0.0 { now } else { z.t }; down := z.q > 47.0 && z.div < 4 && now - z.t > 1.4; up := z.q < 20.0 && z.div > 1 && now - z.t > z.hold
+	if down: z.hold = if z.rose { min(30.0, z.hold * 2.0) } else { z.hold }
+	if down || up: z.rose = up; z.div += if down { 1 } else { -1 }; z.q = 33.0; z.t = now
+fitted(v int, z Ease&) int: max(16, v / z.div / 2 * 2)
 eopen(e Enc&, w int, h int, kbps int, share bool = false) bool:
 	e.ctx.clear(); e.ctx.resize(128, 0); e.cfg.clear(); e.cfg.resize(640, 0); e.img.clear(); e.img.resize(192, 0); e.it.clear(); e.it.resize(8, 0); e.yuv.clear(); e.yuv.resize(w * h * 3 / 2, 0); e.w = w; e.h = h; e.kbps = kbps; e.ok = false
 	if e_iface() == 0 || (e_default(e_iface(), ffi::ptr(e.cfg[..]), 0 as u32) as int) != 0: return false
-	p32(e.cfg, 4, if share { min(8, max(2, (x_cores() as int) - 2)) } else { 2 }); p32(e.cfg, 12, w); p32(e.cfg, 16, h); p32(e.cfg, 28, 1); p32(e.cfg, 32, 1000); p32(e.cfg, 36, 1); p32(e.cfg, 44, 0); p32(e.cfg, 72, 1); p32(e.cfg, 112, kbps); p32(e.cfg, 116, 4); p32(e.cfg, 120, 52); p32(e.cfg, 132, 1000); p32(e.cfg, 136, 500); p32(e.cfg, 140, 700); p32(e.cfg, 168, 3000)
+	p32(e.cfg, 4, if share { min(8, max(2, (x_cores() as int) - 2)) } else { 2 }); p32(e.cfg, 12, w); p32(e.cfg, 16, h); p32(e.cfg, 28, 1); p32(e.cfg, 32, 1000); p32(e.cfg, 36, 1); p32(e.cfg, 44, 0); p32(e.cfg, 48, 25); p32(e.cfg, 72, 1); p32(e.cfg, 112, kbps); p32(e.cfg, 116, 4); p32(e.cfg, 120, 56); p32(e.cfg, 132, 1000); p32(e.cfg, 136, 500); p32(e.cfg, 140, 700); p32(e.cfg, 168, 3000)
 	for abi [39, 36]:
 		result := e_init(ffi::ptr(e.ctx[..]), e_iface(), ffi::ptr(e.cfg[..]), 0, abi as i32) as int
 		if result != 3: e.ok = result == 0; break

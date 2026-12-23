@@ -58,9 +58,9 @@ buttons(s core::Srv&, live bool):
 	mt := live && s.call[0].mute; df := live && s.call[0].deaf; held := mt && dtop::PTMHELD
 	for id ["voice-mute-btn", "voice-mute-btn-header"]: b := page::el(id); tiles::show(id, live && side == (id == "voice-mute-btn")); page::text(b, "🎙️"); page::cls(b, "muted", mt); page::cls(b, "ptm-held", held); page::attr(b, "title", page::tr(if held { "voice.push_to_mute_held" } else if mt { "voice.unmute" } else { "voice.mute" })[..])
 	for id ["voice-deafen-btn", "voice-deafen-btn-header"]: b := page::el(id); tiles::show(id, live && side == (id == "voice-deafen-btn")); page::text(b, if df { "🔇" } else { "🔊" }); page::cls(b, "muted", df); page::attr(b, "title", page::tr(if df { "voice.undeafen" } else { "voice.deafen" })[..])
-	code := if live { copy(s.call[0].code) } else { str("") }; wait := live && s.call[0].video_due > 0.0; vid := if live { s.call[0].vid } else { 0 }; st := !live || core::room(s, code[..], "streams_enabled"); mu := !live || core::room(s, code[..], "music_enabled")
-	cb := page::el("voice-cam-btn"); page::text(cb, if vid == 1 { "🛑" } else { "📷" }); page::cls(cb, "sharing", vid == 1); page::flag(cb, "disabled", wait || !st); page::attr(cb, "title", page::tr(if !st { "voice.streams_disabled" } else if vid == 1 { "voice.stop_camera" } else { "voice.panel.camera" })[..])
-	sb := page::el("screen-share-btn"); page::text(sb, if vid == 2 { "🛑" } else { "🖥️" }); page::cls(sb, "sharing", vid == 2); page::flag(sb, "disabled", wait || !st); page::attr(sb, "title", page::tr(if !st { "voice.streams_disabled" } else if vid == 2 { "voice.stop_share" } else { "voice.screen_share" })[..])
+	code := if live { copy(s.call[0].code) } else { str("") }; wait := live && s.call[0].video_due > 0.0; cm := live && s.call[0].vid == 1; sh := live && s.call[0].scr > 0; st := !live || core::room(s, code[..], "streams_enabled"); mu := !live || core::room(s, code[..], "music_enabled")
+	cb := page::el("voice-cam-btn"); page::text(cb, if cm { "🛑" } else { "📷" }); page::cls(cb, "sharing", cm); page::flag(cb, "disabled", wait || !st); page::attr(cb, "title", page::tr(if !st { "voice.streams_disabled" } else if cm { "voice.stop_camera" } else { "voice.panel.camera" })[..])
+	sb := page::el("screen-share-btn"); page::text(sb, if sh { "🛑" } else { "🖥️" }); page::cls(sb, "sharing", sh); page::flag(sb, "disabled", wait || !st); page::attr(sb, "title", page::tr(if !st { "voice.streams_disabled" } else if sh { "voice.stop_share" } else { "voice.screen_share" })[..])
 	lb := page::el("voice-listen-together-btn"); page::flag(lb, "disabled", !mu); page::attr(lb, "title", page::tr(if mu { "voice.panel.listen_together" } else { "voice.music_disabled" })[..])
 	ck := core::find_chan(s, code[..]); tiles::show("voice-soundboard-btn", ck < 0 || !s.chans[ck].nosb)
 	vp := page::el("voice-settings-panel")
@@ -87,7 +87,7 @@ row(s core::Srv&, v core::Voice&, talk bool, live bool) byte[>..]:
 	if u >= 0: d ~= json::Doc{}; r, e := json::parse(s.users[u].js[..], d); o.append(if r >= 0 { pcard::mark(core::gs(d, r, "birthday")[..]) } else { "" })
 	o.append(str("<span class=\"user-item-name\"", if name[..] != v.name[..] { str(" title=\"", vfmt::e(v.name[..]), "\"") } else { str("") }, ">", vfmt::e(name[..]), "</span>", if v.bot { "<span class=\"bot-badge\">BOT</span>" } else { "" }, "<span class=\"voice-status-icons\">", if v.mute { str("<span class=\"voice-status-icon is-muted\" title=\"", tip("voice.status_muted"), "\">🎙️</span>") } else { str("") }, if v.deaf { str("<span class=\"voice-status-icon is-deafened\" title=\"", tip("voice.status_deafened"), "\">🔊</span>") } else { str("") }, "</span>")[..])
 	k := if live { core::vst_find(s, v.id) } else { -1 }; own := live && !other
-	share := (own && s.call[0].vid == 2) || (k >= 0 && s.vst[k].scron); cam := (own && s.call[0].vid == 1) || (k >= 0 && s.vst[k].camon)
+	share := (own && s.call[0].scr > 0) || (k >= 0 && s.vst[k].scron); cam := (own && s.call[0].vid == 1) || (k >= 0 && s.vst[k].camon)
 	if share:
 		seen := if own { core::my_view(s) } else { copy(s.vst[k].view) }; n ~= if seen.len > 0 { 1 } else { 0 }
 		for i seen.len: if seen[i] == ',': n += 1
@@ -98,7 +98,7 @@ row(s core::Srv&, v core::Voice&, talk bool, live bool) byte[>..]:
 	eye ~= 0; names byte[>..] ~= []
 	if live:
 		for i s.vst.len: if s.vst[i].scron && lists(s.vst[i].view[..], v.name[..]): eye += 1; names.append(str(if names.len > 0 { ", " } else { "" }, tiles::who(s, s.vst[i].id))[..])
-		if s.call[0].vid == 2 && lists(core::my_view(s)[..], v.name[..]): eye += 1; names.append(str(if names.len > 0 { ", " } else { "" }, tiles::who(s, s.uid))[..])
+		if s.call[0].scr > 0 && lists(core::my_view(s)[..], v.name[..]): eye += 1; names.append(str(if names.len > 0 { ", " } else { "" }, tiles::who(s, s.uid))[..])
 	if eye > 0: o.append(str("<span class=\"voice-stream-badge watching\" title=\"", vfmt::e(page::t1("users.watching_stream_title", "names", names[..])[..]), "\">👁 ", eye, "</span>")[..])
 	if other && !v.bot: o.append(str("<button class=\"voice-user-menu-btn\" data-user-id=\"", v.id, "\" data-username=\"", vfmt::e(v.name[..]), "\" title=\"", tip("users.more_actions"), "\">⋯</button>")[..])
 	o.append("</div>"); o

@@ -847,12 +847,12 @@ voicewin(c ui::Context, a App&, W f32, H f32):
 		if ui::button_label(c, if a.srv[a.at].call[0].mute { lang::t("Unmute") } else { lang::t("Mute") }): act = 3
 		if ui::button_label(c, if a.srv[a.at].call[0].deaf { lang::t("Undeafen") } else { lang::t("Deafen") }): act = 7
 		ui::layout_row_dynamic(c, 32.0, 2)
-		if ui::button_label(c, if a.srv[a.at].call[0].vid == 1 { lang::t("Stop camera") } else { lang::t("Camera") }): act = 8
+		if ui::button_label(c, if core::showing(a.srv[a.at], 1) { lang::t("Stop camera") } else { lang::t("Camera") }): act = 8
 		mv := core::my_view(a.srv[a.at]); mvn ~= if mv.len > 0 { 1 } else { 0 }
 		for i mv.len { mvn += if mv[i] == ',' { 1 } else { 0 } }
-		sl := if a.srv[a.at].call[0].vid == 2 && mvn > 0 { str(lang::t("Stop sharing"), " (", mvn, " ", lang::t("watching"), ")") } else if a.srv[a.at].call[0].vid == 2 { str(lang::t("Stop sharing")) } else { str(lang::t("Share screen")) }
+		sl := if core::showing(a.srv[a.at], 2) && mvn > 0 { str(lang::t("Stop sharing"), " (", mvn, " ", lang::t("watching"), ")") } else if core::showing(a.srv[a.at], 2) { str(lang::t("Stop sharing")) } else { str(lang::t("Share screen")) }
 		if ui::button_label(c, sl[..]): act = 9
-		if a.srv[a.at].call[0].vid == 1: ui::layout_row_dynamic(c, 18.0, 1); ui::label_colored(c, gnm::status(a.srv[a.at].call[0].face)[..], ui::TEXT_LEFT as int, col(0x8b8fa3))
+		if core::showing(a.srv[a.at], 1): ui::layout_row_dynamic(c, 18.0, 1); ui::label_colored(c, gnm::status(a.srv[a.at].call[0].face)[..], ui::TEXT_LEFT as int, col(0x8b8fa3))
 		ui::layout_row_dynamic(c, 32.0, 2)
 		if ui::button_label(c, lang::t("Soundboard")): a.sbw = true
 		ui::layout_row_dynamic(c, 20.0, 1); ui::label_colored(c, if a.srv[a.at].call[0].listen { lang::t("Listening only: your mic is off") } else if a.srv[a.at].call[0].talk { lang::t("Your mic: sending") } else if a.srv[a.at].call[0].mute { lang::t("Your mic: muted") } else { lang::t("Your mic: quiet") }, ui::TEXT_LEFT as int, col(if a.srv[a.at].call[0].talk { 0x68d391 } else { 0x8b8fa3 }))

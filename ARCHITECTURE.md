@@ -64,6 +64,7 @@ Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the ce
 | `e2e`, `e2ui` | Encrypted direct messages (P-256 with ML-KEM), key storage and the passphrase dialogs |
 | `grp`, `dsa` | Group encryption epochs and ML-DSA signatures |
 | `rtc`, `dtls`, `vpx`, `cam`, `gnm` | WebRTC transport, Opus audio, VP8 video, camera and screen frames, 3D avatar. `rtc::watch` replaces a lost microphone or speaker; `cam::gone` reports a lost camera |
+| `shr`, `cap`, `ptl`, `pwc` | Screen share. `shr` starts the helper process and feeds its pictures and sound to the call. `cap` is the helper: it scales, encodes and paces up to two sizes. `ptl` asks the Linux desktop portal for a screen; `pwc` reads the picture and app sound from PipeWire |
 | `mic` | Microphone chain: echo removal, noise gate or AI suppression (weights in `rnnoise.bin`), level meter |
 | `dstr`, `safe` | String checks and link safety: blocked hosts, look-alike addresses, spoofed links |
 
@@ -96,6 +97,14 @@ A feature module usually has the same shape: `click(s, node)` returns true when 
 3. Encrypted conversations seal text and files in `core` through `e2e` or `grp` first.
 4. GIFs and stickers use the same reply target as text: `core::say` in a channel, `thr::post_reply` in a thread, `dmpip::quick` in a pop-out. The bar closes after the send.
 5. The server's echo adds the message. `core::caught` marks what has been read.
+
+## Sharing a screen
+
+1. `shr::open` runs Haven again as a helper (`cap::run`) and talks to it over a pipe. A crash there cannot take the call down.
+2. `ptl` opens the desktop's own chooser. `pwc` receives the picture and mixes the sound of every app except Haven, or of the one app chosen.
+3. `cap` encodes a large and a small size. `vpx::ease` lowers the resolution when the picture gets too busy for the bitrate and raises it again later.
+4. `rtc::spread` gives each viewer the size their line can carry. `told`, `trip` and `remb` estimate that line from losses, round-trip time and the browser's own reports.
+5. `rtc::flow` paces packets. They are numbered and encrypted as they leave, so a dropped queue leaves no gap. After a drop nothing is sent until the next full picture.
 
 ## Showing activity
 
@@ -143,6 +152,7 @@ Tokens and keys stay out of logs, commits and bug reports.
 | `t_hv*`, `t_page`, `t_view`, `t_vmsg`, `t_vfmt`, `t_speed` | Page engine, markup and restyle cost |
 | `t_sec`, `t_e2e`, `t_e2f`, `t_grp`, `t_dsa`, `t_seal` | Encryption, key files, path and address guards |
 | `t_dtls`, `t_rtc`, `t_stun`, `t_turn`, `t_voice`, `t_mic`, `t_vpx`, `t_cam`, `t_vcall` | Calls |
+| `t_share`, `t_pair` | Screen share helper; a call between two clients or with a browser over a slow or lossy line |
 | `t_ctl` | Drives the real client from a script in the `CTL` variable: click, type, hover, dump the tree, save a screenshot |
 
 Live tests need a loopback server, a throwaway account and a disposable `HOME`. `testguard` stops them otherwise. Details are in [docs/parity-review.md](docs/parity-review.md).

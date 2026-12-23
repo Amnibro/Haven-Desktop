@@ -22,9 +22,9 @@ delay_ms(streak int, jitter real) int:
 	n * 5000 + (if jitter < 0.0 { 0 } else if jitter >= 1.0 { 2000 } else { (jitter*2000.0) as int })
 keep_login(reason const byte[:], previous int, version int, saved bool) bool:
 	saved && previous != version && (reason == "password_changed" || reason == "totp_enabled" || reason == "sessions_revoked")
-video_start(code const byte[:], sid const byte[:], share bool) byte[>..]:
+video_start(code const byte[:], sid const byte[:], share bool, sound bool = false) byte[>..]:
 	o ~= str("{\"code\":"); json::format_string(o,code)
-	if share: o.append(",\"hasAudio\":false")
+	if share: o.append(if sound { ",\"hasAudio\":true" } else { ",\"hasAudio\":false" })
 	units ~= 0
 	for ch sid: if ch < 128 || ch >= 192: units += if ch >= 240 { 2 } else { 1 }
 	if units > 0 && units <= 128: o.append(",\"streamId\":"); json::format_string(o,sid)

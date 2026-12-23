@@ -6,6 +6,9 @@ use codec.opus
 use vpx
 use pwc
 use ptl
+use os
+use ffi
+use codec.opus
 extern "libc.so.6?" {
 	c_read(fd i32, p uint, n uint) int = "read";
 	c_write(fd i32, p uint, n uint) int = "write";
@@ -16,9 +19,9 @@ extern "libc.so.6?" {
 extern "libopus.so.0?" {
 	o_ctl(st uint, req i32, v i32) i32 = "opus_encoder_ctl";
 }
-BK ~= 0; HOW ~= 0; RES ~= 1080; FPS ~= 30; KBPS ~= 8000; CAP ~= 0; VIEW ~= 0; KEY ~= true; FRESH ~= false; IN byte[>..] ~= []; OPEN ~= true
+STORM ~= false; SEED ~= 77; BK ~= 0; HOW ~= 0; RES ~= 1080; FPS ~= 30; KBPS ~= 8000; CAPS ~= [900, 0]; VIEW ~= 0; KEYS ~= [true, true]; FRESH ~= [false, false]; SENT ~= [0.0, 0.0]; STILL ~= [0, 0]; EASE vpx::Ease[>..] ~= []; IN byte[>..] ~= []; OPEN ~= true
 ENC vpx::Enc[>..] ~= []; AENC codec::OpusEnc[>..] ~= []; BUF byte[>..] ~= []; PIC byte[>..] ~= []; PAT ~= 0; PW ~= 0; PH ~= 0; OUT byte[>..] ~= []; SENTO ~= 0; NOISE f32[>..] ~= []; TEST byte[>..] ~= []
-DUEV ~= 0.0; DUEA ~= 0.0; SENT ~= 0.0; SEEN ~= 0.0; MOVED ~= 0.0; STILL ~= 0; HUSH ~= 0; TN ~= 0; T0 ~= 0.0; WAS_W ~= 0; WAS_H ~= 0
+DUEV ~= 0.0; DUEA ~= 0.0; SEEN ~= 0.0; MOVED ~= 0.0; HUSH ~= 0; TN ~= 0; T0 ~= 0.0; WAS_W ~= 0; WAS_H ~= 0
 le(o byte[>..]&, v int): for i 4 { o.push(((v >> (i * 8)) & 255) as! byte) }
 flush():
 	while SENTO < OUT.len && OPEN:
@@ -38,23 +41,25 @@ size(sw int, sh int) int, int:
 	mw := if RES == 720 { 1280 } else if RES == 1080 { 1920 } else if RES == 1440 { 2560 } else { sw }; mh := if RES == 0 { sh } else { RES }
 	f := min(1.0, min((mw as real) / (max(sw, 1) as real), (mh as real) / (max(sh, 1) as real)))
 	return max(16, ((sw as real) * f + 0.5) as int / 2 * 2), max(16, ((sh as real) * f + 0.5) as int / 2 * 2)
-want(w int, h int) int: free := min(20000, max(2500, w * h / 1000 * FPS / 10)); top := if KBPS == 0 { free } else { KBPS }; if CAP > 0 { min(CAP, top) } else { top }
-shape(sw int, sh int):
-	w, h := size(sw, sh)
-	if ENC.len > 0 && ENC[0].w == w && ENC[0].h == h: return
-	if ENC.len > 0: vpx::eclose(ENC[0])
-	ENC.clear(); ENC.push(vpx::Enc{}); vpx::eopen(ENC[0], w, h, want(w, h), true); KEY = true
+want(l int) int: top := if KBPS == 0 { 20000 } else { KBPS }; if CAPS[l] > 0 { min(CAPS[l], top) } else { top }
+shape(l int, sw int, sh int):
+	while ENC.len < 2: ENC.push(vpx::Enc{}); EASE.push(vpx::Ease{})
+	w, h := size(sw, sh); if EASE[l].t == 0.0 && h > 480 && CAPS[l] > 0 && CAPS[l] < 1500: EASE[l].div = 2; EASE[l].t = clock()
+	dw := vpx::fitted(w, EASE[l]); dh := vpx::fitted(h, EASE[l])
+	if ENC[l].ok && ENC[l].w == dw && ENC[l].h == dh: return
+	vpx::eclose(ENC[l]); ENC[l] = vpx::Enc{}; vpx::eopen(ENC[l], dw, dh, want(l), true); KEYS[l] = true
 take(p uint, sw int, sh int, stride int, fmt int, now real):
-	shape(sw, sh)
-	if !vpx::load(ENC[0], p, sw, sh, stride, fmt): return
-	FRESH = true; STILL = 7
-	if VIEW == 0 || PAT < PIC.len || now - SEEN < 0.05: return
+	for l 2:
+		if l == 1 && CAPS[1] == 0: continue
+		shape(l, sw, sh)
+		if vpx::load(ENC[l], p, sw, sh, stride, fmt): FRESH[l] = true; STILL[l] = 7
+	if VIEW == 0 || PAT < PIC.len || now - SEEN < 0.033: return
 	f := min(1.0, (VIEW as real) / (max(sw, 1) as real)); w := max(2, ((sw as real) * f) as int / 2 * 2); h := max(2, ((sh as real) * f) as int / 2 * 2)
 	if vpx::scale(p, sw, sh, stride, fmt, PIC, w, h, vpx::RGBA): SEEN = now; PAT = 0; PW = w; PH = h
 bars(now real):
 	w := 1920; h := 1080; TN += 1
 	if TEST.len == 0: TEST.resize(w * h * 4, 90)
-	for y 70 { for x 70 { o := ((y + 200) * w + (x + TN * 7) % w) * 4; TEST[o] = (TN * 7 % 256) as! byte; TEST[o + 1] = 200; TEST[o + 2] = 40 } }
+	if STORM { for y 120 { for x 160 { v := (SEED >> 16) & 255; SEED = (SEED * 1103515245 + 12345) & 0x7fffffff; for r 4 { for q 4 { o := ((y * 4 + 280 + r) * w + x * 4 + 640 + q) * 4; TEST[o] = v as! byte; TEST[o + 1] = v as! byte; TEST[o + 2] = v as! byte } } } } } else { for y 70 { for x 70 { o := ((y + 200) * w + (x + TN * 7) % w) * 4; TEST[o] = (TN * 7 % 256) as! byte; TEST[o + 1] = 200; TEST[o + 2] = 40 } } }
 	take(ffi::ptr(TEST[..]), w, h, w * 4, vpx::BGRX, now)
 grab(now real):
 	if BK == 5: bars(now); return
@@ -63,12 +68,14 @@ tint(f int) int: if f == 7 { 374740996 } else if f == 11 { vpx::RGBA } else if f
 video(now real):
 	if now < DUEV: return
 	step := 1.0 / (FPS as real); DUEV = if now - DUEV > step * 3.0 { now + step } else { DUEV + step }; grab(now)
-	if ENC.len == 0: return
-	vpx::rate(ENC[0], want(ENC[0].w, ENC[0].h)); gap := now - SENT
-	if !FRESH && !KEY && !(STILL > 0 && gap > step * 2.5) && gap < 1.0: return
-	STILL = if FRESH { STILL } else { max(0, STILL - 1) }
-	if !vpx::send(ENC[0], ((now - T0) * 1000.0) as int, KEY, BUF, (step * 1000.0) as int): return
-	k := ((BUF[0] as int) & 1) == 0; KEY = false; FRESH = false; SENT = now; body byte[>..] ~= []; le(body, ENC[0].w); le(body, ENC[0].h); body.append(BUF[..]); tell('V', (((now - T0) * 90000.0) as int) & 0xffffffff, if k { 1 } else { 0 }, body[..])
+	for l ENC.len:
+		if !ENC[l].ok || l == 1 && CAPS[1] == 0: continue
+		vpx::rate(ENC[l], want(l)); gap := now - SENT[l]
+		if !FRESH[l] && !KEYS[l] && !(STILL[l] > 0 && gap > step * 2.5) && gap < 1.0: continue
+		STILL[l] = if FRESH[l] { STILL[l] } else { max(0, STILL[l] - 1) }
+		sent := vpx::send(ENC[l], ((now - T0) * 1000.0) as int, KEYS[l], BUF, (step * 1000.0) as int); vpx::ease(EASE[l], ENC[l], sent, now)
+		if !sent: SENT[l] = now; continue
+		k := ((BUF[0] as int) & 1) == 0; KEYS[l] = false; FRESH[l] = false; SENT[l] = now; body byte[>..] ~= []; le(body, ENC[l].w); le(body, ENC[l].h); body.append(BUF[..]); tell('V', (((now - T0) * 90000.0) as int) & 0xffffffff, (if k { 1 } else { 0 }) | (l << 1), body[..])
 sound(now real):
 	n ~= 0
 	if DUEA == 0.0 || now - DUEA > 0.3: DUEA = now
@@ -88,14 +95,14 @@ info():
 order(l const byte[:]):
 	p := split(l, '\t' as byte); c := p[0]
 	if c == "quit": OPEN = false
-	if c == "key": KEY = true
-	if c == "rate": CAP = num(p, 1, 0)
+	if c == "key": KEYS[min(1, max(0, num(p, 1, 0)))] = true
+	if c == "rate": off := CAPS[1] == 0; CAPS[0] = num(p, 1, 0); CAPS[1] = num(p, 2, 0); if off { KEYS[1] = true }
 	if c == "view": VIEW = num(p, 1, 0)
 	if c == "probe": info()
 	if c == "cfg" || c == "go": RES = num(p, 1, 1080); FPS = max(1, min(120, num(p, 2, 30))); KBPS = num(p, 3, 8000)
-	if c == "go": HOW = 3; KEY = true; DUEV = clock(); DUEA = 0.0; pwc::hear(num(p, 4, 0), if p.len > 5 { p[5] } else { "" }, c_parent() as int)
+	if c == "go": HOW = 3; KEYS[0] = true; KEYS[1] = true; DUEV = clock(); DUEA = 0.0; pwc::hear(num(p, 4, 0), if p.len > 5 { p[5] } else { "" }, c_parent() as int)
 	if c == "open" && p.len > 1:
-		BK = if p[1] == "bars" { 5 } else { 1 }; HOW = if BK == 5 { 2 } else { 1 }
+		STORM = p[1] == "storm"; BK = if p[1] == "bars" || STORM { 5 } else { 1 }; HOW = if BK == 5 { 2 } else { 1 }
 		if BK == 5: tell('O', 1920, 1080, "")
 		if BK == 1 && !ptl::open(0): HOW = 0; word(ptl::WHY[..])
 inbox():

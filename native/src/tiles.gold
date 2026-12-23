@@ -89,6 +89,9 @@ seenby(uid int, kind int) bool:
 	if i < 0: return false
 	if TILES[i].pop != 0 || has(FSEL, key(uid, kind)): return true
 	!TILES[i].hid && !TILES[i].mini && !(if kind == 1 { CMIN } else { SMIN })
+wide(s core::Srv&) int:
+	i := slot(key(s.uid, 2)); b := if i < 0 || !seenby(s.uid, 2) { 0 } else { layout::boxof(TILES[i].node) }; w := if b == 0 { 0 } else { (layout::BOXES[b].w * page::SCALE) as int }
+	if i < 0 || !seenby(s.uid, 2) { 0 } else if FULL != 0 || TILES[i].pop != 0 || w > 1280 { 1920 } else if w > 640 { 1280 } else { 640 }
 frames(s core::Srv&):
 	for i FRAMES.len: FRAMES[i].seen = false
 	if core::in_call(s) && TILES.len > 0:
@@ -99,9 +102,16 @@ frames(s core::Srv&):
 				if j > 7 || v.n == 0 || clock() - v.at > 3.0 || v.rgba.len != v.w * v.h * 4: continue
 				kind := core::tile_kind(s, i, j)
 				if seenby(p.id, kind): upload(p.id, kind, v.n, v.at, v.rgba[..], v.w, v.h)
-		if s.call[0].vid > 0 && s.call[0].src.len > 0 && s.call[0].vfn > 0 && seenby(s.uid, s.call[0].vid):
+		if s.call[0].vid > 0 && s.call[0].src.len > 0 && s.call[0].vfn > 0 && seenby(s.uid, 1):
 			let own .= s.call[0].src[0]
-			upload(s.uid, s.call[0].vid, s.call[0].vfn, 0.0, own.px[..], own.w, own.h)
+			upload(s.uid, 1, s.call[0].vfn, 0.0, own.px[..], own.w, own.h)
+		if s.call[0].scr == 2 && s.call[0].shot.len > 0 && s.call[0].sfn > 0 && seenby(s.uid, 2):
+			let shot .= s.call[0].shot[0]
+			upload(s.uid, 2, s.call[0].sfn, 0.0, shot.px[..], shot.w, shot.h)
+		if s.call[0].scr == 1: rtc::watch(s.call[0], wide(s))
+		if s.call[0].scr == 1 && s.call[0].cast.pn > 0 && seenby(s.uid, 2):
+			let cast .= s.call[0].cast
+			upload(s.uid, 2, cast.pn, 0.0, cast.px[..], cast.pw, cast.ph)
 	i ~= FRAMES.len
 	while i > 0:
 		i -= 1
@@ -268,7 +278,8 @@ sync(s core::Srv&):
 			if !s.vst[i].camon: s.vst[i].hidec = false
 			if s.vst[i].camon && !s.vst[i].hidec: want(s, uid, 1, false)
 			if s.vst[i].scron && !has(OFFERS, uid): want(s, uid, 2, s.vst[i].hide)
-		if s.call[0].vid > 0: want(s, s.uid, s.call[0].vid, false)
+		if s.call[0].vid > 0: want(s, s.uid, 1, false)
+		if s.call[0].scr > 0: want(s, s.uid, 2, false)
 	else: SEENS.clear(); OFFERS.clear(); CMIN = false; SMIN = false
 	i ~= TILES.len
 	while i > 0: i -= 1; if !TILES[i].live { gone(s, i) }
@@ -400,11 +411,11 @@ full(s core::Srv&):
 	st := kid(n, "fullscreen-call-streams")
 	cap := if FSEL.len > 1 { page::t1("voice_runtime.stream_other", "count", str(FSEL.len)[..]) } else if slot(FSEL[0]) >= 0 { label(s, slot(FSEL[0])) } else { page::tr("voice_runtime.streams") }; page::text(st, cap[..]); page::flag(st, "disabled", lv.len < 2); page::attr(st, "aria-expanded", if FPOP == 1 { "true" } else { "false" })
 	page::flag(kid(n, "fullscreen-stream-popover"), "hidden", FPOP != 1); page::flag(kid(n, "fullscreen-audio-popover"), "hidden", FPOP != 2); page::cls(n, "fullscreen-popup-open", FPOP != 0); page::attr(kid(n, "fullscreen-call-audio"), "aria-expanded", if FPOP == 2 { "true" } else { "false" })
-	inc := core::in_call(s); mt := inc && s.call[0].mute; df := inc && s.call[0].deaf; vd := if inc { s.call[0].vid } else { 0 }; off := !inc || !core::room(s, s.call[0].code[..], "streams_enabled")
+	inc := core::in_call(s); mt := inc && s.call[0].mute; df := inc && s.call[0].deaf; cm := inc && s.call[0].vid == 1; sh := inc && s.call[0].scr > 0; off := !inc || !core::room(s, s.call[0].code[..], "streams_enabled")
 	state(kid(n, "fullscreen-call-mute"), "🎙️", if mt { "voice.unmute" } else { "voice.mute" }, "muted", mt, !inc)
 	state(kid(n, "fullscreen-call-deafen"), if df { "🔇" } else { "🔊" }, if df { "voice.undeafen" } else { "voice.deafen" }, "deafened", df, !inc)
-	state(kid(n, "fullscreen-call-camera"), if vd == 1 { "🛑" } else { "📷" }, if off { "voice.streams_disabled" } else if vd == 1 { "voice.stop_camera" } else { "voice.panel.camera" }, "sharing", vd == 1, off)
-	state(kid(n, "fullscreen-call-share"), if vd == 2 { "🛑" } else { "🖥️" }, if off { "voice.streams_disabled" } else if vd == 2 { "voice.stop_share" } else { "voice.screen_share" }, "sharing", vd == 2, off)
+	state(kid(n, "fullscreen-call-camera"), if cm { "🛑" } else { "📷" }, if off { "voice.streams_disabled" } else if cm { "voice.stop_camera" } else { "voice.panel.camera" }, "sharing", cm, off)
+	state(kid(n, "fullscreen-call-share"), if sh { "🛑" } else { "🖥️" }, if off { "voice.streams_disabled" } else if sh { "voice.stop_share" } else { "voice.screen_share" }, "sharing", sh, off)
 cellof(g int, k int) int:
 	c ~= dom::NODES[g].first as int; v := str(k)
 	while c != 0 && dom::attrv(c, "data-source-id") != v[..]: c = dom::NODES[c].next as int

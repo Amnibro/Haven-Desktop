@@ -20,6 +20,7 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - **Menus and notices.** Picture menus, message extras, role menus, tags, the attachment bar, the menu bar and the quick switcher match. Notifications, spoken messages, thread news and server notices do too. Notices use the same colors for success, warnings and errors.
 - **Voice and music.** The voice panel, stream tiles, soundboard and music player use the web client's layout.
 - **Call settings.** Test your microphone and camera under Settings → Voice & video, with a live level meter and an option to hear yourself. Choose the input, output, camera and camera quality before or during a call. Noise reduction offers a gate or AI suppression, matched to the web client. Screen share resolution, frame rate and bitrate are saved here too.
+- **Calls on weak connections.** Camera and screen pictures shrink and sharpen with the line instead of freezing. Lost pieces are sent again, and a viewer who falls behind gets a fresh picture at once. Each viewer receives the size that suits their own connection. Video works in both directions with the web client when either side starts it.
 - **Server management.** Added personas, user groups, badges, bot accounts, webhooks, Discord bridge and import, channel permissions, member defaults, server updates, restore, templates, the setup wizard and layout editing.
 - **Member administration.** Clean up many accounts at once with filters, a preview and a confirmation. Handing the server to someone else asks for an authenticator code when you sign in through SSO, and shows why a transfer was refused.
 - **Suggestion lists.** Fields that offer known servers, tags or members now show them while you type.
@@ -29,6 +30,7 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 
 ### Speed, calls and fixes
 
+- Scale, convert and encode shared screens in a separate helper process, so the window stays responsive while you share. The helper carries the sound of the whole computer or one app and leaves Haven's own sound out.
 - Move a call to the next microphone or speaker when the current one is unplugged. Turn the camera off when it is unplugged, and say so when your chosen camera is missing.
 - Keep saved choices when a menu refreshes itself. A camera that was unplugged stays your choice for next time.
 - Center wrapped rows inside a minimum height and size drop-down menus as Chrome does.

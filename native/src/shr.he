@@ -1,6 +1,7 @@
 namespace shr
 use ffi
 use shell
+use ffi
 extern "libSDL3.so.0" {
 	s_new(args uint, pipes bool) uint = "SDL_CreateProcess";
 	s_out(p uint) uint = "SDL_GetProcessOutput";
@@ -13,7 +14,7 @@ extern "libSDL3.so.0" {
 	s_drop(p uint) = "SDL_DestroyProcess";
 }
 struct Pic { id byte[>..] = [], name byte[>..] = [], w int = 0, h int = 0, px byte[>..] = [] }
-struct Pack { kind int = 0, ts int = 0, key bool = false, data byte[>..] = [] }
+struct Pack { kind int = 0, ts int = 0, key bool = false, lane int = 0, data byte[>..] = [] }
 struct Cast { p uint = 0, buf byte[>..] = [], st int = 0, w int = 0, h int = 0, grid bool = false, told bool = false, sound bool = false, apps byte[>..] = [], err byte[>..] = [], srcs Pic[>..] = [], q Pack[>..] = [], px byte[>..] = [], part byte[>..] = [], pw int = 0, ph int = 0, pn int = 0, n int = 0, view int = -1, mode int = 0, app byte[>..] = [], ew int = 0, eh int = 0, at real = 0.0 }
 le(b const byte[:], i int) int: (b[i] as int) | ((b[i + 1] as int) << 8) | ((b[i + 2] as int) << 16) | ((b[i + 3] as int) << 24)
 say(c Cast&, line const byte[:]):
@@ -42,7 +43,7 @@ note(c Cast&, kind int, a int, b int, d const byte[:]):
 		if b == c.part.len: c.part.append(d)
 		if c.part.len == w * h * 4 && w > 0: c.pw = w; c.ph = h; c.px = copy(c.part); c.part.clear(); c.pn += 1
 	if kind == 'S': c.q.push(Pack{kind: 1, ts: a, data: str(d)})
-	if kind == 'V' && d.len > 8: c.ew = le(d, 0); c.eh = le(d, 4); c.q.push(Pack{ts: a, key: b == 1, data: str(d[8..d.len])}); c.n += 1
+	if kind == 'V' && d.len > 8: c.ew = le(d, 0); c.eh = le(d, 4); c.q.push(Pack{ts: a, key: (b & 1) == 1, lane: b >> 1, data: str(d[8..d.len])}); c.n += 1
 	if kind == 'T':
 		z := find(d, "\n"); y := if z >= 0 { find(d[z + 1..d.len], "\n") } else { -1 }
 		if y >= 0: c.srcs.push(Pic{id: str(d[..z]), name: str(d[z + 1..z + 1 + y]), w: a, h: b, px: str(d[z + y + 2..d.len])})
