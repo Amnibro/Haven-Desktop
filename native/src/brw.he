@@ -134,3 +134,29 @@ step():
 URLBASE byte[>..] ~= []
 ORIGIN byte[>..] ~= []
 KNOWN int[>..] ~= []
+PAGES byte[>..][>..] ~= []
+PAGEAT real ~= 0.0
+address(p const byte[:]) byte[>..]:
+	hex := "0123456789ABCDEF"
+	o byte[>..] ~= []
+	o.append(if p.len > 0 && p[0] == '/' { "file://" } else { "file:///" })
+	for i p.len:
+		c := p[i]
+		if c == '\\': o.push('/')
+		else if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || find("/-_.~:", p[i..i + 1]) >= 0: o.push(c)
+		else: o.push('%'); o.push(hex[c as int / 16]); o.push(hex[c as int % 16])
+	o
+tidy(all bool):
+	if PAGES.len == 0 || (!all && clock() - PAGEAT < 30.0): return
+	for i PAGES.len: delete_file(PAGES[i][..])
+	PAGES.clear()
+window(root const byte[:], id const byte[:], url const byte[:], w int, h int) int:
+	exe := browser()
+	if exe.len == 0: return 0
+	own := str(root, "/", id); at := str(own, "/open.html")
+	make_dir(root); make_dir(own[..])
+	to byte[>..] ~= []
+	for i url.len: if url[i] > 32 && find("<>\"\\`", url[i..i + 1]) < 0: to.push(url[i])
+	if !write_file(at[..], str("<!doctype html><meta charset=\"utf-8\"><title>Haven</title><script>location.replace(\"", to, "\")</script>")[..]): return 0
+	PAGES.push(copy(at)); PAGEAT = clock()
+	proc::spawn([exe[..], str("--user-data-dir=", own, "/profile")[..], "--no-first-run", "--no-default-browser-check", "--disable-sync", str("--window-size=", w, ",", h)[..], str("--app=", address(at[..]))[..]], "")

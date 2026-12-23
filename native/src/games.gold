@@ -1,0 +1,189 @@
+into games.he
+lang he
+namespace games
+use std, json, os, net.http, net.sio
+
+```he
+use core
+use page
+use hv_dom
+use modals
+use panels
+use app
+use vfmt
+use thm
+use brw
+use proc
+struct Game { id byte[>..] = [], icon byte[>..] = [], name byte[>..] = [], path byte[>..] = [], desc byte[>..] = [], rom byte[>..] = [], flash bool = false }
+struct Run { pid int = 0, id byte[>..] = [], base byte[>..] = [] }
+LIST Game[>..] ~= []
+RUNS Run[>..] ~= []
+PLAY ~= 0
+HOST byte[>..] ~= []
+DUE real ~= 0.0
+OPENING ~= false
+REG net::Http[>..] ~= []
+ROMS net::Http[>..] ~= []
+TREE net::Http[>..] ~= []
+SETUP net::Http[>..] ~= []
+BUSY ~= false
+POLL real ~= 0.0
+GIVEUP real ~= 0.0
+READY ~= false
+MISSING byte[>..] ~= []
+field(line const byte[:], key const byte[:]) byte[>..]:
+	at := find(line, str(key, ": ")[..])
+	if at < 0: return str("")
+	from ~= at + key.len + 2
+	if starts_with(line[from..line.len], "t("): from += 2
+	if from >= line.len || line[from] != '\'': return str("")
+	to := find(line[from + 1..line.len], "'")
+	if to < 0 { str("") } else { str(line[from + 1..from + 1 + to]) }
+nib(c byte) int: if c >= '0' && c <= '9' { c as int - 48 } else if c >= 'a' && c <= 'f' { c as int - 87 } else if c >= 'A' && c <= 'F' { c as int - 55 } else { -1 }
+plain(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < t.len:
+		hex := t[i] == '%' && i + 2 < t.len && nib(t[i + 1]) >= 0 && nib(t[i + 2]) >= 0
+		o.push(if hex { (nib(t[i + 1]) * 16 + nib(t[i + 2])) as byte } else { t[i] })
+		i += if hex { 3 } else { 1 }
+	o
+register(js const byte[:]):
+	from := find(js, "_gamesRegistry = [")
+	if from < 0: return
+	to := find(js[from..js.len], "];")
+	LIST.clear()
+	for line split(js[from..if to < 0 { js.len } else { from + to }], '\n'):
+		id := field(line, "id")
+		if id.len == 0: continue
+		g Game ~= Game{id: id, icon: field(line, "icon"), name: field(line, "name"), path: field(line, "path"), desc: field(line, "description"), flash: find(line, "type: 'flash'") >= 0}
+		cut := find(g.path[..], "swf=/games/roms/")
+		end := if cut >= 0 { find(g.path[cut..g.path.len], "&") } else { -1 }
+		if g.flash && end > 0: g.rom = plain(g.path[cut + 16..cut + end])
+		LIST.push(g)
+name(id const byte[:]) byte[>..]:
+	for i LIST.len: if LIST[i].id[..] == id: return copy(LIST[i].name)
+	str(id)
+ask(q net::Http[>..]&, s core::Srv&, how const byte[:], path const byte[:]):
+	q.clear()
+	q.push(net::http_start(how, str(s.base[..], path)[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+got(q net::Http[>..]&) bool: q.len > 0 && net::http_pump(q[0]) != net::HTTP_PENDING
+cards(s core::Srv&):
+	g := page::el("activities-grid")
+	if g == 0: return
+	o byte[>..] ~= []
+	any ~= false
+	for i LIST.len: any = any || LIST[i].flash
+	if any && !READY: o.append(str("<div class=\"flash-install-banner\"><span>🎮 ", vfmt::e(page::tr("context.flash_not_installed")[..])[..], "</span>", if thm::admin(s) { str("<button class=\"btn-sm btn-accent\" id=\"install-flash-btn\"", if BUSY { " disabled" } else { "" }, ">", vfmt::e(page::tr(if BUSY { "context.flash_downloading" } else { "context.flash_download_btn" })[..])[..], "</button>") } else { str("<span class=\"flash-install-note\">", vfmt::e(page::tr("context.flash_ask_admin")[..])[..], "</span>") }, "</div>")[..])
+	for i LIST.len:
+		off := LIST[i].rom.len > 0 && find(MISSING[..], str("\n", LIST[i].rom, "\n")[..]) >= 0
+		about := page::tr(str("", LIST[i].desc)[..])
+		o.append(str("<div class=\"activity-card", if off { " activity-card-disabled" } else { "" }, "\" data-game-id=\"", vfmt::e(LIST[i].id[..])[..], "\"><div class=\"activity-card-icon\">", vfmt::e(LIST[i].icon[..])[..], "</div><div class=\"activity-card-name\">", vfmt::e(LIST[i].name[..])[..], "</div><div class=\"activity-card-desc\">", vfmt::e(about[..])[..], if off { str("<br><em style=\"color:var(--text-muted)\">", vfmt::e(page::tr("context.flash_not_installed_label")[..])[..], "</em>") } else { str("") }, "</div></div>")[..])
+	page::fill(g, o[..])
+	dom::DIRTY = 1
+open(s core::Srv&):
+	page::fill(page::el("activities-grid"), "")
+	OPENING = true
+	if LIST.len == 0 && REG.len == 0: ask(REG, s, "GET", "/js/modules/app-ui.js")
+	ask(ROMS, s, "GET", "/api/flash-rom-status")
+	ask(TREE, s, "GET", "/api/birch/status")
+roms(body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	if r < 0: return
+	READY = core::gb(d, r, "allInstalled")
+	MISSING = str("\n")
+	k ~= core::kids(d, json::member(d, r, "roms"))
+	while k >= 0:
+		if !core::gb(d, k, "installed"): MISSING.append(core::gs(d, k, "file")[..]); MISSING.push('\n')
+		k = d.nodes[k].next
+tree(body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	i ~= 0
+	while i < LIST.len:
+		if LIST[i].id[..] == "willowmere": remove_at(LIST, i)
+		else: i += 1
+	if r >= 0 && core::gb(d, r, "enabled"): LIST.push(Game{id: str("willowmere"), icon: str("🌳"), name: str("Birch"), path: str("/birch/index.html"), desc: str("activities_registry.willowmere")})
+fail(s core::Srv&, why const byte[:]):
+	BUSY = false; POLL = 0.0
+	panels::toast(why, "error")
+	cards(s)
+setup(s core::Srv&, status int, body const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(body, d)
+	fault := if r >= 0 { core::gs(d, r, "error") } else { str("") }
+	if r < 0 || status < 200 || status > 299:
+		fail(s, (if fault.len > 0 { copy(fault) } else if status == 0 { page::tr("context.flash_download_failed") } else { page::t1("context.flash_download_http", "status", str(status)[..]) })[..])
+		return
+	if core::gb(d, r, "running"):
+		if clock() > GIVEUP: fail(s, page::tr("context.flash_still_running")[..])
+		else: POLL = clock() + 3.0
+		return
+	done ~= 0; had ~= 0; bad ~= 0
+	why byte[>..] ~= []
+	k ~= core::kids(d, json::member(d, r, "results"))
+	while k >= 0:
+		st := core::gs(d, k, "status")
+		done += if st[..] == "installed" { 1 } else { 0 }; had += if st[..] == "already-installed" { 1 } else { 0 }; bad += if st[..] == "error" { 1 } else { 0 }
+		if st[..] == "error" && why.len == 0: why = core::gs(d, k, "error")
+		k = d.nodes[k].next
+	msg ~= page::tr(if bad > 0 { "context.flash_install_failed" } else { "context.flash_install_result" })
+	msg = page::sub(msg[..], "installed", str(done)[..]); msg = page::sub(msg[..], "already", str(had)[..]); msg = page::sub(msg[..], "errors", str(bad)[..]); msg = page::sub(msg[..], "reason", why[..])
+	panels::toast(msg[..], if bad > 0 { "error" } else { "success" })
+	BUSY = false; POLL = 0.0
+	open(s)
+tell(a app::App&, base const byte[:], id const byte[:]):
+	for i a.srv.len: if a.srv[i].base[..] == base && a.srv[i].st == core::S_LIVE && a.srv[i].ss.len > 0: net::sio_emit(a.srv[i].ss[0], "set-game-activity", str("{\"game\":", core::jq(id)[..], "}")[..])
+play(a app::App&, k int):
+	id := copy(LIST[k].id); path := copy(LIST[k].path); base := copy(a.srv[a.at].base)
+	local := starts_with(path[..], "/") && !starts_with(path[..], "//")
+	pid := if local { brw::window(str(app::dir(), "/games")[..], id[..], str(base[..], path[..], if find(path[..], "#") >= 0 { "&token=" } else { "#token=" }, a.srv[a.at].token[..])[..], 800, 900) } else { 0 }
+	if pid <= 0: app::open_url(a.srv[a.at], path[..])
+	net::sio_emit(a.srv[a.at].ss[0], "get-high-scores", str("{\"game\":", core::jq(id[..])[..], "}")[..])
+	if pid <= 0: return
+	old ~= 0
+	for i RUNS.len: if RUNS[i].id[..] == id[..]: old = RUNS[i].pid
+	RUNS.push(Run{pid: pid, id: str(if old > 0 { "" } else { id[..] }), base: copy(base)})
+	PLAY = if old > 0 { old } else { pid }
+	tell(a, base[..], id[..])
+shut():
+	for i RUNS.len: if proc::alive(RUNS[i].pid): proc::kill(RUNS[i].pid)
+	RUNS.clear(); PLAY = 0
+	brw::tidy(true)
+click(a app::App&, n int) bool:
+	if modal::named(n, "activities-btn"): open(a.srv[a.at]); return true
+	if modal::named(n, "close-activities-btn"): modal::close("activities-modal"); return true
+	if modal::named(n, "install-flash-btn"):
+		if !BUSY: BUSY = true; GIVEUP = clock() + 900.0; ask(SETUP, a.srv[a.at], "POST", "/api/install-flash-roms"); cards(a.srv[a.at])
+		return true
+	card := modal::owner(n, "data-game-id")
+	if card == 0 || !dom::iscls(card, "activity-card"): return false
+	if dom::iscls(card, "activity-card-disabled"): return true
+	for i LIST.len:
+		if LIST[i].id[..] == dom::attrv(card, "data-game-id"):
+			modal::close("activities-modal")
+			play(a, i)
+			return true
+	true
+step(a app::App&):
+	i ~= 0
+	while i < RUNS.len:
+		code, gone := proc::wait(RUNS[i].pid, false)
+		if gone && RUNS[i].pid == PLAY: PLAY = 0; tell(a, RUNS[i].base[..], "")
+		if gone: remove_at(RUNS, i)
+		else: i += 1
+	brw::tidy(false)
+	let s .= a.srv[a.at]
+	if HOST[..] != s.base[..]: HOST = copy(s.base); LIST.clear(); REG.clear(); ROMS.clear(); TREE.clear(); SETUP.clear(); OPENING = false; BUSY = false; POLL = 0.0; DUE = clock() + 7.0
+	if LIST.len == 0 && REG.len == 0 && s.st == core::S_LIVE && clock() >= DUE: ask(REG, s, "GET", "/js/modules/app-ui.js")
+	if got(REG): register(REG[0].body[..]); REG.clear(); DUE = clock() + 77.0
+	if REG.len == 0 && got(ROMS): roms(ROMS[0].body[..]); ROMS.clear()
+	if REG.len == 0 && got(TREE): tree(TREE[0].body[..]); TREE.clear()
+	if OPENING && REG.len == 0 && ROMS.len == 0 && TREE.len == 0: OPENING = false; cards(s); modal::open("activities-modal")
+	if got(SETUP):
+		status := SETUP[0].status; body := copy(SETUP[0].body)
+		SETUP.clear()
+		setup(s, status, body[..])
+	if BUSY && POLL > 0.0 && clock() >= POLL: POLL = 0.0; ask(SETUP, s, "GET", "/api/install-flash-roms")
+```

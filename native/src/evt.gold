@@ -18,10 +18,10 @@ use frm
 use dmm
 use dmpip
 use prefs
-use prof
 use modals
 use tiles
 use wiz
+use games
 GO byte[>..] ~= []
 RING ~= 0.0
 BANAT ~= 0.0
@@ -117,12 +117,6 @@ moved(s core::Srv&, d json::Doc&, a int):
 		if ok && v == s.sparent: hit = true
 		c = d.nodes[c].next
 	if hit: thr::close(); s.smode = 0; s.sparent = 0; panels::toast(page::tr("modals.move_messages.open_thread_moved")[..], "info")
-game(id const byte[:]) byte[>..]:
-	for ln split(prof::gamelist(), '\n'):
-		f byte[>..][>..] ~= []
-		for part split(ln, '|'): f.push(str(part))
-		if f.len > 2 && f[0][..] == id: return copy(f[2])
-	str(id)
 disk(d json::Doc&, a int):
 	bar := page::el("disk-low-banner")
 	if bar == 0: return
@@ -159,7 +153,7 @@ event(s core::Srv&, nm const byte[:], d json::Doc&, a int) bool:
 		if page::visible(page::el("bans-modal")): net::sio_emit(s.ss[0], "get-bans", "")
 		return true
 	if nm == "new-high-score":
-		who := usr::nick(s, core::gi(d, a, "user_id"), core::gs(d, a, "username")[..]); half := two("toasts.record_set", "user", who[..], "game", game(core::gs(d, a, "game")[..])[..])
+		who := usr::nick(s, core::gi(d, a, "user_id"), core::gs(d, a, "username")[..]); half := two("toasts.record_set", "user", who[..], "game", games::name(core::gs(d, a, "game")[..])[..])
 		panels::toast(str("🏆 ", page::sub(half[..], "score", core::node(d, json::member(d, a, "score"))[..]))[..], "success"); return true
 	if nm == "disk-status": disk(d, a); return true
 	if nm == "extensions-updated":

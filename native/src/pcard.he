@@ -76,7 +76,7 @@ act(d json::Doc&, a int) byte[>..]:
 	if kind[..] == "listening" && dur > 0 && started > 0:
 		el := if paused { min(dur, max(0, core::gi(d, a, "positionMs"))) } else { min(dur, max(0, time() as int * 1000 - started)) }
 		pct := el * 100 / dur
-		o.append(str("<span class=\"profile-activity-progress", if paused { " is-paused" } else { "" }, "\"><span class=\"pap-track\"><span class=\"pap-fill\" style=\"width:", pct, "%\"></span><span class=\"pap-dot\" style=\"left:", pct, "%\"></span></span><span class=\"pap-times\"><span class=\"pap-elapsed\">", clockt(el)[..], "</span><span class=\"pap-total\">", clockt(dur)[..], "</span></span></span>")[..])
+		o.append(str("<span class=\"profile-activity-progress", if paused { " is-paused" } else { "" }, "\" data-started=\"", started, "\" data-duration=\"", dur, "\" data-paused=\"", if paused { 1 } else { 0 }, "\"><span class=\"pap-track\"><span class=\"pap-fill\" style=\"width:", pct, "%\"></span><span class=\"pap-dot\" style=\"left:", pct, "%\"></span></span><span class=\"pap-times\"><span class=\"pap-elapsed\">", clockt(el)[..], "</span><span class=\"pap-total\">", clockt(dur)[..], "</span></span></span>")[..])
 	o.append("</span>")
 	o.append(if link.len > 0 { "</a>" } else { "</div>" })
 	o
@@ -86,7 +86,7 @@ activity(d json::Doc&, root int) byte[>..]:
 	if a < 0: return o
 	o.append(act(d, json::member(d, a, "playing"))[..])
 	o.append(act(d, json::member(d, a, "listening"))[..])
-	o
+	if o.len > 0 { str(section("users.activity")[..], "<div class=\"profile-popup-activity\">", o[..], "</div>") } else { o }
 badges(d json::Doc&, root int) byte[>..]:
 	rows byte[>..] ~= []
 	c ~= core::kids(d, json::member(d, root, "badges"))
@@ -162,3 +162,6 @@ theme(card int, d json::Doc&, root int, style byte[>..]&):
 	page::attr(card, "data-fade", "oklch")
 	pct := round(alpha * 100.0) as int
 	style.append(str(";--profile-theme-top:", top[..], ";--profile-theme-bottom:", bottom[..], ";--profile-theme-glass:0.", if pct < 10 { "0" } else { "" }, pct)[..])
+sidebar(d json::Doc&, root int, label const byte[:]) byte[>..]:
+	game := core::obj(d, json::member(d, json::member(d, root, "activity"), "playing")); text := vfmt::e(label)
+	str("<span class=\"user-activity\" title=\"", vfmt::e(page::tr(if game { "users.activity_playing" } else { "users.activity_listening" })[..])[..], " ", text[..], "\">", if game { "🎮" } else { "🎵" }, " ", text[..], "</span>")

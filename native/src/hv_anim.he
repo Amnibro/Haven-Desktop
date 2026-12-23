@@ -15,6 +15,8 @@ SMARK ~= 0
 XMARK ~= 0
 RUNNING ~= false
 FINITE ~= false
+NOW real ~= 0.0
+NEXT real ~= 0.0
 lerp(a real, b real, t real) real: a + (b - a) * t
 ink(a u32, b u32, t real) u32:
 	if a == b: return a
@@ -34,13 +36,15 @@ bez(x1 real, y1 real, x2 real, y2 real, x real) real:
 	m := (lo + hi) * 0.5
 	u := 1.0 - m
 	3.0 * u * u * m * y1 + 3.0 * u * m * m * y2 + m * m * m
-shape(a style::Anim, t real) real:
-	if a.steps > 0: return floor(t * a.steps as real) as real / a.steps as real
+shape(a style::Anim, t real, f style::Frame) real:
+	n := if f.steps > 0 { f.steps as real } else { a.steps as real }
+	if n > 0.0: return min(1.0, floor(t * n) as real / (if f.keep && n > 1.0 { n - 1.0 } else { n }))
 	if a.x1 == a.y1 && a.x2 == a.y2: return t
 	bez(a.x1 as real, a.y1 as real, a.x2 as real, a.y2 as real, t)
 phase(a style::Anim, since real) real:
 	t := since - a.delay as real
 	if t < 0.0:
+		NEXT = min(NEXT, NOW - t)
 		RUNNING = true
 		if a.count >= 0.0: FINITE = true
 		if a.fill == 2 || a.fill == 3: return if a.dir == 1 || a.dir == 3 { 1.0 } else { 0.0 }
@@ -109,7 +113,9 @@ sample(base style::Style, p real, w real, h real) style::Style:
 	if lo < 0: lop = 0.0
 	if hi < 0: hip = 100.0
 	t ~= 0.0
-	if hip > lop: t = shape(a, (at - lop) / (hip - lop))
+	f := if lo >= 0 { style::FRAMES[lo] } else { style::Frame{pct: 0.0, st: 0 as i32, px: value::pc(0.0), py: value::pc(0.0), pos: false} }
+	if hip > lop: t = shape(a, (at - lop) / (hip - lop), f)
+	soon(a, if hip > lop { (at - lop) / (hip - lop) } else { 0.0 }, a.dur as real * (hip - lop) / 100.0, f)
 	x ~= base; y ~= base
 	if lo >= 0: x = style::KSTYLES[style::FRAMES[lo].st]
 	if hi >= 0: y = style::KSTYLES[style::FRAMES[hi].st]
@@ -128,11 +134,12 @@ sample(base style::Style, p real, w real, h real) style::Style:
 		L.posx = span(px, qx, t, w)
 		L.posy = span(py, qy, t, h)
 		style::LAYERS.push(L)
+	if base.tclip == 1: o.tgrad = -(base.layers + 1)
 	o.layers = first as i32
 	o
 apply(now real, reduced bool = false):
 	RUNNING = false
-	FINITE = false
+	FINITE = false; NOW = now; NEXT = now + 1.0
 	HELD.clear()
 	LMARK = style::LAYERS.len; SMARK = style::SHADOWS.len; XMARK = style::XFORMS.len
 	if reduced || style::ANIMS.len == 0: START = dictionary<i32, real>{}; return
@@ -162,3 +169,6 @@ restore():
 	if style::LAYERS.len > LMARK: style::LAYERS.resize(LMARK, style::LAYERS[0])
 	style::SHADOWS.resize(SMARK, style::Shadow{x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: 0 as u32, inset: false})
 	style::XFORMS.resize(XMARK, style::Xform{tx: value::px(0.0), ty: value::px(0.0), sx: 1.0, sy: 1.0, rot: 0.0, ox: value::px(0.0), oy: value::px(0.0)})
+soon(a style::Anim, t real, wide real, f style::Frame):
+	n := if f.steps > 0 { f.steps as real } else { a.steps as real }
+	NEXT = min(NEXT, if n <= 0.0 { NOW } else if a.dir != 0 { NOW + wide / n } else { NOW + ((floor(t * n) as real + 1.0) / n - t) * wide + 0.001 })

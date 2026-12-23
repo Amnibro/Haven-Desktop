@@ -27,6 +27,7 @@ use chord
 use dnd
 use safe
 use thn
+use pcard
 use json
 use os
 PROBE ~= 0
@@ -199,7 +200,7 @@ dmunread(s core::Srv&) int:
 	for i s.chans.len: if s.chans[i].dm: n += chord::counted(s, i)
 	n
 struct Who { i int = 0, on bool = true, level int = 0, name byte[>..] = [] }
-rowfor(s core::Srv&, u int, w vmsg::Me&, icons bool, after bool) byte[>..]:
+rowfor(s core::Srv&, u int, w vmsg::Me&, icons bool, after bool, tint bool, lb json::Doc&, lr int) byte[>..]:
 	let p .= s.users[u]
 	shown := usr::nick(s, p.id, p.name[..])
 	d json::Doc ~= json::Doc{}
@@ -216,16 +217,18 @@ rowfor(s core::Srv&, u int, w vmsg::Me&, icons bool, after bool) byte[>..]:
 	color byte[>..] ~= []
 	badge byte[>..] ~= []
 	art byte[>..] ~= []
+	spot byte[>..] ~= []
+	lk := mx::looks(d, role, false)
 	if core::obj(d, role):
 		color = vmsg::safecolor(core::gs(d, role, "color")[..], "var(--text-muted)")
-		badge = str("<span class=\"user-role-badge\" style=\"color:", color[..], "\" title=\"", vfmt::e(core::gs(d, role, "name")[..])[..], "\">", vfmt::e(core::gs(d, role, "name")[..])[..], "</span>")
+		own := mx::looks(d, role, true); rn := core::gs(d, role, "name")
+		badge = str("<span class=\"user-role-badge\" style=\"color:", (if own.a.len > 0 { own.a[..] } else { "var(--text-muted)" }), "\" title=\"", vfmt::e(rn[..])[..], "\">", mx::named(own, rn[..])[..], "</span>")
+		if !tint: spot = str("<span class=\"user-role-dot\" style=\"background:", mx::fill(lk, color[..])[..], "\" title=\"", vfmt::e(rn[..])[..], "\"></span>")
 		icon := core::gs(d, role, "icon")
 		if icons && icon.len > 0: art = str("<img class=\"role-icon\" src=\"", vfmt::e(icon[..])[..], "\" alt=\"\" title=\"", vfmt::e(core::gs(d, role, "name")[..])[..], "\">")
 	extra := if core::gb(d, root, "isGuest") { str("<span class=\"user-role-badge guest-badge\" style=\"color:#888;border:1px solid #555\" title=\"", tr("users.guest_hint")[..], "\">", tr("users.guest_badge")[..], "</span>") } else if p.bot { str("<span class=\"bot-badge\">BOT</span>") } else { str("") }
-	subline := if p.act.len > 0 { str("<span class=\"user-status-text\">", vfmt::e(p.act[..])[..], "</span>") } else if p.text.len > 0 { str("<span class=\"user-status-text\" title=\"", vfmt::e(p.text[..])[..], "\">", vfmt::e(p.text[..])[..], "</span>") } else { str("") }
+	subline := if p.act.len > 0 { pcard::sidebar(d, root, p.act[..]) } else if p.text.len > 0 { str("<span class=\"user-status-text\" title=\"", vfmt::e(p.text[..])[..], "\">", vfmt::e(p.text[..])[..], "</span>") } else { str("") }
 	score ~= core::gi(d, root, "highScore")
-	lb json::Doc ~= json::Doc{}
-	lr := alg::top(s.hsc[..], lb)
 	lc ~= if s.hsc.len > 0 { core::kids(lb, lr) } else { -1 }
 	while lc >= 0:
 		score = if core::gi(lb, lc, "user_id") == p.id && core::gi(lb, lc, "score") > score { core::gi(lb, lc, "score") } else { score }
@@ -238,8 +241,10 @@ rowfor(s core::Srv&, u int, w vmsg::Me&, icons bool, after bool) byte[>..]:
 	gear := p.id != w.id && (w.admin || w.level >= 25 || vmsg::has(w, "promote_user") || vmsg::has(w, "ban_user"))
 	o byte[>..] ~= []
 	o.append(str("<div class=\"user-item", if online { "" } else { " offline" }, if subline.len > 0 { " has-sub" } else { "" }, "\" data-user-id=\"", p.id, "\"><div class=\"user-avatar-wrapper\">", mx::rim(d, root, pic[..], false)[..], "<span class=\"user-status-dot", dot, "\"></span></div><div class=\"user-item-text\"><div class=\"user-item-line\">")[..])
+	o.append(spot[..])
 	if !after: o.append(art[..])
-	o.append(str("<span class=\"user-item-name\"", if color.len > 0 { str(" style=\"color:", color, "\"") } else { str("") }, ">", vfmt::e(shown[..])[..], "</span>")[..])
+	o.append(pcard::mark(core::gs(d, root, "birthday")[..]))
+	o.append(str("<span class=\"user-item-name\"", (if tint && color.len > 0 { str(" style=\"color:", color, "\"") } else { str("") })[..], (if shown[..] != p.name[..] { str(" title=\"", vfmt::e(p.name[..])[..], "\"") } else { str("") })[..], ">", (if tint { mx::named(lk, shown[..]) } else { vfmt::e(shown[..]) })[..], "</span>")[..])
 	if after: o.append(art[..])
 	o.append(badge[..])
 	o.append(extra[..])
@@ -263,12 +268,16 @@ members(s core::Srv&) byte[>..]:
 	root, err := json::parse(s.settings[..], d)
 	icons := core::gs(d, root, "role_icon_sidebar")[..] != "false"
 	after := core::gs(d, root, "role_icon_after_name")[..] == "true"
+	tint := mx::tinted(s)
+	lb json::Doc ~= json::Doc{}
+	lr := alg::top(s.hsc[..], lb)
 	list Who[>..] ~= []
 	for i s.users.len:
 		u json::Doc ~= json::Doc{}
 		ur, ue := json::parse(s.users[i].js[..], u)
 		if QUERY.len > 0 && find(vfmt::lower(s.users[i].name[..])[..], QUERY[..]) < 0: continue
 		list.push(Who{i: i, on: json::member(u, ur, "online") < 0 || core::gb(u, ur, "online"), level: core::gi(u, json::member(u, ur, "role"), "level"), name: s.users[i].name})
+	if list.len == 0: return str("<p class=\"muted-text\">", tr("users.no_search_matches")[..], "</p>")
 	for i 1..list.len:
 		j ~= i
 		while j > 0 && higher(list[j], list[j - 1]):
@@ -281,10 +290,10 @@ members(s core::Srv&) byte[>..]:
 	o byte[>..] ~= []
 	if online > 0:
 		o.append(str("<div class=\"user-group-label\">", vfmt::e(page::t1("users.online_count", "count", str(online)[..])[..])[..], "</div>")[..])
-		for i list.len: if list[i].on: o.append(rowfor(s, list[i].i, w, icons, after)[..])
+		for i list.len: if list[i].on: o.append(rowfor(s, list[i].i, w, icons, after, tint, lb, lr)[..])
 	if list.len > online:
 		o.append(str("<div class=\"user-group-label\">", vfmt::e(page::t1("users.offline_count", "count", str(list.len - online)[..])[..])[..], "</div>")[..])
-		for i list.len: if !list[i].on: o.append(rowfor(s, list[i].i, w, icons, after)[..])
+		for i list.len: if !list[i].on: o.append(rowfor(s, list[i].i, w, icons, after, tint, lb, lr)[..])
 	o
 higher(a Who&, b Who&) bool:
 	if a.on != b.on: return a.on

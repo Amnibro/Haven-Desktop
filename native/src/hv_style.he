@@ -59,7 +59,7 @@ STOPS Stop[>..] ~= []
 SHADOWS Shadow[>..] ~= []
 XFORMS Xform[>..] ~= []
 struct Anim { name i32, dur f32, delay f32, count f32, dir byte, fill byte, x1 f32, y1 f32, x2 f32, y2 f32, steps i32, at i32, n i32 }
-struct Frame { pct f32, st i32, px value::Len, py value::Len, pos bool }
+struct Frame { pct f32, st i32, px value::Len, py value::Len, pos bool, steps i32 = 0, keep bool = false }
 ANIMS Anim[>..] ~= []
 FRAMES Frame[>..] ~= []
 KSTYLES Style[>..<] ~= []
@@ -353,6 +353,8 @@ frames(s Style&, parent Style, n int):
 			if dom::name(d.prop) == "background-position":
 				position(trim(dom::view(d.val)), s.fsize as real, f.px, f.py)
 				f.pos = true
+			else if dom::name(d.prop) == "animation-timing-function" && starts_with(trim(dom::view(d.val)), "steps("):
+				word := trim(dom::view(d.val)); f.steps = value::length(trim(word[6..if find(word, ",") > 0 { find(word, ",") } else { word.len - 1 }]), 16.0).px as i32; f.keep = find(word, "jump-none") > 0
 			else: one(o, parent, d, n)
 		f.st = KSTYLES.len as i32
 		KSTYLES.push(o)

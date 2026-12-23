@@ -124,6 +124,7 @@ pick(s core::Srv&, row const byte[:], val const byte[:], save bool):
 		if save: prefs::set(s, "ctl.pl.p.HavenGlyphs.plugin.js", if val == "glyphs" { "1" } else { "0" })
 	if save: prefs::set(s, str("pk.", id)[..], val)
 	if save && (id == "reduce-motion-picker" || starts_with(id, "animate-")): motion(s)
+	if save && id == "role-display-picker": s.rev += 1
 restore(s core::Srv&):
 	for row split(pk(), '\n'):
 		v := prefs::get(s, str("pk.", fld(row, 0))[..], fld(row, 3))
@@ -219,7 +220,7 @@ apply(s core::Srv&, id const byte[:], n int, v const byte[:]):
 		else if k == "attr": setattr(tag("html"), a, if on { b } else { "" })
 		else if k == "attrv": setattr(tag("html"), a, v)
 		else if k == "dispeq": page::setstyle(page::el(a), "display", if v == b { "" } else { "none" })
-		else if k == "disp": page::setstyle(page::el(b), "display", if on { "" } else { "none" })
+		else if k == "disp": page::setstyle(page::el(a), "display", if on { "" } else { "none" })
 		else if k == "dispoff": if page::el(a) != 0: page::setstyle(page::el(a), "display", if on { "none" } else { "" })
 		else if k == "attroff": setattr(tag("html"), a, if on { "" } else { b })
 		else if k == "scale":
@@ -255,7 +256,7 @@ bind(s core::Srv&):
 		g := if dom::NODES[m].tag != 0 { dom::tagname(m) } else { "" }
 		t := if g == "input" { dom::attrv(m, "type") } else { "" }
 		id := if g.len > 0 { kid(m) } else { str("") }
-		ok := id.len > 0 && (g == "select" || t == "checkbox" || t == "range" || t == "number" || (g == "input" && dom::hasattr(m, "data-setting")))
+		ok := id.len > 0 && id[..] != "desktop-app-activity" && (g == "select" || t == "checkbox" || t == "range" || t == "number" || (g == "input" && dom::hasattr(m, "data-setting")))
 		if ok:
 			k := str("ctl.", id[..])
 			if id[..] == "pl.p.HavenGlyphs.plugin.js": put(m, if page::ICONMODE[..] == "glyphs" { "1" } else { "0" })

@@ -9,6 +9,9 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - **Reply with a GIF or sticker.** The GIF buttons in threads and pop-out chats open the picker again. A GIF or sticker answers the message you chose, then the reply bar closes. The reply bar names pictures and files. Reply bars, quotes and channel banners show private nicknames and role colors.
 - **Picture editors.** Crop an avatar, frame a banner, and crop, move, resize, rotate, fade or warp an avatar border with undo and a step history. Warped borders draw correctly on every avatar. New emoji can be cropped before upload.
 - **Channel organizing.** Drag channels, categories, sub-channels and direct messages into place. Arrange mode keeps an order of your own. The organize windows have group order, a sort mode per group, tags with suggestions and a sub-channel view on double-click. Names sort in the browser's order.
+- **Games.** The games button lists the games your server offers. Each opens in its own window, posts scores and shows as your activity while you play.
+- **Activity from other apps.** Games and music players that support rich presence show as your activity. Turn it on under Settings → Profile & activity; Haven asks once per server. The switches for games and music appear under Share my activity.
+- **Member list and profile cards.** Rows show what people are playing or listening to, birthdays, custom status and role icons. Song progress moves while a card is open. Role dots appear when chosen in Appearance. Gradient and shimmering role names animate.
 - **Server bar.** Drag servers into any order, this one included. The order syncs with your account.
 - **Emoji, sticker and sound uploads.** Bulk uploads send several files together, skip files over the size limit and report how many arrived.
 - **Sign-in page.** Login, registration, account recovery, two-step codes, forced password changes, ban appeals and guest access use the web client's layout, themes and language picker. Invites, robot checks, single sign-on, linked servers, avatar upload, terms and server branding are included.
@@ -24,6 +27,8 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 
 ### Speed, calls and fixes
 
+- Redraw animated names only when their next step is due.
+- Shortened text backs up a word when the dots don't fit. Escape clears the member search and the × keeps the cursor in the box.
 - Honor the server's relay-only setting when joining or reconnecting a call. Keep direct addresses out of relay offers and answers. Support UDP TURN endpoints from lists and reject unsupported relay-only configurations.
 - Revalidate cached page, language and layout files at launch. Load management data when Admin opens and cancel pending management requests when switching servers.
 - Include the theme color probe in the first render and make room for account names beside the sidebar buttons.

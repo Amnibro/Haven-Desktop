@@ -619,7 +619,7 @@ box(s style::Style, x real, y real, w real, h real, bt real, br real, bb real, b
 	if s.vis == 1 || w <= 0.0 && h <= 0.0 && s.outw <= 0.0: return
 	r := radii(s, w, h)
 	shadows(s, x, y, w, h, r, false, bt, br, bb, bl, ctx)
-	if s.tclip == 1: TGAT = s.layers + 1; TGX = x; TGY = y; TGW = w; TGH = h
+	if s.tclip == 1: TGAT = if s.tgrad < 0 { -s.tgrad } else { s.layers + 1 }; TGL = s.layers + 1; TGX = x; TGY = y; TGW = w; TGH = h
 	else if s.tclip == 2:
 		k := inset4(r, bt, br, bb, bl)
 		fill(x + bl, y + bt, w - bl - br, h - bt - bb, k, s.bg, ctx)
@@ -708,24 +708,28 @@ blend(a u32, b u32, f real) u32:
 	for q 4: m[q] = (value::chan(a, q) as real) + ((value::chan(b, q) as real) - (value::chan(a, q) as real)) * f + 0.5
 	value::rgba(m[0] as int, m[1] as int, m[2] as int, m[3] as int)
 TGAT ~= 0 as i32
+TGL ~= 0 as i32
 TGX ~= 0.0
 TGY ~= 0.0
 TGW ~= 0.0
 TGH ~= 0.0
 gradrun(ch int, s style::Style, src const byte[:], x real, base real, ctx int) real:
-	L := style::LAYERS[s.tgrad - 1]
+	hot := TGAT == s.tgrad; L := style::LAYERS[(if hot { TGL } else { s.tgrad }) - 1]
 	k := min(L.n as int, 32)
-	if L.kind != 1 || k <= 0 || TGAT != s.tgrad: return textrun(ch, s.fsize, src, x, base, if k > 0 { style::STOPS[L.at].color } else { s.color }, s.ls, ctx)
+	if L.kind != 1 || k <= 0 || !hot: return textrun(ch, s.fsize, src, x, base, if k > 0 { style::STOPS[L.at].color } else { s.color }, s.ls, ctx)
 	a := L.angle * 3.14159265358979 / 180.0
 	dx := sin(a); dy := -cos(a)
-	len := max(abs(TGW * dx) + abs(TGH * dy), 1.0)
+	lw := max(if L.size == 3 && L.sx.k != value::AUTO { value::solve(L.sx, TGW) } else { TGW }, 1.0); lh := max(if L.size == 3 && L.sy.k != value::AUTO { value::solve(L.sy, TGH) } else { TGH }, 1.0)
+	left := TGX + value::solve(L.posx, TGW - lw); down := TGY + value::solve(L.posy, TGH - lh); wraps := abs(lw - TGW) > 0.5 && (L.repeat == 0 || L.repeat == 2)
+	len := max(abs(lw * dx) + abs(lh * dy), 1.0)
 	pos real[32] ~= [0.0; 32]
 	col u32[32] ~= [0; 32]
 	stops(L.at as int, k, len, pos, col)
 	w := font::run(ch, s.fsize, src).width + (if s.ls != 0.0 { s.ls * countchars(src) } else { 0.0 })
 	at ~= floor(x * S) - 3.0
 	while at < (x + w) * S + 3.0:
-		t := (((at + 1.5) / S - TGX - TGW * 0.5) * dx + (base - s.fsize * 0.35 - TGY - TGH * 0.5) * dy) / len + 0.5
+		u := (at + 1.5) / S - left; v := if wraps { u - floor(u / lw) as real * lw } else { u }
+		t := ((v - lw * 0.5) * dx + (base - s.fsize * 0.35 - down - lh * 0.5) * dy) / len + 0.5
 		i ~= 1
 		while i < k - 1 && t > pos[i]: i += 1
 		j := min(i, k - 1); p := max(j - 1, 0)

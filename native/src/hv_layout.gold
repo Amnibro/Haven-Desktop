@@ -841,10 +841,11 @@ ellipsize(it Item&, s style::Style, room real):
 	for i it.a..e: TXT.push(TXT[i])
 	TXT.append("…")
 	it.a = at; it.b = TXT.len; it.w = measure(s, at, TXT.len) as f32
+span(it Item) real: if it.kind == 3 { (BOXES[it.box].w + BOXES[it.box].ml + BOXES[it.box].mr) as real } else { it.w as real }
 shorten(b int, base int, from int, to int, y real, cw real, first bool) real:
 	q ~= to - 1; before ~= 0.0; used ~= 0.0
 	while q > from && IT[q].kind != 1: q -= 1
-	for k from..q: before += if IT[k].kind == 3 { (BOXES[IT[k].box].w + BOXES[IT[k].box].ml + BOXES[IT[k].box].mr) as real } else { IT[k].w as real }
+	for k from..q: before += span(IT[k])
 	if IT[q].kind == 1: ellipsize(IT[q], st(IT[q].box), cw - before)
 	finishline(b, base, from, q + 1, y, cw, first, true, false, used)
 	used
@@ -902,11 +903,12 @@ finishline(owner int, base int, from int, to int, y real, avail real, first bool
 	if clip && s.tover == 1 && w > avail + 0.5:
 		room ~= avail; i ~= from
 		while i < end:
-			let it .= IT[i]
-			iw := if it.kind == 3 { BOXES[it.box].w + BOXES[it.box].ml + BOXES[it.box].mr } else { it.w }
+			iw := span(IT[i])
 			if iw > room:
-				if it.kind == 1 || it.kind == 2:
-					ellipsize(it, st(it.box), room)
+				if IT[i].kind == 1 || IT[i].kind == 2:
+					dots := font::width(chain(st(IT[i].box)), st(IT[i].box).fsize, "…")
+					while room < dots && i > from && IT[i - 1].kind != 3: i -= 1; room += span(IT[i])
+					ellipsize(IT[i], st(IT[i].box), room)
 					end = i + 1
 				else: end = i
 				break

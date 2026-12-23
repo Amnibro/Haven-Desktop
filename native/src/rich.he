@@ -1,0 +1,361 @@
+namespace rich
+use core
+use page
+use hv_dom
+use app
+use vfmt
+use dstr
+use proc
+use ctl
+use json
+use os
+use ffi
+use net.http
+use net.sio
+use net.sock
+extern "libc.so.6?" {
+	r_socket(d i32, t i32, p i32) i32 = "socket";
+	r_bind(fd i32, a uint, l u32) i32 = "bind";
+	r_listen(fd i32, n i32) i32 = "listen";
+	r_connect(fd i32, a uint, l u32) i32 = "connect";
+	r_unlink(p uint) i32 = "unlink";
+}
+extern "kernel32.dll?" {
+	n_create(name uint, open u32, mode u32, most u32, ob u32, ib u32, wait u32, sec uint) int = "CreateNamedPipeA";
+	n_connect(h int, ov uint) i32 = "ConnectNamedPipe";
+	n_part(h int) i32 = "DisconnectNamedPipe";
+	n_read(h int, b uint, n u32, got uint, ov uint) i32 = "ReadFile";
+	n_write(h int, b uint, n u32, put uint, ov uint) i32 = "WriteFile";
+	n_close(h int) i32 = "CloseHandle";
+	n_error() u32 = "GetLastError";
+	n_open(want u32, keep i32, pid u32) int = "OpenProcess";
+	n_image(h int, how u32, b uint, n uint) i32 = "QueryFullProcessImageNameA";
+}
+struct Client { h int = -1, buf byte[>..] = [], ready bool = false, cid byte[>..] = [], pid int = 0, name byte[>..] = [], play byte[>..] = [], hear byte[>..] = [], at int = 0 }
+struct Watch { base byte[>..] = [], live bool = false, last byte[>..] = [], sent real = 0.0, due real = 0.0, again real = 0.0 }
+CL Client[>..] ~= []
+WS Watch[>..] ~= []
+YES byte[>..][>..] ~= []
+LOADED ~= false
+DOOR ~= -1
+SPOT byte[>..] ~= []
+NOW byte[>..] ~= []
+TURN ~= 0
+RETRY real ~= 0.0
+POLL real ~= 0.0
+PAINTED ~= -1
+MAXFRAME := 65536
+file() byte[>..]: str(app::dir()[..], "/app-activity")
+load():
+	if LOADED: return
+	LOADED = true
+	b byte[>..] ~= []
+	if !read_file(file()[..], b): return
+	for ln split(b[..], '\n'): if ln.len > 0 && YES.len < 200: YES.push(vfmt::cp(ln))
+allowed(base const byte[:]) bool:
+	load()
+	for i YES.len: if YES[i][..] == base: return true
+	false
+allow(base const byte[:], on bool):
+	load()
+	keep byte[>..][>..] ~= []
+	o byte[>..] ~= []
+	for i YES.len: if YES[i][..] != base: keep.push(vfmt::cp(YES[i][..]))
+	if on: keep.push(vfmt::cp(base))
+	for i keep.len: o.append(str(keep[i][..], "\n")[..])
+	YES = keep
+	make_dir(app::dir()[..])
+	write_file_atomic(file()[..], o[..])
+	RETRY = 0.0
+hostof(base const byte[:]) byte[>..]:
+	at := find(base, "://")
+	str(if at < 0 { base } else { base[at + 3..base.len] })
+hidden(c int) bool: c < 32 || (c >= 0x7F && c < 0xA0) || c == 0xAD || (c >= 0x600 && c <= 0x605) || c == 0x61C || c == 0x6DD || c == 0x70F || c == 0x180E || (c >= 0x200B && c <= 0x200F) || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || (c >= 0xD800 && c <= 0xF8FF) || c == 0xFEFF || (c >= 0xFFF0 && c <= 0xFFFB) || c >= 0xE0000
+blank(c int) bool: c == 32 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F || c == 0x205F || c == 0x3000
+plain(t const byte[:], most int) byte[>..]:
+	o byte[>..] ~= []
+	gap ~= false
+	n ~= 0
+	i ~= 0
+	while i < t.len:
+		w := utf8_cont(t, i)
+		c ~= t[i] as int
+		if w > 1:
+			c = c & (0x7F >> w)
+			for k 1..w: c = c << 6 | (t[i + k] as int) & 0x3F
+		i += w
+		if hidden(c) || blank(c): gap = n > 0
+		else:
+			if gap && n < most: o.push(' '); n += 1
+			gap = false
+			if n < most: o.append(t[i - w..i]); n += if c > 0xFFFF { 2 } else { 1 }
+	str(vfmt::trim(o[..]))
+low(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i t.len: o.push(if t[i] >= 'A' && t[i] <= 'Z' { t[i] + 32 } else { t[i] })
+	o
+program(raw const byte[:]) byte[>..]:
+	from ~= 0
+	for i raw.len: if raw[i] == '/' || raw[i] == '\\': from = i + 1
+	nm ~= plain(raw[from..raw.len], 60)
+	small := low(nm[..])
+	for e [".exe", ".appimage", ".bin", ".x86_64"]:
+		if small.len >= e.len && small[small.len - e.len..small.len] == e:
+			nm.resize(nm.len - e.len, 0)
+			break
+	lone := low(nm[..])
+	if find("|java|javaw|python|python3|pythonw|node|electron|wine|wine64|wine-preloader|wine64-preloader|wineserver|bash|sh|cmd|powershell|pwsh|dotnet|mono|steam|proton|bwrap|flatpak|systemd|", str("|", lone[..], "|")[..]) >= 0: nm.clear()
+	nm
+lookup(pid int) byte[>..]:
+	k := os_kind()
+	if k == 2:
+		h := n_open(0x1000 as u32, 0, pid as u32)
+		if h == 0: return str("")
+		b byte[>..] ~= []; b.resize(1024, 0)
+		n byte[>..] ~= []; n.resize(4, 0); n[1] = 4
+		ok := n_image(h, 0 as u32, ffi::ptr(b[..]), ffi::ptr(n[..])) != 0
+		n_close(h)
+		return str(if ok { b[0..min(b.len, le(n[..], 0))] } else { "" })
+	if k == 1:
+		r := proc::capture_simple(["/bin/ps", "-p", str(pid)[..], "-o", "comm="], 700)
+		return str(vfmt::trim(r.stdout[..]))
+	if pid < 100: return str("")
+	b byte[>..] ~= []
+	if read_file(str("/proc/", pid, "/comm")[..], b) { str(vfmt::trim(b[..])) } else { str("") }
+named(c Client&, pid int) byte[>..]:
+	if pid > 0 && pid <= 0x7FFFFFFF && c.pid != pid:
+		found := lookup(pid)
+		c.pid = pid
+		c.name = program(found[..])
+	str(c.name[..])
+millis(v real) int: if v <= 0.0 { 0 } else if v < 100000000000.0 { (v * 1000.0) as int } else { v as int }
+stamp(d json::Doc&, n int, k const byte[:]) int:
+	t := core::gs(d, n, k)
+	v, ok := parse_int(t[..])
+	millis(if ok { v as real } else { core::gr(d, n, k) })
+shown(name const byte[:], details const byte[:], from int, dur int, app const byte[:]) byte[>..]: str("{\"name\":", core::jq(name)[..], ",\"details\":", core::jq(details)[..], ",\"startedAt\":", from, ",\"duration\":", dur, ",\"app\":", core::jq(app)[..], "}")
+heard(c Client&, d json::Doc&, raw int, title const byte[:]) byte[>..]:
+	c.play.clear(); c.hear.clear()
+	own := plain(core::gs(d, raw, "name")[..], 60)
+	app := if own.len > 0 { own } else { plain(title, 60) }
+	details := plain(core::gs(d, raw, "details")[..], 120)
+	state := plain(core::gs(d, raw, "state")[..], 120)
+	stamps := json::member(d, raw, "timestamps")
+	now := (time() * 1000.0) as int
+	first := stamp(d, stamps, "start")
+	from := if first <= 0 || first > now || first < now - 604800000 { now } else { first }
+	end := stamp(d, stamps, "end")
+	dur := if end > from && end - from <= 86400000 { end - from } else { 0 }
+	if core::gi(d, raw, "type") == 2 && details.len > 0: c.hear = shown(details[..], state[..], from, dur, app[..])
+	else if app.len > 0:
+		both := plain(str(details[..], if details.len > 0 && state.len > 0 { " · " } else { "" }, state[..])[..], 120)
+		c.play = shown(app[..], both[..], from, 0, app[..])
+	else if details.len > 0: c.play = shown(details[..], state[..], from, 0, "")
+	else if state.len > 0: c.play = shown(state[..], "", from, 0, "")
+	app
+publish():
+	p ~= -1; l ~= -1
+	for i CL.len:
+		if CL[i].play.len > 0 && (p < 0 || CL[i].at > CL[p].at): p = i
+		if CL[i].hear.len > 0 && (l < 0 || CL[i].at > CL[l].at): l = i
+	NOW = if p < 0 && l < 0 { str("") } else { str("{\"playing\":", if p >= 0 { CL[p].play[..] } else { "null" }, ",\"listening\":", if l >= 0 { CL[l].hear[..] } else { "null" }, "}") }
+le(b const byte[:], at int) int: (b[at] as int) | (b[at + 1] as int) << 8 | (b[at + 2] as int) << 16 | (b[at + 3] as int) << 24
+frame(op int, body const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for v [op, body.len]: for k 4: o.push(((v >> (8 * k)) & 255) as byte)
+	o.append(body)
+	o
+write(h int, data const byte[:]) bool:
+	if os_kind() != 2: return net::send(h, data) == data.len
+	n byte[>..] ~= []; n.resize(4, 0)
+	n_write(h, ffi::ptr(data), data.len as u32, ffi::ptr(n[..]), 0 as uint) != 0
+read(h int, into byte[:]) int:
+	if os_kind() != 2: return net::recv_into(h, into)
+	n byte[>..] ~= []; n.resize(4, 0)
+	if n_read(h, ffi::ptr(into), into.len as u32, ffi::ptr(n[..]), 0 as uint) != 0: return le(n[..], 0)
+	if n_error() as int == 232 { net::AGAIN } else { 0 }
+hang(h int):
+	if h < 0: return
+	if os_kind() == 2: n_part(h); n_close(h)
+	else: net::close(h)
+answer(c Client&, op int, body const byte[:]) bool:
+	out := frame(op, body)
+	write(c.h, out[..])
+digits(t const byte[:]) bool:
+	for i t.len: if t[i] < '0' || t[i] > '9': return false
+	t.len > 0 && t.len <= 32
+idof(d json::Doc&, root int) byte[>..]:
+	t := core::gs(d, root, "client_id")
+	if t.len > 0 { t } else { str(core::gi(d, root, "client_id")) }
+hello(c Client&, d json::Doc&, root int) bool:
+	id := idof(d, root)
+	if c.ready || !digits(id[..]) || (json::member(d, root, "v") >= 0 && core::gi(d, root, "v") != 1): return false
+	c.ready = true
+	c.cid = id
+	answer(c, 1, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\",\"nonce\":null,\"data\":{\"v\":1,\"config\":{\"cdn_host\":\"cdn.discordapp.com\",\"api_endpoint\":\"//discord.com/api\",\"environment\":\"production\"},\"user\":{\"id\":\"0\",\"username\":\"haven\",\"discriminator\":\"0\",\"global_name\":\"Haven\",\"avatar\":null,\"bot\":false,\"flags\":0,\"premium_type\":0}}}")
+request(c Client&, d json::Doc&, root int) bool:
+	if core::gs(d, root, "cmd")[..] != "SET_ACTIVITY": return true
+	args := json::member(d, root, "args")
+	at := json::member(d, args, "activity")
+	raw := if at >= 0 && json::kind(d, at) == json::K_OBJ { at } else { -1 }
+	TURN += 1
+	c.at = TURN
+	data ~= str("null")
+	if raw < 0: c.play.clear(); c.hear.clear()
+	else:
+		title := named(c, core::gi(d, args, "pid"))
+		app := heard(c, d, raw, title[..])
+		json::put_member(d, raw, "name", json::new_str(d, app[..]))
+		json::put_member(d, raw, "application_id", json::new_str(d, c.cid[..]))
+		json::put_member(d, raw, "type", json::new_int(d, core::gi(d, raw, "type")))
+		data.clear()
+		json::format_node(data, d, raw)
+	nonce byte[>..] ~= []
+	json::format_node(nonce, d, json::member(d, root, "nonce"))
+	publish()
+	answer(c, 1, str("{\"cmd\":\"SET_ACTIVITY\",\"evt\":null,\"nonce\":", nonce[..], ",\"data\":", data[..], "}")[..])
+one(c Client&, op int, body const byte[:]) bool:
+	if op == 2: return false
+	d json::Doc ~= json::Doc{}
+	root, bad := json::parse(body, d)
+	if root < 0: return false
+	if op == 3: return answer(c, 4, body)
+	if op == 0: return hello(c, d, root)
+	if op == 1 && c.ready: return request(c, d, root)
+	true
+feed(c Client&) bool:
+	while c.buf.len >= 8:
+		op := le(c.buf[..], 0)
+		n := le(c.buf[..], 4)
+		if op < 0 || op > 4 || n < 0 || n > MAXFRAME: return false
+		if c.buf.len < 8 + n: break
+		body := str(c.buf[8..8 + n])
+		rest := str(c.buf[8 + n..c.buf.len])
+		c.buf = rest
+		if !one(c, op, body[..]): return false
+	true
+talk(c Client&) bool:
+	b byte[>..] ~= []; b.resize(MAXFRAME, 0)
+	n := read(c.h, b[..])
+	if n == net::AGAIN || n == net::INTR: return true
+	if n <= 0: return false
+	c.buf.append(b[0..n])
+	feed(c)
+address(path const byte[:]) byte[>..]:
+	a byte[>..] ~= []
+	mac := os_kind() == 1
+	a.resize(if mac { 106 } else { 110 }, 0)
+	a[if mac { 1 } else { 0 }] = 1
+	if mac: a[0] = a.len as byte
+	for i min(path.len, a.len - 3): a[2 + i] = path[i]
+	a
+stream() int: if os_kind() == 1 { net::sk_prep(r_socket(1, 1, 0) as int) } else { r_socket(1, 526337, 0) as int }
+answers(a const byte[:]) bool:
+	h := stream()
+	if h < 0: return false
+	ok := r_connect(h as i32, ffi::ptr(a), a.len as u32) as int == 0
+	net::close(h)
+	ok
+pipe(first bool) int: n_create(ffi::ptr(SPOT[..]), (if first { 0x80003 } else { 3 }) as u32, 9 as u32, 10 as u32, 65536 as u32, 65536 as u32, 0 as u32, 0 as uint)
+folder() byte[>..]:
+	run := app::envs("XDG_RUNTIME_DIR")
+	if run.len > 0 && app::envs("FLATPAK_ID").len > 0:
+		box := str(run[..], "/app/com.discordapp.Discord/")
+		make_dir(str(run[..], "/app")[..]); make_dir(box[..])
+		return box
+	for k ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]:
+		v := app::envs(k)
+		if v.len > 0: return str(v[..], if v[v.len - 1] == '/' { "" } else { "/" })
+	str("/tmp/")
+open():
+	win := os_kind() == 2
+	dir := if win { str("\\\\?\\pipe\\") } else { folder() }
+	for i 10:
+		SPOT = str(dir[..], "discord-ipc-", i, if win { "\0" } else { "" })
+		if win:
+			h := pipe(true)
+			if h > 0: DOOR = h; return
+			continue
+		a := address(SPOT[..])
+		if answers(a[..]): continue
+		link := str(SPOT[..], "\0")
+		if file_exists(SPOT[..]) && r_unlink(ffi::ptr(link[..])) != 0: continue
+		h := stream()
+		if h < 0: continue
+		if r_bind(h as i32, ffi::ptr(a[..]), a.len as u32) as int == 0 && r_listen(h as i32, 10) as int == 0: DOOR = h; return
+		net::close(h)
+	SPOT.clear()
+stop():
+	for i CL.len: hang(CL[i].h)
+	CL.clear()
+	if DOOR >= 0:
+		hang(DOOR)
+		link := str(SPOT[..], "\0")
+		if os_kind() != 2: r_unlink(ffi::ptr(link[..]))
+	DOOR = -1
+	SPOT.clear()
+	publish()
+knock() int:
+	if os_kind() != 2: return net::accept(DOOR)
+	ok := n_connect(DOOR, 0 as uint) != 0
+	e := n_error() as int
+	if !ok && e == 232: n_part(DOOR)
+	if ok || e != 535: return -1
+	h := DOOR
+	DOOR = pipe(false)
+	h
+visit():
+	for i 7:
+		h := if DOOR >= 0 { knock() } else { -1 }
+		if h < 0: break
+		if CL.len >= 10: hang(h)
+		else: CL.push(Client{h: h})
+	gone ~= false
+	i ~= 0
+	while i < CL.len:
+		if talk(CL[i]): i += 1
+		else:
+			hang(CL[i].h)
+			remove_at(CL, i)
+			gone = true
+	if gone: publish()
+tell(s core::Srv&, w Watch&):
+	now := clock()
+	live := s.st == core::S_LIVE && s.ss.len > 0
+	want := if allowed(s.base[..]) { str(NOW[..]) } else { str("") }
+	if !live: w.live = false; w.last.clear(); w.due = 0.0; return
+	if !w.live: w.live = true; w.again = now + 60.0
+	if want[..] != w.last[..] && w.due == 0.0: w.due = if want.len > 0 { max(now, w.sent + 2.5) } else { now }
+	if w.due == 0.0 && want.len > 0 && now >= w.again: w.due = now
+	if w.due == 0.0 || now < w.due: return
+	w.due = 0.0; w.sent = now; w.again = now + 60.0
+	w.last = vfmt::cp(want[..])
+	net::sio_emit(s.ss[0], "set-app-activity", if want.len > 0 { want[..] } else { "{}" })
+paint(s core::Srv&):
+	row := page::el("desktop-app-activity-row")
+	box := page::el("desktop-app-activity")
+	if row == 0 || box == 0: return
+	page::setstyle(row, "display", "")
+	if allowed(s.base[..]): dom::setattr(box, "checked", "")
+	else: dom::unset(box, "checked")
+	dom::DIRTY = 1
+asked(s core::Srv&, box int):
+	if allowed(s.base[..]): allow(s.base[..], false); paint(s); return
+	host := hostof(s.base[..])
+	paint(s)
+	ctl::ask(82, 0, dstr::t("appActivity.ask.title")[..], str(dstr::t1("appActivity.ask.message", "host", host[..]), "\n\n", dstr::t("appActivity.ask.detail"))[..], dstr::t("appActivity.ask.confirm")[..], false)
+step(a app::App&):
+	now := clock()
+	if now - POLL < 0.1: return
+	POLL = now
+	if PAINTED != page::PAGES && a.srv.len > 0: PAINTED = page::PAGES; paint(a.srv[a.at])
+	any ~= false
+	for i a.srv.len: if allowed(a.srv[i].base[..]): any = true
+	if any && DOOR < 0 && now >= RETRY: RETRY = now + 70.0; open()
+	if !any && DOOR >= 0: stop()
+	if DOOR >= 0 || CL.len > 0: visit()
+	while WS.len < a.srv.len: WS.push(Watch{})
+	while WS.len > a.srv.len: WS.pop()
+	for i a.srv.len:
+		if WS[i].base[..] != a.srv[i].base[..]: WS[i] = Watch{base: vfmt::cp(a.srv[i].base[..])}
+		tell(a.srv[i], WS[i])

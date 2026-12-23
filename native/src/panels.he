@@ -33,6 +33,9 @@ RPLACE ~= false
 TOASTS int[>..] ~= []
 UNTIL real[>..] ~= []
 TPAGE ~= -1
+SAID byte[>..] ~= []
+DOING byte[>..] ~= []
+BEAT real ~= 0.0
 turned():
 	if TPAGE != page::PAGES: TPAGE = page::PAGES; TOASTS.clear(); UNTIL.clear()
 word(js const byte[:], k const byte[:]) byte[>..]:
@@ -80,7 +83,7 @@ tick(s core::Srv&):
 	if s.noted != NOTED:
 		NOTED = s.noted
 		toast(s.note[..], if s.nbad { "error" } else { "info" })
-	turned()
+	turned(); beat()
 	k ~= TOASTS.len
 	while k > 0:
 		k -= 1
@@ -166,10 +169,7 @@ profile(s core::Srv&):
 	initial := vmsg::initial(user[..])
 	picture := core::gs(d, root, "avatar")
 	avatar := if picture.len > 0 { str("<img style=\"cursor:zoom-in\" class=\"profile-popup-avatar avatar-", vfmt::e(shape[..])[..], "\" src=\"", vfmt::e(picture[..])[..], "\" alt=\"", vfmt::e(initial[..])[..], "\">") } else { str("<div class=\"profile-popup-avatar profile-popup-avatar-fallback avatar-", vfmt::e(shape[..])[..], "\" style=\"background-color:", color, "\">", vfmt::e(initial[..])[..], "</div>") }
-	online := !(json::member(d, root, "online") >= 0 && !core::gb(d, root, "online"))
-	status := core::gs(d, root, "status")
-	dot := if !online { "offline" } else if status[..] == "dnd" { "dnd" } else if status[..] == "away" { "away" } else if status[..] == "invisible" { "invisible" } else { "" }
-	label := page::tr(if dot.len == 0 { "app.profile.online" } else if dot == "dnd" { "app.profile.dnd" } else if dot == "away" { "app.profile.away" } else if dot == "invisible" { "app.profile.invisible" } else { "app.profile.offline" })
+	label byte[>..] ~= []; dot := presence(d, root, label)
 	roles byte[>..] ~= []
 	c ~= core::kids(d, json::member(d, root, "roles"))
 	while c >= 0:
@@ -200,7 +200,7 @@ profile(s core::Srv&):
 	banner := core::gs(d, root, "bannerColor")
 	picturebar := core::gs(d, root, "banner")
 	paint := str("--profile-banner:", vmsg::safecolor(banner[..], color)[..], if picturebar.len > 0 { str(";background-image:url('", picturebar[..], "');background-size:cover;background-position:center") } else { str("") })
-	o := str("<div class=\"profile-popup-banner", if picturebar.len > 0 { " has-banner-image" } else { "" }, "\" data-banner=\"", vfmt::e(picturebar[..]), "\" style=\"", vfmt::e(paint[..])[..], "\"><button class=\"profile-popup-close\" title=\"", vfmt::e(page::tr("modals.common.close")[..])[..], "\">&times;</button></div><div class=\"profile-popup-avatar-wrapper\">", mx::rim(d, root, avatar[..], false)[..], "<span class=\"profile-popup-status-dot ", dot, "\" title=\"", vfmt::e(label[..])[..], "\"></span></div><div class=\"profile-popup-body\"><div class=\"profile-popup-names\">", pcard::nickname(s, PROFILE, user[..], mine)[..], "<span class=\"profile-popup-displayname\">", pcard::mark(core::gs(d, root, "birthday")[..]), vfmt::e((if display_name.len > 0 { copy(display_name) } else { copy(user) })[..])[..], "</span><span class=\"profile-popup-username\">@", vfmt::e(user[..])[..], "</span></div>", pcard::past(d, root)[..], "<div id=\"profile-popup-status-slot\">", if text.len > 0 { str("<div class=\"profile-popup-status-text\">", vfmt::e(text[..])[..], "</div>") } else { str("") }, "</div>", about[..], pcard::links(d, root)[..], "<div class=\"profile-popup-divider\"></div><div id=\"profile-popup-activity-slot\">", pcard::activity(d, root)[..], "</div>", if roles.len > 0 { str("<div class=\"profile-popup-section-label\">", vfmt::e(page::tr("users.profile_roles_label")[..])[..], "</div><div class=\"profile-popup-roles\">", roles[..], "</div>") } else { str("") }, pcard::badges(d, root)[..], joined[..], "<div class=\"profile-popup-actions\">", actions[..], "</div></div>")
+	o := str("<div class=\"profile-popup-banner", if picturebar.len > 0 { " has-banner-image" } else { "" }, "\" data-banner=\"", vfmt::e(picturebar[..]), "\" style=\"", vfmt::e(paint[..])[..], "\"><button class=\"profile-popup-close\" title=\"", vfmt::e(page::tr("modals.common.close")[..])[..], "\">&times;</button></div><div class=\"profile-popup-avatar-wrapper\">", mx::rim(d, root, avatar[..], false)[..], "<span class=\"profile-popup-status-dot ", dot, "\" title=\"", vfmt::e(label[..])[..], "\"></span></div><div class=\"profile-popup-body\"><div class=\"profile-popup-names\">", pcard::nickname(s, PROFILE, user[..], mine)[..], "<span class=\"profile-popup-displayname\">", pcard::mark(core::gs(d, root, "birthday")[..]), vfmt::e((if display_name.len > 0 { copy(display_name) } else { copy(user) })[..])[..], "</span><span class=\"profile-popup-username\">@", vfmt::e(user[..])[..], "</span></div>", pcard::past(d, root)[..], "<div id=\"profile-popup-status-slot\">", quip(text[..])[..], "</div>", about[..], pcard::links(d, root)[..], "<div class=\"profile-popup-divider\"></div><div id=\"profile-popup-activity-slot\">", pcard::activity(d, root)[..], "</div>", if roles.len > 0 { str("<div class=\"profile-popup-section-label\">", vfmt::e(page::tr("users.profile_roles_label")[..])[..], "</div><div class=\"profile-popup-roles\">", roles[..], "</div>") } else { str("") }, pcard::badges(d, root)[..], joined[..], "<div class=\"profile-popup-actions\">", actions[..], "</div></div>")
 	keep := dom::DIRTY
 	CARD = dom::element("div")
 	dom::setattr(CARD, "id", "profile-popup")
@@ -211,6 +211,7 @@ profile(s core::Srv&):
 	dom::setattr(CARD, "style", look[..])
 	dom::before(view::body(), CARD, 0)
 	dom::DIRTY = keep
+	SAID = copy(text); DOING = core::node(d, json::member(d, root, "activity")); BEAT = 0.0
 	PLACE = true
 	if show_card(CARD, o[..]): place()
 move_card(node int, left int, top int):
@@ -332,4 +333,28 @@ rpeek(hot int):
 	if b == 0 || RCARD != 0 || clock() - RHAT < 0.25: return
 	ropen(b)
 sync(s core::Srv&):
-	profile(s)
+	profile(s); live(s)
+presence(d json::Doc&, root int, label byte[>..]&) const byte[:]:
+	status := core::gs(d, root, "status")
+	dot := if json::member(d, root, "online") >= 0 && !core::gb(d, root, "online") { "offline" } else if status[..] == "dnd" { "dnd" } else if status[..] == "away" { "away" } else if status[..] == "invisible" { "invisible" } else { "" }
+	label = page::tr(if dot.len == 0 { "app.profile.online" } else if dot == "dnd" { "app.profile.dnd" } else if dot == "away" { "app.profile.away" } else if dot == "invisible" { "app.profile.invisible" } else { "app.profile.offline" })
+	dot
+quip(text const byte[:]) byte[>..]: if text.len > 0 { str("<div class=\"profile-popup-status-text\">", vfmt::e(text)[..], "</div>") } else { str("") }
+live(s core::Srv&):
+	k := if CARD == 0 || PROFILE == 0 { -1 } else { vmsg::member(s, PROFILE) }
+	if k < 0: return
+	d json::Doc ~= json::Doc{}; r, e := json::parse(s.users[k].js[..], d)
+	label byte[>..] ~= []; dot := presence(d, r, label); n := dom::firstcls(CARD, "profile-popup-status-dot")
+	if n != 0: page::attr(n, "class", str("profile-popup-status-dot ", dot)[..]); page::attr(n, "title", label[..])
+	text := core::gs(d, r, "statusText"); act := core::node(d, json::member(d, r, "activity"))
+	if text[..] != SAID[..]: SAID = copy(text); page::fill(page::el("profile-popup-status-slot"), quip(text[..])[..])
+	if act[..] != DOING[..]: DOING = copy(act); page::fill(page::el("profile-popup-activity-slot"), pcard::activity(d, r)[..]); BEAT = 0.0
+beat():
+	if CARD == 0 || clock() < BEAT: return
+	BEAT = clock() + 1.0
+	bar := dom::firstcls(CARD, "profile-activity-progress")
+	if bar == 0 || dom::attrv(bar, "data-paused") == "1": return
+	from, fo := parse_int(dom::attrv(bar, "data-started")); dur, du := parse_int(dom::attrv(bar, "data-duration"))
+	if !fo || !du || dur <= 0: return
+	gone := min(dur, max(0, (time() * 1000.0) as int - from)); p := gone * 1000 / dur; pct := str(p / 10, ".", p % 10, "%")
+	page::setstyle(dom::firstcls(bar, "pap-fill"), "width", pct[..]); page::setstyle(dom::firstcls(bar, "pap-dot"), "left", pct[..]); page::text(dom::firstcls(bar, "pap-elapsed"), pcard::clockt(gone)[..])

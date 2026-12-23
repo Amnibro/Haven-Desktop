@@ -50,6 +50,8 @@ Signed-out screens take the `ctl::front` path, which hands the frame to `gate`.
 
 Floating panels attach to `page::trunk()` (the `<body>` node) so they inherit theme colors.
 
+Endless animations redraw on their next visible step. `hv_anim` reports that moment and `page::render` waits for it.
+
 Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the center of the box and `shaders/hv.vert` applies it, so a warped border draws the same anywhere in the window.
 
 ## Network and security
@@ -69,13 +71,14 @@ Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the ce
 | Area | Modules |
 | --- | --- |
 | Shell | `app` (servers, files, pickers on disk), `ctl` (input to action), `shell` (tray, badge, single instance), `dtop` (desktop settings, updater), `dsk` (menu bar, inspector), `rail` (server bar), `nav`, `qsw` |
-| Signed out | `gate` and `eyes` (password reveal): welcome, sign in, register, recovery, two-step codes, invites, captcha, single sign-on, linked servers, bans, terms. `brw` runs a browser window for steps that need one. `wiz` is the first-run setup |
+| Signed out | `gate` and `eyes` (password reveal): welcome, sign in, register, recovery, two-step codes, invites, captcha, single sign-on, linked servers, bans, terms. `brw` runs a Chrome app window for steps that need one and for games. `wiz` is the first-run setup |
 | Channel | `view` (header, list, history), `vmsg`, `vfmt` and `npv` (message markup and previews), `evt` (joins, bans, timeouts, pins), `mx`, `mdef`, `tstamp`, `lprev`, `lbox`, `pics`, `gal`, `tagp`, `srch`, `mvm`, `rcpt`, `pinp` (pins), `xlat` |
 | Composer | `suggest`, `pickers` (emoji and stickers), `gifs`, `rpick`, `mtools`, `vrec`, `colorpop`, `dlist`, `selpop` |
 | Threads and forums | `thr`, `thn`, `frm` |
 | Direct messages | `dmm`, `dmpip` and `pipbox` (pop-out window), `calls` |
 | Special channels | `cview` (calendar, bracket), `avail`, `dcv` (documents), `cty` (channel types) |
 | Voice | `vcui`, `tiles`, `musui`, `sbx` (soundboard), `snd` |
+| Activity | `games` (server's game list, one Chrome window per game, scores), `rich` (listens for rich presence from other apps). Both stop with the app |
 | People | `usr`, `pcard`, `prof`, `avt`, `pers`, `bdg`, `ugrp`, `panels` |
 | Settings | `sett`, `sdat`, `look`, `ntf`, `tzm`, `locp` (language picker), `acct`, `modm`, `thm` and `thc` (themes), `ptheme`, `fx`, `fxp` |
 | Channel management | `org` (manage and organize windows), `chord`, `dnd`, `chm`, `cfn`, `cmenu`, `ssrv`, `ivl`, `packs` |
@@ -92,6 +95,12 @@ A feature module usually has the same shape: `click(s, node)` returns true when 
 3. Encrypted conversations seal text and files in `core` through `e2e` or `grp` first.
 4. GIFs and stickers use the same reply target as text: `core::say` in a channel, `thr::post_reply` in a thread, `dmpip::quick` in a pop-out. The bar closes after the send.
 5. The server's echo adds the message. `core::caught` marks what has been read.
+
+## Showing activity
+
+1. `games::step` reports a game opened from Haven. `rich::step` accepts local connections on `discord-ipc-0` to `9`, answers the handshake and keeps the newest activity per app.
+2. `rich` asks once per server (`ctl::ask` 82) and stores allowed servers in `app-activity`. It sends names, details and times as `set-app-activity`, at most every 2.5 seconds.
+3. The server applies the member's sharing switches and broadcasts the result. `core::doing` reads it for the rows in `view` and the card in `panels` and `pcard`.
 
 ## Uploading pictures and sounds
 
@@ -112,6 +121,7 @@ The data folder is `~/.config/haven-native` on Linux, `~/Library/Application Sup
 | `e2e-*.json` | Encryption keys per account |
 | `cert_pins.json` | Accepted certificates for self-hosted servers |
 | `gif.favs` | Favorite GIFs |
+| `app-activity` | Servers allowed to show activity from other apps |
 | `web-cache/`, `cache/` | Page files and pictures, safe to delete |
 
 Tokens and keys stay out of logs, commits and bug reports.

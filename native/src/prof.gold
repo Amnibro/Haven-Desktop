@@ -23,15 +23,14 @@ use thm
 use look
 use rail
 use crop
-use proc
+use rich
 use mdef
 use avt
+use sdat
 RMEMQ ~= -1
 PERSQ ~= -1
 DONR net::Http[>..] ~= []
 DONS byte[>..] ~= []
-ACT_AT ~= 0.0
-LAST_ACT byte[>..] ~= []
 show(id const byte[:], on bool, d const byte[:] = ""):
 	n := page::el(id)
 	if n != 0: page::setstyle(n, "display", if on { d } else { "none" })
@@ -103,57 +102,6 @@ donors(sort const byte[:]):
 open_donors(s core::Srv&):
 	modal::open("donors-modal")
 	if DONS.len == 0: ask(DONR, s, "GET", "/api/donors")
-FLR net::Http[>..] ~= []
-FLKIND ~= 0
-FLAT real ~= 0.0
-FLALL ~= false
-FLOFF byte[>..] ~= []
-gamelist() const byte[:]: "flappy|🚢|Shippy Container|/games/arcade/index.html?game=shippy|flappy|\narcade-pool|🎱|Pool|/games/arcade/index.html?game=pool|arcade_pool|\narcade-minigolf|⛳|Minigolf|/games/arcade/index.html?game=minigolf|arcade_minigolf|\nearthborne|🌍|Earthborne|/games/earthborne/index.html|earthborne|\nflight|✈️|Flight|/games/flash.html?swf=/games/roms/flight-759879f9.swf&title=Flight|flight|flight-759879f9.swf\nlearn-to-fly-3|🐧|Learn to Fly 3|/games/flash.html?swf=/games/roms/learn-to-fly-3.swf&title=Learn%20to%20Fly%203|learn_to_fly|learn-to-fly-3.swf\nbubble-tanks-3|🫧|Bubble Tanks 3|/games/flash.html?swf=/games/roms/Bubble%20Tanks%203.swf&title=Bubble%20Tanks%203|bubble_tanks|Bubble Tanks 3.swf\ntanks|🪖|Tanks|/games/flash.html?swf=/games/roms/tanks.swf&title=Tanks|tanks|tanks.swf\nsuper-smash-flash-2|⚔️|Super Smash Flash 2|/games/flash.html?swf=/games/roms/SuperSmash.swf&title=Super%20Smash%20Flash%202|super_smash|SuperSmash.swf\nio-games|🌐|.io Games|/games/io-games.html|io_games|"
-games(s core::Srv&):
-	g := page::el("activities-grid")
-	if g == 0: return
-	o byte[>..] ~= []
-	if !FLALL: o.append(str("<div class=\"flash-install-banner\"><span>🎮 ", vfmt::e(page::tr("context.flash_not_installed")[..])[..], "</span>", if thm::admin(s) { str("<button class=\"btn-sm btn-accent\" id=\"install-flash-btn\"", if FLKIND >= 2 { " disabled" } else { "" }, ">", vfmt::e(page::tr(if FLKIND >= 2 { "context.flash_downloading" } else { "context.flash_download_btn" })[..])[..], "</button>") } else { str("<span class=\"flash-install-note\">", vfmt::e(page::tr("context.flash_ask_admin")[..])[..], "</span>") }, "</div>")[..])
-	for item split(gamelist(), '\n'):
-		rom := look::fld(item, 5)
-		off := rom.len > 0 && find(FLOFF[..], str(rom, "\n")[..]) >= 0
-		o.append(str("<div class=\"activity-card", if off { " activity-card-disabled" } else { "" }, "\" data-game-id=\"", look::fld(item, 0), "\"><div class=\"activity-card-icon\">", look::fld(item, 1), "</div><div class=\"activity-card-name\">", look::fld(item, 2), "</div><div class=\"activity-card-desc\">", vfmt::e(page::tr(str("activities_registry.", look::fld(item, 4))[..])[..])[..], if off { str("<br><em style=\"color:var(--text-muted)\">", vfmt::e(page::tr("context.flash_not_installed_label")[..])[..], "</em>") } else { str("") }, "</div></div>")[..])
-	page::fill(g, o[..])
-	dom::DIRTY = 1
-flash(s core::Srv&, body const byte[:]):
-	d json::Doc ~= json::Doc{}
-	r, e := json::parse(body, d)
-	if FLKIND == 1:
-		FLOFF.clear()
-		FLALL = r >= 0 && core::gb(d, r, "allInstalled")
-		k ~= if r >= 0 { core::kids(d, json::member(d, r, "roms")) } else { -1 }
-		while k >= 0:
-			if !core::gb(d, k, "installed"): FLOFF.append(core::gs(d, k, "file")[..]); FLOFF.push('\n')
-			k = d.nodes[k].next
-		FLKIND = 0
-		games(s)
-		return
-	fault := if r >= 0 { core::gs(d, r, "error") } else { str("The server did not answer.") }
-	if r < 0 || fault.len > 0: FLKIND = 0; panels::toast(fault[..], "error"); games(s); return
-	if core::gb(d, r, "running"): FLKIND = 3; FLAT = clock() + 3.0; return
-	done ~= 0; had ~= 0; bad ~= 0
-	why byte[>..] ~= []
-	k ~= core::kids(d, json::member(d, r, "results"))
-	while k >= 0:
-		st := core::gs(d, k, "status")
-		done += if st[..] == "installed" { 1 } else { 0 }; had += if st[..] == "already-installed" { 1 } else { 0 }; bad += if st[..] == "error" { 1 } else { 0 }
-		if st[..] == "error" && why.len == 0: why = core::gs(d, k, "error")
-		k = d.nodes[k].next
-	msg ~= page::tr(if bad > 0 { "context.flash_install_failed" } else { "context.flash_install_result" })
-	msg = page::sub(msg[..], "installed", str(done)[..]); msg = page::sub(msg[..], "already", str(had)[..]); msg = page::sub(msg[..], "errors", str(bad)[..]); msg = page::sub(msg[..], "reason", why[..])
-	panels::toast(msg[..], if bad > 0 { "error" } else { "success" })
-	FLKIND = 1
-	ask(FLR, s, "GET", "/api/flash-rom-status")
-open_activities(s core::Srv&):
-	modal::open("activities-modal")
-	page::fill(page::el("activities-grid"), "")
-	FLKIND = 1
-	ask(FLR, s, "GET", "/api/flash-rom-status")
 save_oidc(s core::Srv&):
 	set_srv(s, "oidc_enabled", if checked("oidc-enabled") { "true" } else { "false" })
 	set_srv(s, "oidc_create_users", if checked("oidc-create-users") { "true" } else { "false" })
@@ -161,17 +109,6 @@ save_oidc(s core::Srv&):
 		k := find(pair, "=")
 		v := hin::value(page::el(pair[k + 1..pair.len]))
 		set_srv(s, pair[0..k], v[..])
-sync_activity(s core::Srv&):
-	if prefs::get(s, "ctl.desktop-app-activity", "0")[..] != "1" || os_kind() == 2: return
-	if os_kind() != 1 && !file_exists("/usr/bin/playerctl") && !file_exists("/usr/local/bin/playerctl"): return
-	if clock() - ACT_AT < 15.0: return
-	ACT_AT = clock()
-	pr := if os_kind() == 1 { proc::capture_simple(["osascript", "-e", "if application \"Spotify\" is running then tell application \"Spotify\" to if player state is playing then return \"Spotify: \" & name of current track\nif application \"Music\" is running then tell application \"Music\" to if player state is playing then return \"Music: \" & name of current track\nreturn \"\""], 150) } else { proc::capture_simple(["playerctl", "metadata", "--format", "{{playerName}}: {{title}}"], 150) }
-	cur := vfmt::trim(pr.stdout[..])
-	if cur == LAST_ACT[..]: return
-	LAST_ACT = vfmt::cp(cur)
-	if cur.len > 0: net::sio_emit(s.ss[0], "set-app-activity", str("{\"name\":", core::jq(cur)[..], ",\"type\":\"listening\"}")[..])
-	else: net::sio_emit(s.ss[0], "set-app-activity", "null")
 click(a app::App&, n int) bool:
 	if modal::named(n, "add-server-icon-input"):
 		if !a.pick: a.pickfor = 4; app::pick_file(a)
@@ -198,36 +135,15 @@ click_s(s core::Srv&, n int) bool:
 		return true
 	if modal::named(n, "post-role-menu-btn"): rtool::open(s); return true
 	if modal::named(n, "role-members-close-btn"): modal::close("role-members-modal"); return true
-	if modal::named(n, "cancel-assign-role-btn"): modal::close("assign-role-modal"); return true
-	if modal::named(n, "confirm-assign-role-btn"):
-		modal::close("assign-role-modal")
-		return true
 	if modal::named(n, "channel-roles-done-btn"): modal::close("channel-roles-modal"); return true
 	if modal::named(n, "channel-roles-create-btn"): modal::close("channel-roles-modal"); roles::open(s); return true
-	if modal::named(n, "channel-roles-assign-btn"):
-		rid := num(hin::value(page::el("channel-roles-role-select"))[..])
-		sc := hin::value(page::el("channel-roles-scope-select"))
-		if rid > 0: net::sio_emit(s.ss[0], "set-channel-default-role", str("{\"code\":", core::jq(s.cur[..])[..], ",\"roleId\":", rid, ",\"scope\":", core::jq(sc[..])[..], "}")[..])
-		return true
-	if modal::named(n, "create-role-btn") || modal::named(n, "save-role-btn") || modal::named(n, "close-role-modal-btn"): return roles::click(s, n)
 	if modal::named(n, "perm-view-roles") || modal::named(n, "perm-view-users") || modal::named(n, "perm-add-role-btn") || modal::named(n, "perm-open-classic-btn") || modal::named(n, "perm-discard-btn") || modal::named(n, "perm-save-btn") || modal::named(n, "close-perm-matrix-btn"): return perm::click(s, n)
 	if mdef::click(s, n): return true
 	if modal::named(n, "admin-giphy-key-remove"):
 		set_srv(s, "giphy_api_key", "")
 		panels::toast(page::tr("settings.admin.giphy_removed")[..], "success")
 		return true
-	if modal::named(n, "extension-reset-btn"):
-		thm::save(s, "custom_theme", "")
-		show("extension-safe-mode-notice", false)
-		panels::toast(page::tr("settings.plugins_section.reset_done")[..], "success")
-		return true
-	if modal::named(n, "extension-safe-mode-exit-btn"):
-		show("extension-safe-mode-notice", false)
-		return true
-	if modal::named(n, "plugin-refresh-btn"):
-		s.rev += 1
-		panels::toast(page::tr("settings.plugins_section.refreshed")[..], "info")
-		return true
+	if modal::named(n, "plugin-refresh-btn"): sdat::plugs(s); panels::toast(page::tr("toasts.plugins_refreshing")[..], "info"); return true
 	if modal::named(n, "donors-btn"): open_donors(s); return true
 	if modal::named(n, "donors-close-btn"): modal::close("donors-modal"); return true
 	ds := modal::owner(n, "data-sort")
@@ -238,23 +154,6 @@ click_s(s core::Srv&, n int) bool:
 			c = dom::NODES[c].next
 		donors(dom::attrv(ds, "data-sort"))
 		return true
-	if modal::named(n, "activities-btn"): open_activities(s); return true
-	if modal::named(n, "close-activities-btn"): modal::close("activities-modal"); return true
-	if modal::named(n, "install-flash-btn"):
-		if FLKIND == 0: FLKIND = 2; ask(FLR, s, "POST", "/api/install-flash-roms"); games(s)
-		return true
-	gp := modal::owner(n, "data-game-id")
-	if gp != 0 && dom::iscls(gp, "activity-card"):
-		if dom::iscls(gp, "activity-card-disabled"): return true
-		for item split(gamelist(), '\n'):
-			if look::fld(item, 0) == dom::attrv(gp, "data-game-id"): app::open_url(s, look::fld(item, 3))
-		modal::close("activities-modal")
-		return true
-	if modal::named(n, "game-iframe-popout"):
-		app::open_url(s, "/games/arcade/")
-		modal::close("game-iframe-overlay")
-		return true
-	if modal::named(n, "game-iframe-close"): modal::close("game-iframe-overlay"); return true
 	if modal::named(n, "webhook-create-btn") || modal::named(n, "webhook-copy-url-btn") || modal::named(n, "webhook-close-btn"): return chm::click(s, n)
 	if modal::named(n, "create-sub-cancel-btn") || modal::named(n, "create-sub-confirm-btn") || modal::named(n, "reparent-cancel-btn") || modal::named(n, "merge-channel-back") || modal::named(n, "merge-channel-cancel") || modal::named(n, "merge-channel-go"): return chm::click(s, n)
 	if modal::named(n, "call-preview-mic") || modal::named(n, "call-preview-camera") || modal::named(n, "call-preview-loopback"):
@@ -267,23 +166,18 @@ changed(s core::Srv&, n int) bool:
 	if id == "role-members-search":
 		v := hin::value(n); render_role_members(RMEM_DATA[..], v[..]); return true
 	if crop::changes(s, n): return true
+	if id == "desktop-app-activity": rich::asked(s, n); return true
 	if id == "animate-profile-select": avt::unsure(); return true
-	if id == "assign-role-scope" || id == "channel-roles-role-select" || id == "channel-roles-scope-select" || id == "perm-user-search" || id == "webhook-name-input" || id == "create-sub-name" || id == "create-sub-tag" || id == "create-sub-private" || id == "create-sub-temporary" || id == "create-sub-duration": return true
-	if id == "game-volume-slider":
-		v := clamp(num(hin::value(n)[..]), 0, 100)
-		el := page::el("game-volume-pct")
-		if el != 0: page::text(el, str(v, "%")[..])
-		return true
+	if id == "channel-roles-role-select" || id == "channel-roles-scope-select" || id == "perm-user-search" || id == "webhook-name-input" || id == "create-sub-name" || id == "create-sub-tag" || id == "create-sub-private" || id == "create-sub-temporary" || id == "create-sub-duration": return true
 	if id == "oidc-enabled" || id == "oidc-issuer-url" || id == "oidc-client-id" || id == "oidc-scopes" || id == "oidc-button-label" || id == "oidc-create-users":
 		save_oidc(s); return true
-	if id == "auto-accept-streams" || id == "sidebar-voice-controls" || id == "push-notif-enabled" || id == "desktop-app-activity" || id == "blur-nsfw-topics" || id == "effect-speed-slider" || starts_with(id, "pref-debug-"):
+	if id == "auto-accept-streams" || id == "sidebar-voice-controls" || id == "push-notif-enabled" || id == "blur-nsfw-topics" || id == "effect-speed-slider" || starts_with(id, "pref-debug-"):
 		v := if dom::attrv(n, "type") == "checkbox" { if dom::hasattr(n, "checked") { str("1") } else { str("0") } } else { hin::value(n) }
 		prefs::set(s, str("ctl.", id)[..], v[..])
 		if id == "blur-nsfw-topics": s.rev += 1
 		return true
 	false
 step(s core::Srv&):
-	sync_activity(s)
 	if RMEMQ >= 0:
 		b byte[>..] ~= []
 		if net::sio_ack(s.ss[0], RMEMQ, b):
@@ -294,9 +188,4 @@ step(s core::Srv&):
 		DONS = str(DONR[0].body)
 		DONR.clear()
 		donors("chronological")
-	if FLR.len > 0 && net::http_pump(FLR[0]) != net::HTTP_PENDING:
-		body := str(FLR[0].body)
-		FLR.clear()
-		flash(s, body[..])
-	if FLKIND == 3 && clock() >= FLAT: FLKIND = 2; ask(FLR, s, "GET", "/api/install-flash-roms")
 ```

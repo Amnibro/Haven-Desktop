@@ -102,6 +102,8 @@ use dsk
 use pics
 use tagp
 use prof
+use games
+use rich
 use vfmt
 use hv_dom
 use hv_input
@@ -388,6 +390,7 @@ answer(s core::Srv&):
 	if kind == 78 || kind == 79: mdef::confirmed(s, kind)
 	if kind == 74 || kind == 75: org::confirmed(s, kind)
 	if kind == 80: org::del_template(s)
+	if kind == 82: rich::allow(s.base[..], true); rich::paint(s)
 	if kind == 40: mem::confirmed(s, code[..], typed[..])
 	if kind == 41: cat_save(s, code[..], typed[..])
 	if kind >= 42 && kind <= 46: chm::confirmed(s, kind, id, code[..])
@@ -986,7 +989,7 @@ recursive click(a app::App&, n int):
 	if tzm::click(a.srv[a.at], n): return
 	if dtop::click(a, n): return
 	if modal::named(n, "jump-to-bottom"): tobottom(a.srv[a.at]); return
-	if modal::named(n, "user-search-clear"): hin::setvalue(page::el("user-search"), ""); return
+	if modal::named(n, "user-search-clear"): hin::setvalue(page::el("user-search"), ""); hin::focus(page::el("user-search"), false); return
 	if dom::up_cls(n, "reply-ping-btn") != 0: a.rping = !a.rping; a.vdirty = true; pinged(a); return
 	if modal::named(n, "status-bar-toggle"):
 		prefs::set(a.srv[a.at], "show-status-bar", "1")
@@ -1000,7 +1003,7 @@ recursive click(a app::App&, n int):
 		if fi >= 0: ask(30, fi, page::tr("users.connections.remove_key")[..], sdat::fconfirm(fi)[..], page::tr("modals.common.remove")[..], true)
 		return
 	if sett::click(a.srv[a.at], n): return
-	if prof::click(a, n): return
+	if games::click(a, n) || prof::click(a, n): return
 	if gal::click(a.srv[a.at], n):
 		if gal::take()[..] == "delete": ask(8, 0, page::tr("modals.common.confirm")[..], page::t1("media_gallery.confirm_delete", "count", str(gal::nsel())[..])[..], page::tr("msg_toolbar.delete")[..], true)
 		return
@@ -1142,6 +1145,7 @@ keys(a app::App&, e gfx::Event) bool:
 	if rpick::key(kn[..]) || (kn[..] == "Escape" && rcpt::shut()): FIX = 3; return true
 	if modal::key(a.srv[a.at], kn[..]): return true
 	if pick::key(a.srv[a.at], kn[..], e.mods as int, etarget()): FIX = 3; return true
+	if kn[..] == "Escape" && hin::FOCUSED != 0 && hin::FOCUSED == page::el("user-search") && hin::value(hin::FOCUSED).len > 0: hin::setvalue(hin::FOCUSED, ""); return true
 	if kn[..] == "Escape": escape(a); return true
 	if chm::key(a.srv[a.at], kn[..]): return true
 	focused := hin::FOCUSED
@@ -1414,7 +1418,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		fry::step(a.srv[a.at]); pers::step(a.srv[a.at]); ugrp::step(a.srv[a.at]); impd::step(a.srv[a.at]); botm::step(a.srv[a.at]); bdg::step(a.srv[a.at]); sadm::step(a.srv[a.at]); extu::step(a.srv[a.at]); wiz::step(a.srv[a.at]); modm::step(a.srv[a.at])
 		bpart::step(a.srv[a.at])
 		if tagp::wipe(): ask(81, 0, page::tr("media_gallery.confirm_clear_title")[..], page::t1("media_gallery.confirm_clear_body", "count", str(gal::nmsg())[..])[..], page::tr("media_gallery.confirm_clear_ok")[..], true)
-		prof::step(a.srv[a.at])
+		prof::step(a.srv[a.at]); games::step(a); rich::step(a)
 		if !a.send: restore_post(a)
 		attbar(a.srv[a.at]); upbar(a.srv[a.at])
 		jumpbtn(a.srv[a.at])
