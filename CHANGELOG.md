@@ -34,6 +34,7 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - **Times stay current.** The status bar clock ticks, relative times count up and Today turns into Yesterday at midnight.
 - **Server sync.** Syncing the server list spins its button and reports the result.
 - **Text on the Mac.** Letters, emoji and line heights match the web client on macOS. The system font uses Apple's own size and spacing rules, Chinese, Japanese, Arabic, Hebrew, Thai and Hindi use the system's matching fonts, and light text is as bold as in the browser.
+- **Your desktop's font on Linux.** Text uses the interface font set in GNOME, KDE and other desktops, the way the original app does.
 - Lines with symbols from another font are as tall as in the browser on every system. Themes that ask for Helvetica, Times or Courier get the same stand-in font as in the browser.
 - Empty lines no longer add extra space between paragraphs and headings.
 - Pickers and cards that float above the page keep the theme's colors.

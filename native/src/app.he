@@ -11,6 +11,7 @@ use snd
 use langs
 use shell
 use hv_img
+use hv_font
 use proc
 use input_hook
 use musui
@@ -1508,6 +1509,7 @@ font(at ui::FontAtlas, keep byte[>..][>..]&, name const byte[:], px f32) ui::Fon
 	if !read_file(p[..], t): return ui::add_default_font(at, px)
 	keep.push(t); ui::add_font_from_memory(at, keep[keep.len - 1][..], px)
 prepare():
+	if os_kind() == 0 && !file_exists("/system/bin/sh") && !font::desk(""): font::desk(proc::capture_simple(if envs("FLATPAK_ID").len > 0 { ["gdbus", "call", "--session", "--timeout", "1", "--dest", "org.freedesktop.portal.Desktop", "--object-path", "/org/freedesktop/portal/desktop", "--method", "org.freedesktop.portal.Settings.Read", "org.gnome.desktop.interface", "font-name"] } else { ["gsettings", "get", "org.gnome.desktop.interface", "font-name"] }, 777).stdout[..])
 	d := dir(); hm := envs("HOME")
 	if os_kind() == 1: make_dir(str(hm, "/Library")[..]); make_dir(str(hm, "/Library/Application Support")[..]); make_dir(str(hm, "/Library/Caches")[..])
 	else if os_kind() == 2: ap := envs("APPDATA"); if ap.len > 0: make_dir(ap[..])

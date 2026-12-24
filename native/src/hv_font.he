@@ -233,9 +233,38 @@ load(path const byte[:], index int, bold bool, italic bool, wght int = 0) int:
 	id
 web(url const byte[:], path const byte[:]):
 	WEB.insert(dom::atom(url) as i32, dom::pool(path));
+SYSUI byte[>..] ~= []
+family(said const byte[:]) byte[>..]:
+	a := find(said, "'"); b ~= said.len
+	while a >= 0 && b > a + 1 && said[b - 1] != '\'': b -= 1
+	o ~= str(trim(if a >= 0 && b > a + 1 { said[a + 1..b - 1] } else { said }))
+	c := find(o[..], ",")
+	if c >= 0: return str(trim(o[0..c]))
+	n ~= 0
+	while true:
+		s ~= o.len
+		while s > 0 && o[s - 1] != ' ': s -= 1
+		if s == 0: break
+		w := o[s..o.len]; num ~= true; word ~= false
+		for ch w: if ch != '.' && (ch < '0' || ch > '9'): num = false
+		for t ["regular", "book", "thin", "light", "medium", "semibold", "semi-bold", "demibold", "demi-bold", "bold", "extrabold", "extra-bold", "extralight", "extra-light", "black", "heavy", "italic", "oblique", "roman"]: if lower_eq(w, t): word = true
+		if !(num && n == 0) && !word: break
+		n += 1; o = str(trim(o[0..s]))
+	o
+desk(said const byte[:]) bool:
+	set ~= if said.len > 0 { str(said) } else { envv("HN_UI_FONT") }
+	cfg ~= envv("XDG_CONFIG_HOME"); ini byte[>..] ~= []
+	if cfg.len == 0: cfg = str(envv("HOME")[..], "/.config")
+	if envv("FLATPAK_ID").len == 0 && !has_sub(envv("XDG_CURRENT_DESKTOP")[..], "gnome"): for v ["4", "3"]: if set.len == 0 && read_file(str(cfg[..], "/gtk-", v, ".0/settings.ini")[..], ini): for l split(ini[..], '\n'): if starts_with(l, "gtk-font-name="): set = str("'", l[14..l.len], "'")
+	own := family(set[..])
+	if own.len > 0: SYSUI = str(own[..])
+	own.len > 0
+sysui() const byte[:]:
+	if SYSUI.len == 0 && !desk(""): SYSUI = str("sans-serif")
+	SYSUI[..]
 generic(name const byte[:]) const byte[:]:
 	if os_kind() == 1: return if name == "system-ui" || name == "-apple-system" || name == "BlinkMacSystemFont" { "sfns" } else if name == "sans-serif" { "Helvetica" } else if name == "serif" { "Times" } else if name == "monospace" { "Menlo" } else if name == "cursive" { "Apple Chancery" } else if name == "fantasy" { "Papyrus" } else { "" }
-	if name == "system-ui": return "sans-serif"
+	if name == "system-ui": return if os_kind() == 2 { "Segoe UI" } else { sysui() }
 	if name == "sans-serif": return "Arial"
 	if name == "serif": return "Times New Roman"
 	if name == "monospace": return "monospace"
