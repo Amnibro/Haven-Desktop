@@ -397,6 +397,24 @@ userbar(s core::Srv&):
 		back := if pic.len > 0 { str("") } else { str(vmsg::tint(s.me[..])) }
 		page::setstyle(face, "background-color", back[..])
 		put(5, "user-bar-face", inner[..])
+TOCK ~= 0
+DAY ~= -1
+ages(s core::Srv&, t int):
+	day := tstamp::localsecs(t) / 86400
+	if t / 30 != TOCK / 30:
+		for i dom::NODES.len:
+			if dom::NODES[i].tag == 0 || dom::attrv(i, "data-tstyle") != "R": continue
+			at, ok := parse_int(dom::attrv(i, "data-ts"))
+			if ok: page::text(i, tstamp::relative(at)[..])
+	if DAY >= 0 && day != DAY: s.rev += 1; s.sidegen += 1; s.pipgen += 1; dom::DIRTY = 1
+	DAY = day
+	tock(t)
+tock(t int):
+	TOCK = t
+	l := (tstamp::localsecs(t) % 86400 + 86400) % 86400
+	ch := l / 3600
+	h12 := tstamp::PICKED && !tstamp::H24
+	say("status-clock", str(tstamp::two(if !h12 { ch } else if ch % 12 == 0 { 12 } else { ch % 12 })[..], ":", tstamp::two(l / 60 % 60)[..], ":", tstamp::two(l % 60)[..], if !h12 { "" } else if ch < 12 { " AM" } else { " PM" })[..])
 status(s core::Srv&):
 	live := s.st == core::S_LIVE
 	led := page::el("status-server-led")
@@ -406,11 +424,7 @@ status(s core::Srv&):
 	online ~= 0
 	for i s.users.len: if s.users[i].on: online += 1
 	say("status-online-count", str(online)[..])
-	t := time() as int
-	l := (tstamp::localsecs(t) % 86400 + 86400) % 86400
-	ch := l / 3600
-	h12 := tstamp::PICKED && !tstamp::H24
-	say("status-clock", str(tstamp::two(if !h12 { ch } else if ch % 12 == 0 { 12 } else { ch % 12 })[..], ":", tstamp::two(l / 60 % 60)[..], ":", tstamp::two(l % 60)[..], if !h12 { "" } else if ch < 12 { " AM" } else { " PM" })[..])
+	tock(time() as int)
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(s.info[..], d)
 	ver := core::gs(d, root, "version")
@@ -1572,6 +1586,7 @@ layfresh():
 	LMOVES.clear(); LMADE.clear(); LCLS.clear(); LCLSN.clear(); LATTR.clear(); LSTY.clear(); LSTYN.clear(); LTXT.clear(); LNA.clear(); LNAK.clear()
 	FCED = 0; BRMENU = 0; BRHEX = 0; BRHOLD = 0; BRREV = -1; FCH.clear(); FCA.clear(); FCL.clear(); LNOW.clear()
 layframe(s core::Srv&):
+	if time() as int != TOCK: ages(s, time() as int)
 	layfresh()
 	if !LEDIT && LNOW[..] == "BraidLayout": brframe(s)
 laywear(s core::Srv&):

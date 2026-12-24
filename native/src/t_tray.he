@@ -2,14 +2,16 @@ use shell
 use os
 extern "libSDL3.so.0" {
 	sdl_up(flags u32) bool = "SDL_InitSubSystem";
+	sdl_click(e uint) = "SDL_ClickTrayEntry";
 }
 main():
-	up := sdl_up(0x20 as! u32); got ~= 0; made := up && shell::tray("Haven check")
+	up := sdl_up(0x20 as! u32); got byte[>..] ~= []; made := up && shell::tray("Haven check")
 	if !made: print("SKIP no tray on this desktop"); return
+	rows shell::Row[>..] ~= []; rows.push(shell::Row{act: str("show"), label: str("Show Haven")}); shell::arm(rows)
 	for i 20 { shell::poll(); sleep_ms(30) }
-	shell::t_click(shell::ES as uint)
-	for i 20 { r := shell::poll(); got = if r != 0 { r } else { got }; sleep_ms(30) }
+	sdl_click(shell::TOPS[0] as uint)
+	for i 20 { r := shell::poll(); got = if r.len > 0 { r } else { got }; sleep_ms(30) }
 	shell::badge(3, "(3) Haven")
 	for i 10 { shell::poll(); sleep_ms(30) }
-	print(if got == 1 { "PASS" } else { "FAIL" }, " the tray icon appears and its Show entry is noticed: ", got)
+	print(if got[..] == "show" { "PASS" } else { "FAIL" }, " the tray icon appears and its Show entry is noticed: ", got[..])
 	shell::drop()

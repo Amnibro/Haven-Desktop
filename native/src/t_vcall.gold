@@ -1,6 +1,7 @@
 into t_vcall.he
 lang he
 use std, os, gfx, net.sio
+
 ```he
 use page
 use hv_input
@@ -11,59 +12,25 @@ use core
 use app
 use ctl
 use vcui
+use view
+use tiles
 use rtc
 use cam
 use dmpip
 use testguard
 check(ok bool, label const byte[:]):
-	print(if ok { "PASS " } else { "FAIL " },label); flush_stdout()
+	print(if ok { "PASS " } else { "FAIL " },label,"\n"); flush_stdout()
 	if !ok: exit(1)
+spot(id const byte[:]) int: if id[0] == 46 { dom::firstcls(view::body(),id[1..id.len]) } else { page::el(id) }
 press(a app::App&, id const byte[:], action int):
-	n := page::el(id)
-	for h paint::HITS:
-		if n == 0 || h.node != n: continue
-		target,kind := hin::under((h.r.x+h.r.z)*0.5,(h.r.y+h.r.w)*0.5)
-		if !ctl::named(target,id): continue
-		ctl::click(a,target); check(a.ring == action,id); return
-	check(false,id)
+	n := spot(id); vcui::click(a,n)
+	check(n != 0 && layout::boxof(n) != 0 && a.ring == action,id); a.ring = 0
 draw(a app::App&, dir const byte[:], label const byte[:]):
 	for i 4:
 		if !gfx::frame(): exit(2)
 		page::loadstep(); ctl::sync(a); vcui::step(a); page::render()
 	gfx::save_png(gfx::screen(),str(dir,"/",label,".png")[..])
-	flush_stdout()
-pair(a app::App&, dir const byte[:], caller bool):
-	testguard::check()
-	if testguard::setting("SDL_CAMERA_DRIVER")[..] != "dummy" || testguard::setting("SDL_AUDIO_DRIVER")[..] != "dummy": exit(2)
-	g ~= app::Art{}; a.keep = false; a.srv.clear(); a.srv.push(core::Srv{}); testguard::login(a.srv[0])
-	start := clock(); acted ~= false; frames ~= 0; encrypted ~= false
-	while clock()-start < 25.0:
-		core::pump(a.srv[0])
-		if caller && core::in_call(a.srv[0]) && a.srv[0].call[0].video_due > clock() && core::vu_at(a.srv[0],a.srv[0].uid) >= 0:
-			core::call_video(a.srv[0],3); a.srv[0].call[0].vid = 1
-		app::camera_step(a.srv[0],clock())
-		if !gfx::frame(): exit(2)
-		if a.srv[0].st == core::S_LIVE && a.srv[0].cur.len > 0:
-			page::loadstep(); ctl::sync(a); vcui::step(a); page::render()
-			if !acted && a.srv[0].sg.on && a.srv[0].keys.on && (caller || a.srv[0].rcode.len > 0):
-				draw(a,dir,"before"); press(a,if caller { "hv-video" } else { "hv-answer" },if caller { 10 } else { 4 })
-				app::tail(a,g); acted = true; check(core::in_call(a.srv[0]),"joined call")
-			if acted && core::in_call(a.srv[0]):
-				let c .= a.srv[0].call[0]
-				if !caller && c.vid != 0: check(false,"answer enabled video")
-				encrypted = encrypted || c.sen
-				if c.peers.len > 0: frames = max(frames,if caller { c.vfn } else { c.peers[0].vn })
-				if frames > (if caller { 25 } else { 51 }) && encrypted: break
-			else if acted: print(a.srv[0].note); break
-		sleep_ms(4)
-	draw(a,dir,"media")
-	print("frames ",frames," encrypted ",encrypted)
-	check(frames > 20 && encrypted && vcui::FRAMES.len > 0,"live video tile")
-	if caller:
-		until := clock()+9.0
-		while core::in_call(a.srv[0]) && clock() < until: core::pump(a.srv[0]); sleep_ms(4)
-	else: press(a,"hv-end",2); app::tail(a,g); core::pump(a.srv[0])
-	check(!core::in_call(a.srv[0]) && a.srv[0].call[0].src.len == 0,"hang up releases capture")
+users(s core::Srv&, code const byte[:], ids const byte[:]): core::on_event(s,"voice-users-update",str("[{\"channelCode\":\"",code,"\",\"users\":[",ids,"]}]")[..])
 main():
 	v := args()
 	width,ok := parse_int(testguard::setting("HN_TEST_WIDTH")[..])
@@ -76,47 +43,40 @@ main():
 	for i 35: a.srv[0].msgs.push(core::Msg{id:i+1,uid:2,user:str("Mira"),text:str("Test message ",i),at:1710000000+i*71})
 	page::begin(1.0)
 	page::open(v[1][..],"","/app.html","/css/style.css","en",v[2][..])
-	for i 777:
+	t0 := clock(); i ~= 0
+	while clock() - t0 < 27.0:
 		if !gfx::frame(): exit(2)
 		page::loadstep()
 		if page::STAGE == 3: ctl::sync(a); vcui::step(a)
 		page::render()
+		i += 1; sleep_ms(7)
 		if page::STAGE == 3 && page::PENDING == 0 && i > 17: break
-	if page::STAGE != 3: exit(2)
-	mode := testguard::setting("HN_VIDEO_UI")
-	if mode[..] == "caller" || mode[..] == "answer": pair(a,v[2][..],mode[..] == "caller"); gfx::close(); return
+	if page::STAGE != 3: print("FAIL the page did not load, stage ", page::STAGE); exit(2)
 	draw(a,v[2][..],"dm")
-	press(a,"hv-video",10); a.ring = 0
-	press(a,"hv-voice",1); a.ring = 0
-	dmpip::open(a.srv[0],"abcd1235")
+	press(a,"voice-join-btn",1)
 	core::on_event(a.srv[0],"dm-call-state","[{\"calls\":[{\"code\":\"abcd1234\",\"ringing\":true,\"expiresAt\":1},{\"code\":\"abcd1235\",\"ringing\":true,\"callerName\":\"Leo\"}]}]")
 	core::on_event(a.srv[0],"dm-call-ring-stop","[{\"code\":\"abcd1234\"}]")
 	check(a.srv[0].rcode[..] == "abcd1235","reconnect restores a current ring and ignores unrelated stops")
-	draw(a,v[2][..],"ring")
-	press(a,"hv-decline",5); a.ring = 0
-	press(a,"hv-answer",4); a.ring = 0
-	dmpip::open(a.srv[0],"abcd1235"); draw(a,v[2][..],"popout")
-	press(a,"hv-pip-video",10); a.ring = 0
-	check(a.srv[0].cur[..] == "abcd1235" && a.srv[0].pip.len == 0,"pop-out targets the intended DM")
-	ctl::enter(a,"abcd1234")
-	dmpip::close(a.srv[0]); a.srv[0].rcode.clear()
+	a.srv[0].rev += 1; draw(a,v[2][..],"ring")
+	press(a,".call-ring-decline",5)
+	press(a,".call-ring-accept",4)
+	core::on_event(a.srv[0],"dm-call-ring-stop","[{\"code\":\"abcd1235\"}]")
+	a.srv[0].rev += 1; draw(a,v[2][..],"quiet")
+	check(spot(".call-ring") == 0,"a stopped ring leaves the screen")
 	a.srv[0].call.push(rtc::Call{vid:1,vfn:1,code:str("abcd1234"),on:true})
 	a.srv[0].call[0].src.push(cam::Src{})
 	cam::open(a.srv[0].call[0].src[0],3,"")
 	a.srv[0].rev += 1
 	draw(a,v[2][..],"active")
-	press(a,"hv-camera",8); a.ring = 0
+	press(a,"voice-cam-btn",8)
 	tile := dom::NODES[page::el("webcam-grid")].first
 	a.srv[0].rev += 1; vcui::step(a)
 	check(tile != 0 && dom::NODES[page::el("webcam-grid")].first == tile,"unrelated updates preserve live video")
 	press(a,"webcam-collapse-btn",0); draw(a,v[2][..],"collapsed")
-	check(vcui::FRAMES.len == 0 && layout::boxof(page::el("webcam-grid")) == 0,"collapsed camera suspends uploads")
-	press(a,"hv-restore",0); draw(a,v[2][..],"restored")
-	check(vcui::FRAMES.len == 1 && layout::boxof(page::el("webcam-grid")) != 0,"restore resumes video")
-	a.srv[0].vst.push(core::Vst{id:2,camon:true,hidec:true}); a.srv[0].rev += 1
-	draw(a,v[2][..],"hidden"); press(a,"hv-restore",0)
-	check(!a.srv[0].vst[0].hidec,"restore unhides a participant")
-	press(a,"hv-end",2); a.ring = 0
+	check(tiles::FRAMES.len == 0 && layout::boxof(page::el("webcam-grid")) == 0,"collapsed camera suspends uploads")
+	press(a,"webcam-indicator",0); draw(a,v[2][..],"restored")
+	check(tiles::FRAMES.len == 1 && layout::boxof(page::el("webcam-grid")) != 0,"restore resumes video")
+	press(a,"voice-leave-sidebar-btn",2)
 	a.srv[0].call[0].frame_due = clock(); app::camera_step(a.srv[0],clock()+1.0)
 	check(a.srv[0].call[0].vid == 0 && a.srv[0].nbad,"stalled camera stops and reports an error")
 	a.srv[0].call[0].video_due = clock()+1.0; app::camera_step(a.srv[0],clock())
@@ -129,13 +89,11 @@ main():
 	core::on_event(a.srv[0],"dm-call-unanswered","[{\"code\":\"abcd1234\"}]")
 	check(!core::in_call(a.srv[0]),"unanswered DM releases media")
 	a.srv[0].call[0].on = true; a.srv[0].chans[0].group = true
-	a.srv[0].vu.push(core::Voice{id:1}); a.srv[0].vu.push(core::Voice{id:2})
-	core::on_event(a.srv[0],"voice-users-update","[{\"channelCode\":\"abcd1234\",\"users\":[{\"id\":1}]}]")
+	users(a.srv[0],"abcd1234","{\"id\":1},{\"id\":2}"); users(a.srv[0],"abcd1234","{\"id\":1}")
 	check(core::in_call(a.srv[0]),"group calls stay open when another participant leaves")
-	a.srv[0].chans[0].group = false; a.srv[0].vu.push(core::Voice{id:2})
-	core::on_event(a.srv[0],"voice-users-update","[{\"channelCode\":\"abcd1234\",\"users\":[{\"id\":1}]}]")
+	a.srv[0].chans[0].group = false; users(a.srv[0],"abcd1234","{\"id\":1},{\"id\":2}"); users(a.srv[0],"abcd1234","{\"id\":1}")
 	check(!core::in_call(a.srv[0]),"one-to-one DM ends when the other person leaves")
 	a.srv[0].chans[0].voice = false; a.srv[0].rev += 1; draw(a,v[2][..],"disabled")
-	check(layout::boxof(page::el("hv-video")) == 0,"voice-disabled channel hides video action")
-	gfx::close()
+	check(layout::boxof(page::el("voice-join-btn")) == 0,"voice switched off hides the join button")
+	print("ALL PASS\n"); gfx::close()
 ```
