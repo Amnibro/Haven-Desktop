@@ -136,6 +136,12 @@ main():
 	check("changed page rebuilds hover index",css::stateful(d) == 0 && css::stateful(box) != 0 && !css::HAS_FOCUS_WITHIN)
 	css::sheet(".leaf{color:blue}.linked + p{color:pink}.item:has(.child){color:red}.row:nth-child(1 of .filtered){color:green}")
 	check("sibling and relational classes",!css::shared_class("leaf") && css::shared_class("linked") && css::shared_class("filtered") && css::shared_class("child"))
+	css::reset(); css::sheet(".m::after{content:\"x\"}.off{display:none}")
+	dom::inner(d, "<p id=\"many\"><i class=\"m\">a</i><i class=\"m\">b</i><i class=\"m\">c</i></p><p id=\"tuck\"><i class=\"m\">d</i></p>"); style::restyle(root)
+	many := dom::byid("many"); tuck := dom::byid("tuck")
+	dom::cls(many, "off", true); dom::cls(tuck, "off", true); style::restyle(root)
+	dom::cls(tuck, "off", false)
+	check("a part hidden during a full restyle opens again", style::sub_check(tuck) && style::PST.len > 0)
 	print(if BAD == 0 { "ALL PASS" } else { "FAILURES " }, if BAD == 0 { "" } else { str(BAD) })
 	if BAD != 0: exit(1)
 ```
