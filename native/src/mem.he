@@ -37,6 +37,7 @@ use frm
 use mvm
 use evt
 use fry
+use ugrp
 use pers
 use bdg
 use sadm
@@ -58,6 +59,12 @@ LQ byte[>..] ~= []
 LF byte[>..] ~= []
 SB ~= -1
 SU byte[>..] ~= []
+forget(s core::Srv&, id int):
+	d json::Doc ~= json::Doc{}; r, e := json::parse(MD[..], d); list := if r >= 0 { json::member(d, r, "members") } else { -1 }
+	if list < 0: return
+	o byte[>..] ~= []; c ~= core::kids(d, list)
+	while c >= 0: (if core::gi(d, c, "id") != id { o.append(str(if o.len > 0 { "," } else { "" }, core::node(d, c))[..]) }); c = d.nodes[c].next
+	MD = core::jput(MD[..], "members", str("[", o, "]")[..]); members(s)
 mods() const byte[:]: "view-all-members-btn||\naml-view-bans-btn|bans-modal|get-bans\naml-view-deleted-btn|deleted-users-modal|get-deleted-users\nview-bans-btn|bans-modal|get-bans\nview-ip-bans-btn|ip-bans-modal|get-ip-bans\nview-deleted-users-btn|deleted-users-modal|get-deleted-users\nclose-bans-btn|bans-modal|\nclose-ip-bans-btn|ip-bans-modal|\nclose-deleted-users-btn|deleted-users-modal|\nclose-all-members-btn|all-members-modal|"
 askpass(code const byte[:], title const byte[:], text const byte[:], ok const byte[:]):
 	askfor(code, title, text, ok, false, true, "")
@@ -378,6 +385,7 @@ step(s core::Srv&):
 		if r0 < 0: continue
 		a := if json::kind(d, r0) == json::K_ARR { d.nodes[r0].first } else { r0 }
 		if evt::event(s, nm[..], d, a): dom::DIRTY = 1; continue
+		if ugrp::event(s, nm[..], d, a): dom::DIRTY = 1; continue
 		if fry::event(s, nm[..], d, a) || botm::event(s, nm[..], d, a) || sadm::event(s, nm[..], d, a): dom::DIRTY = 1; continue
 		if chm::event(s, nm[..], d, a): continue
 		if nm[..] == "ban-list": bans(d, a)

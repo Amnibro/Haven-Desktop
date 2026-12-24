@@ -12,6 +12,9 @@ use vfmt
 use dstr
 use dsk
 use proc
+use vmsg
+use pickers
+use sec_vault
 use ffi
 use gfx
 use os
@@ -36,8 +39,6 @@ LAST ~= 0.0
 OPEN ~= false
 DONE ~= 0
 SEEN ~= 0
-UPH net::Http[>..] ~= []
-UPST ~= 0
 UPVER byte[>..] ~= []
 name(i int) const byte[:]:
 	if i == 0: return "mute"
@@ -229,36 +230,61 @@ sync(a app::App&):
 	if ver != 0: page::text(ver, vt[..])
 	paint()
 up_newer(a const byte[:], b const byte[:]) bool:
-	pa := split(a, '.' as byte); pb := split(b, '.' as byte)
+	na := if a.len > 0 && a[0] == 'v' { a[1..a.len] } else { a }; nb := if b.len > 0 && b[0] == 'v' { b[1..b.len] } else { b }
+	da := find(na, "-"); db := find(nb, "-"); ca := if da < 0 { na.len } else { da }; cb := if db < 0 { nb.len } else { db }
+	pa := split(na[0..ca], '.' as byte); pb := split(nb[0..cb], '.' as byte)
 	for i 3:
 		va ~= 0; vb ~= 0
 		if i < pa.len: v, ok := parse_int(pa[i]); va = v
 		if i < pb.len: v, ok := parse_int(pb[i]); vb = v
 		if va != vb: return va > vb
+	if da < 0 || db < 0: return da < 0 && db >= 0
+	qa := split(na[da + 1..na.len], '.' as byte); qb := split(nb[db + 1..nb.len], '.' as byte)
+	for i max(qa.len, qb.len):
+		if i >= qa.len || i >= qb.len: return i < qa.len
+		va, oa := parse_int(qa[i]); vb, ob := parse_int(qb[i])
+		if oa && ob && va != vb: return va > vb
+		if oa != ob: return ob
+		if !oa && qa[i] != qb[i]: return pick::before(qb[i], qa[i])
 	false
-ASKED ~= false
-ask():
-	if app::envs("HN_SHOT").len > 0 || app::envs("HN_NO_UPDATE").len > 0: dsk::tell("", dstr::t("update.notPackaged")[..]); return
-	ASKED = true; UPST = 0; UPH.clear()
-up_step():
-	if UPST == 0 && app::envs("HN_SHOT").len == 0 && app::envs("HN_NO_UPDATE").len == 0:
-		UPST = 1
-		UPH.push(net::http_start("GET", "https://github.com/Amnibro/Haven-Desktop/releases/latest/download/latest.json", "", ""))
-		return
-	if UPST != 1 || UPH.len == 0: return
-	if net::http_pump(UPH[0]) == net::HTTP_PENDING: return
-	UPST = 2
-	if UPH[0].status == 200:
-		d json::Doc ~= json::Doc{}
-		r, e := json::parse(UPH[0].body[..], d)
-		v := if r >= 0 { core::gs(d, r, "version") } else { str("") }
-		if v.len > 0 && up_newer(v[..], VERSION):
-			UPVER = copy(v)
-			panels::toast(dstr::t1("update.available", "version", UPVER[..])[..], "info")
-		else if ASKED: dsk::tell("", dstr::t1("update.upToDate", "version", VERSION)[..])
-	else if ASKED: dsk::tell("", dstr::t1("update.error", "error", str("HTTP ", UPH[0].status)[..])[..])
-	ASKED = false
-	UPH.clear()
+SVB byte[>..] ~= []
+SVN byte[>..] ~= []
+SVU byte[>..] ~= []
+SVL byte[>..] ~= []
+SVK byte[>..] ~= []
+SVH net::Http[>..] ~= []
+SVST ~= 0
+SVAT ~= 0.0
+srv_step(s core::Srv&):
+	if s.st != core::S_LIVE || s.settings.len == 0 || app::envs("HN_SHOT").len > 0 || app::envs("HN_NO_UPDATE").len > 0: return
+	if SVB[..] != s.base[..]: SVB = copy(s.base); SVN.clear(); SVK.clear(); SVH.clear(); SVST = 0; SVAT = 0.0
+	early := setting(s, "update_channel_early")[..] == "true"
+	if SVST == 0 && clock() >= SVAT: SVST = 1; SVH.push(sec_vault::http_open("GET", str(s.base, "/api/version")[..], "", ""))
+	if SVH.len > 0 && net::http_pump(SVH[0]) != net::HTTP_PENDING:
+		d json::Doc ~= json::Doc{}; r, e := json::parse(SVH[0].body[..], d); good := SVH[0].status == 200 && r >= 0
+		SVH.clear()
+		if SVST == 1 && good:
+			SVL = core::gs(d, r, "version"); SVST = 2
+			SVH.push(net::http_start("GET", if early { "https://api.github.com/repos/ancsemi/Haven/releases?per_page=20" } else { "https://api.github.com/repos/ancsemi/Haven/releases/latest" }, "User-Agent: Haven\r\nAccept: application/vnd.github.v3+json\r\n", ""))
+		else:
+			best ~= -1; c ~= if !good { -1 } else if early { core::kids(d, r) } else { r }
+			while c >= 0:
+				tag := core::gs(d, c, "tag_name")
+				if tag.len > 0 && !core::gb(d, c, "draft") && (best < 0 || up_newer(tag[..], core::gs(d, best, "tag_name")[..])): best = c
+				c = if early { d.nodes[c].next } else { -1 }
+			if SVST == 2 && best >= 0:
+				tag := core::gs(d, best, "tag_name"); SVU = core::gs(d, best, "html_url"); SVN.clear()
+				if up_newer(tag[..], SVL[..]): SVN = str(if tag[0] == 'v' { tag[1..tag.len] } else { tag[..] })
+				f ~= core::kids(d, json::member(d, best, "assets")); zip ~= false
+				while f >= 0:
+					if !zip && ends_with(core::gs(d, f, "name")[..], ".zip"): SVU = core::gs(d, f, "browser_download_url"); zip = true
+					f = d.nodes[f].next
+			SVST = 0; SVAT = clock() + 1800.0
+	see := SVN.len > 0 && (setting(s, "update_banner_admin_only")[..] != "true" || vmsg::me(s).admin); key := str(if see { SVN[..] } else { "-" }); bar := page::el("update-banner")
+	if bar == 0 || key[..] == SVK[..]: return
+	SVK = copy(key); page::setstyle(bar, "display", if see { "inline-flex" } else { "none" }); dom::DIRTY = 1
+	if see: page::text(dom::firstcls(bar, "update-text"), page::t1("header.update_text", "version", SVN[..])[..]); page::attr(bar, "href", SVU[..]); page::attr(bar, "title", page::sub(page::t1("header.update_title", "remote", SVN[..])[..], "local", SVL[..])[..])
+setting(s core::Srv&, k const byte[:]) byte[>..]: d json::Doc ~= json::Doc{}; r, e := json::parse(s.settings[..], d); if r >= 0 { core::gs(d, r, k) } else { str("") }
 click(a app::App&, n int) bool:
 	load()
 	rec := dom::up_cls(n, "shortcut-record-btn")
@@ -308,7 +334,7 @@ click(a app::App&, n int) bool:
 	true
 step(a app::App&):
 	load()
-	up_step()
+	srv_step(a.srv[a.at])
 	if call_of(a) >= 0:
 		if !gfx::focused() && HOOK == 0 && !STALE && IDX.len > 0: release(); STALE = true
 		if gfx::focused() && HOOK != 0: input_hook::stop(); HOOK = 0; STALE = true

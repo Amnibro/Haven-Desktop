@@ -163,6 +163,7 @@ rename_open(s core::Srv&):
 	n := page::el("edit-profile-birthday")
 	if n != 0 && bd.len > 0: dom::setattr(n, "disabled", "")
 	if n != 0 && bd.len == 0: dom::unset(n, "disabled")
+	page::text(page::el("edit-profile-birthday-note"), page::tr(if bd.len > 0 { "modals.edit_profile.birthday_set_note" } else { "modals.edit_profile.birthday_hint" })[..]); page::attr(n, "max", tstamp::iso(time() as int)[0..10])
 	mark("edit-profile-birthday-hidden", infob(s, "birthdayHidden"))
 	mark("edit-profile-birthday-hide-year", info(s, "birthdayHideYear")[..] != "false")
 	open("rename-modal")
@@ -171,9 +172,25 @@ rename_open(s core::Srv&):
 	box := page::el("rename-input")
 	LOOK = box
 	LOOKIN = 3
+unfit(t const byte[:]) int:
+	i ~= 0; solid ~= false; run ~= 0; over ~= false
+	while i < t.len:
+		c ~= t[i] as int; n := if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+		if n > 1: c = c & (if n == 2 { 31 } else if n == 3 { 15 } else { 7 }); for k 1..n: c = (c << 6) | ((if i + k < t.len { t[i + k] as int } else { 0 }) & 63)
+		i += n
+		mark := (c >= 0x300 && c <= 0x36f) || (c >= 0x483 && c <= 0x489) || (c >= 0x591 && c <= 0x5bd) || (c >= 0x610 && c <= 0x61a) || (c >= 0x64b && c <= 0x65f) || (c >= 0x1ab0 && c <= 0x1aff) || (c >= 0x1dc0 && c <= 0x1dff) || (c >= 0x20d0 && c <= 0x20ff) || (c >= 0xfe20 && c <= 0xfe2f)
+		run = if mark { run + 1 } else { 0 }
+		over = over || run > 3
+		if c < 128 && c != 32 && !vfmt::word(c as! byte): return 1
+		if (c > 127 && c < 0xc0 && c != 0xa9 && c != 0xaa && c != 0xae && c != 0xb2 && c != 0xb3 && c != 0xb5 && c != 0xb9 && c != 0xba && (c < 0xbc || c > 0xbe)) || c == 0xd7 || c == 0xf7: return 1
+		if (c >= 0x2000 && c < 0x2070 && c != 0x200d && c != 0x203c && c != 0x2049) || (c >= 0x20a0 && c < 0x20d0) || (c >= 0x2200 && c < 0x2300) || (c >= 0x2500 && c < 0x25a0) || (c >= 0x3001 && c < 0x3005) || (c >= 0x3008 && c < 0x3021) || (c >= 0xe000 && c < 0xf900) || (c >= 0xff01 && c < 0xff10): return 1
+		solid = solid || (!mark && c != 32 && c != 95 && c != 0x200d && c != 0xfe0f)
+	if !solid { 1 } else if over { 2 } else { 0 }
 rename_save(s core::Srv&):
 	nm := clean(val("rename-input")[..])
 	if marks(nm[..]) < 2: panels::toast(page::tr("toasts.display_name_too_short")[..], "error"); return
+	bad := unfit(nm[..])
+	if bad > 0: panels::toast(page::tr(if bad == 1 { "toasts.display_name_invalid_chars" } else { "toasts.display_name_too_many_marks" })[..], "error"); return
 	if nm[..] != shown(s)[..]: net::sio_emit(s.ss[0], "rename-user", str("{\"username\":", core::jq(nm[..]), "}")[..])
 	bio := val("edit-profile-bio")
 	if bio[..] != BIO[..]: net::sio_emit(s.ss[0], "set-bio", str("{\"bio\":", core::jq(bio[..]), "}")[..])
@@ -413,15 +430,22 @@ recursive all(n int, cls const byte[:], out int[>..]&):
 	while c != 0:
 		all(c, cls, out)
 		c = dom::NODES[c].next as int
+PIMG byte[>..][>..] ~= []
+struct SFile { path byte[>..] = [], veil bool = false, kept bool = false }
+SFILES SFile[>..] ~= []
+SGO ~= 0
 poll_rows(vals byte[>..][>..]&):
 	list := page::el("poll-options-list")
 	if list == 0: return
+	PIMG.resize(vals.len, []); any ~= false
+	for i PIMG.len: any = any || PIMG[i].len > 0
+	page::setstyle(page::el("poll-columns-wrap"), "display", if any { "" } else { "none" })
 	o byte[>..] ~= []
 	for i vals.len:
 		ph := page::tr("modals.poll.option_placeholder")
 		at := find(ph[..], "{{number}}")
 		num := if at < 0 { str(ph[..]) } else { str(ph[0..at], i + 1, ph[at + 10..ph.len]) }
-		o.append(str("<div class=\"poll-option-row\"><input type=\"text\" class=\"poll-option-input\" maxlength=\"100\" data-submit=\"1\" placeholder=\"", vfmt::e(num[..])[..], "\" value=\"", vfmt::e(vals[i][..])[..], "\"><button type=\"button\" class=\"poll-option-imgbtn\" title=\"", vfmt::e(page::tr("modals.poll.add_image")[..])[..], "\">🖼️</button><button class=\"poll-option-remove\" title=\"", vfmt::e(page::tr("modals.poll.remove_option")[..])[..], "\" style=\"display:", if vals.len > 2 { "" } else { "none" }, "\">×</button></div>")[..])
+		o.append(str("<div class=\"poll-option-row\"><input type=\"text\" class=\"poll-option-input\" maxlength=\"100\" data-submit=\"1\" placeholder=\"", vfmt::e(num[..])[..], "\" value=\"", vfmt::e(vals[i][..])[..], "\"><button type=\"button\" class=\"poll-option-imgbtn", if PIMG[i].len > 0 { str(" has-image\" style=\"background-image:url('", vfmt::e(PIMG[i][..]), "')") } else { str("") }, "\" title=\"", vfmt::e(page::tr(if PIMG[i].len > 0 { "modals.poll.remove_image" } else { "modals.poll.add_image" })[..])[..], "\">🖼️</button><button class=\"poll-option-remove\" title=\"", vfmt::e(page::tr("modals.poll.remove_option")[..])[..], "\" style=\"display:", if vals.len > 2 { "" } else { "none" }, "\">×</button></div>")[..])
 	page::fill(list, o[..])
 poll_values() byte[>..][>..]:
 	found int[>..] ~= []
@@ -436,7 +460,7 @@ poll_open():
 	mark("poll-multi-vote", false)
 	mark("poll-anonymous", false)
 	vals byte[>..][>..] ~= []
-	vals.push(str("")); vals.push(str(""))
+	vals.push(str("")); vals.push(str("")); PIMG.clear(); hin::setvalue(page::el("poll-columns"), "0")
 	poll_rows(vals)
 	open("poll-modal")
 	box := page::el("poll-question-input")
@@ -449,7 +473,8 @@ poll_add(s core::Srv&):
 	if cap <= 0: cap = 10
 	if vals.len >= cap: return
 	vals.push(str(""))
-	poll_rows(vals)
+	poll_rows(vals); found int[>..] ~= []; all(page::el("poll-options-list"), "poll-option-input", found)
+	if found.len > 0: hin::focus(found[found.len - 1], false)
 poll_drop(n int):
 	row ~= n
 	while row != 0 && !dom::iscls(row, "poll-option-row"): row = dom::NODES[row].up as int
@@ -458,23 +483,24 @@ poll_drop(n int):
 	all(page::el("poll-options-list"), "poll-option-row", found)
 	vals := poll_values()
 	for i found.len:
-		if found[i] == row: remove_at(vals, i); break
-	if vals.len < 2: return
+		if found[i] == row && vals.len > 2: remove_at(vals, i); (if i < PIMG.len { remove_at(PIMG, i) }); break
 	poll_rows(vals)
 poll_send(s core::Srv&):
 	q := clean(val("poll-question-input")[..])
 	if q.len == 0: return
-	opts byte[>..] ~= []
+	opts byte[>..] ~= []; pics byte[>..] ~= []; any ~= false
 	count ~= 0
 	vals := poll_values()
 	for i vals.len:
 		t := clean(vals[i][..])
 		if t.len == 0: continue
-		if count > 0: opts.push(',')
-		opts.append(core::jq(t[..])[..])
+		if count > 0: opts.push(','); pics.push(',')
+		opts.append(core::jq(t[..])[..]); has := i < PIMG.len && PIMG[i].len > 0; any = any || has
+		pics.append((if has { core::jq(PIMG[i][..]) } else { str("null") })[..])
 		count += 1
 	if count < 2: return
-	net::sio_emit(s.ss[0], "create-poll", str("{\"question\":", core::jq(q[..]), ",\"options\":[", opts[..], "],\"multiVote\":", if ticked("poll-multi-vote") { "true" } else { "false" }, ",\"anonymous\":", if ticked("poll-anonymous") { "true" } else { "false" }, "}")[..])
+	cols, cok := parse_int(val("poll-columns")[..]); more := if any { str(",\"images\":[", pics, "]", if cok && cols > 1 { str(",\"columns\":", cols) } else { str("") }) } else { str("") }
+	net::sio_emit(s.ss[0], "create-poll", str("{\"question\":", core::jq(q[..]), ",\"options\":[", opts[..], "],\"multiVote\":", if ticked("poll-multi-vote") { "true" } else { "false" }, ",\"anonymous\":", if ticked("poll-anonymous") { "true" } else { "false" }, more, "}")[..])
 	close("poll-modal")
 hush(s core::Srv&):
 	b := page::el("silent-btn")
@@ -751,7 +777,7 @@ sch_preview(content const byte[:]) byte[>..]:
 	o byte[>..] ~= []
 	first ~= true
 	for ln split(content, '\n'):
-		l := pick::cut(ln)
+		raw := pick::cut(ln); l := if starts_with(raw, "spoiler-img:") { raw[12..raw.len] } else { raw }
 		file := if starts_with(l, "[file:") { find(l, "](/uploads/") } else { -1 }
 		line := if file > 0 { str("📄 ", l[6..file]) } else if starts_with(l, "/uploads/") && find(l, " ") < 0 { str("🖼️ ", l[find(l, "/uploads/") + 9..l.len]) } else { str(ln) }
 		if !first: o.push('\n')
@@ -779,8 +805,15 @@ sch_items(d json::Doc&, root int):
 		SCN.push(core::gs(d, c, "channelName"))
 		c = d.nodes[c].next
 	sch_draw(SID)
+sch_files():
+	o byte[>..] ~= []
+	for i SFILES.len:
+		p := copy(SFILES[i].path); cut ~= p.len as int
+		while cut > 0 && p[cut - 1] != '/' && p[cut - 1] != '\\': cut -= 1
+		o.append(str("<span class=\"schedule-file-chip\">", if core::is_pic(p[..]) { "🖼️ " } else { "📄 " }, vfmt::e(p[cut..p.len]), " (", core::size_text(shell::filesize(p[..])), ")<button type=\"button\" class=\"schedule-file-remove\" data-file=\"", i, "\" title=\"", vfmt::e(page::tr("modals.schedule.remove_file")[..]), "\">×</button></span>")[..])
+	page::fill(page::el("schedule-file-list"), o[..]); dom::DIRTY = 1
 sch_reset():
-	SCHEDIT = 0
+	SCHEDIT = 0; SFILES.clear(); SGO = 0; sch_files()
 	put("schedule-text", "")
 	n := page::el("schedule-save")
 	if n != 0: page::text(n, page::tr("modals.schedule.schedule_btn")[..])
@@ -793,7 +826,9 @@ sch_open(s core::Srv&, prefill const byte[:]):
 	typed := if prefill.len > 0 { str(prefill) } else if box != 0 { hin::value(box) } else { str("") }
 	put("schedule-text", typed[..])
 	seed("sch", (time() as int) + 3600 - ((time() as int) + 3600) % 60)
-	SCHEDIT = 0
+	sch_reset(); put("schedule-text", typed[..])
+	for i s.att.len: if prefill.len == 0 && core::attachment_here(s, i): SFILES.push(SFile{path: copy(s.att[i].path), veil: s.att[i].spoiler, kept: true})
+	sch_files(); page::flag(page::el("schedule-save"), "disabled", false)
 	n := page::el("schedule-save")
 	if n != 0: page::text(n, page::tr("modals.schedule.schedule_btn")[..])
 	open("schedule-modal")
@@ -803,16 +838,19 @@ sch_open(s core::Srv&, prefill const byte[:]):
 sch_send(s core::Srv&):
 	typed := clean(val("schedule-text")[..])
 	at := when("sch")
-	if typed.len == 0: return
+	if typed.len == 0 && SFILES.len == 0 || SGO > 0: return
 	if at < 0 || at < (time() as int) + 30:
 		panels::toast(page::tr("modals.schedule.in_past")[..], "error")
 		return
+	SOPW = at
+	if SFILES.len > 0: SGO = 1; page::flag(page::el("schedule-save"), "disabled", true) else: sch_post(s, "")
+sch_post(s core::Srv&, lines const byte[:]):
+	typed := clean(val("schedule-text")[..]); at := SOPW; full := str(typed, if typed.len > 0 && lines.len > 0 { "\n" } else { "" }, lines)
 	SOPT.clear()
 	SOPT.append(typed)
 	SOPK = if SCHEDIT > 0 { 2 } else { 1 }
-	SOPW = at
-	if SCHEDIT > 0: SOP = net::sio_call(s.ss[0], "update-scheduled-message", str("{\"id\":", SCHEDIT, ",\"content\":", core::jq(typed)[..], ",\"sendAt\":\"", tstamp::iso(at)[..], "\"}")[..])
-	else: SOP = net::sio_call(s.ss[0], "schedule-message", str("{\"code\":", core::jq(s.cur[..])[..], ",\"content\":", core::jq(typed)[..], ",\"sendAt\":\"", tstamp::iso(at)[..], "\"}")[..])
+	if SCHEDIT > 0: SOP = net::sio_call(s.ss[0], "update-scheduled-message", str("{\"id\":", SCHEDIT, ",\"content\":", core::jq(full)[..], ",\"sendAt\":\"", tstamp::iso(at)[..], "\"}")[..])
+	else: SOP = net::sio_call(s.ss[0], "schedule-message", str("{\"code\":", core::jq(s.cur[..])[..], ",\"content\":", core::jq(full)[..], ",\"sendAt\":\"", tstamp::iso(at)[..], "\"}")[..])
 sch_row(s core::Srv&, n int):
 	row := dom::up_cls(n, "schedule-item")
 	if row == 0: return
@@ -823,7 +861,7 @@ sch_row(s core::Srv&, n int):
 		return
 	for i SID.len:
 		if SID[i] == id:
-			SCHEDIT = id
+			sch_reset(); SCHEDIT = id
 			put("schedule-text", SCT[i][..])
 			seed("sch", SAT[i])
 			b := page::el("schedule-save")
@@ -851,6 +889,9 @@ sch_poll(s core::Srv&):
 		panels::toast(page::t1(if SOPK == 2 { "modals.schedule.updated" } else { "modals.schedule.scheduled" }, "when", tstamp::fmtdt(SOPW)[..])[..], "success")
 		box := page::el("message-input")
 		if SOPK == 1 && box != 0 && clean(hin::value(box)[..])[..] == SOPT[..]: hin::setvalue(box, "")
+		for f SFILES.len:
+			for i s.att.len: if SOPK == 1 && SFILES[f].kept && core::attachment_here(s, i) && s.att[i].path[..] == SFILES[f].path[..]: core::drop_att(s, i); break
+			if !SFILES[f].kept: core::discardpaste(s, SFILES[f].path[..])
 		sch_reset()
 		sch_items(d, r)
 rectof(n int) real[>..]:
@@ -917,7 +958,9 @@ status_open(s core::Srv&, custom bool):
 	dom::DIRTY = 1
 status_set(s core::Srv&, st const byte[:]):
 	txt := clean(val("status-text-input")[..])
-	net::sio_emit(s.ss[0], "set-status", str("{\"status\":", core::jq(st)[..], ",\"statusText\":", core::jq(txt[..])[..], "}")[..])
+	want := str("{\"status\":", core::jq(st)[..], ",\"statusText\":", core::jq(txt[..])[..], "}")
+	if s.st == core::S_LIVE: net::sio_emit(s.ss[0], "set-status", want[..])
+	else: s.stq = copy(want); panels::toast(page::tr("toasts.status_pending_reconnect")[..], "info")
 	STON = false
 	page::setstyle(page::el("status-picker"), "display", "none")
 status_click(s core::Srv&, n int) bool:
@@ -967,7 +1010,7 @@ click(s core::Srv&, n int) bool:
 				card := view::classed(t, "modal")
 				on := !dom::iscls(card, "modal-maximized")
 				dom::cls(card, "modal-maximized", on)
-				page::text(x, if on { "⊖" } else { "⛶" })
+				page::text(x, if on { "⊖" } else { "⛶" }); page::attr(x, "title", page::tr(if on { "media_runtime.modal.expand_restore" } else { "media_runtime.modal.expand" })[..])
 				dom::DIRTY = 1
 			return true
 	if t != 0 && inside(t, n) && dismiss(t, n): shut(t); return true

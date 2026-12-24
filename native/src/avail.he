@@ -2,10 +2,11 @@ namespace avail
 use core
 use page
 use hv_dom
+use hv_input
 use vfmt
 use tstamp
-use mtools
 use modals
+use view
 use panels
 use json
 use json
@@ -13,13 +14,20 @@ CODE byte[>..] ~= []
 WEEK ~= 0
 AQ ~= -1
 SQ ~= -1
+ON ~= false
+DRAG ~= false
+WANT ~= false
+CELLS int[>..] ~= []
 SLOTS int[>..] ~= []
 UIDS int[>..] ~= []
 NAMES byte[>..][>..] ~= []
-week_start(now_s int) int:
-	d := now_s - (now_s % 86400)
-	wd := ((d / 86400) + 3) % 7
-	d - wd * 86400
+week_start(ls int) int:
+	d := ls - (ls % 86400)
+	d - ((d / 86400) + 3) % 7 * 86400
+slot_at(d int, h int) int:
+	naive := WEEK + d * 86400 + h * 3600
+	near := naive - tstamp::offset(naive)
+	(naive - tstamp::offset(near)) / 3600
 count_at(slot int) int:
 	n ~= 0
 	for i SLOTS.len: if SLOTS[i] == slot: n += 1
@@ -29,10 +37,7 @@ mine_at(slot int, me int) bool:
 	false
 who_at(slot int) byte[>..]:
 	o byte[>..] ~= []
-	for i SLOTS.len:
-		if SLOTS[i] == slot:
-			if o.len > 0: o.append(", ")
-			o.append(NAMES[i][..])
+	for i SLOTS.len: if SLOTS[i] == slot: o.append(str(if o.len > 0 { ", " } else { "" }, NAMES[i])[..])
 	o
 set_slot(slot int, uid int, nm const byte[:], on bool):
 	for i SLOTS.len:
@@ -40,42 +45,42 @@ set_slot(slot int, uid int, nm const byte[:], on bool):
 			if !on: remove_at(SLOTS, i); remove_at(UIDS, i); remove_at(NAMES, i)
 			return
 	if on: SLOTS.push(slot); UIDS.push(uid); NAMES.push(vfmt::cp(nm))
-open(s core::Srv&, code const byte[:]):
-	if code.len == 0: return
-	if CODE[..] != code || WEEK == 0:
-		CODE = vfmt::cp(code)
-		WEEK = week_start(tstamp::localsecs(time() as int))
-	load(s)
-	draw(s)
+box() int: view::classed(page::el("cal-root"), "cal-avail")
 load(s core::Srv&):
 	if CODE.len == 0 || s.ss.len == 0: return
-	from := WEEK / 3600
-	to := from + 24 * 7
-	AQ = net::sio_call(s.ss[0], "calendar-availability", str("{\"code\":", core::jq(CODE[..])[..], ",\"from\":", from, ",\"to\":", to, "}")[..])
-draw(s core::Srv&):
-	mtools::close_pop("cal-avail-modal")
-	ov := dom::element("div")
-	page::attr(ov, "id", "cal-avail-modal")
-	page::attr(ov, "class", "modal-overlay reports-modal")
-	page::attr(ov, "style", "display:flex;z-index:100020")
-	dom::before(page::trunk(), ov, 0)
-	o byte[>..] ~= []
-	o.append(str("<div class=\"modal reports-modal-box\" role=\"dialog\" aria-modal=\"true\" style=\"max-width:700px\"><div class=\"reports-head\"><h3>📅 ", vfmt::e(page::tr("calendar.availability_title")[..])[..], "</h3><button type=\"button\" class=\"btn-icon reports-close\" data-pop-close=\"cal-avail-modal\" aria-label=\"", vfmt::e(page::tr("modals.common.close")[..])[..], "\">✕</button></div><div class=\"cal-avail-bar\"><button type=\"button\" class=\"btn-sm\" data-avail-nav=\"prev\">‹</button><button type=\"button\" class=\"btn-sm\" data-avail-nav=\"next\">›</button><small class=\"muted-text\">", vfmt::e(page::tr("calendar.availability_hint")[..])[..], "</small></div><div class=\"cal-avail-grid\" style=\"display:grid;grid-template-columns:56px repeat(7,1fr);gap:2px;max-height:420px;overflow-y:auto\"><div class=\"cal-avail-corner\"></div>")[..])
-	for d 7:
-		ds := WEEK + d * 86400
-		cc := tstamp::civil(ds)
-		o.append(str("<div class=\"cal-avail-day\" style=\"text-align:center;font-size:11px\">", tstamp::weekday(ds)[0..3], " ", cc.m, "/", cc.d, "</div>")[..])
+	AQ = net::sio_call(s.ss[0], "calendar-availability", str("{\"code\":", core::jq(CODE[..])[..], ",\"from\":", slot_at(0, 0), ",\"to\":", slot_at(7, 0), "}")[..])
+hour(h int) byte[>..]: if tstamp::H24 { tstamp::two(h) } else { str(if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { " AM" } else { " PM" }) }
+nav(way const byte[:], key const byte[:], mark const byte[:]) byte[>..]: str("<button type=\"button\" class=\"btn-sm\" data-avail=\"", way, "\" aria-label=\"", vfmt::e(page::tr(key)[..])[..], "\">", mark, "</button>")
+inner(s core::Srv&) byte[>..]:
+	most ~= 1
+	for i SLOTS.len: most = max(most, count_at(SLOTS[i]))
+	o ~= str("<div class=\"cal-avail-bar\">", nav("prev", "calendar.previous_week", "‹")[..], "<strong>", vfmt::e(page::tr("calendar.availability_title")[..])[..], "</strong>", nav("next", "calendar.next_week", "›")[..], "<span class=\"cal-spacer\"></span><small class=\"muted-text\">", vfmt::e(page::tr("calendar.availability_hint")[..])[..], "</small></div><div class=\"cal-avail-grid\"><div class=\"cal-avail-corner\"></div>")
+	for d 7: c := tstamp::civil(WEEK + d * 86400); o.append(str("<div class=\"cal-avail-day\">", tstamp::weekday(WEEK + d * 86400)[0..3], ", ", c.m, "/", c.d, "</div>")[..])
+	nobody := vfmt::e(page::tr("calendar.availability_nobody")[..])
 	for h 24:
-		o.append(str("<div class=\"cal-avail-hour\" style=\"font-size:11px;text-align:right;padding-right:4px\">", h, ":00</div>")[..])
+		o.append(str("<div class=\"cal-avail-hour\">", hour(h)[..], "</div>")[..])
 		for d 7:
-			slot := (WEEK + d * 86400) / 3600 + h
-			n := count_at(slot)
-			mine := mine_at(slot, s.uid)
-			title := who_at(slot); empty := page::tr("calendar.availability_nobody")
-			o.append(str("<button type=\"button\" class=\"btn-sm cal-avail-cell", if mine { " btn-accent" } else { "" }, "\" data-avail-slot=\"", slot, "\" title=\"", vfmt::e(if title.len > 0 { title[..] } else { empty[..] })[..], "\" style=\"padding:2px;font-size:11px\">", if n > 0 { str(n) } else { str("") }, "</button>")[..])
-	o.append("</div></div>")
-	page::fill(ov, o[..])
+			slot := slot_at(d, h); n := count_at(slot); mine := mine_at(slot, s.uid); part := n * 100 / most; names := vfmt::e(who_at(slot)[..])
+			o.append(str("<button type=\"button\" class=\"cal-avail-cell", if mine { " mine" } else { "" }, "\" data-slot=\"", slot, "\" style=\"--avail:", part / 100, ".", tstamp::two(part % 100)[..], "\" title=\"", if n > 0 { names[..] } else { nobody[..] }, "\" aria-pressed=\"", if mine { "true" } else { "false" }, "\">", if n > 0 { str(n) } else { str("") }, "</button>")[..])
+	str(o, "</div>")
+shown(s core::Srv&) bool: ON && CODE[..] == s.cur[..]
+panel(s core::Srv&) byte[>..]: if shown(s) { str("<div class=\"cal-avail\">", inner(s)[..], "</div>") } else { str("<div class=\"cal-avail\" hidden></div>") }
+draw(s core::Srv&):
+	at := box()
+	if at == 0 || !shown(s) || DRAG: return
+	page::fill(at, inner(s)[..])
 	dom::DIRTY = 1
+toggle(s core::Srv&, btn int):
+	at := box()
+	if at == 0: return
+	ON = !shown(s)
+	page::attr(btn, "aria-pressed", if ON { "true" } else { "false" })
+	if ON { page::noattr(at, "hidden") } else { page::attr(at, "hidden", "") }
+	dom::DIRTY = 1
+	if !ON: return
+	if CODE[..] != s.cur[..] || WEEK == 0: CODE = copy(s.cur); WEEK = week_start(tstamp::localsecs(time() as int)); SLOTS.clear(); UIDS.clear(); NAMES.clear()
+	load(s)
+	draw(s)
 event(s core::Srv&, nm const byte[:], d json::Doc&, r int):
 	if nm != "calendar-availability-changed" || core::gs(d, r, "channelCode")[..] != CODE[..]: return
 	uid := core::gi(d, r, "userId")
@@ -87,49 +92,60 @@ event(s core::Srv&, nm const byte[:], d json::Doc&, r int):
 		sl, ok := json::as_i64(d, c)
 		if ok: set_slot(sl as int, uid, who[..], on)
 		c = d.nodes[c].next
-	if page::el("cal-avail-modal") != 0: draw(s)
+	draw(s)
+mark(cell int):
+	v, ok := parse_int(dom::attrv(cell, "data-slot"))
+	if !ok: return
+	for x CELLS: if x == v: return
+	CELLS.push(v); page::cls(cell, "mine", WANT); dom::DIRTY = 1
+finish(s core::Srv&):
+	DRAG = false
+	if CELLS.len == 0: return
+	list byte[>..] ~= []
+	for x, i CELLS: set_slot(x, s.uid, s.me[..], WANT); list.append(str(if i > 0 { "," } else { "" }, x)[..])
+	CELLS.clear()
+	SQ = net::sio_call(s.ss[0], "calendar-availability-set", str("{\"code\":", core::jq(CODE[..])[..], ",\"slots\":[", list, "],\"on\":", if WANT { "true" } else { "false" }, "}")[..])
+	draw(s)
+begin(cell int): DRAG = true; CELLS.clear(); WANT = !dom::iscls(cell, "mine"); mark(cell)
 click(s core::Srv&, n int) bool:
 	av := modal::owner(n, "data-cal")
-	if av != 0 && dom::attrv(av, "data-cal") == "avail": open(s, s.cur[..]); return true
-	cl := modal::owner(n, "data-pop-close")
-	if cl != 0 && dom::attrv(cl, "data-pop-close") == "cal-avail-modal": mtools::close_pop("cal-avail-modal"); return true
-	nv := modal::owner(n, "data-avail-nav")
+	if av != 0 && dom::attrv(av, "data-cal") == "avail": toggle(s, av); return true
+	nv := modal::owner(n, "data-avail")
 	if nv != 0:
-		WEEK += if dom::attrv(nv, "data-avail-nav") == "prev" { -7 * 86400 } else { 7 * 86400 }
+		WEEK += if dom::attrv(nv, "data-avail") == "prev" { -7 * 86400 } else { 7 * 86400 }
 		load(s)
 		draw(s)
 		return true
-	sl := modal::owner(n, "data-avail-slot")
-	if sl != 0:
-		v, ok := parse_int(dom::attrv(sl, "data-avail-slot"))
-		if ok:
-			on := !mine_at(v, s.uid)
-			set_slot(v, s.uid, s.me[..], on)
-			SQ = net::sio_call(s.ss[0], "calendar-availability-set", str("{\"code\":", core::jq(CODE[..])[..], ",\"slots\":[", v, "],\"on\":", if on { "true" } else { "false" }, "}")[..])
-			draw(s)
-		return true
-	false
+	cell := dom::up_cls(n, "cal-avail-cell")
+	if cell == 0: return false
+	if !DRAG: begin(cell)
+	finish(s)
+	true
+answer(d json::Doc&, b const byte[:]) int:
+	r0, e := json::parse(b, d)
+	if r0 >= 0 && json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }
 step(s core::Srv&):
 	if s.ss.len == 0: return
+	if ON && hin::HELD && hin::DOWN != 0:
+		from := dom::up_cls(hin::DOWN, "cal-avail-cell")
+		if from != 0 && !DRAG: begin(from)
+		if DRAG: n, k := hin::under(hin::MX, hin::MY); over := if n != 0 { dom::up_cls(n, "cal-avail-cell") } else { 0 }; if over != 0: mark(over)
+	else if DRAG: finish(s)
 	b byte[>..] ~= []
 	if AQ >= 0 && net::sio_ack(s.ss[0], AQ, b):
 		AQ = -1
 		d json::Doc ~= json::Doc{}
-		r0, e := json::parse(b[..], d)
-		r := if r0 >= 0 && json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }
+		r := answer(d, b[..]); er := if r >= 0 { core::gs(d, r, "error") } else { page::tr("calendar.availability_failed") }
+		if er.len > 0: panels::toast(er[..], "error"); return
 		SLOTS.clear(); UIDS.clear(); NAMES.clear()
 		c ~= core::kids(d, json::member(d, r, "slots"))
 		while c >= 0:
-			SLOTS.push(core::gi(d, c, "slot"))
-			UIDS.push(core::gi(d, c, "userId"))
-			NAMES.push(core::gs(d, c, "name"))
+			SLOTS.push(core::gi(d, c, "slot")); UIDS.push(core::gi(d, c, "userId")); NAMES.push(core::gs(d, c, "name"))
 			c = d.nodes[c].next
-		if page::el("cal-avail-modal") != 0: draw(s)
+		draw(s)
 	b.clear()
 	if SQ >= 0 && net::sio_ack(s.ss[0], SQ, b):
 		SQ = -1
 		d json::Doc ~= json::Doc{}
-		r0, e := json::parse(b[..], d)
-		r := if r0 >= 0 && json::kind(d, r0) == json::K_ARR { d.nodes[r0].first as int } else { r0 }
-		er := core::gs(d, r, "error")
+		r := answer(d, b[..]); er := if r >= 0 { core::gs(d, r, "error") } else { str("") }
 		if er.len > 0: panels::toast(er[..], "error"); load(s)

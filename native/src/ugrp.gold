@@ -15,6 +15,10 @@ use hv_dom
 use hv_input
 use modals
 use panels
+use view
+use usr
+use dmm
+use evt
 WAIT ~= false
 OPEN ~= false
 AQ ~= -1
@@ -24,6 +28,9 @@ TIP ~= 0
 FROM ~= 0
 PIN ~= false
 SEAT ~= false
+JOIN byte[>..] ~= []
+BYE byte[>..] ~= []
+DEL byte[>..] ~= []
 drop():
 	if TIP != 0 && dom::valid(TIP) && dom::NODES[TIP].tag != 0 && dom::iscls(TIP, "group-channel-info-popup"): dom::drop(TIP); dom::DIRTY = 1
 	TIP = 0; FROM = 0; PIN = false; SEAT = false
@@ -128,7 +135,55 @@ place():
 	if list != 0: page::setstyle(list, "max-height", str(max(64.0, page::TALL - top - 63.0), "px")[..])
 	page::setstyle(TIP, "left", str(left, "px")[..]); page::setstyle(TIP, "top", str(top, "px")[..]); page::setstyle(TIP, "visibility", "")
 	dom::DIRTY = 1
+invite(s core::Srv&, d json::Doc&, a int):
+	code := core::gs(d, a, "code"); stack ~= page::el("group-invite-stack")
+	if code.len == 0 || (stack != 0 && view::seek(stack, "data-code", code[..]) != 0): return
+	if stack == 0: page::more(page::trunk(), "<div id=\"group-invite-stack\"></div>"); stack = page::el("group-invite-stack")
+	by := json::member(d, a, "invitedBy"); nm := core::gs(d, a, "name"); who byte[>..] ~= []
+	for key ["members", "pending"]:
+		c ~= core::kids(d, json::member(d, a, key))
+		while c >= 0:
+			id := core::gi(d, c, "id"); un := core::gs(d, c, "username")
+			if id != s.uid: who.append(str(if who.len > 0 { ", " } else { "" }, usr::nick(s, id, un[..]))[..])
+			c = d.nodes[c].next
+	bn := core::gs(d, by, "username"); from := usr::nick(s, core::gi(d, by, "id"), bn[..]); group := if nm.len > 0 && nm[..] != "Group DM" { copy(nm) } else { page::tr("groups.default_name") }
+	page::more(stack, str("<div class=\"group-invite\" data-code=\"", vfmt::e(code[..]), "\"><div class=\"gi-text\"><div class=\"gi-title\">", vfmt::e(page::sub(page::t1("groups.invited", "name", from[..])[..], "group", group[..])[..]), "</div><div class=\"gi-sub\">", vfmt::e(who[..]), "</div></div><button class=\"btn-sm btn-accent gi-accept\">", vfmt::e(page::tr("groups.accept")[..]), "</button><button class=\"btn-sm gi-decline\">", vfmt::e(page::tr("groups.decline")[..]), "</button></div>")[..])
+event(s core::Srv&, nm const byte[:], d json::Doc&, a int) bool:
+	if nm == "group-dm-invite": invite(s, d, a); return true
+	if nm == "group-dm-invites":
+		c ~= core::kids(d, json::member(d, a, "invites"))
+		while c >= 0: invite(s, d, c); c = d.nodes[c].next
+		return true
+	code := core::gs(d, a, "code"); k := core::find_chan(s, code[..])
+	if nm == "group-dm-deleted":
+		card := view::seek(page::el("group-invite-stack"), "data-code", code[..])
+		if card != 0: dom::drop(card)
+		mine := DEL[..] == code[..]; DEL.clear(); BYE = copy(code); evt::LEFT = copy(code)
+		if mine: panels::toast(page::tr("groups.deleted")[..], "info")
+		else if k >= 0: panels::toast(page::t1("groups.deleted_by_admin", "group", dmm::named(s, k)[..])[..], "info")
+		return true
+	if nm == "group-dm-left":
+		if BYE[..] == code[..] && code.len > 0: gone := DEL[..] == code[..]; BYE.clear(); DEL.clear(); panels::toast(page::tr(if gone { "groups.deleted" } else { "groups.left" })[..], "info")
+		return true
+	if nm == "group-dm-opened":
+		if JOIN.len > 0 && (JOIN[..] == code[..] || JOIN[..] == "*"):
+			nm2 ~= core::gs(d, a, "name")
+			if nm2.len == 0: nm2 = page::tr("groups.default_name")
+			if core::gb(d, a, "existing"): panels::toast(page::t1("groups.already_exists", "name", nm2[..])[..], "info")
+			JOIN.clear(); s.dmgo = copy(code)
+		return true
+	if nm == "group-dm-member-removed":
+		u := json::member(d, a, "user"); un := core::gs(d, u, "username")
+		wh := if un.len > 0 { usr::nick(s, core::gi(d, u, "id"), un[..]) } else { page::tr("groups.someone") }; panels::toast(page::t1("groups.member_removed", "name", wh[..])[..], "success"); return true
+	false
 click(s core::Srv&, n int) bool:
+	card := dom::up_cls(n, "group-invite")
+	if card != 0:
+		yes := dom::up_cls(n, "gi-accept") != 0
+		if !yes && dom::up_cls(n, "gi-decline") == 0: return true
+		code := str(dom::attrv(card, "data-code"))
+		if yes: JOIN = copy(code)
+		core::fire(s, if yes { "accept-group-dm" } else { "decline-group-dm" }, core::arg(code[..], "")[..]); dom::drop(card); dom::DIRTY = 1; return true
 	if PIN && TIP != 0:
 		if modal::inside(TIP, n):
 			if dom::up_cls(n, "group-channel-info-close") != 0: drop()

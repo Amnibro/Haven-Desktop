@@ -1,0 +1,34 @@
+namespace held
+use core
+use vfmt
+use json
+use net.http
+URLS byte[>..][>..] ~= []
+HOST byte[>..] ~= []
+REQ net::Http[>..] ~= []
+RQ int[>..] ~= []
+OFF ~= false
+code(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c t: if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.': o.push(c) else: o.push('%'); o.push("0123456789ABCDEF"[(c >> 4) as int]); o.push("0123456789ABCDEF"[(c & 15) as int])
+	o
+known(u const byte[:]) bool:
+	for x URLS: if x[..] == u: return true
+	false
+again(s core::Srv&): s.rev += 1; s.sidegen += 1; s.pipgen += 1
+step(s core::Srv&):
+	if HOST[..] != s.base[..]: HOST = copy(s.base); URLS.clear(); REQ.clear(); RQ.clear(); vfmt::HELD.clear(); vfmt::LOST.clear(); OFF = false
+	while vfmt::LOST.len > 0:
+		u := copy(vfmt::LOST[0]); remove_at(vfmt::LOST, 0)
+		if known(u[..]): continue
+		URLS.push(copy(u))
+		if starts_with(u[..], "/api/ferry/emote/"): again(s); continue
+		if OFF || !starts_with(u[..], "/uploads/"): continue
+		RQ.push(URLS.len - 1); REQ.push(net::http_start("GET", str(s.base, "/api/upload-status?path=", code(u[9..u.len])[..])[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
+	i ~= 0
+	while i < REQ.len:
+		if net::http_pump(REQ[i]) == net::HTTP_PENDING: i += 1; continue
+		d json::Doc ~= json::Doc{}; r, e := json::parse(REQ[i].body[..], d); st := if r >= 0 { core::gs(d, r, "state") } else { str("") }
+		if REQ[i].status == 404: OFF = true
+		if REQ[i].status == 200 && st.len > 0: vfmt::HELD.push(vfmt::Names{name: copy(URLS[RQ[i]]), to: str(""), id: if st[..] == "failed" { 2 } else { 1 }}); again(s)
+		remove_at(REQ, i); remove_at(RQ, i)

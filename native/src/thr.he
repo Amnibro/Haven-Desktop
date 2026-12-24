@@ -206,14 +206,15 @@ tmsg(s core::Srv&, k int, w vmsg::Me&, prev int, r vmsg::Room&) byte[>..]:
 	body0 := vmsg::body(m, copy[..], spoil[..], if BLOG { 0 } else { 1 })
 	body1 := lprev::dress(s, body0[..])
 	body := str("<div class=\"thread-msg-content\">", mx::ghost(d, root)[..], body1[..], vmsg::editmark(m, d, root)[..], mx::hushed(d, root)[..], "</div>", if m.parts.len > 0 { bpart::html(s, m.id, m.parts[..]) } else { str("") }, vmsg::reactions(m)[..], vmsg::tags(d, root)[..])
-	if compact: return str("<div class=\"thread-message thread-compact\"", id[..], "><div class=\"thread-msg-row\"><div class=\"thread-msg-avatar thread-msg-compact-spacer\"><span class=\"thread-compact-time\">", vmsg::timetext(m.at)[..], "</span></div><div class=\"thread-msg-body\">", tools[..], body[..], "</div></div></div>")
+	shut := vmsg::veiled(s, m, false); lid := if shut { vmsg::veil() } else { str("") }; hid := if shut { " msg-blocked" } else { "" }
+	if compact: return str("<div class=\"thread-message thread-compact", hid, "\"", id[..], ">", lid[..], "<div class=\"thread-msg-row\"><div class=\"thread-msg-avatar thread-msg-compact-spacer\"><span class=\"thread-compact-time\">", vmsg::timetext(m.at)[..], "</span></div><div class=\"thread-msg-body\">", tools[..], body[..], "</div></div></div>")
 	tone := vmsg::tint(m.user[..])
 	ink := mx::chatlook(s, m.uid); color := if ink.a.len > 0 { str(ink.a[..]) } else { str(tone) }; shown := usr::nick(s, m.uid, m.user[..]); letter := vmsg::initial(shown[..])
 	pic ~= if m.avatar.len > 0 { str(m.avatar[..]) } else { core::gs(d, root, "avatar") }
 	sh := shape(core::gs(d, root, "avatar_shape")[..])
 	avatar := if pic.len > 0 { str("<img class=\"thread-msg-avatar", sh[..], "\" src=\"", vfmt::e(lprev::src(s, pic[..])[..])[..], "\" alt=\"", letter[..], "\">") } else { str("<div class=\"thread-msg-avatar thread-msg-avatar-initial", sh[..], "\" style=\"background:", tone, "\">", letter[..], "</div>") }
 	when := vmsg::stamp(m.at)
-	str("<div class=\"thread-message\"", id[..], "><div class=\"thread-msg-row\">", mx::rim(d, root, avatar[..], true)[..], "<div class=\"thread-msg-body\"><div class=\"thread-msg-header\"><span class=\"thread-msg-author\" style=\"color:", color[..], "\">", mx::named(ink, shown[..])[..], "</span>", if core::gb(d, root, "bot") { "<span class=\"bot-badge\">BOT</span>" } else { "" }, "<span class=\"thread-msg-time\" data-ftime=\"", vfmt::e(made[..])[..], "\">", vfmt::e(when[..])[..], "</span><span class=\"thread-msg-header-spacer\"></span>", tools[..], "</div>", if toroot { str("") } else { vmsg::banner(s, m, d, root) }, body[..], "</div></div></div>")
+	str("<div class=\"thread-message", hid, "\"", id[..], ">", lid[..], "<div class=\"thread-msg-row\">", mx::rim(d, root, avatar[..], true)[..], "<div class=\"thread-msg-body\"><div class=\"thread-msg-header\"><span class=\"thread-msg-author\" style=\"color:", color[..], "\">", mx::named(ink, shown[..])[..], "</span>", if core::gb(d, root, "bot") { "<span class=\"bot-badge\">BOT</span>" } else { "" }, "<span class=\"thread-msg-time\" data-ftime=\"", vfmt::e(made[..])[..], "\">", vfmt::e(when[..])[..], "</span><span class=\"thread-msg-header-spacer\"></span>", tools[..], "</div>", if toroot { str("") } else { vmsg::banner(s, m, d, root) }, body[..], "</div></div></div>")
 tbtn(a const byte[:], key const byte[:]) byte[>..]:
 	tip := vmsg::tr(key)
 	str("<button data-thread-action=\"", a, "\" title=\"", tip, "\" aria-label=\"", tip, "\">", vmsg::icon(a), "</button>")
@@ -313,6 +314,7 @@ quote_set(s core::Srv&, id int):
 	dom::DIRTY = 1
 act(s core::Srv&, a const byte[:], row int, node int):
 	idr, ok := parse_int(str(dom::attrv(row, "data-msg-id"))[..])
+	if (a == "reply" || a == "quote") && view::classed(row, "msg-self-destruct") != 0: panels::toast(page::tr("messages.self_destruct_no_reply")[..], "info"); return
 	if a == "reply": reply_set(s, idr)
 	else if a == "quote": quote_set(s, idr)
 	else: WANT.clear(); WANT.append(a); WID = idr; WNODE = node
@@ -410,6 +412,14 @@ origin(s core::Srv&):
 	else: hint()
 	frm::pvotes_load(d, if BLOG { json::member(d, root, "votes") } else { -1 })
 	closed(s, core::gb(d, root, "closed")); header(s); s.shead.clear()
+BALLOT byte[>..] ~= []
+ballot(s core::Srv&):
+	k := core::find_msg(s, s.sparent)
+	h ~= if k >= 0 { vmsg::poll(s.msgs[k], vmsg::me(s)) } else { str("") }
+	if starts_with(h[..], "<div class=\"poll-widget\" data-msg-id="): v := str("<div class=\"poll-widget\" data-poll-for=", h[37..h.len]); h = v
+	box := page::el("thread-parent-poll"); key := str(s.sparent, h)
+	if box == 0 || key[..] == BALLOT[..] && dom::NODES[box].first != 0 == (h.len > 0): return
+	BALLOT = key; page::fill(box, h[..]); page::flag(box, "hidden", h.len == 0); dom::DIRTY = 1
 step(s core::Srv&):
 	if OPEN && s.thlgen != GEN: paint(s)
 	if OPEN:
@@ -421,7 +431,7 @@ step(s core::Srv&):
 	if PCH.len > 0 && s.smode == 3:
 		fresh := s.shead.len > 0; news := s.rev != BREV || frm::REV != VREV
 		if fresh: origin(s)
-		if news || fresh: chrome(s)
+		if news || fresh: chrome(s); ballot(s)
 		if fresh || REDRAW || s.sidegen != SIDE || (news && BODY.len > 0): render(s, fresh)
 		resized(s); edges()
 	if PCH.len > 0 && thn::JUMP > 0 && s.side.len > 0 && SIDE == s.sidegen:
@@ -476,8 +486,16 @@ hint():
 	if p == 0: return
 	page::cls(p, "thread-blog", BLOG); page::cls(p, "thread-blog-pics-only", BLOG && PICS); page::cls(p, "blog-reply-locked", BLOG && PICS && !MINE && PIECE == 0)
 	if n != 0: page::attr(n, "placeholder", page::tr(if !BLOG { "thread_runtime.reply_placeholder" } else if MINE && PIECE == 0 && RID == 0 { "forum.blog_add_to_post" } else { "forum.blog_write_comment" })[..])
+TASKED byte[>..] ~= []
+tasks(html const byte[:]):
+	prev := page::el("thread-parent-preview"); n ~= page::el("forum-subtasks")
+	if n == 0 && (prev == 0 || html.len == 0): return
+	if n == 0: n = dom::element("div"); page::attr(n, "id", "forum-subtasks"); page::attr(n, "class", "forum-subtasks"); dom::before(dom::NODES[prev].up as int, n, dom::NODES[prev].next as int); TASKED.clear()
+	if html == TASKED[..]: return
+	TASKED = str(html); page::fill(n, html); page::flag(n, "hidden", html.len == 0); dom::DIRTY = 1
 unchrome():
 	if BAR.len == 0: return
+	tasks("")
 	p := page::el("thread-panel"); bar := page::el("thread-forum-bar")
 	BAR.clear(); TOPIC.clear(); EDGE = -1; EDGEL = -1; EDGER = -1
 	if p == 0 || bar == 0: return
@@ -495,8 +513,8 @@ chrome(s core::Srv&):
 	frm::chan_tags(s, s.cur[..], names, ems)
 	pinned := s.msgs[k].pinned; arch := s.msgs[k].arch; uid := s.msgs[k].uid
 	thumb := frm::thumb_of(s, d, r); marks := frm::flags(s, d, r, pinned, arch, names, ems, true); at := core::iso(core::gs(d, r, "created_at")[..])
-	html := str(if thumb.len > 0 { str("<div class=\"thread-forum-thumb\"><img src=\"", frm::picsrc(s, thumb[..]), "\" alt=\"\"></div>") } else { str("") }, "<div class=\"thread-forum-text\"><div class=\"thread-forum-title\">", vfmt::e(frm::title_of(s, d, r)[..]), "</div>", if marks.len > 0 { str("<div class=\"forum-topic-tags thread-forum-tags\">", marks, "</div>") } else { str("") }, "<div class=\"thread-forum-meta\">", vfmt::e(core::gs(d, r, "username")[..]), " · <span title=\"", vfmt::e(vmsg::fulltext(at)[..]), "\">", vfmt::e(frm::ago(at)[..]), "</span>", frm::topic_votes(s, d, r, s.sparent), "</div></div>", if frm::can_edit(w, uid) { frm::closebtn(mx::yes(d, r, "closed")) } else { str("") }, "<button type=\"button\" class=\"btn-sm thread-forum-layout\" title=\"", vmsg::tr(if full { "thread_runtime.forum_side_title" } else { "thread_runtime.forum_full_title" }), "\">", vmsg::tr(if full { "thread_runtime.forum_side" } else { "thread_runtime.forum_full" }), "</button>")
-	page::cls(p, "thread-panel-forum", full)
+	html := str(if thumb.len > 0 { str("<div class=\"thread-forum-thumb\"><img src=\"", frm::picsrc(s, thumb[..]), "\" alt=\"\"></div>") } else { str("") }, "<div class=\"thread-forum-text\"><div class=\"thread-forum-title\">", vfmt::e(frm::title_of(s, d, r)[..]), "</div>", if marks.len > 0 { str("<div class=\"forum-topic-tags thread-forum-tags\">", marks, "</div>") } else { str("") }, "<div class=\"thread-forum-meta\">", vfmt::e(core::gs(d, r, "username")[..]), frm::withs(d, r), " · <span title=\"", vfmt::e(vmsg::fulltext(at)[..]), "\">", vfmt::e(frm::ago(at)[..]), "</span>", frm::edited(d, r), frm::topic_votes(s, d, r, s.sparent), "</div></div>", if frm::can_edit(w, uid) { frm::closebtn(mx::yes(d, r, "closed")) } else { str("") }, "<button type=\"button\" class=\"btn-sm thread-forum-layout\" title=\"", vmsg::tr(if full { "thread_runtime.forum_side_title" } else { "thread_runtime.forum_full_title" }), "\">", vmsg::tr(if full { "thread_runtime.forum_side" } else { "thread_runtime.forum_full" }), "</button>")
+	page::cls(p, "thread-panel-forum", full); tasks(frm::taskbox(s, d, r, uid, w)[..])
 	if html[..] == BAR[..]: return
 	fresh := BAR.len == 0; BAR = html; EDGE = -1
 	page::fill(bar, BAR[..])

@@ -258,6 +258,9 @@ step(s core::Srv&):
 	while s.kev.len > 0:
 		ev := copy(s.kev[0]); remove_at(s.kev, 0)
 		if starts_with(ev[..], "review\t"): review(s, ev[7..ev.len])
+		else if ev[..] == "locked": (if ctl::OVER == 0 { ctl::ask(84, 0, page::tr("groups.signing_locked_title")[..], page::tr("groups.signing_locked_body")[..], page::tr("modals.common.confirm")[..], true) })
+		else if ev[..] == "unsync": panels::toast(page::tr("groups.signing_out_of_sync")[..], "error", "", "", 10.0)
+		else if ev[..] == "signed" || ev[..] == "unsigned": panels::toast(page::tr(if ev[..] == "signed" { "groups.signing_reset_done" } else { "toasts.encryption_failed_not_sent" })[..], if ev[..] == "signed" { "success" } else { "error" })
 		else if s.wrap.len == 0: stale(s)
 		else: KIND = if ev[..] == "sync" { 4 } else { 3 }; core::keyfetch(s, KIND)
 	if modal::isopen("e2e-reset-overlay"): page::cls(page::el("e2e-reset-confirm-btn"), "enabled", typed_reset())

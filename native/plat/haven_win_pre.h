@@ -6,6 +6,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <io.h>
+int64_t hr_win_read(int32_t fd, uint64_t b, uint64_t n);
+int64_t hr_win_write(int32_t fd, uint64_t b, uint64_t n);
 int32_t hr_win_socket(int32_t d, int32_t t, int32_t p);
 int32_t hr_win_bind(int32_t fd, uint64_t a, uint32_t l);
 int32_t hr_win_connect(int32_t fd, uint64_t a, uint32_t l);
@@ -20,4 +23,6 @@ int32_t hr_win_close_or_sock(int32_t fd);
 #define recvfrom hr_win_recvfrom
 #define getsockname hr_win_getsockname
 #define close hr_win_close_or_sock
+#define read hr_win_read
+#define write hr_win_write
 #endif

@@ -12,6 +12,8 @@ use md
 use ctl
 use gate
 use dnd
+use srvh
+use dlist
 use json
 SIG byte[>..] ~= []
 REMOVE ~= -1
@@ -23,6 +25,7 @@ label(s core::Srv&) byte[>..]:
 	root, e := json::parse(s.settings[..], d)
 	nm := if root < 0 { str("") } else { core::gs(d, root, "server_name") }
 	if nm.len > 0: return nm
+	if s.hname.len > 0: return copy(s.hname)
 	str(app::host(s.base[..]))
 confirm(a app::App&, i int) byte[>..]:
 	t := page::tr("confirm.remove_server")
@@ -31,16 +34,22 @@ confirm(a app::App&, i int) byte[>..]:
 	if at < 0: return str(t[..])
 	str(t[0..at], nm[..], t[at + 8..t.len])
 tone(s core::Srv&) byte[>..]:
-	if s.st == core::S_LIVE: return str("online")
+	if s.st == core::S_LIVE || s.hup == 1: return str("online")
+	if s.hup == 0: return str("offline")
 	if s.st == core::S_OFF && s.token.len > 0: return str("offline")
 	str("unknown")
+news(s core::Srv&) bool:
+	for i s.chans.len: if s.chans[i].unread > 0 && !core::coded(s, 0, s.chans[i].code[..]): return true
+	false
 html(a app::App&) byte[>..]:
 	o byte[>..] ~= []
 	for i a.srv.len:
-		if i == a.at || a.srv[i].base.len == 0: continue
+		if a.srv[i].base.len == 0 || srvh::mine(a, i) || srvh::twin(a, i) >= 0: continue
 		nm := label(a.srv[i])
 		up := vmsg::initial(nm[..])
-		o.append(str("<div class=\"server-icon remote\" draggable=\"true\" data-url=\"", vfmt::e(a.srv[i].base[..])[..], "\" data-idx=\"", i, "\" data-haven-base=\"", hash(a.srv[i].base[..]) as int, "\" title=\"", vfmt::e(nm[..])[..], "\"><span class=\"server-icon-text\">", vfmt::e(up[..])[..], "</span><span class=\"server-status-dot ", tone(a.srv[i])[..], "\"></span><button class=\"server-remove\" title=\"", vfmt::e(page::tr("servers.remove")[..])[..], "\">&times;</button></div>")[..])
+		pic := srvh::face(a.srv[i], "server-icon-img", ""); t := tone(a.srv[i])
+		said := str(if t[..] == "online" { "● " } else if t[..] == "offline" { "○ " } else { "◌ " }, page::tr(if t[..] == "online" { "servers.online" } else if t[..] == "offline" { "servers.offline" } else { "servers.checking" })[..])
+		o.append(str("<div class=\"server-icon remote\" draggable=\"true\" data-url=\"", vfmt::e(a.srv[i].base[..])[..], "\" data-idx=\"", i, "\" data-haven-base=\"", hash(a.srv[i].base[..]) as int, "\" title=\"", vfmt::e(nm[..])[..], "&#10;", vfmt::e(said[..])[..], "\">", pic[..], "<span class=\"server-icon-text\"", if pic.len > 0 { " style=\"display:none\"" } else { "" }, ">", vfmt::e(up[..])[..], "</span><span class=\"server-status-dot ", t[..], "\"></span><span class=\"server-unread-dot", if news(a.srv[i]) { " active" } else { "" }, "\"></span><button class=\"server-remove\" title=\"", vfmt::e(page::tr("servers.remove")[..])[..], "\">&times;</button></div>")[..])
 	o
 draw(a app::App&):
 	list := page::el("server-list")
@@ -48,7 +57,7 @@ draw(a app::App&):
 	k ~= a.at * 1000003 + a.srv.len
 	for i a.srv.len:
 		let sv .= a.srv[i]
-		k = k * 31 + sv.st * 17 + sv.rev * 7 + (if sv.token.len > 0 { 1 } else { 0 }) + sv.alias.len * 13 + sv.base.len * 5 + sv.settings.len * 3
+		k = k * 31 + sv.st * 17 + sv.rev * 7 + (if sv.token.len > 0 { 1 } else { 0 }) + sv.alias.len * 13 + sv.base.len * 5 + sv.settings.len * 3 + sv.hup * 23 + sv.fp.len * 5 + sv.picon.len * 3 + sv.hicon.len * 7 + (if page::failed(srvh::icon(sv)[..]) { 11 } else { 0 })
 	w ~= page::el("native-remote-servers")
 	if w != 0 && LAST_P == page::PAGES && LAST_K == k: return
 	LAST_P = page::PAGES; LAST_K = k
@@ -67,9 +76,12 @@ draw(a app::App&):
 	dom::DIRTY = 1
 add(a app::App&):
 	if EDIT >= 0 && EDIT < a.srv.len:
-		nm := modal::val("add-server-name-input")
-		a.srv[EDIT].alias = if nm.len > 0 { str(nm[..]) } else { str("") }
+		nm := modal::val("add-server-name-input"); pic := modal::val("add-server-icon-input")
+		if nm.len == 0: panels::toast(page::tr("toasts.name_address_required")[..], "error"); return
+		a.srv[EDIT].alias = str(nm[..])
+		a.srv[EDIT].picon = if dom::hasattr(page::el("server-auto-icon"), "checked") && a.srv[EDIT].hicon.len > 0 || pic[..] == srvh::icon(a.srv[EDIT])[..] && a.srv[EDIT].picon.len == 0 { str("") } else { str(pic[..]) }
 		a.srv[EDIT].rev += 1
+		panels::toast(page::t1("toasts.server_updated", "name", nm[..])[..], "success")
 		reset()
 		modal::close("add-server-modal")
 		app::save(a)
@@ -79,31 +91,39 @@ add(a app::App&):
 	for i u.len:
 		if u[i] != ' ' && u[i] != '\t': t.push(u[i])
 	while t.len > 0 && t[t.len - 1] == '/': t.pop()
-	if t.len == 0: return
+	if t.len == 0: panels::toast(page::tr("toasts.address_required")[..], "error"); return
 	if find(t[..], "://") < 0: t = str("https://", t[..])
 	if !md::starts(t[..], "http://") && !md::starts(t[..], "https://"): panels::toast(page::tr("toasts.invalid_server_url")[..], "error"); return
 	for i a.srv.len:
-		if a.srv[i].base[..] == t[..]: a.at = i; modal::close("add-server-modal"); return
+		if a.srv[i].base.len > 0 && gate::neat(a.srv[i].base[..])[..] == gate::neat(t[..])[..]: panels::toast(page::tr("toasts.server_already_in_list")[..], "error"); return
 	nm := modal::val("add-server-name-input")
-	a.srv.push(core::Srv{alias: str(nm[..]), base: t}); a.srv[a.srv.len - 1].kdir = app::dir()
+	panels::toast(page::t1("toasts.server_added", "name", if nm.len > 0 { nm[..] } else { t[..] })[..], "success")
+	pic := modal::val("add-server-icon-input")
+	a.srv.push(core::Srv{picon: str(pic[..]), pull: dom::hasattr(page::el("server-auto-icon"), "checked"), alias: str(nm[..]), base: t}); a.srv[a.srv.len - 1].kdir = app::dir()
+	srvh::DUE = 0.0
 	modal::close("add-server-modal")
 	app::save(a)
 drop(a app::App&, i int):
 	if i < 0 || i >= a.srv.len: return
+	open := modal::isopen("manage-servers-modal"); said := if open { page::t1("toasts.server_removed_named", "name", label(a.srv[i])[..]) } else { page::tr("toasts.server_removed") }
 	core::leave(a.srv[i])
 	remove_at(a.srv, i)
 	if a.at >= i && a.at > 0: a.at -= 1
 	app::save(a)
+	panels::toast(said[..], "success")
+	if open: manage(a)
 manage(a app::App&):
 	box := page::el("manage-servers-list")
 	if box == 0: return
 	o byte[>..] ~= []
 	for i a.srv.len:
-		if i == a.at || a.srv[i].base.len == 0: continue
+		if a.srv[i].base.len == 0 || srvh::mine(a, i): continue
 		nm := label(a.srv[i])
 		t := tone(a.srv[i])
+		tw := srvh::twin(a, i)
+		dup := if tw >= 0 { str("<div class=\"manage-server-duplicate\">", vfmt::e(page::t1("servers.same_server_as", "name", label(a.srv[tw])[..])[..])[..], "</div>") } else { str("") }
 		lab := page::tr(if t[..] == "online" { "servers.online" } else if t[..] == "offline" { "servers.offline" } else { "servers.checking" })
-		o.append(str("<div class=\"manage-server-row\" data-idx=\"", i, "\" data-haven-base=\"", hash(a.srv[i].base[..]) as int, "\"><div class=\"manage-server-drag-handle\" title=\"", vfmt::e(page::tr("channels.drag_to_reorder")[..])[..], "\">⠿</div><div class=\"manage-server-icon\">", vfmt::e(vmsg::initial(nm[..])[..])[..], "</div><div class=\"manage-server-info\"><div class=\"manage-server-name\">", vfmt::e(nm[..])[..], "</div><div class=\"manage-server-url\">", vfmt::e(a.srv[i].base[..])[..], "</div></div><span class=\"manage-server-status ", t[..], "\">", vfmt::e(lab[..])[..], "</span><div class=\"manage-server-actions\"><button class=\"manage-server-visit\" title=\"", vfmt::e(page::tr("servers.open_tab")[..])[..], "\">🔗</button><button class=\"manage-server-edit\" title=\"", vfmt::e(page::tr("servers.edit")[..])[..], "\">✏️</button><button class=\"manage-server-delete danger-action\" title=\"", vfmt::e(page::tr("servers.remove")[..])[..], "\">🗑️</button></div></div>")[..])
+		o.append(str("<div class=\"manage-server-row\" data-idx=\"", i, "\" data-haven-base=\"", hash(a.srv[i].base[..]) as int, "\"><div class=\"manage-server-drag-handle\" title=\"", vfmt::e(page::tr("channels.drag_to_reorder")[..])[..], "\">⠿</div><div class=\"manage-server-icon\">", srvh::face(a.srv[i], "manage-srv-icon-img", vfmt::e(vmsg::initial(nm[..])[..])[..])[..], "</div><div class=\"manage-server-info\"><div class=\"manage-server-name\">", vfmt::e(nm[..])[..], "</div><div class=\"manage-server-url\">", vfmt::e(a.srv[i].base[..])[..], "</div>", dup[..], "</div><span class=\"manage-server-status ", t[..], "\">", vfmt::e(lab[..])[..], "</span><div class=\"manage-server-actions\"><button class=\"manage-server-visit\" title=\"", vfmt::e(page::tr("servers.open_tab")[..])[..], "\">🔗</button><button class=\"manage-server-edit\" title=\"", vfmt::e(page::tr("servers.edit")[..])[..], "\">✏️</button><button class=\"manage-server-delete danger-action\" title=\"", vfmt::e(page::tr("servers.remove")[..])[..], "\">🗑️</button></div></div>")[..])
 	page::fill(box, o[..])
 reset():
 	EDIT = -1
@@ -119,6 +139,7 @@ edit(a app::App&, i int):
 	modal::close("manage-servers-modal")
 	modal::put("add-server-name-input", label(a.srv[i])[..])
 	modal::put("server-url-input", a.srv[i].base[..])
+	modal::put("add-server-icon-input", srvh::icon(a.srv[i])[..])
 	n := page::el("server-url-input")
 	if n != 0: dom::setattr(n, "disabled", "")
 	t := page::el("add-server-modal-title")
@@ -134,7 +155,14 @@ click(a app::App&, n int) bool:
 	if modal::named(n, "add-server-btn"):
 		reset()
 		modal::put("add-server-name-input", "")
-		modal::put("server-url-input", "")
+		modal::put("server-url-input", ""); modal::put("add-server-icon-input", "")
+		rows byte[>..][>..] ~= []
+		for i a.srv.len: if a.srv[i].base.len > 0: rows.push(str(a.srv[i].base[..], "\t", label(a.srv[i])[..]))
+		for h gate::HIST:
+			seen ~= false
+			for r rows: if starts_with(r[..], str(h.url[..], "\t")[..]): seen = true
+			if !seen && h.url.len > 0: rows.push(str(h.url[..], "\t", if h.name[..] != h.url[..] { h.name[..] } else { "" }))
+		dlist::put("known-servers-datalist", rows)
 		modal::open("add-server-modal")
 		box := page::el("server-url-input")
 		if box != 0: hin::focus(box, false)
@@ -171,6 +199,7 @@ known(a app::App&, n int) bool:
 	if n != page::el("server-url-input"): return false
 	v := hin::value(n)
 	for i a.srv.len: if a.srv[i].base.len > 0 && a.srv[i].base[..] == v[..] && modal::val("add-server-name-input").len == 0: modal::put("add-server-name-input", label(a.srv[i])[..])
+	for h gate::HIST: if h.url[..] == v[..] && h.name.len > 0 && modal::val("add-server-name-input").len == 0: modal::put("add-server-name-input", h.name[..])
 	true
 seat(a app::App&):
 	home := page::el("home-server"); w := page::el("native-remote-servers"); bar := page::el("server-bar"); line := if bar != 0 { dom::firstcls(bar, "server-separator") } else { 0 }

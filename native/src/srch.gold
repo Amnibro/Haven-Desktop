@@ -155,7 +155,9 @@ chips(s core::Srv&) byte[>..]:
 	for k ["from", "in", "has", "pinned", "after", "before", "during", "tag", "mentions", "reactions"]:
 		v := core::gs(d, root, k)
 		if v.len == 0 || (k == "pinned" && v[..] != "true"): continue
+		to := if k == "mentions" { "reactions" } else if k == "reactions" { "mentions" } else { "" }
 		o.append(str(if o.len > 0 { " " } else { "" }, "<span class=\"search-filter-tag\">", if k == "pinned" { str("pinned") } else if k == "mentions" || k == "reactions" { str(k, ":me") } else { str(k, ":", if k == "in" { "#" } else { "" }, vfmt::e(v[..])) }, "</span>")[..])
+		if to.len > 0: o.append(str(" <button type=\"button\" class=\"search-filter-tag inbox-switch\" data-inbox=\"", to, "\">", vfmt::e(page::tr(str("header.inbox_", to)[..])[..]), "</button>")[..])
 	o
 wordy(c byte) bool: (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
 phrase(q const byte[:]) byte[>..]:
@@ -352,6 +354,7 @@ pickday(s core::Srv&):
 bytag(s core::Srv&, name const byte[:]):
 	con(true); t := tagtoken(name); hin::setvalue(input(), t[..]); run(s, t[..]); popsync(s)
 mentions(a app::App&, kind const byte[:]):
+	mnt::opened(a.srv[a.at])
 	k := core::find_chan(a.srv[a.at], a.srv[a.at].cur[..])
 	if k < 0 || a.srv[a.at].chans[k].dm:
 		to ~= -1
@@ -372,6 +375,8 @@ click(a app::App&, n int) bool:
 	if modal::named(n, "search-close-btn") || modal::named(n, "search-panel-close"): close(a.srv[a.at]); return true
 	if modal::named(n, "search-page-prev") || modal::named(n, "search-page-next"): turn(a.srv[a.at], here() + (if modal::named(n, "search-page-prev") { -1 } else { 1 })); return true
 	if modal::named(n, "mentions-btn"): mentions(a, "mentions"); return true
+	ib := modal::owner(n, "data-inbox")
+	if ib != 0: to := str(dom::attrv(ib, "data-inbox")); mentions(a, to[..]); return true
 	if modal::named(n, "reactions-btn"): mentions(a, "reactions"); return true
 	if modal::named(n, "search-rerun-btn"):
 		j := have(key(a.srv[a.at])[..])

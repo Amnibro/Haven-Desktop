@@ -110,25 +110,14 @@ src(s core::Srv&, u const byte[:]) byte[>..]:
 	if starts_with(u, "/") || starts_with(u, "data:") || (s.base.len > 0 && starts_with(u, s.base[..])) || PX == 2: o.append(u)
 	else if PX == 1 && MT.len > 0: o.append(str("/api/media-proxy?url=", abk::enc(u)[..], "&mt=", abk::enc(MT[..])[..])[..])
 	o
-shape(n const byte[:]) const byte[:]:
-	if n == "volume": return "M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"
-	if n == "loop": return "M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3"
-	if n == "keep": return "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM10 8.5l5.5 3.5-5.5 3.5z"
-	if n == "theater": return "M4 7h16a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"
-	if n == "fullscreen": return "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"
-	"M6 9l6 6 6-6"
-icon(n const byte[:]) byte[>..]: str("<svg class=\"media-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"", shape(n), "\"/></svg>")
-mbtn(cls const byte[:], key const byte[:], ic const byte[:], extra const byte[:]) byte[>..]:
-	t := vfmt::e(page::tr(key)[..])
-	str("<button type=\"button\" class=\"media-btn ", cls, "\"", extra, " title=\"", t[..], "\" aria-label=\"", t[..], "\">", icon(ic)[..], "</button>")
 header(s core::Srv&, site const byte[:], shut bool, play const byte[:], view const byte[:]) byte[>..]:
 	sz := size(s)
 	o byte[>..] ~= []
 	nm := if site.len > 0 { str(site) } else { str(page::tr("app.messages.link")[..]) }
 	o.append(str("<div class=\"lp-header\"><span class=\"lp-site\">", vfmt::e(nm[..])[..], "</span>")[..])
 	if play.len > 0: o.append(str("<span class=\"media-controls\">", play, "</span>")[..])
-	o.append(str("<span class=\"media-controls\"><button type=\"button\" class=\"media-btn lp-size\" aria-haspopup=\"menu\" title=\"", vfmt::e(page::tr("app.messages.embed_size")[..])[..], "\"><span class=\"lp-size-label\">", vfmt::e(page::tr(str("settings.embed_display.", sz[..])[..])[..])[..], "</span>", icon("chevron")[..], "</button>", view)[..])
-	o.append(str(mbtn("lp-collapse", if shut { "app.messages.expand" } else { "app.messages.collapse" }, "chevron", "")[..], "</span></div>")[..])
+	o.append(str("<span class=\"media-controls\"><button type=\"button\" class=\"media-btn lp-size\" aria-haspopup=\"menu\" title=\"", vfmt::e(page::tr("app.messages.embed_size")[..])[..], "\"><span class=\"lp-size-label\">", vfmt::e(page::tr(str("settings.embed_display.", sz[..])[..])[..])[..], "</span>", vfmt::mico("chevron")[..], "</button>", view)[..])
+	o.append(str(vfmt::mbtn("lp-collapse", if shut { "app.messages.expand" } else { "app.messages.collapse" }, "chevron", "")[..], "</span></div>")[..])
 	o
 folded(s core::Srv&, u const byte[:], slot int, media bool) bool:
 	if idx(CL, u) >= 0: return true
@@ -137,8 +126,8 @@ folded(s core::Srv&, u const byte[:], slot int, media bool) bool:
 tube(s core::Srv&, u const byte[:], id const byte[:], slot int) byte[>..]:
 	shut := folded(s, u, slot, true) || (opt(s, "a11y-lite-mode") && idx(OP, u) < 0)
 	eu := vfmt::e(u)
-	play := str("<span class=\"lp-volume\">", mbtn("lp-mute", "app.messages.embed_mute", "volume", "")[..], "<input type=\"range\" min=\"0\" max=\"100\" step=\"5\" value=\"100\" style=\"--fill: 100%;\"></span>", mbtn("media-loop", "app.messages.embed_loop", "loop", " aria-pressed=\"false\"")[..], mbtn("media-keep", "app.messages.embed_keep_playing", "keep", " aria-pressed=\"false\"")[..])
-	view := str(mbtn("media-theater-btn", "app.messages.embed_theater", "theater", " aria-pressed=\"false\"")[..], mbtn("media-fullscreen-btn", "app.messages.embed_fullscreen", "fullscreen", "")[..])
+	play := str("<span class=\"lp-volume\">", vfmt::mbtn("lp-mute", "app.messages.embed_mute", "volume", "")[..], "<input type=\"range\" min=\"0\" max=\"100\" step=\"5\" value=\"100\" title=\"", vfmt::e(page::tr("app.messages.embed_volume")[..])[..], "\" aria-label=\"", vfmt::e(page::tr("app.messages.embed_volume")[..])[..], "\" style=\"--fill: 100%;\"></span>", vfmt::mbtn("media-loop", "app.messages.loop", "loop", " aria-pressed=\"false\"")[..], vfmt::mbtn("media-keep", "app.messages.keep_playing", "keep", " aria-pressed=\"false\"")[..])
+	view := str(vfmt::mbtn("media-theater-btn", "app.messages.embed_theater", "theater", " aria-pressed=\"false\"")[..], vfmt::mbtn("media-fullscreen-btn", "app.messages.embed_fullscreen", "fullscreen", "")[..])
 	thumb := src(s, str("https://i.ytimg.com/vi/", id, "/hqdefault.jpg")[..])
 	pic := if thumb.len > 0 { str("<img src=\"", vfmt::e(thumb[..])[..], "\" alt=\"\" style=\"display:block;width:100%;height:270px;object-fit:cover\">") } else { str("<span style=\"display:block;width:100%;height:270px;background:#0f0f0f\"></span>") }
 	str("<div class=\"link-preview link-preview--yt", if shut { " lp-collapsed" } else { "" }, "\" data-url=\"", eu[..], "\" style=\"--lp-accent: #ff0000;\">", header(s, "YouTube", shut, play[..], view[..])[..], "<div class=\"lp-content\"><div class=\"link-preview-yt\"><a href=\"", eu[..], "\" style=\"display:block;position:relative\">", pic[..], "<span style=\"position:absolute;left:50%;top:50%;margin:-24px 0 0 -34px;width:68px;height:48px;border-radius:12px;background:#f00;display:flex;align-items:center;justify-content:center\"><svg viewBox=\"0 0 24 24\" width=\"26\" height=\"26\" fill=\"#fff\"><path d=\"M8 5l11 7-11 7z\"/></svg></span></a></div></div></div>")
@@ -244,14 +233,16 @@ veil(u const byte[:], kind const byte[:]) byte[>..]:
 	hint := vfmt::e(page::tr("app.messages.click_to_show")[..])
 	str("<span class=\"hidden-image\" role=\"button\" tabindex=\"0\" data-hidden-src=\"", vfmt::e(u)[..], "\"", if kind.len > 0 { str(" data-hidden-kind=\"", vfmt::e(kind)[..], "\"") } else { str("") }, " title=\"", hint[..], "\">", vfmt::eye(true, 14)[..], " ", vfmt::e(page::tr(if kind == "video" { "app.messages.video_hidden" } else { "app.messages.image_hidden" })[..])[..], ": ", hint[..], "</span>")
 films(s core::Srv&, html const byte[:]) byte[>..]:
-	o byte[>..] ~= []; p ~= 0; tail := "</video></div>"
+	o byte[>..] ~= []; p ~= 0; tail := "<i class=\"vid-end\"></i></div>"; ends := "</div>"; keys := "<span class=\"media-controls\">"
 	while p < html.len:
 		i := find(html[p..html.len], "<div class=\"file-video-wrap\">")
 		if i < 0: break
 		a := p + i; q := find(html[a..html.len], " src=\""); z := find(html[a..html.len], tail)
 		if q < 0 || z < q: break
-		b := a + q + 6; url := unamp(html[b..b + max(find(html[b..html.len], "\""), 0)]); o.append(html[p..a])
-		if idx(RV, full(s, url[..])[..]) < 0: o.append(veil(url[..], "video")[..])
+		b := a + q + 6; url := unamp(html[b..b + max(find(html[b..html.len], "\""), 0)]); off := idx(RV, full(s, url[..])[..]) < 0; cut ~= if off { a } else { -1 }
+		while cut > p && !starts_with(html[cut..html.len], keys): cut -= 1
+		o.append(html[p..if cut > p { cut } else { a }]); if cut > p: o.append(ends)
+		if off: o.append(veil(url[..], "video")[..])
 		else: o.append(html[a..a + z + tail.len])
 		p = a + z + tail.len as int
 	o.append(html[p..html.len]); o
@@ -275,6 +266,16 @@ held(s core::Srv&, html const byte[:], every bool) byte[>..]:
 		p = a + g + 1
 	o.append(html[p..html.len])
 	o
+SPOT byte[>..][>..] ~= []
+veiled(html const byte[:], to int) bool:
+	i ~= 0; d ~= 0; at ~= 0
+	while i < to:
+		k := find(html[i..to], "span")
+		if k < 0: break
+		p := i + k; i = p + 4
+		if p > 0 && html[p - 1] == '<': d += 1; at = if at == 0 && starts_with(html[p..html.len], "span class=\"spoiler\"") { d } else { at }
+		else if p > 1 && html[p - 1] == '/' && html[p - 2] == '<': at = if at == d { 0 } else { at }; d -= 1
+	at > 0
 dress(s core::Srv&, html const byte[:]) byte[>..]:
 	hidden(s); every := opt(s, "hide-media-toggle"); o ~= if every || HIDE.len > 0 { held(s, html, every) } else { str(html) }
 	if every: v := films(s, o[..]); o = v
@@ -293,7 +294,9 @@ dress(s core::Srv&, html const byte[:]) byte[>..]:
 		u := unamp(html[a..a + e])
 		if skip(s, u[..]) || idx(seen, u[..]) >= 0: continue
 		seen.push(str(u[..]))
-		o.append(card(s, u[..], seen.len - 1)[..])
+		cd := card(s, u[..], seen.len - 1)
+		if cd.len == 0 || !veiled(html, a): o.append(cd[..]); continue
+		if starts_with(cd[..], "<div class=\"") && ends_with(cd[..], "</div>"): o.append(str("<div class=\"lp-spoiler ", if idx(SPOT, u[..]) >= 0 { "revealed " } else { "" }, cd[12..cd.len - 6], "<span class=\"spoiler-media-tag\">👁️ ", vfmt::e(page::tr("app.messages.spoiler")[..]), "</span></div>")[..])
 	o
 busy() bool: HS.len > 0 || MH.len > 0
 step(s core::Srv&):
@@ -386,6 +389,8 @@ click(s core::Srv&, n int) bool:
 			close()
 			picked(s, v[..])
 		return true
+	sv := dom::up_cls(n, "lp-spoiler")
+	if sv != 0 && !dom::iscls(sv, "revealed"): SPOT.push(str(dom::attrv(sv, "data-url"))); dom::cls(sv, "revealed", true); dom::DIRTY = 1; s.rev += 1; s.sidegen += 1; s.pipgen += 1; return true
 	sz := dom::up_cls(n, "lp-size")
 	if sz != 0:
 		menu(s, sz)

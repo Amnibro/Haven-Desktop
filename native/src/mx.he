@@ -77,8 +77,8 @@ chatlook(s core::Srv&, uid int) Look:
 	d json::Doc ~= json::Doc{}; r, e := json::parse(s.users[k].js[..], d)
 	looks(d, json::member(d, r, "role"), false)
 style(s core::Srv&) byte[>..]:
-	v := prefs::get(s, "ctl.official-style-select", "badge")
-	if v[..] == "text" || v[..] == "off" { v } else { str("badge") }
+	v := prefs::get(s, "ctl.official-style-select", "text")
+	if v[..] == "badge" || v[..] == "off" { v } else { str("text") }
 chained(s core::Srv&, a json::Doc&, an int, b json::Doc&, bn int) bool:
 	v := style(s); x := core::obj(a, json::member(a, an, "highlight")); y := core::obj(b, json::member(b, bn, "highlight"))
 	if v[..] == "off" { true } else if v[..] == "text" { x == y } else { !x && !y }
@@ -250,6 +250,8 @@ arm(s core::Srv&, w vmsg::Me&, dm bool):
 	if b != 0:
 		page::cls(b, "active", armed); page::attr(b, "aria-pressed", if armed { "true" } else { "false" })
 		page::attr(b, "title", page::tr(if on { if armed { "app.input_bar.highlight_btn_mode_on" } else { "app.input_bar.highlight_btn_mode_skip" } } else if armed { "app.input_bar.highlight_btn_armed" } else { "app.input_bar.highlight_btn" })[..])
+	area := page::el("message-input-area")
+	if area != 0: page::cls(area, "official-armed", armed); page::attr(area, "data-official-label", page::tr("app.input_bar.official_label")[..])
 	t := page::el("official-mode-toggle")
 	if t != 0 && dom::hasattr(t, "checked") != on: page::flag(t, "checked", on)
 event(s core::Srv&, nm const byte[:], raw const byte[:]) bool:
@@ -283,11 +285,13 @@ click(s core::Srv&, n int) bool:
 		h := dom::up_attr(b, "data-burn-seconds"); id, ok := parse_int(dom::attrv(h, "data-msg-id")); pip := view::within(n, page::el("dm-pip-messages")); code := if pip && s.pip.len > 0 { copy(s.pip) } else { copy(s.cur) }
 		if ok && s.ss.len > 0: net::sio_emit(s.ss[0], "mark-burning", str("{\"code\":", core::jq(code[..])[..], ",\"messageId\":", id, "}")[..]); edit(s, id as int, "burning_started_at", core::jq(tstamp::iso(time() as int)[..])[..])
 		return true
+	if dom::up_attr(n, "id") != 0 && modal::named(n, "highlight-btn") && official(s): keep(s, false); panels::toast(page::tr("app.input_bar.official_mode_off_toast")[..], "info"); return true
 	if dom::up_attr(n, "id") != 0 && modal::named(n, "highlight-btn"): s.loud = !s.loud; s.rev += 1; dom::DIRTY = 1; return true
 	false
 changed(s core::Srv&, n int) bool:
 	if dom::attrv(n, "id") != "official-mode-toggle" || s.ss.len == 0: return false
-	on := dom::hasattr(n, "checked"); OWAS = official(s); setmode(s, on); OA = net::sio_call(s.ss[0], "set-official-mode", str("{\"enabled\":", on, "}")[..]); true
+	keep(s, dom::hasattr(n, "checked")); true
+keep(s core::Srv&, on bool): OWAS = official(s); setmode(s, on); OA = net::sio_call(s.ss[0], "set-official-mode", str("{\"enabled\":", on, "}")[..])
 perch():
 	n := hin::HOT; m ~= 0
 	if n != 0 && dom::valid(n) && dom::NODES[n].tag != 0:

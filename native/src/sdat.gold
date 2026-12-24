@@ -138,10 +138,13 @@ sessions(s core::Srv&):
 		o.append(str("<div class=\"session-item", if cur { " is-current" } else { "" }, "\"><span class=\"session-device\">", vfmt::e(core::gs(d, c, "device")[..])[..], "</span>", ctag[..], "<span class=\"session-meta\">", vfmt::e(ip[..])[..], if ip.len > 0 && since > 0.0 { "<br>" } else { "" }, vfmt::e(rel[..])[..], "</span></div>")[..])
 		c = d.nodes[c].next
 	page::fill(l, o[..])
+PICKED ~= false
 namecolor(s core::Srv&, b const byte[:]):
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(b, d)
 	r0 := json::element(d, root, 0)
+	if PICKED && (r0 < 0 || core::gs(d, r0, "error").len > 0): PICKED = false; panels::toast(page::tr("settings.role_display.name_color_failed")[..], "error"); NA = net::sio_call(s.ss[0], "get-name-color", ""); return
+	PICKED = false
 	row := page::el("name-color-row")
 	sel := page::el("name-color-select")
 	if sel == 0: return
@@ -789,7 +792,7 @@ step(s core::Srv&):
 		if v[..] != NV[..]:
 			NV.clear(); NV.append(v[..])
 			rid := if v.len > 0 { str(v[..]) } else { str("null") }
-			NA = net::sio_call(s.ss[0], "set-name-color", str("{\"roleId\":", rid[..], "}")[..])
+			PICKED = true; NA = net::sio_call(s.ss[0], "set-name-color", str("{\"roleId\":", rid[..], "}")[..])
 cbkeys() const byte[:]: "upload|media.upload_file_title\nemoji|app.input_bar.emoji_btn\ngif|app.input_bar.gif_btn\npoll|app.input_bar.poll_btn\ntime|app.input_bar.time_btn\nformat|app.input_bar.format_btn\nvoice|app.input_bar.voice_btn\nself-destruct|app.input_bar.self_destruct_btn\nsilent|app.input_bar.silent_btn\nhighlight|app.input_bar.highlight_btn\nburn|app.input_bar.burn_btn"
 cbknown(k const byte[:]) bool:
 	for ln split(cbkeys(), '\n'): if look::fld(ln, 0) == k: return true

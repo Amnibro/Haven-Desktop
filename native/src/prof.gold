@@ -27,7 +27,6 @@ use rich
 use mdef
 use avt
 use sdat
-RMEMQ ~= -1
 PERSQ ~= -1
 DONR net::Http[>..] ~= []
 DONS byte[>..] ~= []
@@ -47,31 +46,6 @@ auth_h(s core::Srv&) byte[>..]: str("Authorization: Bearer ", s.token[..], "\r\n
 json_h(s core::Srv&) byte[>..]: str("Content-Type: application/json\r\nAuthorization: Bearer ", s.token[..], "\r\n")
 set_srv(s core::Srv&, k const byte[:], v const byte[:]):
 	net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":", core::jq(k)[..], ",\"value\":", core::jq(v)[..], "}")[..])
-open_role_members(s core::Srv&, rid int, title const byte[:]):
-	t := page::el("role-members-modal-title")
-	if t != 0: page::text(t, title)
-	hin::setvalue(page::el("role-members-search"), "")
-	modal::open("role-members-modal")
-	RMEMQ = net::sio_call(s.ss[0], "get-role-members", str("{\"roleId\":", rid, "}")[..])
-render_role_members(b const byte[:], q const byte[:]):
-	list := page::el("role-members-list")
-	if list == 0: return
-	d json::Doc ~= json::Doc{}
-	r, e := json::parse(b, d)
-	root := if r >= 0 && json::kind(d, r) == json::K_ARR { d.nodes[r].first as int } else { r }
-	c ~= core::kids(d, json::member(d, root, "members"))
-	if c < 0: c = core::kids(d, root)
-	lq := vfmt::lower(q)
-	o byte[>..] ~= []
-	while c >= 0:
-		nm := core::gs(d, c, "username")
-		if lq.len == 0 || find(vfmt::lower(nm[..])[..], lq[..]) >= 0:
-			o.append(str("<div class=\"role-member-row\" style=\"padding:6px 10px;display:flex;align-items:center;justify-content:space-between\"><span>", vfmt::e(nm[..])[..], "</span></div>")[..])
-		c = d.nodes[c].next
-	if o.len == 0: o.append(str("<p class=\"muted-text\" style=\"padding:12px\">", vfmt::e(page::tr("settings.admin.no_members_found")[..])[..], "</p>")[..])
-	page::fill(list, o[..])
-	dom::DIRTY = 1
-RMEM_DATA byte[>..] ~= []
 ask(q net::Http[>..]&, s core::Srv&, how const byte[:], path const byte[:]):
 	q.clear()
 	q.push(net::http_start(how, str(s.base[..], path)[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
@@ -102,13 +76,6 @@ donors(sort const byte[:]):
 open_donors(s core::Srv&):
 	modal::open("donors-modal")
 	if DONS.len == 0: ask(DONR, s, "GET", "/api/donors")
-save_oidc(s core::Srv&):
-	set_srv(s, "oidc_enabled", if checked("oidc-enabled") { "true" } else { "false" })
-	set_srv(s, "oidc_create_users", if checked("oidc-create-users") { "true" } else { "false" })
-	for pair ["oidc_issuer_url=oidc-issuer-url", "oidc_client_id=oidc-client-id", "oidc_scopes=oidc-scopes", "oidc_button_label=oidc-button-label"]:
-		k := find(pair, "=")
-		v := hin::value(page::el(pair[k + 1..pair.len]))
-		set_srv(s, pair[0..k], v[..])
 click(a app::App&, n int) bool:
 	if modal::named(n, "add-server-icon-input"):
 		if !a.pick: a.pickfor = 4; app::pick_file(a)
@@ -128,20 +95,17 @@ click_s(s core::Srv&, n int) bool:
 		return true
 	if modal::named(n, "new-group-dm-btn"): modal::open("new-group-dm-modal"); return true
 	if modal::named(n, "animate-learn-more-toggle"):
-		el := page::el("animate-learn-more-body")
-		if el != 0:
-			cur := dom::attrv(el, "style")
-			show("animate-learn-more-body", find(cur, "none") >= 0, "block")
+		el := page::el("animate-learn-more-body"); shut := !dom::iscls(el, "collapsed")
+		page::cls(el, "collapsed", shut); page::cls(page::el("animate-learn-more-arrow"), "collapsed", shut); page::attr(page::el("animate-learn-more-toggle"), "aria-expanded", if shut { "false" } else { "true" }); dom::DIRTY = 1
 		return true
 	if modal::named(n, "post-role-menu-btn"): rtool::open(s); return true
-	if modal::named(n, "role-members-close-btn"): modal::close("role-members-modal"); return true
 	if modal::named(n, "channel-roles-done-btn"): modal::close("channel-roles-modal"); return true
 	if modal::named(n, "channel-roles-create-btn"): modal::close("channel-roles-modal"); roles::open(s); return true
 	if modal::named(n, "perm-view-roles") || modal::named(n, "perm-view-users") || modal::named(n, "perm-add-role-btn") || modal::named(n, "perm-open-classic-btn") || modal::named(n, "perm-discard-btn") || modal::named(n, "perm-save-btn") || modal::named(n, "close-perm-matrix-btn"): return perm::click(s, n)
 	if mdef::click(s, n): return true
 	if modal::named(n, "admin-giphy-key-remove"):
 		set_srv(s, "giphy_api_key", "")
-		panels::toast(page::tr("settings.admin.giphy_removed")[..], "success")
+		panels::toast(page::tr("settings.admin.gif_key_removed")[..], "success")
 		return true
 	if modal::named(n, "plugin-refresh-btn"): sdat::plugs(s); panels::toast(page::tr("toasts.plugins_refreshing")[..], "info"); return true
 	if modal::named(n, "donors-btn"): open_donors(s); return true
@@ -160,14 +124,12 @@ click_s(s core::Srv&, n int) bool:
 changed(s core::Srv&, n int) bool:
 	if mdef::changed(n): return true
 	id := dom::attrv(n, "id")
-	if id == "role-members-search":
-		v := hin::value(n); render_role_members(RMEM_DATA[..], v[..]); return true
 	if crop::changes(s, n): return true
 	if id == "desktop-app-activity": rich::asked(s, n); return true
 	if id == "animate-profile-select": avt::unsure(); return true
 	if id == "channel-roles-role-select" || id == "channel-roles-scope-select" || id == "perm-user-search" || id == "webhook-name-input" || id == "create-sub-name" || id == "create-sub-tag" || id == "create-sub-private" || id == "create-sub-temporary" || id == "create-sub-duration": return true
 	if id == "oidc-enabled" || id == "oidc-issuer-url" || id == "oidc-client-id" || id == "oidc-scopes" || id == "oidc-button-label" || id == "oidc-create-users":
-		save_oidc(s); return true
+		return true
 	if id == "auto-accept-streams" || id == "sidebar-voice-controls" || id == "push-notif-enabled" || id == "blur-nsfw-topics" || id == "effect-speed-slider" || starts_with(id, "pref-debug-"):
 		v := if dom::attrv(n, "type") == "checkbox" { if dom::hasattr(n, "checked") { str("1") } else { str("0") } } else { hin::value(n) }
 		prefs::set(s, str("ctl.", id)[..], v[..])
@@ -175,12 +137,6 @@ changed(s core::Srv&, n int) bool:
 		return true
 	false
 step(s core::Srv&):
-	if RMEMQ >= 0:
-		b byte[>..] ~= []
-		if net::sio_ack(s.ss[0], RMEMQ, b):
-			RMEMQ = -1
-			RMEM_DATA = vfmt::cp(b[..])
-			render_role_members(RMEM_DATA[..], "")
 	if DONR.len > 0 && net::http_pump(DONR[0]) != net::HTTP_PENDING:
 		DONS = str(DONR[0].body)
 		DONR.clear()

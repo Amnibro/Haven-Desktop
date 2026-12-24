@@ -190,6 +190,7 @@ post(a app::App&, url const byte[:]) bool:
 	if TARGET == 1:
 		if thr::post_reply(a.srv[a.at], url): thr::reply_clear()
 		return false
+	if TARGET == 3: frm::gif(url); return false
 	if TARGET == 2:
 		if dmpip::quick(a.srv[a.at], url): dmpip::unreply()
 		return false
@@ -248,13 +249,14 @@ click(a app::App&, n int) int:
 	if modal::named(n, "gif-btn"): which = 0
 	if modal::named(n, "thread-gif-btn"): which = 1
 	if modal::named(n, "dm-pip-gif-btn"): which = 2
+	if modal::named(n, "forum-attach-gif"): which = 3
 	if which >= 0:
 		was := OPEN && TARGET == which
 		shut()
 		if was: return 1
 		TARGET = which; DEST = core::destination(a.srv[a.at])
 		show(a.srv[a.at])
-		if which > 0: float(if which == 1 { "thread-gif-btn" } else { "dm-pip-gif-btn" })
+		if which > 0: float(if which == 1 { "thread-gif-btn" } else if which == 2 { "dm-pip-gif-btn" } else { "forum-attach-gif" })
 		return 1
 	if !OPEN: return 0
 	g := page::el("gif-picker")

@@ -6,6 +6,7 @@ use hv_input
 use modals
 use ctl
 use panels
+use dtop
 use prefs
 use vfmt
 use vmsg
@@ -287,15 +288,18 @@ sync_code_vis():
 	dyn := hin::value(page::el("code-mode-select"))[..] == "dynamic"
 	page::setstyle(page::el("rotation-type-group"), "display", if dyn { "" } else { "none" })
 	page::setstyle(page::el("rotation-interval-group"), "display", if dyn { "" } else { "none" })
+	page::text(page::el("rotation-interval-label"), page::tr(if hin::value(page::el("code-rotation-type-select"))[..] == "time" { "modals.code_settings.interval_label" } else { "modals.code_settings.rotate_after_joins" })[..])
 	dom::DIRTY = 1
 save_code_settings(s core::Srv&):
+	k := core::find_chan(s, CSCODE[..])
+	if k < 0: return
 	vis := hin::value(page::el("code-visibility-select"))
 	mode := hin::value(page::el("code-mode-select"))
 	rtype := hin::value(page::el("code-rotation-type-select"))
 	ivraw := hin::value(page::el("code-rotation-interval"))
 	iv, ok := parse_int(ivraw[..])
 	n := if ok && iv >= 1 && iv <= 10000 { iv } else { 60 }
-	net::sio_emit(s.ss[0], "update-channel-code-settings", str("{\"code\":", core::jq(CSCODE[..])[..], ",\"codeVisibility\":", core::jq(vis[..])[..], ",\"codeMode\":", core::jq(mode[..])[..], ",\"rotationType\":", core::jq(rtype[..])[..], ",\"rotationInterval\":", n, "}")[..])
+	net::sio_emit(s.ss[0], "update-channel-code-settings", str("{\"channelId\":", s.chans[k].id, ",\"code_visibility\":", core::jq(vis[..])[..], ",\"code_mode\":", core::jq(mode[..])[..], ",\"code_rotation_type\":", core::jq(rtype[..])[..], ",\"code_rotation_interval\":", n, "}")[..])
 	modal::close("code-settings-modal")
 sync_templates(s core::Srv&):
 	if s.setgen == TPLGEN: return
@@ -426,6 +430,7 @@ click(s core::Srv&, n int) bool:
 		if modal::named(n, "code-settings-cancel-btn"): modal::close("code-settings-modal"); return true
 		if modal::named(n, "code-rotate-now-btn"): net::sio_emit(s.ss[0], "rotate-channel-code", core::arg(CSCODE[..], "")[..]); panels::toast(page::tr("channels.code_rotated")[..], "success"); return true
 		if modal::named(n, "code-settings-save-btn"): save_code_settings(s); return true
+		if modal::named(n, "code-rotate-now-btn"): ctl::ask(76, 0, page::tr("confirm.rotate_channel_code")[..], "", page::tr("modals.common.confirm")[..], false); return true
 		return true
 	if modal::named(n, "sub-panel-modal"):
 		if modal::named(n, "sub-panel-close-btn"): modal::close("sub-panel-modal"); return true
@@ -670,6 +675,8 @@ render_cm(s core::Srv&):
 	else: dom::unset(page::el("cm-save"), "disabled")
 	if o.len == 0: o.append(str("<p class=\"cm-empty\">", vfmt::e(page::tr("channel_manager.none_found")[..])[..], "</p>")[..])
 	page::fill(lst, o[..])
+	hint := page::el("cm-sort-hint"); how := dtop::setting(s, "channel_sort_mode"); auto := how.len > 0 && how[..] != "manual"
+	if hint != 0: page::setstyle(hint, "display", if auto { "" } else { "none" }); said_auto := if auto { page::tr("channel_manager.sort_hint") } else { str("") }; page::text(hint, said_auto[..])
 	page::fill(page::el("cm-move"), mv[..])
 	said := if CMSEL.len > 0 { page::sub(page::tr("channel_manager.ticked")[..], "count", str(CMSEL.len)[..]) } else { page::tr("channel_manager.tick_some") }
 	page::text(page::el("cm-count"), said[..])
@@ -687,7 +694,7 @@ changed(s core::Srv&, n int) bool:
 		if dest.len > 0 && ACK < 0: cm_move(dest[..]); hin::setvalue(n, ""); ERR.clear(); render_cm(s)
 		return true
 	if id == "cm-tag": return true
-	if id == "code-mode-select": sync_code_vis(); return true
+	if id == "code-mode-select" || id == "code-rotation-type-select": sync_code_vis(); return true
 	if id == "new-channel-template":
 		v := hin::value(n)
 		apply_template(s, v[..])
@@ -786,4 +793,8 @@ cm_sort(s core::Srv&):
 	open_org(s, (if k >= 0 { copy(s.chans[k].code) } else { str("") })[..], k < 0)
 confirmed(s core::Srv&, kind int):
 	if kind == 75: ROWS.clear(); modal::close("channel-manager-modal"); return
+	if kind == 76:
+		k := core::find_chan(s, CSCODE[..])
+		if k >= 0: core::fire(s, "rotate-channel-code", str("{\"channelId\":", s.chans[k].id, "}")[..]); modal::close("code-settings-modal")
+		return
 	tzm::put(s, "channel_order", ""); s.rev += 1

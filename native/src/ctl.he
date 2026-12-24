@@ -67,10 +67,14 @@ use xlat
 use rpts
 use bots
 use avail
+use held
+use baud
 use packs
 use rac
 use gifs
 use rail
+use srvh
+use warn
 use crop
 use gate
 use pickers
@@ -93,6 +97,9 @@ use vcui
 use calls
 use e2ui
 use mtools
+use pform
+use sbar
+use updt
 use mvm
 use dsk
 use pics
@@ -387,8 +394,11 @@ answer(s core::Srv&):
 	if kind == 81: tagp::apply(s, true)
 	if kind == 30: sdat::forget(s, id)
 	if kind == 78 || kind == 79: mdef::confirmed(s, kind)
-	if kind == 74 || kind == 75: org::confirmed(s, kind)
+	if kind >= 74 && kind <= 76: org::confirmed(s, kind)
 	if kind == 80: org::del_template(s)
+	if kind == 83: frm::leave(s, id)
+	if kind == 84: core::sign_reset(s)
+	if kind == 87: net::sio_emit(s.ss[0], "set-channel-topic", str("{\"code\":", core::jq(s.cur[..]), ",\"topic\":", core::jq(vfmt::trim(frm::clip(typed[..], 256)[..])), "}")[..])
 	if kind == 82: rich::allow(s.base[..], true); rich::paint(s)
 	if kind == 40: mem::confirmed(s, code[..], typed[..])
 	if kind == 41: cat_save(s, code[..], typed[..])
@@ -470,11 +480,13 @@ edit(a app::App&, id int):
 	if m < 0 && q < 0 && (k < 0 || view::message(id) == 0): return
 	uid := if m >= 0 { a.srv[a.at].pipm[m].uid } else if q >= 0 { a.srv[a.at].side[q].uid } else { a.srv[a.at].msgs[k].uid }
 	if uid != a.srv[a.at].uid: return
+	if held(a.srv[a.at], id): panels::toast(page::tr("app.messages.protected_no_edit")[..], "error"); return
 	unedit()
 	if m < 0 && q < 0: unreply(a)
 	EDITID = id
 	text := if m >= 0 { copy(a.srv[a.at].pipm[m].text) } else if q >= 0 { copy(a.srv[a.at].side[q].text) } else { copy(a.srv[a.at].msgs[k].text) }
 	editor(a.srv[a.at], id, text[..])
+held(s core::Srv&, id int) bool: k := core::find_msg(s, id); m := dmpip::index(s, id); q := thr::slot(s, id); k >= 0 && s.msgs[k].arch || m >= 0 && s.pipm[m].arch || q >= 0 && s.side[q].arch
 save_edit(s core::Srv&, box int):
 	v := hin::value(box)
 	if EDITID > 0 && v.len > 0: core::edit(s, EDITID, v[..])
@@ -535,7 +547,11 @@ send(a app::App&):
 		AFTERPASTE = app::PASTEGEN; PASTETEXT = copy(v); PASTEREPLY = a.reply; return
 	count, last := core::staged(a.srv[a.at])
 	if v.len == 0 && count == 0: return
-	if vfmt::trim(v[..]) == "/rules": hin::setvalue(box, ""); rpts::open_policy(a.srv[a.at]); return
+	bare := pick::low(vfmt::trim(v[..]))
+	if bare[..] == "/rules" || bare[..] == "/bots" || bare[..] == "/time":
+		hin::setvalue(box, ""); save_draft(a.srv[a.at]); suggest::close(); FIX = 3
+		if bare[..] == "/rules": rpts::open_policy(a.srv[a.at]) else if bare[..] == "/bots": bots::open(a.srv[a.at]) else: modal::time_open()
+		return
 	here := str(a.srv[a.at].cur[..]); safe::warn(a.srv[a.at], here[..], v[..])
 	tv := vfmt::trim(v[..])
 	if tv == "/timezone" || starts_with(tv, "/timezone "):
@@ -551,11 +567,13 @@ send(a app::App&):
 		mark := tzm::token(tv[6..tv.len])
 		if mark.len == 0: panels::toast(page::tr("commands.time_usage")[..], "error") else: hin::setvalue(box, mark[..]); hin::focus(box, false); hin::CARET = mark.len; hin::ANCHOR = mark.len; save_draft(a.srv[a.at])
 		suggest::close(); FIX = 3; return
+	if a.srv[a.at].st != core::S_LIVE: panels::toast(page::tr("toasts.message_not_connected")[..], "error"); return
 	if !starts_with(tv,"/") && !check_dm(a.srv[a.at],0,a.reply): return
 	while a.box.len < v.len: a.box.push(0)
 	for i v.len: a.box[i] = v[i]
 	evt::sent(a.srv[a.at], "message-input", here[..], v[..], if a.srv[a.at].fuse { a.srv[a.at].fuses } else { 0 }); a.bl = v.len; a.send = true
 tool(a app::App&, what const byte[:], id int, at int):
+	if (what == "reply" || what == "quote") && view::classed(modal::owner(at, "data-msg-id"), "msg-self-destruct") != 0: panels::toast(page::tr("messages.self_destruct_no_reply")[..], "info"); return
 	holder := holding(at, "data-msg-id"); talk := !dmpip::inside(at) && (what == "reply" || what == "quote" || what == "thread"); spot := core::find_chan(a.srv[a.at], a.srv[a.at].cur[..])
 	if talk && vmsg::room(a.srv[a.at], vmsg::me(a.srv[a.at])).blocked: panels::toast(page::tr("thread_runtime.read_only_no_replies")[..], "info"); return
 	if what == "thread" && (dmpip::inside(at) || (spot >= 0 && a.srv[a.at].chans[spot].dm)): panels::toast(page::tr("thread_list.unavailable_in_dm")[..], "info"); return
@@ -568,6 +586,7 @@ tool(a app::App&, what const byte[:], id int, at int):
 	else if what == "unpin": core::pin(a.srv[a.at], id, false)
 	else if what == "archive": core::act(a.srv[a.at], "archive-message", id, "", "")
 	else if what == "unarchive": core::act(a.srv[a.at], "unarchive-message", id, "", "")
+	else if what == "delete" && held(a.srv[a.at], id): panels::toast(page::tr("app.messages.protected_no_delete")[..], "error")
 	else if what == "delete":
 		here := core::find_chan(a.srv[a.at], a.srv[a.at].cur[..])
 		if dmpip::inside(at) || (here >= 0 && a.srv[a.at].chans[here].dm) || !mlg::noted(a.srv[a.at], 1, id): ask(1, id, page::tr("confirm.delete_message")[..], "", page::tr("msg_toolbar.delete")[..], true)
@@ -711,10 +730,10 @@ panel(a app::App&, n int) bool:
 		panels::close_profile()
 		core::dm(a.srv[a.at], uid)
 	else if upto(n, "profile-bio-toggle") != 0:
-		card := upto(n, "profile-popup")
-		page::setstyle(view::classed(card, "profile-bio-short"), "display", "none")
-		page::setstyle(view::classed(card, "profile-bio-full"), "display", "")
-		page::setstyle(upto(n, "profile-bio-toggle"), "display", "none")
+		card := upto(n, "profile-popup"); whole := view::classed(card, "profile-bio-full"); wide := find(dom::attrv(whole, "style"), "none") < 0
+		page::setstyle(view::classed(card, "profile-bio-short"), "display", if wide { "" } else { "none" })
+		page::setstyle(whole, "display", if wide { "none" } else { "" })
+		page::text(upto(n, "profile-bio-toggle"), page::tr(if wide { "users.view_full_bio" } else { "users.show_less" })[..])
 	else if upto(n, "profile-popup") != 0: return true
 	else if author(n) > 0: panels::open_profile(a.srv[a.at],author(n),n)
 	else:
@@ -799,12 +818,13 @@ topic(a app::App&):
 	if w[..] == "thread" && !(a.srv[a.at].smode == 3 && a.srv[a.at].sparent == frm::WID): thr::open(a.srv[a.at], frm::WID)
 	else if w[..] == "select": mvm::start(a.srv[a.at])
 	else if w[..] == "attach": a.pickfor = 21; app::pick_file(a, true)
+	else if w[..] == "leave": ask(83, frm::WID, page::tr("forum.cohost_leave_confirm")[..], "", page::tr("modals.common.confirm")[..], false)
 	else if w[..] == "delete": tool(a, "delete", frm::WID, 0)
 submit(a app::App&, n int):
 	if dom::attrv(n, "type") == "range" || dom::iscls(n, "custom-sound-name-input"): adc::instant(a.srv[a.at], n); return
 	if named(n, "cm-tag"): org::click(a.srv[a.at], page::el("cm-tag-apply")); return
 	if named(n, "friends-find-input"): dmm::findfriend(a.srv[a.at]); return
-	if e2ui::submit(a.srv[a.at], n): return
+	if e2ui::submit(a.srv[a.at], n) || frm::entered(a.srv[a.at], n): return
 	if n == composer(): send(a)
 	else if dom::attrv(n, "id") == "prompt-modal-input": answer(a.srv[a.at])
 	else if n == dmpip::input(): pip_send(a.srv[a.at])
@@ -876,6 +896,7 @@ recursive click(a app::App&, n int):
 	if panels::RCARD != 0 && upto(n, "reaction-popout") == 0: panels::rclose()
 	if qsw::click(a, n): return
 	if selpop::click(n): return
+	if warn::click(a.srv[a.at], n) || srvh::click(a, n): return
 	if colorpop::click(n): return
 	speech := locp::click(n)
 	if speech.len > 0:
@@ -895,6 +916,7 @@ recursive click(a app::App&, n int):
 	if page::el("sync-servers-btn") != 0 && view::within(n, page::el("sync-servers-btn")): gate::sync(a, true); return
 	if sdat::cclick(a.srv[a.at], n): return
 	if named(n, "upload-btn") || named(n, "thread-upload-btn") || named(n, "dm-pip-upload-btn"):
+		if named(n, "upload-btn") && a.srv[a.at].cur.len == 0: panels::toast(page::tr("toasts.select_channel_first")[..], "error"); return
 		if !a.pick:
 			a.pickfor = if named(n, "dm-pip-upload-btn") { 3 } else if named(n, "thread-upload-btn") { -1 } else { 0 }
 			app::pick_file(a, true)
@@ -937,7 +959,7 @@ recursive click(a app::App&, n int):
 	if calls::click(a.srv[a.at], n): return
 	if vcui::click(a, n): return
 	if e2ui::click(a.srv[a.at], n): return
-	if mtools::click(a, n): return
+	if updt::click(a, n) || sbar::click(a.srv[a.at], n) || pform::click(a, n) || mtools::click(a, n): return
 	if cview::click(a.srv[a.at], n):
 		w := cview::take()
 		if w[..] == "thread": thr::open(a.srv[a.at], cview::WID)
@@ -1058,6 +1080,11 @@ recursive click(a app::App&, n int):
 	if hop != 0: leap(a, n, dom::attrv(hop, "data-reply-msg-id")); return
 	room := upto(n, "channel-link")
 	if room != 0: to := str(dom::attrv(room, "data-channel-code")); dm_open(a, to[..]); return
+	po := upto(n, "poll-option")
+	if po != 0:
+		mid, mok := parse_int(dom::attrv(po, "data-msg-id")); opt, ook := parse_int(dom::attrv(po, "data-option"))
+		if mok && ook: core::vote(a.srv[a.at], mid as int, opt as int, !dom::iscls(po, "poll-voted"))
+		return
 	sp := upto(n, "spoiler")
 	if sp != 0: dom::cls(sp, "revealed", !dom::iscls(sp, "revealed")); dom::DIRTY = 1; return
 	if upto(n, "edit-save-btn") != 0: save_edit(a.srv[a.at], view::classed(editrow(EDITID), "edit-textarea")); return
@@ -1072,7 +1099,9 @@ recursive click(a app::App&, n int):
 	if upto(n, "channel-topic-toggle") != 0: fold(a, "topic"); return
 	if upto(n, "channel-topic-bar") != 0:
 		bar := upto(n, "channel-topic-bar")
-		if dom::iscls(bar, "collapsed"): fold(a, "topic")
+		if dom::iscls(bar, "collapsed"): fold(a, "topic"); return
+		w ~= vmsg::me(a.srv[a.at]); tk := core::find_chan(a.srv[a.at], a.srv[a.at].cur[..]); r ~= vmsg::room(a.srv[a.at], w)
+		if tk >= 0 && !a.srv[a.at].chans[tk].dm && (w.admin || vmsg::has(w, "set_channel_topic")): ask(87, 0, page::tr("channels.topic_modal_title")[..], page::tr("channels.topic_modal_hint")[..], page::tr("modals.common.ok")[..], false, true, a.srv[a.at].chans[tk].topic[..])
 		return
 	link := holding(n, "href")
 	bq := upto(n, "chat-blockquote"); qo := holding(n, "data-quote-of")
@@ -1085,6 +1114,7 @@ recursive click(a app::App&, n int):
 		if dom::hasattr(dt, "open") { page::noattr(dt, "open") } else { page::attr(dt, "open", "") }
 		dom::DIRTY = 1; return
 	if link != 0 && dom::tagname(link) == "a":
+		if warn::link(a.srv[a.at], link): return
 		app::open_url(a.srv[a.at], dom::attrv(link, "href")); return
 	voice := holding(n, "data-join-voice")
 	if voice != 0:
@@ -1108,6 +1138,7 @@ recursive click(a app::App&, n int):
 	if row != 0 && upto(n, "channel-more-btn") == 0:
 		dm_open(a, str(dom::attrv(row, "data-code"))[..]); return
 escape(a app::App&):
+	if clips::FULL: aplay::full(""); return
 	if calls::escape(a.srv[a.at]): return
 	if mobile_close(): return
 	if bpart::close(a.srv[a.at]): return
@@ -1172,6 +1203,7 @@ keys(a app::App&, e gfx::Event) bool:
 		if focused != 0 && focused == dmpip::input(): app::paste(a, 2)
 		else if focused != 0 && focused == page::el("thread-input"): app::paste(a, 1)
 		else if focused != 0 && focused == page::el("forum-post-body"): app::paste(a, 3)
+		else if focused != 0 && focused == page::el("schedule-text"): app::paste(a, 4)
 		else if focused == 0 || focused == composer(): app::paste(a)
 	if (ctrl && kn[..] == "R") || kn[..] == "F5": reload(a); return true
 	false
@@ -1184,6 +1216,7 @@ events(a app::App&):
 		i += 1
 		n := o.node
 		if o.kind == hin::CHANGE && (n == page::el("thread-input") || n == page::el("dm-pip-input") || dom::iscls(n, "edit-textarea")): suggest::input(a.srv[a.at], n)
+		if o.kind == hin::CHANGE && n == dmpip::input() && hin::value(n).len > 0: core::typing(a.srv[a.at], true)
 		if o.kind == hin::CONTEXT: rcpt::shut(); modal::menu_close()
 		if o.kind == hin::CLICK: click(a, n)
 		else if (o.kind == hin::CHANGE && calls::changed(a.srv[a.at], n)) || ((o.kind == hin::BLUR || o.kind == hin::SUBMIT) && calls::commit(a.srv[a.at], n)): FIX = 3
@@ -1358,9 +1391,9 @@ tick(a app::App&, g app::Art&, n int) bool:
 	app::step(a, g, n, drop_panel())
 	if gate::HOLD || !app::signed(a) || a.srv[a.at].st == core::S_AUTH: return front(a, g)
 	gate::synced(a)
-	if !switched(a) && page::STAGE == 3: view::layframe(a.srv[a.at])
+	if !switched(a) && page::STAGE == 3: view::layframe(a.srv[a.at]); sbar::step(a.srv[a.at])
 	if gate::MODE != 0: gate::MODE = 0; SERVER = -1
-	dtop::step(a)
+	dtop::step(a); updt::step(a)
 	dsk::step(a)
 	if gate::HOLD: return front(a, g)
 	if switched(a) || (page::STAGE < 0 && clock() >= RETRY_PAGE): open_page(a); RETRY_PAGE = clock() + 3.0
@@ -1416,7 +1449,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		calls::step(a.srv[a.at])
 		vcui::step(a)
 		e2ui::step(a.srv[a.at]); pend()
-		mtools::step(a.srv[a.at])
+		mtools::step(a.srv[a.at]); pform::step(a.srv[a.at])
 		mvm::step(a.srv[a.at])
 		pinp::step(a.srv[a.at])
 		srch::step(a.srv[a.at])
@@ -1449,7 +1482,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		page::STUCK = true
 	moved := page::loadstep()
 	if page::STAGE == 3:
-		if clips::FAILED: clips::FAILED = false; panels::toast("Could not play video. Use the filename to download it.", "error")
+		if clips::FAILED: clips::FAILED = false; (if clips::FULL { aplay::full("") }); a.srv[a.at].rev += 1; a.srv[a.at].sidegen += 1; a.srv[a.at].pipgen += 1
 		panels::tick(a.srv[a.at])
 		pick::fetch(a.srv[a.at])
 		pick::tick(a.srv[a.at])
@@ -1461,7 +1494,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		LASTPOST = clock()
 		land(a)
 		fit()
-		pick::settle(); modal::settle(a.srv[a.at]); cmenu::fit(); thn::step(a.srv[a.at]); thr::step(a.srv[a.at]); gal::step(a.srv[a.at]); sett::step(a.srv[a.at]); eyes::step(); offer(a); dlist::step(); look::step(a.srv[a.at]); nav::step(a.srv[a.at]); tzm::step(a.srv[a.at]); thm::step(a.srv[a.at]); fx::step(a.srv[a.at]); thc::step(a.srv[a.at]); avt::step(a.srv[a.at]); colorpop::step(); for ni a.srv.len { thn::heard(a.srv[ni]); ntf::step(a.srv[ni]); acct::step(a.srv[ni]) }; lprev::step(a.srv[a.at]); xlat::step(a.srv[a.at], a.lang[..]); rpts::step(a.srv[a.at]); bots::step(a.srv[a.at]); avail::step(a.srv[a.at]); packs::step(a.srv[a.at], app::dir()[..]); if packs::ASKED { packs::ASKED = false; ask(70, 0, packs::ASKT[..], packs::ASKB[..], page::tr("modals.common.confirm")[..], false) }; dmpip::step(a.srv[a.at]); if acct::GONE { acct::GONE = false; core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1 }; adm::step(a.srv[a.at]); mem::step(a.srv[a.at]); ctx::step(a.srv[a.at]); abk::step(a.srv[a.at]); alg::step(a.srv[a.at]); mlg::step(a.srv[a.at]); usr::step(a.srv[a.at]); rac::step(a.srv[a.at]); pend(); adt::step(a.srv[a.at]); sdat::step(a.srv[a.at]); mdef::step(a.srv[a.at]); if a.srv[a.at].uid > 0 && RESTORED && view::LNOW[..] != view::laykey(a.srv[a.at])[..] { view::laywear(a.srv[a.at]) }; gifpick::step(a.srv[a.at]); vrec::step(a.srv[a.at]); aplay::step(a.srv[a.at])
+		pick::settle(); modal::settle(a.srv[a.at]); cmenu::fit(); cmenu::step(a.srv[a.at]); thn::step(a.srv[a.at]); thr::step(a.srv[a.at]); gal::step(a.srv[a.at]); sett::step(a.srv[a.at]); eyes::step(); offer(a); dlist::step(); look::step(a.srv[a.at]); nav::step(a.srv[a.at]); tzm::step(a.srv[a.at]); thm::step(a.srv[a.at]); fx::step(a.srv[a.at]); thc::step(a.srv[a.at]); avt::step(a.srv[a.at]); colorpop::step(); for ni a.srv.len { thn::heard(a.srv[ni]); ntf::step(a.srv[ni]); acct::step(a.srv[ni]) }; lprev::step(a.srv[a.at]); xlat::step(a.srv[a.at], a.lang[..]); rpts::step(a.srv[a.at]); bots::step(a.srv[a.at]); avail::step(a.srv[a.at]); held::step(a.srv[a.at]); baud::step(a.srv[a.at]); packs::step(a.srv[a.at], app::dir()[..]); if packs::ASKED { packs::ASKED = false; ask(70, 0, packs::ASKT[..], packs::ASKB[..], page::tr("modals.common.confirm")[..], false) }; dmpip::step(a.srv[a.at]); if acct::GONE { acct::GONE = false; core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1 }; adm::step(a.srv[a.at]); mem::step(a.srv[a.at]); ctx::step(a.srv[a.at]); abk::step(a.srv[a.at]); alg::step(a.srv[a.at]); mlg::step(a.srv[a.at]); usr::step(a.srv[a.at]); rac::step(a.srv[a.at]); pend(); adt::step(a.srv[a.at]); sdat::step(a.srv[a.at]); mdef::step(a.srv[a.at]); if a.srv[a.at].uid > 0 && RESTORED && view::LNOW[..] != view::laykey(a.srv[a.at])[..] { view::laywear(a.srv[a.at]) }; gifpick::step(a.srv[a.at]); vrec::step(a.srv[a.at]); aplay::step(a.srv[a.at])
 		if sdat::want(a.srv[a.at]): app::open_url(a.srv[a.at], sdat::OPEN[..])
 		if a.ask == 4 || a.ask == 5 || a.ask == 6:
 			code := a.ask
@@ -1477,7 +1510,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		panels::rplace()
 		panels::peek(a.srv[a.at], hin::HOT)
 		panels::rpeek(hin::HOT)
-		rail::draw(a)
+		rail::draw(a); srvh::step(a); warn::step(a.srv[a.at])
 		qsw::settle(); qsw::marks(a); dsk::settle()
 		view::scheme()
 	if !painted && !moved && ev.len == 0: idle(core::in_call(a.srv[a.at]))

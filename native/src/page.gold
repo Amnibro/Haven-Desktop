@@ -123,6 +123,9 @@ body(url const byte[:]) const byte[:]:
 done(url const byte[:]) bool:
 	k := job(url)
 	k >= 0 && JOBS[k].st >= 2
+failed(url const byte[:]) bool:
+	k := job(url)
+	k >= 0 && JOBS[k].st == 3
 cachefile(url const byte[:]) byte[>..]:
 	o byte[>..] ~= []
 	o.append(CACHE[..]); o.push('/'); o.append(str(hash(BASE[..]), "-")[..])
@@ -242,7 +245,7 @@ pump() bool:
 			else: got = true; arrived(i)
 		else if JOBS[i].st == 1:
 			if net::http_pump(JOBS[i].h[0]) == net::HTTP_PENDING: continue
-			finish(i, JOBS[i].h[0].status >= 200 && JOBS[i].h[0].status < 300); got = true; arrived(i)
+			finish(i, JOBS[i].h[0].status >= 200 && JOBS[i].h[0].status < 300); got = true; (if JOBS[i].st == 3 && JOBS[i].img.len > 0 { vfmt::LOST.push(copyof(JOBS[i].url[..])) }); arrived(i)
 	got
 arrived(i int):
 	PENDING -= 1
@@ -538,11 +541,18 @@ drop(g int):
 	for k ["position", "z-index", "left", "top", "bottom", "margin"]: setstyle(g, k, "")
 	HOMES.insert(g as i32, 0)
 	dom::DIRTY = 1
+LEANN ~= -1
+LEAN ~= false
+lean() bool:
+	if LEANN != ALLCSS.len: LEANN = ALLCSS.len as int; LEAN = find(ALLCSS[..], "data-haven-original-layout") >= 0
+	LEAN
 sheets():
 	css::sheet(ALLCSS[..]); css::sheet(dom::STYLES[..])
+	css::sheet("html.server-bar-bottom #app>.server-bar #native-remote-servers{display:flex!important;flex-direction:row;align-items:center;gap:.35rem}")
 	if PAGE[..] == "/index.html" && local(): css::sheet(":root{--bg:#0d0f12;--on-accent:#120c03;--surface:#161a20;--surface2:#20262e;--text:#edeff2;--text-dim:#b0b8c4;--text-muted:#909aa8;--titlebar:#08090b}#page-choose .tagline{max-width:31rem}#page-choose .card{border:1px solid #39414d;border-radius:15px;background:linear-gradient(145deg,#1c2128,#111418)}#page-choose .card:hover,#page-choose .card:focus-visible{border-color:var(--accent);background:linear-gradient(145deg,#30271b,#161a20)}#page-choose .card-icon{color:var(--accent)}#page-choose .card-desc{font-size:13px}")
 	if EXTRA.len > 0: css::sheet(EXTRA[..])
 	css::sheet(".pip-input-gif-btn{width:2.125rem;height:1.5rem;padding:0;border:1px solid var(--text-muted);border-radius:var(--radius-sm);opacity:1;color:var(--text-muted);display:flex;align-items:center;justify-content:center;align-self:center;flex-shrink:0;letter-spacing:.5px}.pip-input-gif-btn:hover{color:var(--text-primary);border-color:var(--text-primary)}.btn-icon{background:none;border:none;border-radius:var(--radius-sm);color:var(--text-muted);cursor:pointer}.btn-icon:hover{background:var(--bg-tertiary);color:var(--text-primary)}")
+	css::sheet(".vid{position:absolute;left:0;right:0;bottom:0;height:2.5rem;display:flex;align-items:center;gap:.5rem;padding:0 .5rem;color:#fff;font-size:14px;background:linear-gradient(transparent,rgba(0,0,0,.75));border-radius:0 0 .25rem .25rem}.vid.run{display:none}.file-video-wrap:hover .vid.run,#clip-full:hover .vid.run{display:flex}.vid button{flex:none;width:24px;height:24px;padding:0;border:0;background:none;cursor:pointer}.vid .aud-time{flex:none;white-space:nowrap}.vid .aud-seek{flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,.35);cursor:pointer}.vid .aud-fill{width:0;height:4px;border-radius:2px;background:#fff}.vid-end{display:none}#clip-full{position:fixed;left:0;top:0;right:0;bottom:0;z-index:100003;background:#000}#clip-full .file-video{display:block;width:100%;height:100%;max-width:100%;max-height:100%;margin:0;border-radius:0}")
 	css::sheet("html[data-compact-layout] .sidebar>#server-bar{flex-direction:row;width:100%;height:3.75rem;min-height:3.75rem;flex-shrink:0;overflow-x:auto;overflow-y:hidden;gap:.375rem;padding:.5rem .75rem;border-right:none;border-bottom:1px solid var(--border)}html[data-compact-layout] #server-list{display:flex;flex-direction:row;gap:.375rem}html[data-compact-layout] #server-bar>.server-separator{width:1px;height:1.75rem}html[data-compact-layout] #server-bar .server-icon{flex-shrink:0}html[data-compact-layout] #server-bar .server-icon.home.active{color:var(--accent-text)}")
 	src := if LAYOUT.len > 0 { body(LAYOUT[..]) } else { "" }
 	ps int[>..] ~= []; zs int[>..] ~= []; ks int[>..] ~= []

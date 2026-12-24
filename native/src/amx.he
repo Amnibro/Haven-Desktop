@@ -23,6 +23,8 @@ POLL ~= 0.0
 COPIED ~= 0.0
 TH ~= -1
 TX ~= -1
+TK byte[>..] ~= []
+TR byte[>..] ~= []
 MB ~= -1
 XQ ~= -1
 TAGS byte[>..] ~= []
@@ -155,22 +157,29 @@ add(s core::Srv&):
 	v := hin::value(inp)
 	name := vfmt::trim(v[..])
 	if name.len == 0: return
-	TX = net::sio_call(s.ss[0], "admin-create-tag", str("{\"name\":", core::jq(name[..])[..], "}")[..])
-	hin::setvalue(inp, "")
-	core::note(s, page::t1("settings.admin.tags_added", "name", name[..])[..])
+	TK = str("tags_added"); TX = net::sio_call(s.ss[0], "admin-create-tag", str("{\"name\":", core::jq(name[..])[..], "}")[..])
 confirmed(s core::Srv&, w const byte[:], v const byte[:]):
-	if w == "amxdel": TX = net::sio_call(s.ss[0], "admin-delete-tag", str("{\"tagId\":", v, "}")[..])
+	if w == "amxdel": TK = str("tags_deleted"); TX = net::sio_call(s.ss[0], "admin-delete-tag", str("{\"tagId\":", v, "}")[..])
 	else if w == "amxren":
 		k := find(v, "|")
-		if k > 0: TX = net::sio_call(s.ss[0], "admin-rename-tag", str("{\"tagId\":", v[0..k], ",\"newName\":", core::jq(v[k + 1..v.len])[..], "}")[..])
+		if k > 0: TK = str("tags_renamed"); TX = net::sio_call(s.ss[0], "admin-rename-tag", str("{\"tagId\":", v[0..k], ",\"newName\":", core::jq(v[k + 1..v.len])[..], "}")[..])
 	else if w == "amxshut":
 		SQ.clear()
 		SQ.push(net::http_start("POST", str(s.base[..], "/api/admin/shutdown")[..], abk::hdr(s, false)[..], ""))
+rolename(id const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(TAGS, d)
+	c ~= core::kids(d, json::member(d, r, "roles"))
+	while c >= 0:
+		if str(core::gi(d, c, "id"))[..] == id: return core::gs(d, c, "name")
+		c = d.nodes[c].next
+	str("")
 changed(s core::Srv&, n int):
 	if !dom::iscls(n, "tag-admin-role"): return
 	row := dom::up_cls(n, "tag-admin-row")
 	v := hin::value(n)
 	role := if v.len > 0 { str(v[..]) } else { str("null") }
+	TK = str(if v.len > 0 { "tags_role_set" } else { "tags_role_cleared" }); TR = rolename(v[..])
 	TX = net::sio_call(s.ss[0], "admin-set-tag-role", str("{\"tagId\":", dom::attrv(row, "data-tag-id"), ",\"roleId\":", role[..], "}")[..])
 members(s core::Srv&): MB = net::sio_call(s.ss[0], "get-all-members", "{}")
 transfer(s core::Srv&):
@@ -291,6 +300,12 @@ step(s core::Srv&):
 	x byte[>..] ~= []
 	if reply(s, TX, x):
 		TX = -1
+		xd json::Doc ~= json::Doc{}
+		xr := cty::parse(x, xd); ok := core::gb(xd, xr, "ok"); er := core::gs(xd, xr, "error")
+		if ok && TK[..] == "tags_added": hin::setvalue(page::el("tag-admin-new"), "")
+		key := if ok { copy(TK) } else if er[..] == "exists" && TK[..] == "tags_added" { str("tags_exists") } else if er[..] == "invalid" && (TK[..] == "tags_added" || TK[..] == "tags_renamed") { str("tags_invalid") } else { str("tags_error") }
+		line := page::sub(page::t1(str("settings.admin.", key[..])[..], "name", core::gs(xd, json::member(xd, xr, "tag"), "name")[..])[..], "role", TR[..])
+		panels::toast(line[..], if !ok { "error" } else if starts_with(TK[..], "tags_role") { "success" } else { "info" })
 		tags(s)
 	m byte[>..] ~= []
 	if reply(s, MB, m):

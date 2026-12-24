@@ -1,0 +1,64 @@
+namespace warn
+use app
+use core
+use page
+use hv_dom
+use modals
+use vfmt
+use cty
+use ctl
+use sett
+use json
+URL byte[>..] ~= []
+TOLD ~= 0
+tx(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
+shut():
+	n := page::el("risky-download-overlay")
+	if n != 0: modal::close("risky-download-overlay"); dom::detach(n); dom::release(n); dom::DIRTY = 1
+box(html const byte[:], href const byte[:]):
+	shut()
+	URL = str(href)
+	cty::pop("risky-download-overlay", html)
+	n := page::el("risky-download-overlay")
+	dom::setattr(n, "class", "risky-download-overlay")
+	page::noattr(n, "style")
+	page::setstyle(n, "display", "flex")
+	dom::DIRTY = 1
+link(s core::Srv&, a int) bool:
+	href := str(dom::attrv(a, "href"))
+	acts := str("</p><div class=\"risky-download-actions\"><button class=\"risky-download-cancel\">", tx("modals.common.cancel")[..], "</button><button class=\"risky-download-confirm\"")
+	if dom::iscls(a, "risky-file"):
+		name := if dom::attrv(a, "download").len > 0 { str(dom::attrv(a, "download")) } else { str("this file") }
+		cut ~= name.len
+		while cut > 0 && name[cut - 1] != '.': cut -= 1
+		ext := vfmt::lower(name[cut..name.len])
+		box(str("<div class=\"risky-download-modal\"><div class=\"risky-download-icon\">⚠️</div><h3>", tx("modals.risky_download.title")[..], "</h3><p><strong>", vfmt::e(name[..])[..], "</strong></p><p class=\"risky-download-desc\">", page::t1("modals.risky_download.warning_html", "ext", vfmt::e(ext[..])[..])[..], acts[..], ">", tx("modals.risky_download.download_anyway")[..], "</button></div></div>")[..], href[..])
+		return true
+	if !dom::hasattr(a, "data-masked-link"): return false
+	box(str("<div class=\"risky-download-modal\"><div class=\"risky-download-icon\">🔗</div><h3 style=\"color:var(--text-primary,#dbdee1)\">", tx("modals.external_link.title")[..], "</h3><p>", tx("modals.external_link.about_to_visit")[..], "</p><p style=\"background:var(--bg-tertiary,#232428);padding:8px 12px;border-radius:6px;font-size:0.8125rem;word-break:break-all;color:var(--accent,#5865f2)\">", vfmt::e(href[..])[..], "</p><p class=\"risky-download-desc\">", tx("modals.external_link.trust_warning")[..], acts[..], " style=\"background:var(--accent,#5865f2)\">", tx("modals.external_link.open")[..], "</button></div></div>")[..], href[..])
+	true
+recovery():
+	cty::pop("recovery-notice-overlay", str("<div class=\"modal\" style=\"max-width:400px\"><h3>🔑 ", tx("modals.recovery_notice.title")[..], "</h3><p class=\"modal-desc\" style=\"margin-bottom:12px\">", page::tr("modals.recovery_notice.body")[..], "</p><div style=\"background:rgba(231,76,60,0.12);border:1px solid rgba(231,76,60,0.4);border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:0.83rem;color:var(--text-secondary)\">⚠️ ", page::tr("modals.recovery_notice.warning")[..], "</div><label style=\"display:flex;align-items:center;gap:8px;font-size:0.85rem;color:var(--text-muted);margin-bottom:14px;cursor:pointer\"><input type=\"checkbox\" id=\"recovery-notice-dsa\"><span>", tx("modals.recovery_notice.dsa")[..], "</span></label><div class=\"modal-actions\"><button class=\"btn-primary\" id=\"recovery-notice-go\">", tx("modals.recovery_notice.go_btn")[..], "</button><button class=\"btn-sm\" id=\"recovery-notice-close\" style=\"padding:8px 18px\">", tx("modals.common.dismiss")[..], "</button></div></div>")[..])
+click(s core::Srv&, n int) bool:
+	w := page::el("risky-download-overlay")
+	if w != 0 && modal::inside(w, n):
+		go := dom::up_cls(n, "risky-download-confirm") != 0
+		if go || n == w || dom::up_cls(n, "risky-download-cancel") != 0: shut()
+		if go: app::open_url(s, URL[..])
+		return true
+	r := page::el("recovery-notice-overlay")
+	if r == 0 || !modal::isopen("recovery-notice-overlay") || !modal::inside(r, n): return false
+	go := modal::named(n, "recovery-notice-go")
+	if go || n == r || modal::named(n, "recovery-notice-close"):
+		if dom::hasattr(page::el("recovery-notice-dsa"), "checked"): core::fire(s, "set-preference", "{\"key\":\"recovery_notice_seen\",\"value\":\"true\"}")
+		modal::close("recovery-notice-overlay")
+		if go: sett::open(s); sett::tab(s, "user"); sett::showpage("user", "section-recovery")
+		return true
+	false
+step(s core::Srv&):
+	core::RECNOTE = false
+	if !s.recn || TOLD == s.uid || page::STAGE != 3: return
+	s.recn = false; TOLD = s.uid
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.info[..], d)
+	if root < 0 || !core::gb(d, root, "isGuest"): recovery()

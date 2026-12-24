@@ -478,7 +478,7 @@ natural(b int) real, real:
 			if dom::tagname(c) == "option":
 				o byte[>..] ~= []
 				dom::content(c, o)
-				best = max(best, font::width(ch, s.fsize, trim(o[..])))
+				best = max(best, font::width(ch, s.fsize, trim(o[..])) + (if dom::tagname(dom::NODES[c].up as int) == "optgroup" { font::width(ch, s.fsize, " ") * 4.0 } else { 0.0 }))
 			c = dom::step(c, n)
 		return best + (if s.appear == 0 { 20.0 } else { 0.0 }), font::ascent(ch, s.fsize) + font::descent(ch, s.fsize) + (if s.appear == 0 { 2.0 } else { 0.0 })
 	if tag == "canvas": return attrnum(n, "width", 300.0), attrnum(n, "height", 150.0)
@@ -1665,13 +1665,21 @@ recursive gridflow(b int, cw real, ch real) real:
 				while k < n:
 					if k % cols == i: w = max(w, outer(ORDER[from + k], true))
 					k += 1
+			flexes := t.kind == 5 && t.bk == 3
 			if t.kind == 3: frs += t.a
-			if t.kind == 5 && t.bk == 3: frs += t.b
+			if flexes: frs += t.b
 			TW.push(w as f32)
-			fixed += w
+			if !flexes: fixed += w
 		free ~= max(cw - fixed - cgap * (cols - 1), 0.0)
 		if frs > 0.0:
+			grown bool[>..] ~= []; grown.resize(cols, false); settled ~= false
+			while !settled:
+				settled = true
+				for i cols:
+					t := style::TRACKS[s.cols + i]
+					if !grown[i] && t.kind == 5 && t.bk == 3 && TW[tb + i] > free * t.b / max(frs, 1.0) + 0.001: grown[i] = true; settled = false; free = max(free - TW[tb + i], 0.0); frs -= t.b
 			for i cols:
+				if grown[i]: continue
 				t := style::TRACKS[s.cols + i]
 				share := if t.kind == 3 { t.a } else if t.kind == 5 && t.bk == 3 { t.b } else { 0.0 }
 				if share > 0.0: TW[tb + i] = max(TW[tb + i] as real, free * share / max(frs, 1.0)) as f32

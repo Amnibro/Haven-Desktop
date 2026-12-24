@@ -364,6 +364,10 @@ recursive mixpart(t const byte[:], cur u32) u32, real, bool:
 		if k > 0 && s[k - 1] == '%':
 			v, ok := number(s[..k - 1])
 			if ok: w = v / 100.0; body = trim(s[k..])
+	else if s.len > 0 && s[s.len - 1] == ')':
+		k ~= 0; y ~= 0; x ~= 0
+		while y < s.len: x, y = token(s, y); (if y <= x { break }); k = x
+		if starts_with(s[k..], "calc("): w = length(s[k..], 16.0).pct / 100.0; body = trim(s[..k])
 	c, ok := color(body, cur)
 	return c, w, ok
 token(s const byte[:], i int) int, int:

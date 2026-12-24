@@ -41,21 +41,11 @@ sync_tsm_date():
 		hin::setvalue(page::el("tsm-month"), raw[5..7])
 		hin::setvalue(page::el("tsm-day"), raw[8..10])
 		dom::DIRTY = 1
-burn_apply(s core::Srv&):
-	raw := hin::value(page::el("sd-amount"))
-	n, ok := parse_int(vfmt::trim(raw[..]))
-	secs := if ok && n > 0 { min(n, 604800) } else { 30 }
-	s.fuse = true
-	s.fuses = secs
-	modal::close("self-destruct-modal")
+burnt(s core::Srv&):
 	b := page::el("burn-btn")
-	if b != 0: dom::cls(b, "active", true)
-	panels::toast(str("🔥 ", secs, "s")[..], "info")
-	dom::DIRTY = 1
+	if b == 0 || dom::iscls(b, "active") == s.burn: return
+	dom::cls(b, "active", s.burn); page::attr(b, "title", page::tr(if s.burn { "app.input_bar.burn_btn_armed" } else { "app.input_bar.burn_btn" })[..]); dom::DIRTY = 1
 click(a app::App&, n int) bool:
-	if modal::named(n, "schedule-attach-btn") || modal::named(n, "schedule-file-input"):
-		if !a.pick: a.pickfor = 0; app::pick_file(a)
-		return true
 	if modal::named(n, "dm-pip-file-input") || modal::named(n, "thread-file-input"):
 		if !a.pick: a.pickfor = if modal::named(n, "dm-pip-file-input") { 3 } else { -1 }; app::pick_file(a)
 		return true
@@ -63,15 +53,12 @@ click(a app::App&, n int) bool:
 click_s(s core::Srv&, n int) bool:
 	pc := modal::owner(n, "data-pop-close")
 	if pc != 0: close_pop(dom::attrv(pc, "data-pop-close")); return true
-	if modal::named(n, "burn-btn"):
-		if s.fuse:
-			s.fuse = false; s.fuses = 0
-			dom::cls(page::el("burn-btn"), "active", false)
-			dom::DIRTY = 1
-		else: modal::open("self-destruct-modal")
+	if modal::named(n, "burn-btn"): s.burn = !s.burn; burnt(s); panels::toast(page::tr(if s.burn { "toasts.burn_armed" } else { "toasts.burn_disarmed" })[..], "info"); return true
+	if dom::up_cls(n, "msg-blocked-show") != 0:
+		id, ok := parse_int(dom::attrv(modal::owner(n, "data-msg-id"), "data-msg-id"))
+		if ok: vmsg::BARED.push(id as int); s.rev += 1; s.sidegen += 1; s.pipgen += 1
 		return true
 	if modal::named(n, "sd-close") || modal::named(n, "sd-cancel"): modal::close("self-destruct-modal"); return true
-	if modal::named(n, "sd-confirm") || modal::named(n, "sd-apply"): burn_apply(s); return true
 	if modal::named(n, "upload-cancel-btn"):
 		core::cancel_uploads(s)
 		page::show(page::el("upload-progress-bar"), "none")
@@ -101,6 +88,7 @@ changed(s core::Srv&, n int) bool:
 	if modal::named(n, "poll-columns") || modal::named(n, "sch-year") || modal::named(n, "sch-month") || modal::named(n, "sch-day") || modal::named(n, "sch-hour") || modal::named(n, "sch-minute") || modal::named(n, "sch-second") || modal::named(n, "android-beta-dismiss-check") || modal::named(n, "desktop-promo-dismiss-check"): return true
 	false
 step(s core::Srv&):
+	burnt(s)
 	k := core::find_chan(s, s.cur[..])
 	bd := if k >= 0 && s.chans[k].dm { 1 } else { 0 }
 	if bd != LAST_BURNDM:

@@ -1,0 +1,110 @@
+into srvh.he
+lang he
+namespace srvh
+use std, json, os, net.http
+
+```he
+use app
+use core
+use page
+use hv_dom
+use modals
+use panels
+use gate
+use rail
+use cty
+use vfmt
+Q net::Http[>..] ~= []
+QB byte[>..] ~= []
+QT ~= 0.0
+AT ~= -1
+DUE ~= 0.0
+LATER ~= false
+ONE byte[>..] ~= []
+TWO byte[>..] ~= []
+bare(u const byte[:]) byte[>..]:
+	h := app::host(u)
+	e ~= 0
+	while e < h.len && h[e] != '/' && (h[e] != ':' || (h.len > 0 && h[0] == '[')): e += 1
+	vfmt::lower(h[0..e])
+near(h const byte[:]) bool: h == "localhost" || starts_with(h, "127.") || starts_with(h, "192.168.") || starts_with(h, "10.") || ends_with(h, ".local") || ends_with(h, ".localhost") || starts_with(h, "[::1]") || (starts_with(h, "172.") && h.len > 7 && h[4] >= '1' && h[4] <= '3' && (h[4] != '1' || h[5] >= '6') && (h[4] != '3' || h[5] <= '1') && h[6] == '.')
+same(a app::App&, i int, j int) bool: a.srv[i].fp.len > 0 && a.srv[i].hup == 1 && a.srv[j].hup == 1 && a.srv[i].fp[..] == a.srv[j].fp[..]
+mine(a app::App&, i int) bool: i == a.at || same(a, i, a.at)
+twin(a app::App&, i int) int:
+	if i >= a.srv.len: return -1
+	h := bare(a.srv[i].base[..])
+	for j i:
+		if a.srv[j].base.len == 0 || mine(a, j) || !same(a, i, j): continue
+		o := bare(a.srv[j].base[..])
+		if o[..] == h[..] || near(o[..]) || near(h[..]): return j
+	-1
+icon(s core::Srv&) byte[>..]:
+	if s.picon.len > 0: return copy(s.picon)
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(s.settings[..], d)
+	live := if root < 0 { str("") } else { core::gs(d, root, "server_icon") }
+	pick := if live.len > 0 { copy(live) } else { copy(s.hicon) }
+	if pick.len == 0: return pick
+	if pick[0] == '/': return str(s.base[..], pick[..])
+	if starts_with(pick[..], str(s.base[..], "/")[..]): return pick
+	str("")
+face(s core::Srv&, cls const byte[:], tail const byte[:]) byte[>..]:
+	u := icon(s)
+	if u.len == 0 || page::failed(u[..]): return str(tail)
+	str("<img src=\"", vfmt::e(u[..])[..], "\" class=\"", cls, "\" alt=\"\">")
+take(s core::Srv&, h net::Http&):
+	d json::Doc ~= json::Doc{}
+	root, e := json::parse(h.body[..], d)
+	fine := root >= 0 && h.status >= 200 && h.status < 300
+	was := s.hup
+	s.hup = if fine { 1 } else { 0 }
+	if was != s.hup: s.rev += 1
+	if !fine: return
+	s.fp = core::gs(d, root, "fingerprint"); s.hname = core::gs(d, root, "name")
+	pic := core::gs(d, root, "icon")
+	if pic[..] != s.hicon[..]: s.hicon = pic; s.rev += 1
+	if s.pull && s.hicon.len > 0: s.pull = false; s.picon.clear(); s.rev += 1
+asked() byte[>..]: b byte[>..] ~= []; read_file(str(app::dir()[..], "/same-servers.txt")[..], b); b
+pairkey(x const byte[:], y const byte[:]) byte[>..]: if x < y { str(x, " ", y, "\n") } else { str(y, " ", x, "\n") }
+pair(a app::App&):
+	if LATER || page::STAGE != 3 || modal::top() != 0: return
+	seen := asked()
+	for i a.srv.len:
+		if a.srv[i].base.len == 0 || mine(a, i) || twin(a, i) >= 0: continue
+		for j i:
+			if a.srv[j].base.len == 0 || mine(a, j) || !same(a, i, j): continue
+			if find(seen[..], pairkey(a.srv[j].base[..], a.srv[i].base[..])[..]) >= 0: continue
+			ONE = copy(a.srv[j].base); TWO = copy(a.srv[i].base)
+			x := str(app::host(ONE[..])); y := str(app::host(TWO[..]))
+			said := page::sub(page::sub(page::t1("servers.same_message", "name", rail::label(a.srv[j])[..])[..], "a", x[..])[..], "b", y[..])
+			LATER = true
+			cty::pop("same-server-modal", str("<div class=\"modal modal-confirm\"><h3 style=\"margin-top:0\">", vfmt::e(page::tr("servers.same_title")[..])[..], "</h3><p class=\"muted-text\" style=\"margin:0 0 12px;white-space:pre-line\">", vfmt::e(said[..])[..], "</p><div class=\"modal-actions\" style=\"margin-top:12px;flex-wrap:wrap\"><button class=\"btn-sm\" data-same=\"first\">", vfmt::e(page::t1("servers.same_keep", "address", x[..])[..])[..], "</button><button class=\"btn-sm\" data-same=\"second\">", vfmt::e(page::t1("servers.same_keep", "address", y[..])[..])[..], "</button><button class=\"btn-sm\" data-same=\"both\">", vfmt::e(page::tr("servers.same_keep_both")[..])[..], "</button></div></div>")[..])
+			return
+click(a app::App&, n int) bool:
+	box := page::el("same-server-modal")
+	if box == 0 || !modal::isopen("same-server-modal") || !modal::inside(box, n): return false
+	if n == box: modal::close("same-server-modal"); return true
+	b := modal::owner(n, "data-same")
+	if b == 0: return true
+	how := str(dom::attrv(b, "data-same"))
+	LATER = false
+	modal::close("same-server-modal")
+	log := asked()
+	write_file_atomic(str(app::dir()[..], "/same-servers.txt")[..], str(log[..], pairkey(ONE[..], TWO[..])[..])[..])
+	if how[..] == "both": return true
+	drop := if how[..] == "first" { copy(TWO) } else { copy(ONE) }
+	for i a.srv.len:
+		if a.srv[i].base[..] == drop[..]: gate::forget(a, i); rail::drop(a, i); return true
+	true
+step(a app::App&):
+	if Q.len > 0:
+		if net::http_pump(Q[0]) == net::HTTP_PENDING && clock() - QT < 7.0: return
+		for i a.srv.len: if a.srv[i].base[..] == QB[..]: take(a.srv[i], Q[0])
+		Q.clear()
+	if clock() < DUE: return
+	AT += 1
+	if AT >= a.srv.len: AT = -1; DUE = clock() + 30.0; pair(a); return
+	if a.srv[AT].base.len == 0: return
+	QB = copy(a.srv[AT].base); QT = clock()
+	Q.push(net::http_start("GET", str(QB[..], "/api/health")[..], "", ""))
+```

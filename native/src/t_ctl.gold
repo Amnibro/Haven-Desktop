@@ -16,6 +16,7 @@ use ctl
 use calls
 use pics
 use dtop
+use updt
 use input_hook
 use page
 use hv_dom
@@ -35,7 +36,7 @@ PX ~= 0.0
 PY ~= 0.0
 envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
 tick() bool:
-	if !app::alive(A): exit(3)
+	if !app::alive(A): updt::leave(); exit(if app::LEAVE { 0 } else { 3 })
 	p := ctl::tick(A, G, N)
 	N += 1
 	p
@@ -281,6 +282,7 @@ step(s const byte[:]):
 		if n == 0: print("MISS ", arg)
 		else: hin::setvalue(n, arg[bar + 1..arg.len]); hin::emit(4, n); settle()
 	else if verb == "side1": app::stage(A.srv[A.at], arg, 1); settle()
+	else if verb == "side2": app::stage(A.srv[A.at], arg, 2); settle()
 	else if verb == "foc": print("FOC ", gfx::focused(), " ", hin::FOCUSED, " box ", ctl::composer(), " caret ", hin::CARET, " anchor ", hin::ANCHOR, " val ", hin::value(ctl::composer())[..], " pop ", dsk::POP, " ime ", gfx::IME_TEXT[..])
 	else if verb == "mid":
 		if aim(arg): click(2)
@@ -295,7 +297,7 @@ step(s const byte[:]):
 	else if verb == "type":
 		list gfx::Event[>..] ~= []; at ~= 0
 		while at < arg.len:
-			cp := arg[at]; at += 1; one ~= gfx::Event{..}; one.kind = gfx::EVENT_TEXT; one.codepoint = cp as u32; list.push(one)
+			cp := vfmt::codepoint(arg, at); one ~= gfx::Event{..}; one.kind = gfx::EVENT_TEXT; one.codepoint = cp as u32; list.push(one)
 		if hin::field(hin::FOCUSED): hin::commit_run(list[..], 0)
 		settle()
 	else if verb == "drag": pull(arg)
@@ -417,12 +419,13 @@ main():
 	if peer.len > 0:
 		while clock()-t0 < 40.0 && (A.srv[1].st != core::S_LIVE || A.srv[1].msgs.len == 0): tick()
 	settle()
+	updt::TFEED = envs("HN_FEED"); updt::TPUB = envs("HN_FEEDKEY")
 	print("READY stage ", page::STAGE, " servers ", A.srv.len)
 	script := envs("CTL")
 	steps := cut(script[..], ';')
 	loudly := envs("HN_STEPS").len > 0
 	for i steps.len:
 		if loudly: print("STEP ", (clock() * 10.0) as int, " ", steps[i]); flush_stdout()
-		step(steps[i][..])
-	gfx::close()
+		if !app::LEAVE: step(steps[i][..])
+	gfx::close(); updt::leave()
 ```

@@ -13,6 +13,7 @@ use look
 use ctl
 use lang
 use evt
+use ugrp
 use json
 use net.http
 CODE byte[>..] ~= []
@@ -142,7 +143,7 @@ confirmed(s core::Srv&, kind int, code const byte[:]):
 		return
 	payload := str("{\"code\":", core::jq(code)[..], ",\"attachments\":", files(s)[..], if kind == 47 { ",\"confirmed\":true}" } else { "}" })
 	if kind == 47: DC = str(code); DQ = net::sio_call(s.ss[0], "delete-dm", payload[..])
-	else: evt::LEFT = str(code); net::sio_emit(s.ss[0], if kind == 50 { "delete-group-dm-for-everyone" } else { "leave-group-dm" }, payload[..])
+	else: evt::LEFT = str(code); ugrp::BYE = str(code); ugrp::DEL = if kind == 48 { str("") } else { str(code) }; net::sio_emit(s.ss[0], if kind == 50 { "delete-group-dm-for-everyone" } else { "leave-group-dm" }, payload[..])
 picker(s core::Srv&, code const byte[:]):
 	ADDTO = vfmt::cp(code)
 	home ~= core::find_chan(s, s.cur[..])
@@ -204,7 +205,7 @@ build(s core::Srv&, buf byte[>..]&):
 	go := page::tr(if ADDTO.len > 0 { "groups.invite" } else { "groups.create" })
 	o byte[>..] ~= []
 	o.append(str("<div class=\"modal group-picker\"><h3 class=\"gp-title\">", vfmt::e(title[..])[..], "</h3><input class=\"gp-name settings-text-input\" maxlength=\"50\" placeholder=\"", vfmt::e(page::tr("groups.name_placeholder")[..])[..], "\"", if ADDTO.len > 0 { " style=\"display:none\"" } else { "" }, "><input class=\"gp-search settings-text-input\" type=\"search\" placeholder=\"", vfmt::e(page::tr("groups.search_people")[..])[..], "\">")[..])
-	o.append(str("<div class=\"gp-list\">", rows[..], "</div><p class=\"gp-hint\">", vfmt::e(page::tr("groups.e2e_hint")[..])[..], "</p><div class=\"modal-actions\"><button class=\"btn-sm gp-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button class=\"btn-sm btn-accent gp-go\" disabled>", vfmt::e(go[..])[..], "</button></div></div>")[..])
+	o.append(str("<div class=\"gp-list\">", rows[..], "<p class=\"gp-empty\"", if people.len > 0 { " style=\"display:none\"" } else { "" }, ">", vfmt::e(page::tr("groups.nobody")[..])[..], "</p></div><p class=\"gp-hint\">", vfmt::e(page::tr("groups.e2e_hint")[..])[..], "</p><div class=\"modal-actions\"><button class=\"btn-sm gp-cancel\">", vfmt::e(page::tr("modals.common.cancel")[..])[..], "</button><button class=\"btn-sm btn-accent gp-go\" disabled>", vfmt::e(go[..])[..], "</button></div></div>")[..])
 	cty::pop("group-picker-modal", o[..])
 ids(d json::Doc&, n int) byte[>..]:
 	o ~= str(",")
@@ -238,7 +239,9 @@ changed(s core::Srv&, n int) bool:
 		q := vfmt::lower(vfmt::trim(typed[..]))
 		rows int[>..] ~= []
 		modal::all(ov, "gp-row", rows)
-		for row rows: page::setstyle(row, "display", if q.len == 0 || find(dom::attrv(row, "data-name"), q[..]) >= 0 { "" } else { "none" })
+		shown ~= 0
+		for row rows: fits := q.len == 0 || find(dom::attrv(row, "data-name"), q[..]) >= 0; shown += if fits { 1 } else { 0 }; page::setstyle(row, "display", if fits { "" } else { "none" })
+		page::setstyle(dom::firstcls(ov, "gp-empty"), "display", if shown > 0 { "none" } else { "" })
 	else: tally()
 	dom::DIRTY = 1
 	true
@@ -311,7 +314,7 @@ click(s core::Srv&, n int) bool:
 		if ADDTO.len > 0: net::sio_emit(s.ss[0], "invite-group-dm", str("{\"code\":", core::jq(ADDTO[..])[..], ",\"userIds\":[", picked[..], "]}")[..])
 		else:
 			typed := hin::value(dom::firstcls(ov, "gp-name"))
-			net::sio_emit(s.ss[0], "start-group-dm", str("{\"userIds\":[", picked[..], "],\"name\":", core::jq(vfmt::trim(typed[..]))[..], "}")[..])
+			ugrp::JOIN = str("*"); net::sio_emit(s.ss[0], "start-group-dm", str("{\"userIds\":[", picked[..], "],\"name\":", core::jq(vfmt::trim(typed[..]))[..], "}")[..])
 		modal::close("group-picker-modal")
 		return true
 	false

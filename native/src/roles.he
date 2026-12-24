@@ -12,8 +12,15 @@ use modals
 use panels
 use ctl
 use alg
+use usr
+use emo
+use app
+use view
 use json
+use os
+use gfx
 use net.http
+use gfx.codec_png
 RQ ~= -1
 MQ ~= -1
 WQ ~= -1
@@ -28,6 +35,12 @@ SEEN byte[>..] ~= []
 LIST byte[>..] ~= []
 MEM byte[>..] ~= []
 DRAFT byte[>..] ~= []
+DONEN byte[>..] ~= []
+RMID ~= 0
+RMQ ~= -1
+RMW ~= -1
+RMEM byte[>..] ~= []
+AGAIN ~= 0.0
 ICON byte[>..] ~= []
 ICSET ~= 0
 ICSEL ~= -1
@@ -127,17 +140,110 @@ anc(d json::Doc&, r int, id int, target int) bool:
 		if par == target: return true
 		cur = par
 	false
+heir(d json::Doc&, r int, id int, par int) byte[>..]:
+	own ~= str(",")
+	names byte[>..] ~= []
+	gains byte[>..] ~= []
+	n ~= 0
+	cur ~= id
+	for step 8:
+		up := find_role(d, r, cur)
+		if cur <= 0 || up < 0: break
+		if step > 0: names.append(str(if names.len > 0 { " → " } else { "" }, core::gs(d, up, "name")[..])[..])
+		y ~= core::kids(d, json::member(d, up, "permissions"))
+		while y >= 0:
+			v, ok := json::as_string(d, y)
+			if ok && find(own[..], str(",", v, ",")[..]) < 0:
+				own.append(str(v, ",")[..])
+				if step > 0: n += 1; gains.append(str(if gains.len > 0 { ", " } else { "" }, page::tr(str("permissions.", v)[..])[..])[..])
+			y = d.nodes[y].next
+		cur = if step == 0 { par } else { core::gi(d, up, "parent_role_id") }
+	if names.len == 0: return rf("inherits_none_hint")
+	if gains.len == 0: gains = str("—")
+	line := page::sub(page::t1("settings.admin.role_form.inherits_hint", "role", names[..])[..], "count", str(n)[..])
+	vfmt::e(page::sub(line[..], "list", gains[..])[..])
+closed(s core::Srv&, level int) bool:
+	w := vmsg::me(s)
+	!w.admin && level >= w.level
+readonly(s core::Srv&, level int) byte[>..]: if closed(s, level) { str("<p class=\"role-readonly-note\">", vfmt::e(page::t1("settings.admin.role_form.readonly_note", "level", str(vmsg::me(s).level)[..])[..])[..], "</p>") } else { str("") }
+recursive lock(n int):
+	c ~= dom::NODES[n].first as int
+	while c != 0:
+		t := dom::tagname(c)
+		if (t == "input" || t == "select" || t == "textarea" || t == "button") && dom::attrv(c, "id") != "role-members-btn": page::attr(c, "disabled", "")
+		lock(c)
+		c = dom::NODES[c].next as int
+iconrow(icon const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	if icon.len > 0: o.append(str("<img class=\"role-icon-preview\" src=\"", vfmt::e(icon)[..], "\" alt=\"\">")[..])
+	else: o.append(str("<div class=\"role-icon-preview\" style=\"display:flex;align-items:center;justify-content:center;font-size:0.6875rem;color:var(--text-muted)\">", rf("icon_none")[..], "</div>")[..])
+	o.append(str("<button class=\"btn-sm\" id=\"role-icon-upload-btn\" type=\"button\">", ad("upload_btn")[..], "</button>")[..])
+	if icon.len > 0: o.append(str("<button class=\"btn-sm danger\" id=\"role-icon-remove-btn\" type=\"button\">", ad("remove_btn")[..], "</button>")[..])
+	o
+saving(on bool):
+	for id ["save-role-btn", "cr-save-role-btn"]:
+		b := page::el(id)
+		if b != 0: page::flag(b, "disabled", on); page::text(b, page::tr(if on { "settings.admin.roles_saving" } else { "settings.admin.roles_save" })[..])
+roster(s core::Srv&, id int):
+	RMID = id
+	RMEM.clear()
+	d json::Doc ~= json::Doc{}
+	r := parsed(d)
+	page::text(page::el("role-members-modal-title"), core::gs(d, find_role(d, r, id), "name")[..])
+	hin::setvalue(page::el("role-members-search"), "")
+	page::fill(page::el("role-members-list"), str("<p class=\"rac-placeholder\" style=\"padding:16px;text-align:center\">", tx("modals.common.loading")[..], "</p>")[..])
+	page::setstyle(page::el("role-members-modal"), "z-index", "100004")
+	modal::open("role-members-modal")
+	RMQ = net::sio_call(s.ss[0], "get-role-assignment-data", "{}")
+holders(s core::Srv&):
+	list := page::el("role-members-list")
+	if list == 0 || RMEM.len == 0: return
+	d json::Doc ~= json::Doc{}
+	r := cty::parse(RMEM, d)
+	rd json::Doc ~= json::Doc{}
+	rr := parsed(rd)
+	me := find_role(rd, rr, RMID)
+	col := vmsg::safecolor(core::gs(rd, me, "color")[..], "#aaa")
+	two := vmsg::safecolor(core::gs(rd, me, "color2")[..], "")
+	rn := vfmt::e(core::gs(rd, me, "name")[..])
+	shown := if two.len > 0 { str("<span class=\"role-gradient", if on(rd, me, "color_shimmer") { " role-shimmer" } else { "" }, "\" style=\"--role-c1:", col[..], ";--role-c2:", two[..], "\">", rn[..], "</span>") } else { copy(rn) }
+	badge := str("<span class=\"role-member-badge\" style=\"background:", col[..], "22;color:", col[..], ";border:1px solid ", col[..], "44;border-radius:4px;padding:1px 6px;font-size:0.6875rem;white-space:nowrap\">", shown[..], "</span>")
+	typed := val("role-members-search")
+	q := vfmt::lower(typed[..])
+	o byte[>..] ~= []
+	u ~= core::kids(d, json::member(d, r, "users"))
+	while u >= 0:
+		id := core::gi(d, u, "id")
+		un := core::gs(d, u, "username")
+		dn := core::gs(d, u, "displayName")
+		if q.len == 0 || find(vfmt::lower(un[..])[..], q[..]) >= 0 || find(vfmt::lower(dn[..])[..], q[..]) >= 0:
+			have ~= false
+			h ~= core::kids(d, json::member(d, u, "currentRoles"))
+			while h >= 0:
+				rid := if json::member(d, h, "role_id") >= 0 { core::gi(d, h, "role_id") } else { core::gi(d, h, "id") }
+				if rid == RMID && core::gi(d, h, "channel_id") == 0: have = true
+				h = d.nodes[h].next
+			nm := if dn.len > 0 { copy(dn) } else { copy(un) }
+			shape := if core::gs(d, u, "avatarShape")[..] == "square" { "border-radius:4px" } else { "" }
+			pic := core::gs(d, u, "avatar")
+			face := if pic.len > 0 { str("<img class=\"rac-user-avatar\" src=\"", vfmt::e(pic[..])[..], "\" alt=\"\" style=\"", shape, "\">") } else { str("<span class=\"rac-user-avatar\" style=\"background-color:", vmsg::tint(un[..]), ";", shape, "\">", vmsg::initial(nm[..])[..], "</span>") }
+			o.append(str("<div class=\"rac-user-item\" style=\"cursor:default;gap:10px\" data-uid=\"", id, "\">", face[..], "<span style=\"flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:0.8125rem\">", vfmt::e(usr::nick(s, id, nm[..])[..])[..], "</span>", if have { badge[..] } else { "" })[..])
+			o.append(str("<button class=\"btn-sm", if have { " danger" } else { " btn-accent" }, " role-member-toggle-btn\" data-uid=\"", id, "\" data-has=\"", if have { "true" } else { "false" }, "\" style=\"flex-shrink:0;min-width:64px\">", ad(if have { "roles_remove" } else { "roles_assign" })[..], "</button></div>")[..])
+		u = d.nodes[u].next
+	if o.len == 0: o = str("<p class=\"rac-placeholder\" style=\"padding:16px;text-align:center\">", ad("roles_no_members_found")[..], "</p>")
+	page::fill(list, o[..])
+	dom::DIRTY = 1
 parent_select(d json::Doc&, r int, c int) byte[>..]:
 	id := core::gi(d, c, "id")
 	cur := core::gi(d, c, "parent_role_id")
 	o byte[>..] ~= []
-	o.append(str("<label class=\"settings-label\" style=\"margin-top:8px;\">", rf("inherits")[..], "</label><select class=\"settings-select\" id=\"role-edit-parent\"><option value=\"\">", rf("inherits_none")[..], "</option>")[..])
+	o.append(str("<label class=\"role-parent-row\"><span>", rf("inherits")[..], "</span><select id=\"role-edit-parent\"><option value=\"\">", rf("inherits_none")[..], "</option>")[..])
 	x ~= first(d, r)
 	while x >= 0:
 		oid := core::gi(d, x, "id")
 		if oid != id && !anc(d, r, oid, id): o.append(str("<option value=\"", oid, "\"", if oid == cur { " selected" } else { "" }, ">", vfmt::e(core::gs(d, x, "name")[..])[..], "</option>")[..])
 		x = d.nodes[x].next
-	o.append("</select>")
+	o.append(str("</select></label><small class=\"muted-text\" id=\"role-parent-hint\" style=\"font-size:0.6875rem;\">", heir(d, r, id, cur)[..], "</small>")[..])
 	o
 form(s core::Srv&, d json::Doc&, c int) byte[>..]:
 	lv := core::gi(d, c, "level")
@@ -145,7 +251,7 @@ form(s core::Srv&, d json::Doc&, c int) byte[>..]:
 	cap := core::gi(d, c, "max_upload_mb")
 	icon := core::gs(d, c, "icon")
 	o byte[>..] ~= []
-	o.append(str("<div class=\"role-detail-scroll\"><div class=\"role-detail-form\"><label class=\"settings-label\">", rf("name")[..], "</label><input type=\"text\" class=\"settings-text-input cr-live\" id=\"role-edit-name\" value=\"", vfmt::e(core::gs(d, c, "name")[..])[..], "\" maxlength=\"30\">")[..])
+	o.append(str("<div class=\"role-detail-scroll\"><div class=\"role-detail-form\">", readonly(s, lv)[..], "<label class=\"settings-label\">", rf("name")[..], "</label><input type=\"text\" class=\"settings-text-input cr-live\" id=\"role-edit-name\" value=\"", vfmt::e(core::gs(d, c, "name")[..])[..], "\" maxlength=\"30\">")[..])
 	o.append(str("<label class=\"settings-label\" style=\"margin-top:8px;\">", rf("level")[..], "</label><input type=\"number\" class=\"settings-number-input cr-live\" id=\"role-edit-level\" value=\"", lv, "\" min=\"0\" max=\"99\"><label class=\"settings-label\" style=\"margin-top:8px;\">", rf("color")[..], "</label><input type=\"color\" class=\"cr-live\" id=\"role-edit-color\" value=\"", col[..], "\" style=\"width:50px;height:30px;border:none;cursor:pointer\">")[..])
 	o.append(gradient("role-edit", d, c, false)[..])
 	o.append(str(toggle("", "role-edit-transparent", rf("transparent")[..], on(d, c, "transparent"), "", false)[..], hint("transparent_hint")[..])[..])
@@ -158,10 +264,7 @@ form(s core::Srv&, d json::Doc&, c int) byte[>..]:
 	ph := vfmt::e(page::t1("settings.admin.role_form.upload_cap_placeholder", "mb", most[..])[..])
 	o.append(str("<label class=\"settings-label\" style=\"margin-top:8px;\">", rf("upload_cap")[..], "</label><input type=\"number\" class=\"settings-number-input\" id=\"role-edit-upload-mb\" value=\"", if cap > 0 { str(cap) } else { str("") }, "\" min=\"1\" max=\"102400\" placeholder=\"", ph[..], "\">", hint("upload_cap_hint")[..])[..])
 	o.append(str("<label class=\"settings-label\" style=\"margin-top:8px;\">", rf("icon")[..], "</label><div class=\"role-icon-upload-row\">")[..])
-	if icon.len > 0: o.append(str("<img class=\"role-icon-preview\" src=\"", vfmt::e(icon[..])[..], "\" alt=\"\">")[..])
-	else: o.append(str("<div class=\"role-icon-preview\" style=\"display:flex;align-items:center;justify-content:center;font-size:0.6875rem;color:var(--text-muted)\">", rf("icon_none")[..], "</div>")[..])
-	o.append(str("<button class=\"btn-sm\" id=\"role-icon-upload-btn\" type=\"button\">", ad("upload_btn")[..], "</button>")[..])
-	if icon.len > 0: o.append(str("<button class=\"btn-sm danger\" id=\"role-icon-remove-btn\" type=\"button\">", ad("remove_btn")[..], "</button>")[..])
+	o.append(iconrow(icon[..])[..])
 	o.append(str("</div>", hint("icon_hint")[..], toggle("", "role-edit-auto-assign", rf("auto_assign")[..], on(d, c, "auto_assign"), "", false)[..], hint("auto_assign_hint")[..])[..])
 	o.append(str("<div class=\"role-channel-access-section\"><h5 class=\"settings-section-subtitle\" style=\"margin-top:12px;\">", rf("channel_access")[..], "</h5>", hint("channel_access_hint")[..], "</div>", parent_select(d, parsed(d), c)[..], "<h5 class=\"settings-section-subtitle\" style=\"margin-top:12px;\">", rf("permissions")[..], "</h5><p class=\"perm-admin-note\" id=\"perm-admin-note\">", note(lv)[..], "</p><div id=\"role-permissions-list\"", if lv == 0 { " style=\"display:none;\"" } else { "" }, ">")[..])
 	o.append(perms(s, d, c, false)[..])
@@ -171,7 +274,7 @@ compact(s core::Srv&, d json::Doc&, c int) byte[>..]:
 	lv := core::gi(d, c, "level")
 	col := vmsg::safecolor(core::gs(d, c, "color")[..], "#aaaaaa")
 	o byte[>..] ~= []
-	o.append(str("<div class=\"cr-role-form\"><div class=\"cr-role-form-row\"><label class=\"cr-role-label\">", rf("name")[..], "</label><input type=\"text\" class=\"settings-text-input cr-live\" id=\"cr-role-name\" value=\"", vfmt::e(core::gs(d, c, "name")[..])[..], "\" maxlength=\"30\"></div><div class=\"cr-role-form-row cr-role-inline\"><div><label class=\"cr-role-label\">", rf("level")[..], "</label><input type=\"number\" class=\"settings-number-input cr-live\" id=\"cr-role-level\" value=\"", lv, "\" min=\"0\" max=\"99\" style=\"width:60px\"></div><div><label class=\"cr-role-label\">", rf("color")[..], "</label><input type=\"color\" class=\"cr-live\" id=\"cr-role-color\" value=\"", col[..], "\" style=\"width:36px;height:28px;border:none;cursor:pointer;background:none\"></div></div>")[..])
+	o.append(str("<div class=\"cr-role-form\">", readonly(s, lv)[..], "<div class=\"cr-role-form-row\"><label class=\"cr-role-label\">", rf("name")[..], "</label><input type=\"text\" class=\"settings-text-input cr-live\" id=\"cr-role-name\" value=\"", vfmt::e(core::gs(d, c, "name")[..])[..], "\" maxlength=\"30\"></div><div class=\"cr-role-form-row cr-role-inline\"><div><label class=\"cr-role-label\">", rf("level")[..], "</label><input type=\"number\" class=\"settings-number-input cr-live\" id=\"cr-role-level\" value=\"", lv, "\" min=\"0\" max=\"99\" style=\"width:60px\"></div><div><label class=\"cr-role-label\">", rf("color")[..], "</label><input type=\"color\" class=\"cr-live\" id=\"cr-role-color\" value=\"", col[..], "\" style=\"width:36px;height:28px;border:none;cursor:pointer;background:none\"></div></div>")[..])
 	o.append(gradient("cr-role", d, c, true)[..])
 	o.append(str(toggle("", "cr-role-auto-assign", rf("auto_assign")[..], on(d, c, "auto_assign"), "", true)[..], "<label class=\"cr-role-label\" style=\"margin-top:4px\">", rf("permissions")[..], "</label><p class=\"perm-admin-note\" id=\"cr-perm-admin-note\">", note(lv)[..], "</p><div class=\"cr-role-perms\" id=\"cr-role-permissions-list\" style=\"", if lv == 0 { "display:none;" } else { "" }, "\">")[..])
 	o.append(perms(s, d, c, true)[..])
@@ -184,8 +287,12 @@ detail(s core::Srv&):
 	panel := page::el("role-detail-panel")
 	if c < 0: page::fill(panel, str("<p class=\"muted-text\" style=\"padding:20px;text-align:center\">", ad("roles_select_role")[..], "</p>")[..])
 	else: page::fill(panel, form(s, d, c)[..])
-	page::setstyle(page::el("save-role-btn"), "display", if c < 0 { "none" } else { "" })
+	shut := c >= 0 && closed(s, core::gi(d, c, "level"))
+	page::setstyle(page::el("save-role-btn"), "display", if c < 0 || shut { "none" } else { "" })
 	if c >= 0: preview("role-edit")
+	if shut:
+		lock(panel)
+		for id ["delete-role-btn", "duplicate-role-btn"]: page::setstyle(page::el(id), "display", "none")
 cdetail(s core::Srv&):
 	d json::Doc ~= json::Doc{}
 	r := parsed(d)
@@ -195,6 +302,9 @@ cdetail(s core::Srv&):
 	if c < 0: page::fill(panel, str("<p class=\"muted-text\" style=\"padding:12px;text-align:center;font-size:0.82rem\">", ad("roles_select_to_configure")[..], "</p>")[..])
 	else: page::fill(panel, compact(s, d, c)[..])
 	if c >= 0: preview("cr-role")
+	if c >= 0 && closed(s, core::gi(d, c, "level")):
+		lock(panel)
+		for id ["cr-save-role-btn", "cr-delete-role-btn"]: page::setstyle(page::el(id), "display", "none")
 val(id const byte[:]) byte[>..]:
 	n := page::el(id)
 	if n == 0: return str("")
@@ -253,6 +363,7 @@ save(s core::Srv&, small bool):
 	o.push('}')
 	DONE = str(if small { "roles_updated" } else { "roles_saved" })
 	WQ = net::sio_call(s.ss[0], "update-role", o[..])
+	saving(true)
 channel(s core::Srv&, code const byte[:]):
 	k := core::find_chan(s, code)
 	if k < 0: return
@@ -270,9 +381,9 @@ channel(s core::Srv&, code const byte[:]):
 	cdetail(s)
 	members(s)
 members(s core::Srv&): MQ = net::sio_call(s.ss[0], "get-channel-member-roles", str("{\"code\":", core::jq(CODE[..])[..], "}")[..])
-held(d json::Doc&, x int) byte[>..]:
+held(d json::Doc&, x int, uid int) byte[>..]:
 	here := core::gs(d, x, "scope")[..] == "channel"
-	str("<span class=\"channel-roles-badge\"><span class=\"badge-dot\" style=\"background:", fill_of(d, x)[..], "\"></span>", vfmt::e(core::gs(d, x, "name")[..])[..], " <span class=\"badge-scope\">", if here { "📌 " } else { "🌐 " }, ad(if here { "roles_scope_channel" } else { "roles_scope_server" })[..], "</span></span>")
+	str("<span class=\"channel-roles-badge\"><span class=\"badge-dot\" style=\"background:", fill_of(d, x)[..], "\"></span>", vfmt::e(core::gs(d, x, "name")[..])[..], " <span class=\"badge-scope\">", if here { "📌 " } else { "🌐 " }, ad(if here { "roles_scope_channel" } else { "roles_scope_server" })[..], "</span>", if uid > 0 { str("<button class=\"revoke-btn\" data-uid=\"", uid, "\" data-rid=\"", core::gi(d, x, "id"), "\" data-scope=\"", if here { "channel" } else { "server" }, "\" title=\"", ad("roles_revoke")[..], "\">✕</button>") } else { str("") }, "</span>")
 admin_badge() byte[>..]: str("<span class=\"channel-roles-badge badge-admin\"><span class=\"badge-dot\" style=\"background:#e74c3c\"></span>", ad("badge_admin")[..], "</span>")
 people(s core::Srv&):
 	d json::Doc ~= json::Doc{}
@@ -306,7 +417,7 @@ people(s core::Srv&):
 			x ~= core::kids(d, json::member(d, n, "roles"))
 			if x < 0: o.append(str("<span class=\"channel-roles-no-role\">", ad("roles_no_roles")[..], "</span>")[..])
 			while x >= 0:
-				o.append(held(d, x)[..])
+				o.append(held(d, x, id)[..])
 				x = d.nodes[x].next
 		o.append("</div></div></div>")
 	if o.len == 0: o = str("<p class=\"channel-roles-no-members\">", ad("roles_no_members")[..], "</p>")
@@ -344,7 +455,7 @@ chosen(s core::Srv&):
 		x ~= core::kids(d, json::member(d, m, "roles"))
 		if x < 0: o = str("<span style=\"font-size:0.78rem;color:var(--text-muted)\">", ad("roles_no_assigned")[..], "</span>")
 		while x >= 0:
-			o.append(held(d, x)[..])
+			o.append(held(d, x, 0)[..])
 			x = d.nodes[x].next
 	page::fill(page::el("channel-roles-current-roles"), o[..])
 assign(s core::Srv&):
@@ -423,8 +534,8 @@ duplicate(s core::Srv&, name const byte[:]):
 	icon := core::gs(d, c, "icon")
 	col := vmsg::safecolor(core::gs(d, c, "color")[..], "#aaaaaa")
 	cap := core::gi(d, c, "max_upload_mb")
-	DONE = str("roles_created")
-	WQ = net::sio_call(s.ss[0], "create-role", str("{\"name\":", core::jq(name)[..], ",\"level\":", core::gi(d, c, "level"), ",\"color\":", core::jq(col[..])[..], ",\"color2\":", if two.len > 0 { core::jq(two[..]) } else { str("null") }, ",\"shimmer\":", if on(d, c, "color_shimmer") { "true" } else { "false" }, ",\"transparent\":", if on(d, c, "transparent") { "true" } else { "false" }, ",\"icon\":", if icon.len > 0 { core::jq(icon[..]) } else { str("null") }, ",\"permissions\":", core::node(d, json::member(d, c, "permissions"))[..], ",\"maxUploadMb\":", if cap > 0 { str(cap) } else { str("null") }, "}")[..])
+	DONE = str("roles_duplicated_as"); DONEN = vfmt::cp(name)
+	WQ = net::sio_call(s.ss[0], "create-role", str("{\"name\":", core::jq(name)[..], ",\"level\":", core::gi(d, c, "level"), ",\"color\":", core::jq(col[..])[..], ",\"color2\":", if two.len > 0 { core::jq(two[..]) } else { str("null") }, ",\"shimmer\":", if on(d, c, "color_shimmer") { "true" } else { "false" }, ",\"transparent\":", if on(d, c, "transparent") { "true" } else { "false" }, ",\"icon\":", if icon.len > 0 { core::jq(icon[..]) } else { str("null") }, ",\"permissions\":", core::node(d, json::member(d, c, "permissions"))[..], ",\"autoAssign\":false,\"maxUploadMb\":", if cap > 0 { str(cap) } else { str("null") }, "}")[..])
 remove(s core::Srv&, small bool):
 	id := if small { CSEL } else { SEL }
 	d json::Doc ~= json::Doc{}
@@ -476,6 +587,21 @@ click(s core::Srv&, n int) bool:
 		sidebar(s)
 		cdetail(s)
 		return true
+	cut := upto(n, "revoke-btn")
+	if cut != 0 && upto(n, "channel-roles-member") != 0:
+		where := if dom::attrv(cut, "data-scope") == "channel" { str(CHID) } else { str("null") }
+		core::fire(s, "revoke-role", str("{\"userId\":", dom::attrv(cut, "data-uid"), ",\"roleId\":", dom::attrv(cut, "data-rid"), ",\"channelId\":", where[..], "}")[..])
+		toast(page::tr("settings.admin.roles_revoked")[..], "success")
+		AGAIN = clock() + 0.4
+		return true
+	if modal::named(n, "role-members-btn"): roster(s, SEL); return true
+	if modal::named(n, "role-members-close-btn"): modal::close("role-members-modal"); return true
+	flip := upto(n, "role-member-toggle-btn")
+	if flip != 0:
+		if dom::hasattr(flip, "disabled") || RMW >= 0: return true
+		page::attr(flip, "disabled", "")
+		RMW = net::sio_call(s.ss[0], if dom::attrv(flip, "data-has") == "true" { "revoke-role" } else { "assign-role" }, str("{\"userId\":", dom::attrv(flip, "data-uid"), ",\"roleId\":", RMID, ",\"channelId\":null}")[..])
+		return true
 	who := upto(n, "channel-roles-member")
 	if who != 0:
 		CUSER = ctl::num(dom::attrv(who, "data-uid"))
@@ -488,8 +614,8 @@ click(s core::Srv&, n int) bool:
 	if modal::named(n, "delete-role-btn"): remove(s, false); return true
 	if modal::named(n, "role-icon-remove-btn"):
 		ICON.clear(); ICSET = 2
-		pv := view::classed(page::ROOT, "role-icon-preview")
-		if pv != 0: page::fill(pv, rf("icon_none")[..])
+		page::fill(view::classed(page::ROOT, "role-icon-upload-row"), iconrow("")[..])
+		toast(page::tr("settings.admin.role_form.icon_removed_role")[..], "success")
 		return true
 	if modal::named(n, "cr-delete-role-btn"): remove(s, true); return true
 	if modal::named(n, "duplicate-role-btn"):
@@ -502,6 +628,12 @@ click(s core::Srv&, n int) bool:
 		return true
 	false
 changed(s core::Srv&, n int) bool:
+	if modal::named(n, "role-members-search"): holders(s); return true
+	if modal::named(n, "role-edit-parent"):
+		d json::Doc ~= json::Doc{}
+		r := parsed(d)
+		page::fill(page::el("role-parent-hint"), heir(d, r, SEL, ctl::num(val("role-edit-parent")[..]))[..])
+		return true
 	if !dom::iscls(n, "cr-live"): return false
 	id := str(dom::attrv(n, "id"))
 	preview(if starts_with(id[..], "cr-") { "cr-role" } else { "role-edit" })
@@ -519,6 +651,10 @@ step(s core::Srv&):
 			p := vfmt::cp(s.fpick[i][k + 1..s.fpick[i].len]); s.fpick[i].clear()
 			f byte[>..] ~= []
 			if read_file(p[..], f) && f.len > 0 && f.len <= 524288:
+				px byte[>..] ~= []; sz int[>..] ~= []
+				if app::decode(f[..], px, sz) && sz.len > 1 && sz[0] > 0 && sz[1] > 0 && (sz[0] != 16 || sz[1] != 16):
+					sm byte[>..] ~= []; emo::shrink(px[..], sz[0], sz[1], 16, 16, sm)
+					f.clear(); codec_png::encode(16, 16, 4, sm[..], f)
 				bd byte[>..] ~= []
 				bd.append("--hvn7r\r\nContent-Disposition: form-data; name=\"icon\"; filename=\"role-icon.png\"\r\nContent-Type: image/png\r\n\r\n")
 				bd.append(f[..]); bd.append("\r\n--hvn7r--\r\n")
@@ -526,7 +662,7 @@ step(s core::Srv&):
 			else: toast(page::tr("settings.admin.role_form.icon_too_large")[..], "error")
 	if IRQ.len > 0 && net::http_pump(IRQ[0]) != net::HTTP_PENDING:
 		d json::Doc ~= json::Doc{}; r := cty::parse(IRQ[0].body, d); pt := core::gs(d, r, "path"); er := core::gs(d, r, "error"); IRQ.clear()
-		if pt.len > 0 && er.len == 0: ICON = pt; ICSET = 1; toast(page::tr("settings.admin.role_form.icon_uploaded_role")[..], "success")
+		if pt.len > 0 && er.len == 0: ICON = pt; ICSET = 1; page::fill(view::classed(page::ROOT, "role-icon-upload-row"), iconrow(ICON[..])[..]); toast(page::tr("settings.admin.role_form.icon_uploaded_role")[..], "success")
 		else: fallback := page::tr("settings.admin.upload_failed"); toast(if er.len > 0 { er[..] } else { fallback[..] }, "error")
 	if s.roles[..] != SEEN[..]:
 		SEEN = vfmt::cp(s.roles[..])
@@ -543,9 +679,27 @@ step(s core::Srv&):
 		MEM.clear()
 		MEM.append(mb[..])
 		people(s)
+	if AGAIN > 0.0 && clock() > AGAIN:
+		AGAIN = 0.0
+		if modal::isopen("channel-roles-modal"): load(s); members(s)
+	hb byte[>..] ~= []
+	if RMQ >= 0 && net::sio_ack(s.ss[0], RMQ, hb):
+		RMQ = -1
+		hd json::Doc ~= json::Doc{}
+		why := core::gs(hd, cty::parse(hb, hd), "error")
+		if why.len > 0: toast(why[..], "error")
+		else: RMEM = copy(hb); holders(s)
+	fb byte[>..] ~= []
+	if RMW >= 0 && net::sio_ack(s.ss[0], RMW, fb):
+		RMW = -1
+		fd json::Doc ~= json::Doc{}
+		bad := core::gs(fd, cty::parse(fb, fd), "error")
+		if bad.len > 0: toast(bad[..], "error"); holders(s)
+		else: RMQ = net::sio_call(s.ss[0], "get-role-assignment-data", "{}")
 	wb byte[>..] ~= []
 	if WQ >= 0 && net::sio_ack(s.ss[0], WQ, wb):
 		WQ = -1
+		saving(false)
 		d json::Doc ~= json::Doc{}
 		r := cty::parse(wb, d)
 		er := core::gs(d, r, "error")
@@ -554,6 +708,7 @@ step(s core::Srv&):
 			return
 		made := core::gi(d, r, "roleId")
 		if made > 0: SEL = made
-		toast(page::tr(str("settings.admin.", DONE[..])[..])[..], "success")
+		if DONE[..] == "roles_assigned": hin::setvalue(page::el("channel-roles-role-select"), "")
+		toast(page::t1(str("settings.admin.", DONE[..])[..], "name", DONEN[..])[..], "success")
 		load(s)
 		if CODE.len > 0 && modal::top() == page::el("channel-roles-modal"): members(s)

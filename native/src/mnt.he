@@ -1,0 +1,61 @@
+namespace mnt
+use core
+use prefs
+use page
+use hv_dom
+use json
+struct Seen { c byte[>..] = [], id int = 0 }
+LIST Seen[>..] ~= []
+KEY byte[>..] ~= []
+CAP ~= 99
+load(s core::Srv&):
+	raw := prefs::get(s, "haven_unseen_mentions", "[]"); k := str(s.base, "\n", raw)
+	if k[..] == KEY[..]: return
+	KEY = k; LIST.clear(); d json::Doc ~= json::Doc{}; r, e := json::parse(raw[..], d); c ~= if r >= 0 { core::kids(d, r) } else { -1 }
+	while c >= 0: LIST.push(Seen{c: core::gs(d, c, "c"), id: core::gi(d, c, "id")}); c = d.nodes[c].next
+keep(s core::Srv&):
+	while LIST.len > CAP: remove_at(LIST, 0)
+	o ~= str("[")
+	for i LIST.len: o.append(str(if i > 0 { "," } else { "" }, "{\"c\":", core::jq(LIST[i].c[..]), ",\"id\":", LIST[i].id, "}")[..])
+	o.push(']'); prefs::set(s, "haven_unseen_mentions", o[..]); KEY = str(s.base, "\n", o); s.rev += 1
+known(id int) bool:
+	for i LIST.len: if LIST[i].id == id: return true
+	false
+has(s core::Srv&, code const byte[:]) bool:
+	load(s)
+	for i LIST.len: if LIST[i].c[..] == code: return true
+	false
+add(s core::Srv&, code const byte[:], id int):
+	load(s)
+	if id <= 0 || known(id): return
+	LIST.push(Seen{c: str(code), id: id}); keep(s)
+upto(s core::Srv&) int: v, ok := parse_int(prefs::get(s, "haven_mentions_seen_upto", "0")[..]); if ok { v as int } else { 0 }
+merge(s core::Srv&):
+	load(s); top := upto(s); new ~= false
+	for k s.chans.len:
+		at := find(s.chans[k].js[..], "\"unreadMentionIds\":[")
+		if at < 0 || s.chans[k].dm || s.chans[k].js[at + 20] == ']' || !s.away && s.chans[k].code[..] == s.cur[..] || core::coded(s, 0, s.chans[k].code[..]): continue
+		d json::Doc ~= json::Doc{}; r, e := json::parse(s.chans[k].js[..], d); c ~= core::kids(d, json::member(d, r, "unreadMentionIds"))
+		while c >= 0:
+			id, ok := parse_int(core::node(d, c)[..])
+			if ok && id > top && !known(id as int): LIST.push(Seen{c: copy(s.chans[k].code), id: id as int}); new = true
+			c = d.nodes[c].next
+	for i 1..LIST.len:
+		j ~= i as int
+		while new && j > 0 && LIST[j - 1].id > LIST[j].id: t := copy(LIST[j]); LIST[j] = copy(LIST[j - 1]); LIST[j - 1] = t; j -= 1
+	if new: keep(s)
+	for k s.chans.len: if s.chans[k].unread > 0 && s.chans[k].ment == 0 && !s.chans[k].dm && has(s, s.chans[k].code[..]): s.chans[k].ment = 1
+seen(s core::Srv&, code const byte[:], top int = 0):
+	load(s); i ~= 0; n := LIST.len
+	while i < LIST.len: if LIST[i].c[..] == code && (top == 0 || LIST[i].id <= top) { remove_at(LIST, i) } else { i += 1 }
+	if LIST.len != n: keep(s)
+opened(s core::Srv&):
+	load(s); top ~= upto(s)
+	for k s.chans.len: top = max(top, s.chans[k].latest); s.chans[k].ment = 0
+	for i LIST.len: top = max(top, LIST[i].id)
+	prefs::set(s, "haven_mentions_seen_upto", str(top)[..]); LIST.clear(); keep(s)
+draw(s core::Srv&):
+	b := page::el("mentions-btn-count")
+	if b == 0: return
+	load(s); n := LIST.len as int
+	page::text(b, (if n >= CAP { str(CAP, "+") } else { str(n) })[..]); page::setstyle(b, "display", if n > 0 { "" } else { "none" }); page::cls(page::el("mentions-btn"), "mentions-btn-unseen", n > 0)

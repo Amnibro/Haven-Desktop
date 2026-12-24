@@ -17,6 +17,15 @@ use modals
 use tiles
 use wiz
 use games
+use baud
+use rtc
+use view
+use mem
+use thm
+use cfn
+use pickers
+use json
+use botm
 use json
 use net.sio
 GO byte[>..] ~= []
@@ -33,6 +42,11 @@ SCODE byte[>..] ~= []
 SAT ~= 0.0
 SSECS ~= 0
 RBOX ~= 0
+SOUNDS ~= false
+FACES ~= false
+STICKS ~= false
+SAVED ~= 0
+SAVEDAT ~= 0.0
 NOTE ~= 0
 NBOX ~= 0
 NTEXT byte[>..] ~= []
@@ -128,6 +142,7 @@ waiting(s core::Srv&, n int):
 event(s core::Srv&, nm const byte[:], d json::Doc&, a int) bool:
 	here := core::gs(d, a, "channelCode")[..] == s.cur[..] && s.cur.len > 0
 	if nm == "kicked": removed(s, d, a); return true
+	if nm == "user-renamed": core::line(s, two("header.messages.user_renamed", "oldName", core::gs(d, a, "oldName")[..], "newName", core::gs(d, a, "newName")[..])[..]); return true
 	if nm == "channel-deleted": code := core::gs(d, a, "code"); dropped(s, code[..]); return true
 	if nm == "banned":
 		why := core::gs(d, a, "reason")
@@ -219,8 +234,60 @@ event(s core::Srv&, nm const byte[:], d json::Doc&, a int) bool:
 		kind := core::gs(d, a, "surface")
 		if kind[..] == "message" || kind[..] == "dm": restore(s, "", true); frm::restore(s); frm::reopen(s)
 		return true
+	if nm == "library-updated":
+		kind := core::gs(d, a, "kind"); any := kind.len == 0
+		if any || kind[..] == "sounds": SOUNDS = true
+		if any || kind[..] == "emojis": FACES = true
+		if any || kind[..] == "stickers": STICKS = true
+		if any || kind[..] != "sounds": pick::HOST.clear()
+		return true
+	if nm == "blocked-users-updated":
+		core::patch(s, "blockedUserIds", core::node(d, json::member(d, a, "blockedIds"))[..])
+		vmsg::BARED.clear(); s.rev += 1; s.sidegen += 1; s.pipgen += 1; return true
+	if nm == "data-controls-updated":
+		sel := page::el("auto-delete-select")
+		if sel != 0: hin::setvalue(sel, str(core::gi(d, a, "autoDeleteDays"))[..])
+		return true
+	if nm == "scheduled-message-sent":
+		panels::toast(page::t1("modals.schedule.sent", "channel", core::gs(d, a, "channelName")[..])[..], "info")
+		if page::visible(page::el("schedule-modal")): modal::SLIST = net::sio_call(s.ss[0], "get-scheduled-messages", "{}")
+		return true
+	if nm == "bot-updated":
+		m, ok := json::as_string(d, a); btn := page::el("bot-detail-save")
+		if ok: panels::toast(m, "success")
+		if btn != 0 && SAVED == 0: SAVED = btn; SAVEDAT = clock() + 2.0; page::text(btn, page::tr("modals.bot_mgmt.saved")[..])
+		return false
+	if nm == "profile-theme-updated" || nm == "profile-links-updated":
+		theme := nm == "profile-theme-updated"; raw := core::node(d, json::member(d, a, if theme { "theme" } else { "links" }))
+		core::patch(s, if theme { "profileTheme" } else { "profileLinks" }, if raw.len > 0 { raw[..] } else { "null" }); return true
+	if nm == "channel-role-gate-updated":
+		k := core::find_chan(s, core::gs(d, a, "code")[..]); raw := core::node(d, json::member(d, a, "roleGate"))
+		if k >= 0: cfn::patch(s, k, "role_gate", if raw.len > 0 { raw[..] } else { "null" })
+		return false
+	if nm == "channel-code-settings-updated":
+		set := json::member(d, a, "settings"); id := core::gi(d, a, "channelId")
+		for i s.chans.len:
+			if s.chans[i].id != id || id == 0 || set < 0: continue
+			for key ["code_visibility", "code_mode", "code_rotation_type", "code_rotation_interval"]:
+				raw := core::node(d, json::member(d, set, key))
+				cfn::patch(s, i, key, if raw.len > 0 { raw[..] } else { "null" })
+		return false
+	if nm == "user-deleted": mem::forget(s, core::gi(d, a, "userId")); return true
+	if nm == "preference-refused":
+		was := core::gs(d, a, "value")
+		if core::gs(d, a, "key")[..] == "theme" && starts_with(was[..], "file:") && dom::attrv(view::htmlel(), "data-theme") == "haven":
+			thm::choose(s, "haven"); panels::toast(page::tr("settings.plugins_section.theme_not_published")[..], "warning")
+		return true
+	if nm == "voice-bitrate-updated":
+		if core::in_call(s) && s.call[0].code[..] == core::gs(d, a, "code")[..]: rtc::pitch(s.call[0], core::gi(d, a, "bitrate"))
+		return false
+	if nm == "bot-audio-play": baud::start(s, d, a); return true
+	if nm == "bot-audio-stop":
+		if core::in_call(s) && s.call[0].code[..] == core::gs(d, a, "channelCode")[..]: baud::halt(d, a)
+		return true
 	if nm == "new-account-wait": waiting(s, core::gi(d, a, "minutes")); return true
 	false
 step():
+	if SAVED != 0 && (clock() > SAVEDAT || !dom::valid(SAVED)): (if dom::valid(SAVED) && page::el("bot-detail-save") == SAVED { page::fill(SAVED, str("💾 ", botm::bm("save_btn"))[..]); dom::DIRTY = 1 }); SAVED = 0
 	if NOTE != 0 && (clock() > NUNTIL || !dom::valid(NBOX) || hin::value(NBOX)[..] != NTEXT[..]): unnote()
 	if TIMEOUT > 0.0 && clock() > TIMEOUT: TIMEOUT = 0.0; bar := page::el("timeout-notice"); if bar != 0: page::setstyle(bar, "display", "none")

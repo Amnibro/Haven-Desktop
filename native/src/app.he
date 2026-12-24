@@ -9,7 +9,7 @@ use emo
 use snd
 use langs
 use shell
-use gif
+use hv_img
 use proc
 use input_hook
 use musui
@@ -19,6 +19,8 @@ use impd
 use npv
 use rail
 use calls
+use evt
+use mgr
 use codec.wav
 use os
 use gfx
@@ -27,9 +29,6 @@ use json
 use net.tcp
 use net.tls
 use net.http
-use gfx.codec_png
-use gfx.codec_jpeg
-use gfx.codec_webp
 RAIL := 68.0
 SIDE := 248.0
 WHO := 208.0
@@ -157,7 +156,7 @@ save(a App&):
 	for i a.srv.len:
 		if a.srv[i].token.len == 0 && a.srv[i].base.len == 0: continue
 		if o.len > 1: o.push(',')
-		o.append("{\"url\":"); json::format_string(o, a.srv[i].base[..]); o.append(",\"name\":"); json::format_string(o, a.srv[i].alias[..]); o.append(",\"token\":"); json::format_string(o, a.srv[i].token[..]); o.append(",\"vols\":[")
+		o.append("{\"url\":"); json::format_string(o, a.srv[i].base[..]); o.append(",\"name\":"); json::format_string(o, a.srv[i].alias[..]); o.append(",\"icon\":"); json::format_string(o, a.srv[i].picon[..]); o.append(",\"token\":"); json::format_string(o, a.srv[i].token[..]); o.append(",\"vols\":[")
 		for j a.srv[i].vols.len { o.append(str(if j > 0 { "," } else { "" }, a.srv[i].vols[j])[..]) }
 		o.append("]}")
 	o.push(']'); d := dir(); p := str(d[..], "/servers.json"); make_dir(d[..])
@@ -169,7 +168,7 @@ load(a App&):
 	if !read_file(str(dir(), "/servers.json")[..], b): return
 	root, e := json::parse(b[..], d); c ~= if root < 0 { -1 } else { d.nodes[root].first }
 	while c >= 0:
-		a.srv.push(core::Srv{alias: core::gs(d, c, "name"), base: core::gs(d, c, "url"), token: core::gs(d, c, "token")}); a.srv[a.srv.len - 1].kdir = dir(); v ~= core::kids(d, json::member(d, c, "vols"))
+		a.srv.push(core::Srv{picon: core::gs(d, c, "icon"), alias: core::gs(d, c, "name"), base: core::gs(d, c, "url"), token: core::gs(d, c, "token")}); a.srv[a.srv.len - 1].kdir = dir(); v ~= core::kids(d, json::member(d, c, "vols"))
 		while v >= 0: n, ok := parse_int(json::text_of(d, v)); a.srv[a.srv.len - 1].vols.push(n); v = d.nodes[v].next
 		c = d.nodes[c].next
 	for i a.srv.len:
@@ -236,12 +235,9 @@ open_url(s core::Srv&, u const byte[:]):
 		return
 	proc::spawn(["xdg-open", o[..]], "")
 decode(b const byte[:], px byte[>..]&, sz int[>..]&) bool:
-	if b.len < 16: return false
-	if (b[0] as int) == 137: w, h, ok := codec_png::decode(b, px); sz.push(w); sz.push(h); return ok
-	if (b[0] as int) == 255: w, h, ok := codec_jpeg::decode(b, px); sz.push(w); sz.push(h); return ok
-	if b[0] == 'R': w, h, ok := codec_webp::decode(b, px); sz.push(w); sz.push(h); return ok
-	if b[0] == 'G': w, h, ok := gif::decode(b, px); sz.push(w); sz.push(h); return ok
-	false
+	w, h, ok := img::decode(b, px)
+	if w > 0: sz.push(w); sz.push(h)
+	ok
 pic_of(g Art&, url const byte[:]) int:
 	k ~= -1; old ~= 0
 	for i g.pics.len { if g.pics[i].url[..] == url { k = i } }
@@ -327,7 +323,7 @@ sb_step(g Art&, s core::Srv&, open bool):
 	if g.sbq >= 0 && g.sbf.len == 0:
 		q := g.sbq; g.sbq = -1; ck := if core::in_call(s) { core::find_chan(s, s.call[0].code[..]) } else { -1 }
 		if q >= g.sbu.len: return
-		if ck >= 0 && s.chans[ck].nosb: core::note(s, lang::t("The soundboard is turned off in this channel"), true); return
+		if ck >= 0 && s.chans[ck].nosb: core::note(s, page::tr("media.soundboard_disabled")[..], true); return
 		u := copy(g.sbu[q]); g.sbl = (g.sbv[q] as f32) / 100.0
 		if u.len < 2 || u[0] != '/' || find(u[..], "..") >= 0: return
 		g.sbf.push(net::http_start("GET", str(s.base, u)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
@@ -382,6 +378,7 @@ mus_step(g Art&, s core::Srv&, vol f32):
 		good := g.mh[0].status == 200 && g.mh[0].body.len > 0; path := str(dir(), "/music.", mus_ext(s.mus.url[..]))
 		if good: make_dir(dir()[..]); write_file_atomic(path[..], g.mh[0].body[..]); g.msrc = copy(path)
 		g.mh.clear(); g.mst = if good { 3 } else { 4 }; s.rev += 1
+		if !good: panels::toast(page::tr("voice.music_file_failed")[..], "error")
 		if good && s.mus.dur <= 0.0:
 			pr := proc::capture_simple(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path[..]], 4000); dv := mus_num(pr.stdout[..])
 			if dv > 0.0: s.mus.dur = dv
@@ -415,7 +412,7 @@ mus_step(g Art&, s core::Srv&, vol f32):
 		if r == 0 || r == -2: g.mend = true
 		if !g.mgot && !g.mend && clock() - g.mt0 > 30.0: g.mend = true
 	end := g.mp0 + (g.mfed as real) / 48000.0
-	if g.mend && !g.mgot && g.mp0 < 1.0: mus_kill(g); g.mst = 4; s.rev += 1; return
+	if g.mend && !g.mgot && g.mp0 < 1.0: mus_kill(g); g.mst = 4; s.rev += 1; (if md::starts(s.mus.url[..], "/uploads/") { panels::toast(page::tr("voice.music_file_failed")[..], "error") }); return
 	if g.mend && !g.mdone && g.mbuf.len < 2 && (p >= end - 0.2 || (s.mus.dur > 0.0 && p >= s.mus.dur - 0.05)):
 		g.mdone = true
 		if s.mus.dur <= 0.0: s.mus.dur = end
@@ -1115,7 +1112,7 @@ paste(a App&, panel int = 0):
 	if a.pick || a.at < 0 || a.at >= a.srv.len: return
 	PASTING = true; PASTEGEN += 1; PASTEEND = clock() + 5.0
 	PICKDEST = core::destination(a.srv[a.at])
-	p := pickpath(); delete_file(str(p,".png")[..]); a.pickfor = if panel == 3 { 21 } else if panel == 2 { 3 } else if panel == 1 { -1 } else { 0 }; a.pick = true; delete_file(p[..]); delete_file(str(p, ".ok")[..])
+	p := pickpath(); delete_file(str(p,".png")[..]); a.pickfor = if panel == 4 { 28 } else if panel == 3 { 21 } else if panel == 2 { 3 } else if panel == 1 { -1 } else { 0 }; a.pick = true; delete_file(p[..]); delete_file(str(p, ".ok")[..])
 	if os_kind() == 1:
 		proc::spawn(["sh", "-c", "HV_P=\"$1.png\" osascript -e 'try' -e 'set d to the clipboard as «class PNGf»' -e 'set f to open for access POSIX file (system attribute \"HV_P\") with write permission' -e 'set eof f to 0' -e 'write d to f' -e 'close access f' -e 'return \"ok\"' -e 'end try' >/dev/null 2>&1; [ -s \"$1.png\" ] && printf '%s.png\n' \"$1\" > \"$1\"; touch \"$1.ok\"", "_", p[..]], ""); return
 	if os_kind() == 2:
@@ -1150,7 +1147,7 @@ picked(a App&):
 		core::note(a.srv[a.at], "Selection canceled after switching chats"); return
 	if clip:
 		img := str(p,".png")
-		if trim(b[..]) == img[..] && a.pickfor == 21: ATK += 1; spot := str(dir(), "/att"); make_dir(spot[..]); kept := str(spot, "/paste-", ATK, ".png"); rename_file(img[..], kept[..]); a.srv[a.at].fpick.push(str("21|", kept))
+		if trim(b[..]) == img[..] && (a.pickfor == 21 || a.pickfor == 28): ATK += 1; spot := str(dir(), "/att"); make_dir(spot[..]); kept := str(spot, "/paste-", ATK, ".png"); rename_file(img[..], kept[..]); a.srv[a.at].fpick.push(str(a.pickfor, "|", kept)); (if a.pickfor == 28 { a.srv[a.at].pastefiles.push(copy(kept)) })
 		else if trim(b[..]) == img[..]: stage(a.srv[a.at],img[..],if a.pickfor == 3 { 2 } else if a.pickfor < 0 { 1 } else { 0 },true)
 		else: PASTEGEN += 1
 		delete_file(img[..]); return
@@ -1392,6 +1389,9 @@ step(a App&, g Art&, n int, panel int = 0) int:
 	if live && grab_step(g, a.srv[a.at]): a.idle = 3
 	if live: sb_step(g, a.srv[a.at], a.sbw)
 	if live: mus_step(g, a.srv[a.at], (musui::MVOL as f32) / 100.0)
+	if evt::SOUNDS: evt::SOUNDS = false; g.sbst = 0; mgr::afresh(a.srv[a.at], true)
+	if evt::STICKS: evt::STICKS = false; g.stk.st = 0; mgr::afresh(a.srv[a.at], false)
+	if evt::FACES: evt::FACES = false; g.cfor = -1; g.ch.clear(); core::faces(a.srv[a.at]); mgr::afresh(a.srv[a.at], false)
 	for i a.srv.len { a.srv[i].rp = a.rping }
 	look := if gfx::focused() { a.at } else { -1 }
 	if look != LOOK: a.foc = gfx::focused(); LOOK = look; for i a.srv.len { core::focus(a.srv[i], i == look) }

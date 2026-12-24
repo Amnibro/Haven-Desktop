@@ -7,6 +7,7 @@ use std, json, os
 use panels
 use core
 use usr
+use mnt
 use pers
 use vfmt
 use evt
@@ -108,7 +109,7 @@ item(s core::Srv&, k int, sub bool, parent int, w vmsg::Me&, kids const int[:], 
 	o.append(str("<span class=\"channel-hash\"", if gone.len > 0 { str(" title=\"", vfmt::e(page::t1("channels.temporary_expires", "date", tstamp::fmtdt(tstamp::parse_iso(gone[..]))[..])[..]), "\"") } else { str("") }, ">", mark, "</span><span class=\"channel-name\">", vfmt::e(c.name[..])[..], "</span>")[..])
 	if badges.len > 0: o.append(str("<span class=\"channel-indicators\" style=\"margin-left:auto;display:flex;gap:2px;align-items:center;flex-shrink:0\">", badges[..], "</span>")[..])
 	live := core::in_call(s) && s.call[0].code[..] == c.code[..]
-	if c.voice && laykey(s).len > 0 && mayvoice(s, w):
+	if c.voice && !classic(s) && mayvoice(s, w):
 		label := if live { tr("voice.disconnect") } else { tr("voice.join_ctx") }
 		o.append(str("<button type=\"button\" class=\"channel-join-voice", if live { " is-live is-leave" } else { "" }, "\" data-join-voice=\"", vfmt::e(c.code[..])[..], "\" title=\"", label[..], "\" aria-label=\"", label[..], "\">", if live { "📞" } else { "🎤" }, "</button>")[..])
 	if c.vc > 0: o.append(str("<span class=\"channel-voice-indicator\"><span class=\"voice-icon\">🔊</span>", c.vc, "</span>")[..])
@@ -355,7 +356,9 @@ topic(s core::Srv&, k int, dm bool, w vmsg::Me&):
 		dom::before(dom::NODES[head].up as int, fresh, dom::NODES[head].next as int)
 		page::fill(fresh, "<span class=\"channel-topic-text\"></span><button type=\"button\" class=\"channel-topic-toggle\"></button>")
 		bar = fresh
-	hidden := k < 0 || dm
+	stark := k >= 0 && s.chans[k].forum && find(page::ALLCSS[..], "html.forum-channel") >= 0
+	page::cls(htmlel(), "forum-channel", stark)
+	hidden := k < 0 || dm || stark
 	text := if hidden { vfmt::cp("") } else { vfmt::cp(s.chans[k].topic[..]) }
 	edit := w.admin || vmsg::has(w, "set_channel_topic")
 	if hidden || (text.len == 0 && !edit):
@@ -376,17 +379,18 @@ topic(s core::Srv&, k int, dm bool, w vmsg::Me&):
 	page::attr(toggle, "title", label[..])
 	page::attr(toggle, "aria-label", label[..])
 typing(s core::Srv&):
+	say("typing-indicator", typeline(s, s.typers)[..]); say("dm-pip-typing", typeline(s, s.ptypers)[..])
+typeline(s core::Srv&, l core::Typer[>..]&) byte[>..]:
 	names byte[>..][>..] ~= []
-	for i s.typers.len: if names.len < 3: names.push(vfmt::cp(s.typers[i].name[..]))
-	text := if s.typers.len == 0 { vfmt::cp("") } else if s.typers.len == 1 { page::t1("users.typing", "name", names[0][..]) } else if s.typers.len == 2 { page::sub(page::t1("users.typing_two", "first", names[0][..])[..], "second", names[1][..]) } else { page::tr("users.typing_many") }
-	say("typing-indicator", text[..])
+	for i l.len: if names.len < 3: names.push(usr::nick(s, l[i].uid, l[i].name[..]))
+	if l.len == 0 { str("") } else if l.len == 1 { page::t1("users.typing", "name", names[0][..]) } else if l.len == 2 { page::sub(page::t1("users.typing_two", "first", names[0][..])[..], "second", names[1][..]) } else { page::tr("users.typing_many") }
 userbar(s core::Srv&):
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(s.info[..], d)
 	shown ~= core::gs(d, root, "displayName")
 	if shown.len == 0: shown = vfmt::cp(s.me[..])
 	say("current-user", shown[..])
-	say("login-name", str("@", s.me)[..])
+	say("login-name", str("@", s.me)[..]); mnt::draw(s)
 	pic := core::gs(d, root, "avatar")
 	shape := core::gs(d, root, "avatarShape")
 	face := page::el("user-bar-face")
@@ -526,6 +530,7 @@ LEDIT ~= false
 LTXT byte[>..] ~= []
 LCAN ~= false
 LCANT ~= false
+classic(s core::Srv&) bool: LEDIT || !page::lean() || laykey(s).len == 0
 laykey(s core::Srv&) byte[>..]: prefs::get(s, "layout", "")
 layfile(s core::Srv&) byte[>..]:
 	k := laykey(s)

@@ -21,6 +21,7 @@ struct Draft { id int = 0, list byte[>..] = [] }
 struct Pick { user int = 0, perm byte[>..] = [], on bool = false }
 RQ ~= -1
 AQ ~= -1
+RESET byte[>..] ~= []
 WQ int[>..] ~= []
 DATA byte[>..] ~= []
 SEEN byte[>..] ~= []
@@ -359,6 +360,8 @@ confirmed(s core::Srv&, kind int, id int, typed const byte[:]):
 		while k < PDRAFT.len:
 			if PDRAFT[k].user == id: remove_at(PDRAFT, k)
 			else: k += 1
+		rd json::Doc ~= json::Doc{}; rr := cty::parse(DATA, rd)
+		RESET = core::gs(rd, user_by(rd, rr, id), "displayName")
 		AQ = net::sio_call(s.ss[0], "reset-user-server-perms", str("{\"userId\":", id, "}")[..])
 		dirty(s)
 	if kind == 58:
@@ -471,6 +474,8 @@ step(s core::Srv&):
 		er := core::gs(d, r, "error")
 		if er.len > 0: panels::toast(er[..], "error")
 		else if core::gi(d, r, "roleId") > 0: panels::toast(page::tr("settings.admin.roles_created")[..], "success")
+		else if RESET.len > 0: panels::toast(page::t1("settings.admin.perm_matrix.reset_done", "name", RESET[..])[..], "success")
+		RESET.clear()
 		load(s)
 	i ~= 0
 	while i < WQ.len:

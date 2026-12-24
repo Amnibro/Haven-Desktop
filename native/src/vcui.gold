@@ -41,21 +41,23 @@ MENU ~= 0
 MUID ~= 0
 MFIT ~= false
 RINGT ~= 0.0
-voice_allowed(s core::Srv&, code const byte[:]) bool:
+refusal(s core::Srv&, code const byte[:]) const byte[:]:
 	k := core::find_chan(s, code)
-	if k < 0 || !s.chans[k].voice || s.st != core::S_LIVE: return false
+	if k < 0 || s.st != core::S_LIVE: return "voice.disconnected"
+	if !s.chans[k].voice: return "voice.disabled"
 	w := vmsg::me(s)
-	if vmsg::has(w, "use_voice"): return true
+	if vmsg::has(w, "use_voice"): return ""
 	d ~= json::Doc{}; r, e := json::parse(s.info[..], d)
-	if r < 0 || !core::gb(d, r, "isGuest"): return false
+	if r < 0 || !core::gb(d, r, "isGuest"): return "voice.no_permission"
 	p ~= json::Doc{}; t, err := json::parse(s.settings[..], p)
-	t >= 0 && core::gs(p, t, "guests_allow_voice")[..] != "false"
+	if t >= 0 && core::gs(p, t, "guests_allow_voice")[..] != "false" { "" } else { "voice.guests_no_voice" }
+voice_allowed(s core::Srv&, code const byte[:]) bool: refusal(s, code).len == 0
 here(s core::Srv&) bool: core::in_call(s) && s.call[0].code[..] == s.cur[..]
 on(s core::Srv&, k const byte[:], def const byte[:]) bool: prefs::get(s, k, def)[..] == "1"
 tip(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
 buttons(s core::Srv&, live bool):
 	k := core::find_chan(s, s.cur[..]); can := !live && k >= 0 && voice_allowed(s, s.cur[..]); side := on(s, "ctl.sidebar-voice-controls", "0")
-	tiles::show("voice-join-btn", can, "inline-flex"); tiles::show("voice-join-mobile", can); tiles::show("voice-active-indicator", live && k >= 0, "inline-flex"); tiles::show("voice-panel", live && k >= 0, "flex")
+	old := view::classic(s); tiles::show("voice-join-btn", can && old, "inline-flex"); tiles::show("voice-join-mobile", can && old); tiles::show("voice-active-indicator", live && k >= 0 && old, "inline-flex"); tiles::show("voice-panel", live && k >= 0, "flex")
 	page::text(view::seek(page::el("voice-join-btn"), "data-i18n", "voice.join"), page::tr(if k < 0 || !s.chans[k].dm { "voice.join" } else if s.chans[k].vc > 0 { "calls.join" } else { "calls.start" })[..])
 	mt := live && s.call[0].mute; df := live && s.call[0].deaf; held := mt && dtop::PTMHELD
 	for id ["voice-mute-btn", "voice-mute-btn-header"]: b := page::el(id); tiles::show(id, live && side == (id == "voice-mute-btn")); page::text(b, "🎙️"); page::cls(b, "muted", mt); page::cls(b, "ptm-held", held); page::attr(b, "title", page::tr(if held { "voice.push_to_mute_held" } else if mt { "voice.unmute" } else { "voice.mute" })[..])
@@ -254,7 +256,11 @@ click(a app::App&, n int) bool:
 		for i tiles::TILES.len: if modal::inside(tiles::TILES[i].node, down): details(a.srv[a.at], tiles::TILES[i].uid); return true
 	tiles::RING = 0; got := tiles::click(a.srv[a.at], n) || musui::click(a.srv[a.at], n)
 	if got: a.ring = if tiles::RING > 0 { tiles::RING } else { a.ring }; return true
-	if modal::named(n, "voice-join-btn") || modal::named(n, "voice-join-mobile"): a.ring = if !core::in_call(a.srv[a.at]) && voice_allowed(a.srv[a.at], a.srv[a.at].cur[..]) { 1 } else { a.ring }; return true
+	if modal::named(n, "voice-join-btn") || modal::named(n, "voice-join-mobile"):
+		no := refusal(a.srv[a.at], a.srv[a.at].cur[..])
+		if no.len > 0: panels::toast(page::tr(no)[..], "error")
+		else if !core::in_call(a.srv[a.at]): a.ring = 1
+		return true
 	if modal::named(n, "voice-active-indicator"): return true
 	if modal::named(n, "voice-leave-sidebar-btn") || modal::named(n, "voice-bar-leave-btn"): a.ring = 2; return true
 	if modal::named(n, "voice-mute-btn") || modal::named(n, "voice-mute-btn-header"): a.ring = 3; return true

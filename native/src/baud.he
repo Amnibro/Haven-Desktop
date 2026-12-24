@@ -1,0 +1,47 @@
+namespace baud
+use core
+use app
+use rtc
+use proc
+use json
+use os
+use json
+use net.http
+struct Play { id byte[>..] = [], h net::Http[>..] = [], live bool = false, pid int = 0, fd int = -1, er int = -1, buf byte[>..] = [], at real = 0.0, off real = 0.0, len real = 0.0, done bool = false }
+NOW Play ~= Play{}
+OUT ~= 0 as uint
+stop():
+	if NOW.pid > 0: proc::kill(NOW.pid, 9); x, o := proc::wait(NOW.pid, true)
+	proc::close_fd(NOW.fd); proc::close_fd(NOW.er)
+	if OUT != 0: rtc::a_destroy(OUT); OUT = 0
+	NOW = Play{}
+start(s core::Srv&, d json::Doc&, a int):
+	id := core::gs(d, a, "playbackId"); url := core::gs(d, a, "audioUrl"); off := max(core::gi(d, a, "offsetMs"), 0) as real / 1000.0; len := core::gi(d, a, "durationMs") as real / 1000.0
+	if id.len == 0 || url.len == 0 || !core::in_call(s) || s.call[0].code[..] != core::gs(d, a, "channelCode")[..]: return
+	stop()
+	if len > 0.0 && off >= len: return
+	own := url[0] == '/'
+	NOW.id = id; NOW.at = clock(); NOW.off = off; NOW.len = len; NOW.live = true
+	NOW.h.push(net::http_start("GET", (if own { str(s.base, url) } else { copy(url) })[..], (if own { str("Authorization: Bearer ", s.token, "\r\n") } else { str("") })[..], ""))
+halt(d json::Doc&, a int):
+	id := core::gs(d, a, "playbackId")
+	if NOW.live && (id.len == 0 || id[..] == NOW.id[..]): stop()
+step(s core::Srv&):
+	if !NOW.live: return
+	at := NOW.off + clock() - NOW.at
+	if !core::in_call(s) || (NOW.len > 0.0 && at >= NOW.len): stop(); return
+	if NOW.h.len > 0:
+		if net::http_pump(NOW.h[0]) == net::HTTP_PENDING: return
+		path := str(app::dir(), "/bot-audio"); good := NOW.h[0].status == 200 && NOW.h[0].body.len > 0 && write_file_atomic(path[..], NOW.h[0].body[..]); NOW.h.clear()
+		if !good: stop(); return
+		p, o, e := proc::spawn_pipes(["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file", "-ss", core::fx(at)[..], "-i", path[..], "-vn", "-ac", "2", "-ar", "48000", "-f", "f32le", "pipe:1"], "", [])
+		NOW.pid = max(p, 0); NOW.fd = o; NOW.er = e; OUT = if p > 0 { rtc::speaker(rtc::OUT, 2) } else { 0 as uint }
+		if OUT == 0: stop(); return
+	junk byte[>..] ~= []; proc::read_fd(NOW.er, junk); r ~= 1
+	while r > 0 && NOW.buf.len < 192000: r = proc::read_fd(NOW.fd, NOW.buf)
+	if r == 0 || r == -2: NOW.done = true
+	n := NOW.buf.len / 8 * 8
+	if n > 0 && (rtc::a_queued(OUT) as int) < 192000:
+		if s.call[0].deaf: for i n: NOW.buf[i] = 0
+		rtc::a_put(OUT, NOW.buf[0..n]); rest byte[>..] ~= []; rest.append(NOW.buf[n..NOW.buf.len]); NOW.buf = rest
+	if NOW.done && NOW.buf.len < 8 && (rtc::a_queued(OUT) as int) == 0: stop()

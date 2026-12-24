@@ -158,8 +158,8 @@ packlist():
 		pic := if icon.len > 0 { str("<img src=\"", vfmt::e(icon[..])[..], "\" alt=\"\">") } else { str("<span style=\"width:2.25rem\"></span>") }
 		half := page::t1("modals.sticker_mgmt.builtin_count", "count", str(core::gi(d, c, "count"))[..])
 		line := page::sub(half[..], "total", str(core::gi(d, c, "total"))[..])
-		back := if missing > 0 { str("<button class=\"btn-xs sticker-pack-restore\" data-pack=\"", vfmt::e(id[..])[..], "\">", vfmt::e(page::t1("modals.sticker_mgmt.builtin_restore", "count", str(missing)[..])[..])[..], "</button>") } else { str("") }
-		o.append(str("<div class=\"sticker-pack-admin-row", off[..], "\">", pic[..], " <span class=\"sticker-pack-admin-text\"><span class=\"sticker-pack-admin-name\">", vfmt::e(name[..])[..], "</span><span class=\"sticker-pack-admin-count\">", vfmt::e(line[..])[..], "</span></span>", back[..], "<label class=\"checkbox-row\" style=\"display:flex;align-items:center;gap:6px;cursor:pointer;font-size:0.75rem\"><input type=\"checkbox\" class=\"sticker-pack-toggle\" data-pack=\"", vfmt::e(id[..])[..], "\"", mark[..], "> <span>", vfmt::e(page::tr("modals.sticker_mgmt.builtin_show")[..])[..], "</span></label></div>")[..])
+		back := if missing > 0 { str("<button class=\"btn-xs sticker-pack-restore\" data-n=\"", missing, "\" data-pack=\"", vfmt::e(id[..])[..], "\">", vfmt::e(page::t1("modals.sticker_mgmt.builtin_restore", "count", str(missing)[..])[..])[..], "</button>") } else { str("") }
+		o.append(str("<div class=\"sticker-pack-admin-row", off[..], "\">", pic[..], " <span class=\"sticker-pack-admin-text\"><span class=\"sticker-pack-admin-name\">", vfmt::e(name[..])[..], "</span><span class=\"sticker-pack-admin-count\">", vfmt::e(line[..])[..], "</span></span>", back[..], "<label class=\"checkbox-row\" style=\"display:flex;align-items:center;gap:6px;cursor:pointer;font-size:0.75rem\"><input type=\"checkbox\" class=\"sticker-pack-toggle\" data-name=\"", vfmt::e(name[..])[..], "\" data-pack=\"", vfmt::e(id[..])[..], "\"", mark[..], "> <span>", vfmt::e(page::tr("modals.sticker_mgmt.builtin_show")[..])[..], "</span></label></div>")[..])
 		c = d.nodes[c].next
 	page::setstyle(box, "display", if o.len > 0 { "block" } else { "none" })
 	page::fill(list, o[..])
@@ -240,7 +240,7 @@ click(s core::Srv&, n int) bool:
 	if x == 0: return false
 	if dom::iscls(x, "emoji-delete-btn"): send(s, "DELETE", str("/api/emojis/", abk::enc(dom::attrv(x, "data-name"))[..])[..], "", page::t1("media_runtime.emoji.deleted", "name", dom::attrv(x, "data-name"))[..])
 	else if dom::iscls(x, "sticker-delete-btn"): send(s, "DELETE", str("/api/stickers/", abk::enc(dom::attrv(x, "data-name"))[..])[..], "", page::t1("media_runtime.sticker.deleted", "name", dom::attrv(x, "data-name"))[..])
-	else if dom::iscls(x, "sticker-pack-restore"): send(s, "POST", str("/api/sticker-packs/", abk::enc(dom::attrv(x, "data-pack"))[..], "/restore")[..], "", "")
+	else if dom::iscls(x, "sticker-pack-restore"): send(s, "POST", str("/api/sticker-packs/", abk::enc(dom::attrv(x, "data-pack"))[..], "/restore")[..], "", page::t1(if dom::attrv(x, "data-n") == "1" { "media_runtime.sticker.restored_one" } else { "media_runtime.sticker.restored_other" }, "count", dom::attrv(x, "data-n"))[..], "media_runtime.sticker.pack_failed")
 	else: return false
 	true
 changed(s core::Srv&, n int):
@@ -274,7 +274,7 @@ changed(s core::Srv&, n int):
 		return
 	if !dom::iscls(n, "sticker-pack-toggle"): return
 	on := str(if dom::hasattr(n, "checked") { "true" } else { "false" })
-	send(s, "PUT", str("/api/sticker-packs/", abk::enc(dom::attrv(n, "data-pack"))[..])[..], str("{\"enabled\":", on[..], "}")[..], "")
+	send(s, "PUT", str("/api/sticker-packs/", abk::enc(dom::attrv(n, "data-pack"))[..])[..], str("{\"enabled\":", on[..], "}")[..], page::t1(if on[..] == "true" { "media_runtime.sticker.pack_on" } else { "media_runtime.sticker.pack_off" }, "name", dom::attrv(n, "data-name"))[..], "media_runtime.sticker.pack_failed")
 sounds(s core::Srv&):
 	get(s, "/api/sounds", NL)
 	get(s, "/api/user-sound-prefs", UL)
@@ -751,6 +751,10 @@ step(s core::Srv&):
 		stickers(s)
 		if SND.len > 0: get(s, "/api/sounds", NL)
 	delivered(s)
+afresh(s core::Srv&, sounds bool):
+	if sounds: (if SND.len > 0 || page::el("soundboard-grid") != 0 { get(s, "/api/sounds", NL) }); return
+	if page::el("custom-emojis-list") != 0: emojis(s)
+	stickers(s)
 SEND net::Http[>..] ~= []
 SENT byte[>..][>..] ~= []
 heavy(s core::Srv&, path const byte[:], key const byte[:], def int) bool: f byte[>..] ~= []; !read_file(path, f) || f.len > limit(s, key, def) * 1024

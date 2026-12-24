@@ -8,6 +8,7 @@ use core
 use tstamp
 use lang
 use page
+use clips
 struct Names { name byte[>..] = [], to byte[>..] = [], id int = 0 }
 PEOPLE Names[>..] ~= []
 ROOMS Names[>..] ~= []
@@ -105,7 +106,30 @@ fileicon(ext const byte[:]) const byte[:]:
 risky(ext const byte[:]) bool:
 	for k ["exe","bat","cmd","com","scr","pif","msi","msp","mst","ps1","vbs","vbe","js","jse","wsf","wsh","hta","cpl","inf","reg","dll","ocx","sys","drv","sh","app","dmg","pkg","deb","rpm","appimage"]: if k == ext: return true
 	false
+mshape(n const byte[:]) const byte[:]:
+	if n == "volume": return "M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"
+	if n == "loop": return "M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3"
+	if n == "keep": return "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM10 8.5l5.5 3.5-5.5 3.5z"
+	if n == "theater": return "M4 7h16a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"
+	if n == "fullscreen": return "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"
+	if n == "music": return "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"
+	"M6 9l6 6 6-6"
+mico(n const byte[:]) byte[>..]: str("<svg class=\"media-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"", mshape(n), "\"/></svg>")
+mbtn(cls const byte[:], key const byte[:], ic const byte[:], extra const byte[:]) byte[>..]:
+	t := e(page::tr(key)[..])
+	str("<button type=\"button\" class=\"media-btn ", cls, "\"", extra, " title=\"", t[..], "\" aria-label=\"", t[..], "\">", mico(ic)[..], "</button>")
+mflag(k const byte[:], url const byte[:], cls const byte[:], key const byte[:], ic const byte[:]) byte[>..]:
+	on := clips::mode(k, url); nm := str(key, if on { "_on" } else { "" })
+	mbtn(cls, nm[..], ic, if on { " aria-pressed=\"true\"" } else { " aria-pressed=\"false\"" })
+mctl(url const byte[:], name const byte[:], film bool) byte[>..]:
+	who := str(" data-url=\"", e(url)[..], "\" data-title=\"", e(name)[..], "\"")
+	more := if film { str(mflag("theater", url, "media-theater-btn", "app.messages.embed_theater", "theater")[..], mbtn("media-fullscreen-btn", "app.messages.embed_fullscreen", "fullscreen", "")[..]) } else if uploadpath(url) { mbtn("media-listen", "voice.music_file_listen", "music", who[..]) } else { str("") }
+	str("<span class=\"media-controls\">", mflag("loop", url, "media-loop", "app.messages.loop", "loop")[..], mflag("keep", url, "media-keep", "app.messages.keep_playing", "keep")[..], more[..], "</span>")
+player(u const byte[:]) byte[>..]:
+	if starts_with(u, "/uploads/"): LOST.push(cp(u))
+	str("<video controls preload=\"none\" src=\"", u, "\" class=\"file-video\" style=\"cursor:pointer;object-fit:contain\"></video><div class=\"vid\" data-src=\"", u, "\"><button type=\"button\" class=\"aud-play\">", aud_icon(0)[..], "</button><span class=\"aud-time\">0:00</span><div class=\"aud-seek\"><div class=\"aud-fill\"></div></div><button type=\"button\" class=\"aud-vol\">", aud_icon(2)[..], "</button><button type=\"button\" class=\"vid-full\">", aud_icon(5)[..], "</button></div><i class=\"vid-end\"></i>")
 aud_icon(k int) byte[>..]:
+	if k == 5: return str("<svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"#fff\"><path d=\"M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z\"/></svg>")
 	if k == 1: return str("<svg width=\"24\" height=\"24\" viewBox=\"0 0 33 33\" fill=\"#fff\"><path d=\"M11 9.5h4v14h-4zM18 9.5h4v14h-4z\"/></svg>")
 	if k == 2: return str("<svg width=\"24\" height=\"24\" viewBox=\"-1 -1 26 26\" fill=\"#fff\"><path d=\"M18.5 12c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z\"/></svg>")
 	if k == 3: return str("<svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"#fff\"><path d=\"M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z\"/></svg>")
@@ -140,17 +164,19 @@ filetag(name const byte[:], url const byte[:], size const byte[:], out byte[>..]
 	ext := lower(name[d..name.len])
 	icon := fileicon(ext[..])
 	n := e(name); u := e(url); detail := fileinfo(size)
-	head := str("<div class=\"file-info\"><span class=\"file-type-icon\" aria-hidden=\"true\">", icon, "</span> <span class=\"file-name\">", n[..], "</span>", detail[..], "</div>")
-	x := ext[..]
+	head := str("<div class=\"file-info\"><span class=\"file-type-icon\" aria-hidden=\"true\">", icon, "</span> <span class=\"file-name\">", n[..], "</span>", detail[..])
+	x := ext[..]; film := x == "mp4" || x == "webm" || x == "mov" || x == "m4v" || x == "ogv"
+	if clips::mode("bad", url):
+		out.append(str("<div class=\"file-attachment\"><a href=\"", u[..], "\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"file-download-link\" download=\"", n[..], "\" title=\"", e(page::t1("app.messages.cannot_play_file", "name", name)[..])[..], "\"><span class=\"file-icon\">", if film { "🎬" } else { "🎵" }, "</span> <span class=\"file-name\">", n[..], "</span>", detail[..], " <span class=\"file-download-arrow\">⬇</span></a></div>")[..])
+		return
 	low := lower(name)
 	if starts_with(low[..], "voice-message"):
 		dur := voicedur(name)
-		out.append(str("<div class=\"file-attachment voice-message\"><div class=\"file-info\"><span class=\"file-type-icon\" aria-hidden=\"true\">🎤</span> <span class=\"file-name\">", lang::t("Voice message"), "</span>", fileinfo(dur[..])[..], "</div>", pill(u[..], dur[..])[..], "</div>")[..])
+		out.append(str("<div class=\"file-attachment voice-message\"><div class=\"file-info\"><span class=\"file-type-icon\" aria-hidden=\"true\">🎤</span> <span class=\"file-name\">", e(page::tr("app.messages.voice_message")[..])[..], "</span>", fileinfo(dur[..])[..], "</div>", pill(u[..], dur[..])[..], "</div>")[..])
 		return
 	if x == "mp3" || x == "ogg" || x == "oga" || x == "wav" || x == "m4a" || x == "aac" || x == "flac" || x == "opus" || x == "weba":
-		out.append(str("<div class=\"file-attachment\">", head[..], pill(u[..], "")[..], "</div>")[..])
-	else if x == "mp4" || x == "webm" || x == "mov" || x == "m4v" || x == "ogv":
-		out.append(str("<div class=\"file-attachment\"><a href=\"", u[..], "\" download=\"", n[..], "\" class=\"file-download-link\">", head[..], "</a><div class=\"file-video-wrap\"><video controls preload=\"none\" src=\"", u[..], "\" class=\"file-video\" style=\"cursor:pointer;object-fit:contain\" title=\"Play video\"></video></div></div>")[..])
+		out.append(str("<div class=\"file-attachment\">", head[..], mctl(url, name, false)[..], "</div>", pill(u[..], "")[..], "</div>")[..])
+	else if film: out.append(str("<div class=\"file-attachment", if clips::mode("theater", url) { " media-theater" } else { "" }, "\">", head[..], mctl(url, name, true)[..], "</div><div class=\"file-video-wrap\">", player(u[..])[..], "</div></div>")[..])
 	else:
 		out.append(str("<div class=\"file-attachment\"><a href=\"", u[..], "\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"file-download-link", if risky(x) { " risky-file" } else { "" }, "\" download=\"", n[..], "\"><span class=\"file-icon\">", icon, "</span> <span class=\"file-name\">", n[..], "</span>", detail[..], " <span class=\"file-download-arrow\">⬇</span></a></div>")[..])
 filematch(s const byte[:], name byte[>..]&, url byte[>..]&, size byte[>..]&) bool:
@@ -175,10 +201,12 @@ codepoint(s const byte[:], i int&) int:
 emojiish(c int) bool: (c >= 0x1f000 && c <= 0x1faff) || (c >= 0x2600 && c <= 0x27bf) || (c >= 0x2300 && c <= 0x23ff) || (c >= 0x2b00 && c <= 0x2bff) || (c >= 0x2190 && c <= 0x21ff) || (c >= 0x1f1e6 && c <= 0x1f1ff) || c == 0xa9 || c == 0xae || c == 0x2122 || c == 0x203c || c == 0x2049 || (c >= 0x2934 && c <= 0x2935) || (c >= 0x3030 && c <= 0x303d) || c == 0x3297 || c == 0x3299
 joiner(c int) bool: c == 0x200d || c == 0xfe0f || c == 0x20e3 || (c >= 0x1f3fb && c <= 0x1f3ff) || (c >= 0xe0020 && c <= 0xe007f)
 emojionly(s const byte[:]) bool:
-	i ~= 0
+	i ~= 0; na int[..2] ~= [0, 0]; nb int[..2] ~= [0, 0]
 	got ~= 0
 	while i < s.len:
 		if blank(s[i]): i += 1; continue
+		z := if s[i] == '<' { ferried(s, i, na, nb) } else { 0 }
+		if z > 0: got += 1; i = z; continue
 		if s[i] == ':':
 			j := find(s[i + 1..s.len], ":")
 			if j > 0 && emote(s[i + 1..i + 1 + j]) >= 0: got += 1; i += j + 2; continue
@@ -186,6 +214,35 @@ emojionly(s const byte[:]) bool:
 		if emojiish(c): got += 1
 		else if !joiner(c): return false
 	got > 0
+HELD Names[>..] ~= []
+LOST byte[>..][>..] ~= []
+heldof(l const byte[:]) int:
+	t ~= trim(l); nm byte[>..] ~= []; u byte[>..] ~= []; z byte[>..] ~= []
+	if starts_with(t, "spoiler-img:"): t = t[12..t.len]
+	if uploadimage(t): u.append(t) else: filematch(t, nm, u, z)
+	for h HELD: if h.name[..] == u[..]: return h.id
+	0
+heldnote(kind const byte[:], n int, all int) byte[>..]: if n == 0 { str("") } else { page::t1(str("app.messages.upload_held_", kind, if all == 1 { "_this" } else if n == 1 { "_one" } else { "_other" })[..], "count", str(n)[..]) }
+ferried(s const byte[:], i int, name int[..2]&, id int[..2]&) int:
+	a := if starts_with(s[i..s.len], "<a:") { i + 3 } else if starts_with(s[i..s.len], "<:") { i + 2 } else { return 0 }
+	j ~= a
+	while j < s.len && word(s[j]): j += 1
+	if j - a < 2 || j - a > 32 || j >= s.len || s[j] != ':': return 0
+	k ~= j + 1
+	while k < s.len && s[k] >= '0' && s[k] <= '9': k += 1
+	if k - j < 16 || k - j > 26 || k >= s.len || s[k] != '>': return 0
+	name = [a, j]; id = [j + 1, k]
+	k + 1
+ferries(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0; a int[..2] ~= [0, 0]; b int[..2] ~= [0, 0]
+	while i < s.len:
+		z := if s[i] == '<' { ferried(s, i, a, b) } else { 0 }
+		if z == 0: o.push(s[i]); i += 1; continue
+		label := str(":", s[a[0]..a[1]], ":"); own := emote(s[a[0]..a[1]]); path := str("/api/ferry/emote/", s[b[0]..b[1]], if s[i + 1] == 'a' { ".gif" } else { ".png" }); src := if own >= 0 { copy(EMOTES[own].to) } else { copy(path) }
+		if own < 0 && page::failed(path[..]): o.append(label[..])
+		else: hold(str("<img src=\"", e(src[..])[..], "\" alt=\"", label, "\" title=\"", label, "\" class=\"custom-emoji", if own >= 0 { "" } else { " discord-emote" }, "\">")[..], o)
+		i = z
+	o
 emote(name const byte[:]) int:
 	l := lower(name)
 	for k EMOTES.len: if lower(EMOTES[k].name[..])[..] == l[..]: return k
@@ -694,6 +751,16 @@ recursive format(src const byte[:], copylabel const byte[:], spoilerlabel const 
 			inner := format(rest, copylabel, spoilerlabel)
 			o.append(str("<div class=\"spoiler-media\" role=\"button\" tabindex=\"0\" title=\"", spoilerlabel, "\"><span class=\"spoiler-media-tag\">👁️ ", spoilerlabel, "</span>", inner[..], "</div>")[..])
 			return o
+	if HELD.len > 0:
+		at int[>..] ~= []; lines(s[..], at); rest byte[>..] ~= []; kept ~= 0; wait ~= 0; bad ~= 0
+		for k at.len - 1:
+			l := s[at[k]..min(at[k + 1] - 1, s.len)]; h := heldof(l)
+			if h == 1: wait += 1
+			else if h == 2: bad += 1
+			else: rest.append(str(if kept > 0 { "\n" } else { "" }, l)[..]); kept += 1
+		if wait + bad > 0:
+			a := heldnote("processing", wait, wait + bad); b := heldnote("failed", bad, wait + bad)
+			return str(if trim(rest[..]).len > 0 { format(rest[..], copylabel, spoilerlabel, mode) } else { str("") }, "<div class=\"upload-held-note\">🔒 ", e(a[..])[..], if a.len > 0 && b.len > 0 { " " } else { "" }, e(b[..])[..], "</div>")
 	if starts_with(s[..], "e2e-img:") && find(s[..], "\n") < 0:
 		rest := s[8..s.len]
 		c := find(rest, ":/uploads/")
@@ -746,7 +813,7 @@ recursive format(src const byte[:], copylabel const byte[:], spoilerlabel const 
 		return o
 	STORE.clear()
 	a := codeblocks(d[..], copylabel)
-	b := stamps(inlinecode(a[..])[..])
+	b := ferries(stamps(inlinecode(a[..])[..])[..])
 	h byte[>..] ~= []
 	esc(b[..], h)
 	h = tinted(h[..])

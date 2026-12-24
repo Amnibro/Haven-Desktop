@@ -10,6 +10,7 @@ use ctl
 use clips
 use dstr
 use dtop
+use updt
 use gate
 use hv_dom
 use hv_input
@@ -160,7 +161,7 @@ run(a app::App&, act const byte[:]):
 	else if act == "welcome": gate::restart(a)
 	else if act == "min": shell::minimize()
 	else if act == "close": gfx::QUIT = true
-	else if act == "update": dtop::ask()
+	else if act == "update": updt::ask()
 	else if starts_with(act, "lang:"): speak(act[5..act.len])
 	else if starts_with(act, "ov:"): ovl::act(act[3..act.len])
 	else if act == "show": shell::show(); a.hid = false; a.idle = 3
@@ -174,7 +175,7 @@ run(a app::App&, act const byte[:]):
 	else if act == "pic-open": pics::web(a, PIC[..])
 	else if act == "clip-play": page::playclip(dom::attrv(CLIP, "src"))
 	else if act == "clip-mute": clips::MUTED = !clips::MUTED
-	else if act == "clip-loop": clips::LOOP = !clips::LOOP
+	else if act == "clip-loop": aplay::relay(CLIP)
 	else if act == "clip-copy": gfx::set_clipboard(PIC[..])
 	hin::REPAINT = true
 speak(v const byte[:]):
@@ -299,7 +300,7 @@ context(a app::App&, n int, x real, y real):
 		gap()
 	if n != 0 && dom::tagname(n) == "video":
 		CLIP = n; PIC = absolute(dom::attrv(n, "src")); on := clips::playing(n)
-		row("clip-play", dstr::t(if on { "context.pause" } else { "context.play" })[..]); row("clip-mute", dstr::t("context.mute")[..], "", 1, clips::MUTED); row("clip-loop", dstr::t("context.loop")[..], "", 1, clips::LOOP)
+		row("clip-play", dstr::t(if on { "context.pause" } else { "context.play" })[..]); row("clip-mute", dstr::t("context.mute")[..], "", 1, clips::MUTED); row("clip-loop", dstr::t("context.loop")[..], "", 1, clips::looped())
 		if PIC.len > 0: row("pic-save", dstr::t("context.saveVideo")[..]); row("clip-copy", dstr::t("context.copyVideoAddress")[..])
 		gap()
 	picked_text := f != 0 && hin::CARET != hin::ANCHOR && f == hin::FOCUSED && !hin::secret(f) || f == 0 && trim(hin::COPIED[..]).len > 0

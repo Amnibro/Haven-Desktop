@@ -43,11 +43,45 @@ discard(i int, retire bool = true):
 		if c.tex.id == 0: continue
 		gfx::release(c.tex); RESIDENT -= ANIMS[i].w * ANIMS[i].h * 4; CELLS -= 1
 	LOOPS[i].clear(); INDEX[i] = -1
+half(d const byte[:], p int, little bool) int: if little { (d[p] as int) | ((d[p + 1] as int) << 8) } else { ((d[p] as int) << 8) | (d[p + 1] as int) }
+word(d const byte[:], p int, little bool) int: if little { half(d, p, true) | (half(d, p + 2, true) << 16) } else { (half(d, p, false) << 16) | half(d, p + 2, false) }
+tiff(d const byte[:]) int:
+	if d.len < 8 || (d[0..2] != "II" && d[0..2] != "MM"): return 0
+	little := d[0] == 'I'; p := word(d, 4, little)
+	if half(d, 2, little) != 42 || p < 8 || p + 2 > d.len: return 0
+	for i half(d, p, little):
+		z := p + 2 + i * 12
+		if z + 12 > d.len: return 0
+		if half(d, z, little) == 274: return half(d, z + 8, little)
+	0
+facing(d const byte[:]) int:
+	webp := d.len > 21 && d[0] == 'R'; p ~= if webp { 12 } else { 2 }
+	while webp && p + 8 < d.len:
+		n := word(d, p + 4, true); at := p + 8
+		if n < 1 || at + n > d.len: return 0
+		if d[p..p + 4] == "EXIF": return tiff(if n > 7 && d[at..at + 4] == "Exif" { d[at + 6..at + n] } else { d[at..at + n] })
+		p = at + n + n % 2
+	while !webp && p + 10 <= d.len && (d[p] as int) == 255:
+		n := half(d, p + 2, false)
+		if (d[p + 1] as int) == 218 || n < 2 || p + 2 + n > d.len: return 0
+		if (d[p + 1] as int) == 225 && n > 8 && d[p + 4..p + 8] == "Exif": return tiff(d[p + 10..p + 2 + n])
+		p += 2 + n
+	0
+turn(px byte[>..]&, w int, h int, way int) int, int:
+	if way < 2 || way > 8 || w * h * 4 != px.len: return w, h
+	src := copy(px); nw := if way > 4 { h } else { w }; nh := if way > 4 { w } else { h }
+	fx := way == 2 || way == 3 || way == 7 || way == 8; fy := way == 3 || way == 4 || way == 6 || way == 7
+	for y nh:
+		for x nw:
+			a := if way > 4 { y } else { x }; b := if way > 4 { x } else { y }
+			p := ((if fy { h - 1 - b } else { b }) * w + (if fx { w - 1 - a } else { a })) * 4; o := (y * nw + x) * 4
+			for k 4: px[o + k] = src[p + k]
+	return nw, nh
 decode(b const byte[:], px byte[>..]&) int, int, bool:
 	if b.len < 16: return 0, 0, false
 	if (b[0] as int) == 137: w, h, ok := codec_png::decode(b, px); return w, h, ok
-	if (b[0] as int) == 255: w, h, ok := codec_jpeg::decode(b, px); return w, h, ok
-	if b[0] == 'R': w, h, ok := codec_webp::decode(b, px); return w, h, ok
+	if (b[0] as int) == 255: w, h, ok := codec_jpeg::decode(b, px); tw, th := turn(px, w, h, facing(b)); return tw, th, ok
+	if b[0] == 'R': w, h, ok := codec_webp::decode(b, px); tw, th := turn(px, w, h, facing(b)); return tw, th, ok
 	if b[0] == 'G': w, h, ok := gif::decode(b, px); return w, h, ok
 	return 0, 0, false
 vectorish(b const byte[:]) bool:

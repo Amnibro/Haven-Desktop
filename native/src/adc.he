@@ -12,6 +12,7 @@ use modals
 use amx
 use mgr
 use sadm
+use cty
 use gfx
 use json
 RSEEN byte[>..] ~= []
@@ -23,6 +24,7 @@ VQ ~= -1
 VD ~= -1
 VI ~= -1
 BNQ ~= -1
+BNS ~= false
 RRQ ~= -1
 SC byte[>..] ~= []
 RT byte[>..] ~= []
@@ -281,7 +283,7 @@ actions(s core::Srv&, n int, b int) bool:
 		return true
 	if adl::hit(n, b, "vanity-code-save-btn"): vanity(s, modal::clean(hin::value(page::el("vanity-code-input"))[..])[..]); return true
 	if adl::hit(n, b, "vanity-code-clear-btn"): hin::setvalue(page::el("vanity-code-input"), ""); vanity(s, ""); return true
-	if adl::hit(n, b, "blocked-names-save"): BNQ = net::sio_call(s.ss[0], "set-blocked-names", str("{\"words\":", core::jq(hin::value(page::el("blocked-names-input"))[..])[..], "}")[..]); return true
+	if adl::hit(n, b, "blocked-names-save"): BNS = true; page::flag(page::el("blocked-names-save"), "disabled", true); BNQ = net::sio_call(s.ss[0], "set-blocked-names", str("{\"words\":", core::jq(hin::value(page::el("blocked-names-input"))[..])[..], "}")[..]); return true
 	false
 apply(s core::Srv&, d json::Doc&, root int):
 	codes(d, root)
@@ -322,7 +324,8 @@ click(s core::Srv&, n int) bool:
 		vsave(s)
 		return true
 	if adl::hit(n, b, "voice-relay-detect"):
-		VD = net::sio_call(s.ss[0], "voice-relay-detect-address", "")
+		if VD >= 0: return true
+		VD = net::sio_call(s.ss[0], "voice-relay-detect-address", ""); page::flag(page::el("voice-relay-detect"), "disabled", true); page::text(page::el("voice-relay-detect"), page::tr("settings.admin.large_server.detecting")[..])
 		return true
 	if adl::hit(n, b, "voice-relay-install-btn"):
 		VI = net::sio_call(s.ss[0], "voice-relay-install", "")
@@ -344,7 +347,11 @@ step(s core::Srv&):
 	ab byte[>..] ~= []
 	if BNQ >= 0 && net::sio_ack(s.ss[0], BNQ, ab):
 		BNQ = -1
-		blocked(s, ab[..])
+		bd json::Doc ~= json::Doc{}
+		br := cty::parse(ab, bd); why := core::gs(bd, br, "error"); fine := br >= 0 && why.len == 0
+		if !BNS || fine: blocked(s, ab[..])
+		if BNS: said := if fine { page::tr("settings.admin.blocked_names_saved") } else if why.len > 0 { copy(why) } else { page::tr("settings.admin.blocked_names_failed") }; core::note(s, said[..], !fine, fine)
+		BNS = false; page::flag(page::el("blocked-names-save"), "disabled", false)
 	if RRQ >= 0 && net::sio_ack(s.ss[0], RRQ, ab):
 		RRQ = -1
 		if find(ab[..], "\"error\"") >= 0: core::note(s, str(ab[..])[..], true)
@@ -366,7 +373,7 @@ step(s core::Srv&):
 			core::good(s, page::tr("settings.admin.large_server.saved")[..])
 	ad byte[>..] ~= []
 	if VD >= 0 && net::sio_ack(s.ss[0], VD, ad):
-		VD = -1
+		VD = -1; page::flag(page::el("voice-relay-detect"), "disabled", false); page::text(page::el("voice-relay-detect"), page::tr("settings.admin.large_server.detect")[..])
 		dd json::Doc ~= json::Doc{}
 		d0, de := json::parse(ad[..], dd)
 		dr := if d0 >= 0 && json::kind(dd, d0) == json::K_ARR { dd.nodes[d0].first } else { d0 }
@@ -387,5 +394,5 @@ step(s core::Srv&):
 		else if lg != 0:
 			er2 := core::gs(id, ir, "error")
 			dom::setattr(lg, "class", "is-error")
-			page::text(lg, er2[..])
+			page::text(lg, page::t1("settings.admin.large_server.install_failed", "error", if er2.len > 0 { er2[..] } else { "?" })[..])
 	vsync()

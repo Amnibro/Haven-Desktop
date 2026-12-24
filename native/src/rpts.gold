@@ -117,13 +117,15 @@ render_list(s core::Srv&, b const byte[:]):
 		st := core::gs(d, c, "status")
 		hnd := core::gs(d, c, "handler_name")
 		exists := core::gi(d, c, "message_exists") != 0 || core::gb(d, c, "message_exists")
-		o.append(str("<div class=\"report-row\" data-rid=\"", id, "\"><div class=\"report-meta\"><span class=\"report-cat\">", vfmt::e(cat_label(cat[..])[..])[..], "</span> · #", vfmt::e(ch[..])[..], " · ", vfmt::e(if rep.len > 0 { rep[..] } else { "?" })[..], " → ", vfmt::e(if aut.len > 0 { aut[..] } else { "?" })[..], "</div>")[..])
+		nobody := page::tr("reports.unknown_author")
+		byline := vfmt::e(page::sub(page::t1("reports.by", "reporter", if rep.len > 0 { rep[..] } else { "?" })[..], "author", if aut.len > 0 { aut[..] } else { nobody[..] })[..])
+		o.append(str("<div class=\"report-row\" data-rid=\"", id, "\"><div class=\"report-meta\"><span class=\"report-cat\">", vfmt::e(cat_label(cat[..])[..])[..], "</span> · #", vfmt::e(ch[..])[..], " · ", byline[..], " · <time>", vfmt::e(tstamp::fmtdt(core::iso(core::gs(d, c, "created_at")[..]))[..])[..], "</time></div>")[..])
 		if rsn.len > 0: o.append(str("<div class=\"report-reason\">", vfmt::e(rsn[..])[..], "</div>")[..])
 		o.append(str("<blockquote class=\"report-snapshot\">", vfmt::e(if snp.len > 0 { snp[0..min(snp.len, 700)] } else { "—" })[..], "</blockquote><div class=\"report-actions\">")[..])
 		if exists: o.append(str("<button type=\"button\" class=\"btn-sm report-act\" data-ract=\"jump\" data-rcode=\"", vfmt::e(cc[..])[..], "\" data-rmsg=\"", mid, "\">", vfmt::e(page::tr("reports.jump")[..])[..], "</button>")[..])
 		else: o.append(str("<span class=\"muted-text\">", vfmt::e(page::tr("reports.message_gone")[..])[..], "</span>")[..])
 		if st[..] == "open": o.append(str("<button type=\"button\" class=\"btn-sm btn-accent report-act\" data-ract=\"resolved\" data-rid=\"", id, "\">", vfmt::e(page::tr("reports.resolve")[..])[..], "</button><button type=\"button\" class=\"btn-sm report-act\" data-ract=\"dismissed\" data-rid=\"", id, "\">", vfmt::e(page::tr("reports.dismiss")[..])[..], "</button>")[..])
-		else: o.append(str("<span class=\"muted-text\">", vfmt::e(hnd[..])[..], "</span><button type=\"button\" class=\"btn-sm report-act\" data-ract=\"open\" data-rid=\"", id, "\">", vfmt::e(page::tr("reports.reopen")[..])[..], "</button>")[..])
+		else: o.append(str("<span class=\"muted-text\">", vfmt::e(page::t1("reports.handled_by", "name", if hnd.len > 0 { hnd[..] } else { "?" })[..])[..], "</span><button type=\"button\" class=\"btn-sm report-act\" data-ract=\"open\" data-rid=\"", id, "\">", vfmt::e(page::tr("reports.reopen")[..])[..], "</button>")[..])
 		o.append("</div></div>")
 		cnt += 1
 		c = d.nodes[c].next
@@ -136,7 +138,7 @@ render_list(s core::Srv&, b const byte[:]):
 draw_policy_edit():
 	box := page::el("reports-policy-edit")
 	if box == 0: return
-	page::fill(box, str("<div class=\"reports-policy\"><div class=\"reports-policy-title\">📜 ", vfmt::e(page::tr("reports.policy_edit")[..])[..], "</div><textarea id=\"community-policy-text\" class=\"settings-text-input\" rows=\"7\" maxlength=\"7000\">", vfmt::e(POL[..])[..], "</textarea><div class=\"reports-actions\"><button type=\"button\" class=\"btn-sm\" id=\"community-policy-starter\">", vfmt::e(page::tr("reports.policy_starter_btn")[..])[..], "</button><button type=\"button\" class=\"btn-sm btn-accent\" id=\"community-policy-save\">", vfmt::e(page::tr("reports.policy_save")[..])[..], "</button></div></div>")[..])
+	page::fill(box, str("<details class=\"reports-policy\"", if POL.len > 0 { "" } else { " open" }, "><summary>📜 ", vfmt::e(page::tr("reports.policy_edit")[..])[..], "</summary><p class=\"settings-hint\">", vfmt::e(page::tr("reports.policy_hint")[..])[..], "</p><textarea id=\"community-policy-text\" class=\"settings-text-input\" rows=\"9\" maxlength=\"7000\">", vfmt::e(POL[..])[..], "</textarea><div class=\"reports-actions\"><button type=\"button\" class=\"btn-sm\" id=\"community-policy-starter\">", vfmt::e(page::tr("reports.policy_starter_btn")[..])[..], "</button><button type=\"button\" class=\"btn-sm btn-accent\" id=\"community-policy-save\">", vfmt::e(page::tr("reports.policy_save")[..])[..], "</button></div></details>")[..])
 	dom::DIRTY = 1
 click(s core::Srv&, n int) bool:
 	if modal::named(n, "reports-btn"): open_queue(s, "open"); return true

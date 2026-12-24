@@ -168,8 +168,11 @@ show(): w_show(gfx::WIN); w_raise(gfx::WIN)
 drop():
 	if TR != 0: t_free(TR as uint)
 	TR = 0; TOPS.clear(); SIG.clear()
+LOCK ~= -1
+free(): if LOCK >= 0 { c_flock(LOCK as i32, 8 as i32) }
 only(dir const byte[:], word const byte[:]) bool:
-	p := cz(str(dir, "/lock")[..]); make_dir(dir); fl := if os_kind() == 1 { 514 } else if os_kind() == 2 { 258 } else { 66 }; fd := if os_kind() == 2 { 0 } else { c_open(ffi::ptr(p[..]), fl as i32, 384, 0, 0, 0, 0, 0, 384) as int }
+	p := cz(str(dir, "/lock")[..]); make_dir(dir); fl := if os_kind() == 1 { 16777730 } else if os_kind() == 2 { 258 } else { 524354 }; fd := if os_kind() == 2 { 0 } else { c_open(ffi::ptr(p[..]), fl as i32, 384, 0, 0, 0, 0, 0, 384) as int }
+	LOCK = fd
 	if fd < 0 || c_flock(fd as i32, (2 | 4) as i32) == 0: return true
 	write_file_atomic(str(dir, "/wake")[..], if word.len > 0 { word } else { "show" }); false
 woke(dir const byte[:]) byte[>..]:
@@ -181,6 +184,7 @@ exe() byte[>..]:
 	if os_kind() == 0:
 		b.resize(1024, 0); p := cz("/proc/self/exe"); n := c_readlink(ffi::ptr(p[..]), ffi::ptr(b[..]), 1023 as uint)
 		b.resize(max(n, 0), 0)
+		if ends_with(b[..], " (deleted)"): b.resize(b.len - 10, 0)
 		if b.len > 0: return b
 	if os_kind() == 1:
 		b.resize(4096, 0); n byte[4] ~= [0, 16, 0, 0]

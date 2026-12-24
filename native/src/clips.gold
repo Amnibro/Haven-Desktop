@@ -10,6 +10,7 @@ use hv_img
 use hv_input
 use vfmt
 use rtc
+use hv_value
 extern "libSDL3.so.0" {
 	pause_stream(s uint) bool = "SDL_PauseAudioStreamDevice";
 }
@@ -24,7 +25,18 @@ START ~= 0.0
 HALT ~= 0.0
 COUNT ~= 0
 PLAYED ~= 0
-FRAME_BYTES := 512 * 288 * 4
+WIDE ~= 512
+HIGH ~= 288
+RATE := 30.0
+BIG ~= false
+FULL ~= false
+ROAM ~= false
+FROM ~= 0.0
+LONG ~= 0.0
+PROBE ~= -1
+GAUGE ~= 0
+SPAN byte[>..] ~= []
+MODES byte[>..][>..] ~= []
 ACTIVE ~= -1
 CHILD ~= 0
 UNTIL ~= 0.0
@@ -37,6 +49,16 @@ PATH byte[>..] ~= []
 TEMP byte[>..] ~= []
 POSTER byte[>..] ~= []
 FAILED ~= false
+mode(k const byte[:], u const byte[:]) bool:
+	want := str(k, " ", u)
+	for i MODES.len: if MODES[i][..] == want[..]: return true
+	false
+flip(k const byte[:], u const byte[:]) bool:
+	want := str(k, " ", u)
+	for i MODES.len: if MODES[i][..] == want[..]: remove_at(MODES, i); return false
+	MODES.push(want); true
+bulk() int: WIDE * HIGH * 4
+now() real: FROM + COUNT as real / RATE
 close_http():
 	if HTTP.len > 0 && HTTP[0].c.fd >= 0: net::tls_close(HTTP[0].c)
 	HTTP.clear()
@@ -44,34 +66,51 @@ reap(pid int):
 	if pid <= 0: return
 	proc::kill(pid, 9)
 	rc, done := proc::wait(pid)
-stop():
+stop(keep bool = false):
 	close_http()
-	reap(CHILD); reap(SOUND)
-	proc::close_fd(VIDEO); proc::close_fd(AUDIO)
+	reap(CHILD); reap(SOUND); reap(GAUGE)
+	proc::close_fd(VIDEO); proc::close_fd(AUDIO); proc::close_fd(PROBE)
 	if STREAM != 0: rtc::recall(STREAM)
-	if FRAME.id != 0:
+	if FRAME.id != 0 && !keep:
 		k := paint::IKEYS.get(ACTIVE as i32, 0 as i32)
 		if k > 0: paint::IMGS[k - 1].frame = gfx::Texture{0}
 		gfx::release(FRAME); FRAME = gfx::Texture{0}
-	VIDEO = -1; AUDIO = -1; SOUND = 0; STREAM = 0 as uint
+	VIDEO = -1; AUDIO = -1; SOUND = 0; STREAM = 0 as uint; PROBE = -1; GAUGE = 0; SPAN.clear(); FROM = 0.0
+	if !keep: LONG = 0.0
 	START = 0.0; HALT = 0.0; COUNT = 0; PLAYED = 0; PIX.clear(); PCM.clear()
-	paint::RUNNING = false; paint::PAUSED = false
+	paint::RUNNING = keep && paint::RUNNING; paint::PAUSED = false
 	if TEMP.len > 0: delete_file(TEMP[..])
 	if POSTER.len > 0: delete_file(POSTER[..])
 	TEMP.clear(); POSTER.clear(); PATH.clear()
 	ACTIVE = -1; CHILD = 0; TOTAL = 0; paint::PLAYING = -1
 reset():
-	stop(); TRIED = dictionary<i32, i32>{}; paint::MOVIES.clear(); FAILED = false
+	stop(); TRIED = dictionary<i32, i32>{}; paint::MOVIES.clear(); FAILED = false; FULL = false; BIG = false
 MUTED ~= false
-LOOP ~= false
 playing(n int) bool: ACTIVE >= 0 && paint::PLAYING == ACTIVE && !paint::PAUSED && dom::name(ACTIVE) == dom::attrv(n, "src")
-repeat():
+looped() bool: ACTIVE >= 0 && mode("loop", dom::name(ACTIVE))
+again(at real):
 	id := ACTIVE; p := copy(PATH); t := copy(TEMP); shot := copy(POSTER)
-	TEMP.clear(); POSTER.clear(); stop()
-	ACTIVE = id; PATH = p; TEMP = t; POSTER = shot; paint::PLAYING = id; launch()
+	TEMP.clear(); POSTER.clear(); stop(true)
+	ACTIVE = id; PATH = p; TEMP = t; POSTER = shot; paint::PLAYING = id; FROM = at; launch()
+grow(on bool):
+	if BIG == on: return
+	BIG = on
+	if VIDEO >= 0 && paint::PLAYING >= 0: again(now())
+shape():
+	k := paint::IKEYS.get(ACTIVE as i32, 0 as i32); w ~= 512.0; h ~= 288.0
+	if k > 0 && paint::IMGS[k - 1].w > 0.0 && paint::IMGS[k - 1].h > 0.0: w = paint::IMGS[k - 1].w; h = paint::IMGS[k - 1].h
+	f := min((if BIG { 1280.0 } else { 512.0 }) / w, (if BIG { 720.0 } else { 288.0 }) / h)
+	WIDE = max(2, ((w * f / 2.0 + 0.5) as int) * 2); HIGH = max(2, ((h * f / 2.0 + 0.5) as int) * 2)
+gauge():
+	if PROBE < 0: return
+	r := proc::read_fd(PROBE, SPAN)
+	if r > 0 || r == -1: return
+	proc::close_fd(PROBE); reap(GAUGE); PROBE = -1; GAUGE = 0
+	v, ok := value::number(vfmt::trim(SPAN[..])[..])
+	if ok: LONG = v as real
 finish(ok bool):
-	if ok && LOOP && paint::PLAYING >= 0: repeat(); return
-	if paint::PLAYING >= 0 && !ok: FAILED = true
+	if ok && looped() && paint::PLAYING >= 0: again(0.0); return
+	if paint::PLAYING >= 0 && !ok: FAILED = mode("bad", dom::name(ACTIVE)) || flip("bad", dom::name(ACTIVE))
 	stop(); hin::REPAINT = true
 toggle():
 	if VIDEO < 0: stop(); hin::REPAINT = true; return
@@ -81,6 +120,7 @@ toggle():
 		if STREAM != 0: pause_stream(STREAM)
 	else:
 		if START > 0.0: START += clock() - HALT
+		HALT = 0.0
 		UNTIL = clock() + 7.0
 		if STREAM != 0: rtc::a_resume(STREAM)
 	hin::REPAINT = true
@@ -98,33 +138,37 @@ sound():
 		if STREAM != 0 && rtc::a_put(STREAM, PCM[..]): PLAYED += n
 playback():
 	if paint::PAUSED: return
-	if paint::RUNNING && !paint::MOVIE_SEEN: toggle(); return
+	if paint::RUNNING && !paint::MOVIE_SEEN && !ROAM: toggle(); return
 	if START > 0.0: sound()
 	if clock() > UNTIL: finish(false); return
 	end := clock() + 0.003
-	while PIX.len < FRAME_BYTES && clock() < end:
+	while PIX.len < bulk() && clock() < end:
 		n := proc::read_fd(VIDEO, PIX)
 		if n == -1: return
 		if n <= 0:
-			if n == 0 && COUNT > 0 && clock() - START < COUNT / 24.0: return
-			finish(n == 0 && COUNT > 0); return
-	if PIX.len < FRAME_BYTES || clock() - START < COUNT / 24.0: return
+			if n == 0 && COUNT > 0 && clock() - START < COUNT / RATE: return
+			finish(n == 0 && (COUNT > 0 || FROM > 0.0)); return
+	if PIX.len < bulk() || clock() - START < COUNT / RATE: return
 	if COUNT == 0:
 		START = clock(); sound()
-		if !paint::hasimage(ACTIVE): paint::image(ACTIVE, PIX[..], 512, 288)
-		FRAME = gfx::texture(gfx::TextureDesc{width: 512 as i32, height: 288 as i32})
+		if !paint::hasimage(ACTIVE): paint::image(ACTIVE, PIX[..bulk()], WIDE, HIGH)
+		if FRAME.id != 0: gfx::release(FRAME)
+		FRAME = gfx::texture(gfx::TextureDesc{width: WIDE as i32, height: HIGH as i32})
 		k := paint::IKEYS.get(ACTIVE as i32, 0 as i32)
 		if k <= 0 || FRAME.id == 0: finish(false); return
 		paint::IMGS[k - 1].frame = FRAME; paint::IMGS[k - 1].changing = true
 		paint::RUNNING = true
-	gfx::update_texture(FRAME, PIX[..FRAME_BYTES])
-	rest := str(PIX[FRAME_BYTES..PIX.len]); PIX.clear(); PIX.append(rest[..])
+	gfx::update_texture(FRAME, PIX[..bulk()])
+	rest := str(PIX[bulk()..PIX.len]); PIX.clear(); PIX.append(rest[..])
 	COUNT += 1; UNTIL = clock() + 7.0; hin::REPAINT = true
 launch():
 	if paint::PLAYING >= 0:
-		v, fd, err := proc::spawn_pipes(["ffmpeg","-nostdin","-v","quiet","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-i",PATH[..],"-an","-vf","fps=24,scale=512:288:force_original_aspect_ratio=decrease,pad=512:288:(ow-iw)/2:(oh-ih)/2","-threads","1","-pix_fmt","rgba","-f","rawvideo","pipe:1"],"",[])
+		shape(); ms := (FROM * 1000.0) as int; at := str(ms / 1000, ".", if ms % 1000 < 100 { "0" } else { "" }, if ms % 1000 < 10 { "0" } else { "" }, ms % 1000)
+		vf := str("fps=30,scale=", WIDE, ":", HIGH, ":force_original_aspect_ratio=decrease,pad=", WIDE, ":", HIGH, ":(ow-iw)/2:(oh-ih)/2")
+		if LONG <= 0.0: g, gf, ge := proc::spawn_pipes(["ffprobe","-v","quiet","-protocol_whitelist","file","-format_whitelist",FORMATS,"-show_entries","format=duration","-of","csv=p=0",PATH[..]],"",[]); GAUGE = g; PROBE = gf; proc::close_fd(ge)
+		v, fd, err := proc::spawn_pipes(["ffmpeg","-nostdin","-v","quiet","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-ss",at[..],"-i",PATH[..],"-an","-vf",vf[..],"-threads","1","-pix_fmt","rgba","-f","rawvideo","pipe:1"],"",[])
 		CHILD = v; VIDEO = fd; proc::close_fd(err)
-		a, pcm, ae := proc::spawn_pipes(["ffmpeg","-nostdin","-v","quiet","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-i",PATH[..],"-vn","-ac","1","-ar","48000","-f","f32le","pipe:1"],"",[])
+		a, pcm, ae := proc::spawn_pipes(["ffmpeg","-nostdin","-v","quiet","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-ss",at[..],"-i",PATH[..],"-vn","-ac","1","-ar","48000","-f","f32le","pipe:1"],"",[])
 		SOUND = a; AUDIO = pcm; proc::close_fd(ae); UNTIL = clock() + 7.0
 	else:
 		CHILD = proc::spawn(["ffmpeg","-nostdin","-v","error","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-i",PATH[..],"-an","-vf","scale=480:270:force_original_aspect_ratio=decrease,thumbnail=9","-frames:v","1","-threads","1","-y",POSTER[..]], "")
@@ -133,11 +177,11 @@ launch():
 start(id int, play bool, base const byte[:], token const byte[:], cache const byte[:], local bool):
 	u := str(dom::name(id))
 	if !vfmt::uploadpath(u[..]) || cache.len == 0:
-		if play: FAILED = true
+		if play: FAILED = mode("bad", u[..]) || flip("bad", u[..])
 		return
 	stop()
 	ACTIVE = id
-	if play: paint::PLAYING = id; hin::REPAINT = true; MUTED = false; LOOP = false
+	if play: paint::PLAYING = id; hin::REPAINT = true; MUTED = false; BIG = FULL || mode("theater", u[..])
 	name := str(cache, "/clip-", proc::pid())
 	POSTER = str(name, ".png")
 	if local:
@@ -165,6 +209,7 @@ download():
 	close_http(); launch()
 tick(base const byte[:], token const byte[:], cache const byte[:], local bool):
 	if HTTP.len > 0: download(); return
+	gauge()
 	if VIDEO >= 0: playback(); return
 	if CHILD > 0:
 		rc, done := proc::wait(CHILD, false)

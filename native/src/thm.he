@@ -62,9 +62,10 @@ gather():
 	source := view::classed(root, "tp-builtin-source")
 	if source != 0: dom::detach(source)
 card(id const byte[:], name const byte[:], icon const byte[:], author const byte[:], style const byte[:], on bool) byte[>..]:
+	said := if author.len > 0 { page::sub(page::t1("app.theme.picker.card_by", "name", name)[..], "author", author) } else { str(name) }
 	cls := if on { " active tp-on" } else { "" }
 	who := if author.len > 0 { str("<span class=\"tp-author\">", vfmt::e(author)[..], "</span>") } else { str("") }
-	str("<div class=\"tp-card-wrap\"><button type=\"button\" class=\"theme-btn tp-card", cls, "\" data-theme=\"", vfmt::e(id)[..], "\" aria-label=\"", vfmt::e(name)[..], "\" aria-pressed=\"", if on { "true" } else { "false" }, "\" style=\"", style, "\"><span class=\"tp-preview\" aria-hidden=\"true\"><span class=\"tp-p-side\"></span><span class=\"tp-p-main\"><span class=\"tp-p-accent\"></span><span class=\"tp-p-line\"></span><span class=\"tp-p-line tp-p-short\"></span></span><span class=\"theme-icon\">", vfmt::e(icon)[..], "</span></span><span class=\"tp-label\"><span class=\"tp-name\">", vfmt::e(name)[..], "</span>", who[..], "</span><span class=\"tp-check\" aria-hidden=\"true\">✓</span></button></div>")
+	str("<div class=\"tp-card-wrap\"><button type=\"button\" class=\"theme-btn tp-card", cls, "\" data-theme=\"", vfmt::e(id)[..], "\" aria-label=\"", vfmt::e(said[..])[..], "\" aria-pressed=\"", if on { "true" } else { "false" }, "\" style=\"", style, "\"><span class=\"tp-preview\" aria-hidden=\"true\"><span class=\"tp-p-side\"></span><span class=\"tp-p-main\"><span class=\"tp-p-accent\"></span><span class=\"tp-p-line\"></span><span class=\"tp-p-line tp-p-short\"></span></span><span class=\"theme-icon\">", vfmt::e(icon)[..], "</span></span><span class=\"tp-label\"><span class=\"tp-name\">", vfmt::e(name)[..], "</span>", who[..], "</span><span class=\"tp-check\" aria-hidden=\"true\">✓</span></button></div>")
 hit(text const byte[:], query const byte[:]) bool:
 	hay := lower(text)
 	for w split(query, ' '):
@@ -123,7 +124,7 @@ render(s core::Srv&):
 						label = page::tr("app.theme.picker.published")
 						hint = page::tr("app.theme.picker.published_hint")
 						mark = " checked"
-					html = str(body[..], "<label class=\"tp-publish-row\" data-file=\"", vfmt::e(file[..])[..], "\" title=\"", vfmt::e(hint[..])[..], "\"><span class=\"plugin-toggle tp-publish\"><input type=\"checkbox\" role=\"switch\"", mark, "><span class=\"plugin-toggle-slider\"></span></span><span class=\"tp-publish-text\">", vfmt::e(label[..])[..], "</span></label></div>")
+					html = str(body[..], "<label class=\"tp-publish-row\" data-file=\"", vfmt::e(file[..])[..], "\" title=\"", vfmt::e(hint[..])[..], "\"><span class=\"plugin-toggle tp-publish\"><input type=\"checkbox\" role=\"switch\" aria-label=\"", vfmt::e(page::t1("app.theme.picker.publish_label", "name", name[..])[..])[..], "\"", mark, "><span class=\"plugin-toggle-slider\"></span></span><span class=\"tp-publish-text\">", vfmt::e(label[..])[..], "</span></label></div>")
 					admin_cls := "<div class=\"tp-card-wrap\">"
 					if starts_with(html[..], admin_cls): html = str("<div class=\"tp-card-wrap tp-admin\">", html[admin_cls.len..html.len])
 				if listed || on:

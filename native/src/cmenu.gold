@@ -18,6 +18,7 @@ use vfmt
 SUBMGR ~= false
 CODE byte[>..] ~= []
 WANT byte[>..] ~= []
+ALLQ ~= -1
 ON ~= false
 MENU byte[>..] ~= []
 PX ~= -1.0
@@ -209,15 +210,23 @@ click(s core::Srv&, n int) bool:
 		emit(s, "mark-read-channel", code[..])
 		if s.chans[k].forum: emit(s, "mark-forum-read", code[..])
 	else if act[..] == "mark-all-read":
-		for i s.chans.len: s.chans[i].unread = 0
-		s.rev += 1
-		net::sio_emit(s.ss[0], "mark-all-read", "{}")
+		if s.st == core::S_LIVE: ALLQ = net::sio_call(s.ss[0], "mark-all-read", "{}") else: panels::toast(page::tr("context_menu.channel.mark_all_read_failed")[..], "error")
 	else if act[..] == "mute": panels::toast(page::tr(if core::codeflip(s, 0, code[..]) { "toasts.channel_muted" } else { "toasts.channel_unmuted" })[..], "success")
 	else if act[..] == "copy-channel-link":
 		srch::share(s, code[..])
 	else if act[..] == "hide-channel": core::codeflip(s, 1, code[..])
 	else: WANT.clear(); WANT.append(act[..])
 	true
+step(s core::Srv&):
+	b byte[>..] ~= []
+	if ALLQ < 0 || s.ss.len == 0 || !net::sio_ack(s.ss[0], ALLQ, b): return
+	d json::Doc ~= json::Doc{}; r, e := json::parse(b[..], d); root := json::element(d, r, 0); bad := core::gs(d, root, "error"); ALLQ = -1
+	if root < 0 || !core::obj(d, root) || bad.len > 0: fail := page::tr("context_menu.channel.mark_all_read_failed"); panels::toast(if bad.len > 0 { bad[..] } else { fail[..] }, "error"); return
+	for i s.chans.len:
+		code := copy(s.chans[i].code)
+		if s.chans[i].forum && (s.chans[i].fu > 0 || s.chans[i].unread > 0): emit(s, "mark-forum-read", code[..])
+		s.chans[i].unread = 0; s.chans[i].fu = 0
+	s.rev += 1; panels::toast(page::tr("context_menu.channel.mark_all_read_done")[..], "success")
 take() byte[>..]:
 	o := str(WANT[..])
 	WANT.clear()

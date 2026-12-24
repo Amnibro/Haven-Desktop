@@ -1,0 +1,93 @@
+namespace pform
+use app
+use core
+use page
+use hv_dom
+use hv_input
+use modals
+use panels
+use abk
+use frm
+use vmsg
+use vfmt
+use shell
+use json
+use os
+use net.http
+PIC net::Http[>..] ~= []
+PICS byte[>..][>..] ~= []
+ROW ~= 0
+SUP net::Http[>..] ~= []
+AT ~= 0
+LINES byte[>..] ~= []
+SAID byte[>..] ~= []
+WHEN ~= 0
+SHOWN ~= -1
+spot(n int, cls const byte[:]) int:
+	l int[>..] ~= []; modal::all(page::el("poll-options-list"), cls, l)
+	for i l.len: if l[i] == n: return i as int
+	-1
+pick(a app::App&, kind int, many bool = false):
+	if !a.pick: a.pickfor = kind; app::pick_file(a, many)
+click(a app::App&, n int) bool:
+	b := dom::up_cls(n, "poll-option-imgbtn")
+	if b != 0:
+		i := spot(b, "poll-option-imgbtn")
+		if i < 0: return true
+		vals := modal::poll_values()
+		if i < modal::PIMG.len && modal::PIMG[i].len > 0: modal::PIMG[i].clear(); modal::poll_rows(vals)
+		else: ROW = i; pick(a, 27)
+		return true
+	if modal::named(n, "schedule-attach-btn") || modal::named(n, "schedule-file-input"): pick(a, 28, true); return true
+	x := dom::up_cls(n, "schedule-file-remove")
+	if x == 0: return false
+	i, ok := parse_int(dom::attrv(x, "data-file"))
+	if ok && i < modal::SFILES.len && modal::SGO == 0: core::discardpaste(a.srv[a.at], modal::SFILES[i].path[..]); remove_at(modal::SFILES, i); modal::sch_files()
+	true
+url_of(q net::Http&) byte[>..], byte[>..]:
+	d json::Doc ~= json::Doc{}; r, e := json::parse(q.body[..], d); url := core::gs(d, r, "url"); er := core::gs(d, r, "error"); none byte[>..] ~= []
+	if r < 0 || er.len > 0 || url.len == 0: panels::toast((if er.len > 0 { copy(er) } else { page::tr("toasts.upload_failed") })[..], "error"); return none, none
+	return url, core::gs(d, r, "originalName")
+clean(t const byte[:]) byte[>..]:
+	cut ~= t.len as int
+	while cut > 0 && t[cut - 1] != '/' && t[cut - 1] != '\\': cut -= 1
+	o ~= str(t[cut..t.len])
+	for i o.len: if find("[]()|\r\n", o[i..i + 1]) >= 0: o[i] = '_'
+	o
+taken(s core::Srv&):
+	for i s.fpick.len:
+		b := find(s.fpick[i][..], "|")
+		if b <= 0 || s.fpick[i][0..b] != "27" && s.fpick[i][0..b] != "28": continue
+		poll := s.fpick[i][0..b] == "27"; path := str(s.fpick[i][b + 1..s.fpick[i].len]); s.fpick[i].clear(); cap := core::capmb(s); pic := frm::raster(path[..])
+		if shell::filesize(path[..]) > cap * 1048576: panels::toast(page::t1(if pic { "media.image_too_large" } else { "media.file_too_large" }, "maxMb", str(cap)[..])[..], "error"); continue
+		if poll && pic && modal::isopen("poll-modal"): PIC.clear(); PIC.push(abk::form(s, "/api/upload", "image", path[..], "scope=channel"))
+		if poll || !modal::isopen("schedule-modal"): continue
+		most := core::maxatt(s)
+		if modal::SFILES.len >= most: panels::toast(page::t1("media.max_attachments_n", "n", str(most)[..])[..], "error"); continue
+		modal::SFILES.push(modal::SFile{path: path}); modal::sch_files()
+sending(s core::Srv&):
+	if !modal::isopen("schedule-modal"): modal::SGO = 0; SUP.clear(); return
+	if modal::SGO == 1: modal::SGO = 2; AT = 0; LINES.clear(); SUP.clear()
+	if SUP.len == 0:
+		if AT >= modal::SFILES.len: modal::SGO = 0; page::flag(page::el("schedule-save"), "disabled", false); modal::sch_post(s, LINES[..]); return
+		pic := frm::raster(modal::SFILES[AT].path[..])
+		SUP.push(abk::form(s, if pic { "/api/upload" } else { "/api/upload-file" }, if pic { "image" } else { "file" }, modal::SFILES[AT].path[..], "scope=channel")); return
+	if net::http_pump(SUP[0]) == net::HTTP_PENDING: return
+	url, nm := url_of(SUP[0]); SUP.clear()
+	if url.len == 0: modal::SGO = 0; page::flag(page::el("schedule-save"), "disabled", false); return
+	path := copy(modal::SFILES[AT].path); pic := frm::raster(path[..])
+	LINES.append(str(if LINES.len > 0 { "\n" } else { "" }, if modal::SFILES[AT].veil { "spoiler-img:" } else { "" }, if pic { copy(url) } else { str("[file:", clean(if nm.len > 0 { nm[..] } else { path[..] }), "](", url, "|", core::size_text(shell::filesize(path[..])), ")") })[..])
+	AT += 1
+step(s core::Srv&):
+	taken(s)
+	if PIC.len > 0 && net::http_pump(PIC[0]) != net::HTTP_PENDING:
+		url, nm := url_of(PIC[0]); PIC.clear()
+		if url.len > 0 && modal::isopen("poll-modal"):
+			vals := modal::poll_values()
+			while modal::PIMG.len < vals.len: modal::PIMG.push(str(""))
+			if ROW < modal::PIMG.len: modal::PIMG[ROW] = url; modal::poll_rows(vals)
+	if modal::SGO > 0: sending(s)
+	on := if modal::isopen("schedule-modal") { 1 } else { 0 }
+	if on == SHOWN: return
+	SHOWN = on; k := core::find_chan(s, s.cur[..])
+	if on == 1: page::setstyle(page::el("schedule-attach-row"), "display", if k >= 0 && app::shut_media(s.chans[k].js[..]) && !vmsg::me(s).admin { "none" } else { "" })

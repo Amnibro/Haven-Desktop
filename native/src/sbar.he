@@ -1,0 +1,39 @@
+namespace sbar
+use core
+use prefs
+use page
+use hv_dom
+use chord
+use view
+use modals
+KEY byte[>..] ~= []
+ADD ~= false
+on(s core::Srv&, id const byte[:]) bool: prefs::get(s, str("ctl.", id)[..], "0")[..] == "1"
+tab(s core::Srv&) byte[>..]: str(if prefs::get(s, "haven_sidebar_tab", "channels")[..] == "dms" { "dms" } else { "channels" })
+dot(strip int, i int, lit bool):
+	l int[>..] ~= []; modal::all(strip, "stab-dot", l)
+	if i < l.len && dom::hasattr(l[i], "hidden") == lit: page::flag(l[i], "hidden", !lit); dom::DIRTY = 1
+step(s core::Srv&):
+	strip := page::el("sidebar-tabs-strip"); root := view::htmlel()
+	if root == 0: return
+	tabs := strip != 0 && on(s, "sidebar-tabs-toggle"); low := on(s, "server-bar-bottom-toggle"); now := tab(s); k := str(page::PAGES, strip, tabs, low, ADD, now)
+	if k[..] != KEY[..]:
+		KEY = k; page::cls(root, "sidebar-tabs", tabs); page::cls(root, "sidebar-tabs-add", tabs && ADD); page::flag(strip, "hidden", !tabs); page::attr(root, "data-stab", now[..])
+		c ~= if strip != 0 { dom::NODES[strip].first as int } else { 0 }
+		while c != 0:
+			if dom::NODES[c].tag != 0 && dom::hasattr(c, "data-stab"): hit := dom::attrv(c, "data-stab") == now[..]; page::cls(c, "active", hit); page::attr(c, "aria-selected", if hit { "true" } else { "false" })
+			c = dom::NODES[c].next as int
+		bar := page::el("server-bar"); app := page::el("app"); body := page::el("app-body"); was := dom::iscls(root, "server-bar-bottom")
+		page::cls(root, "server-bar-bottom", low)
+		if low != was && bar != 0 && app != 0 && body != 0: view::move(bar, if low { app } else { body }, (if low { dom::NODES[body].next } else { dom::NODES[body].first }) as int)
+		s.rev += 1; dom::DIRTY = 1
+	if !tabs: return
+	fresh ~= false
+	for i s.chans.len: fresh = fresh || !s.chans[i].dm && chord::counted(s, i) > 0
+	dot(strip, 0, fresh); dot(strip, 1, view::dmunread(s) > 0)
+click(s core::Srv&, n int) bool:
+	if dom::up_cls(n, "sidebar-tabs-strip") == 0: return false
+	t := dom::up_attr(n, "data-stab")
+	if dom::up_cls(n, "stab-add") != 0: ADD = !ADD
+	else if t != 0 && t != view::htmlel(): v := str(dom::attrv(t, "data-stab")); prefs::set(s, "haven_sidebar_tab", v[..])
+	true

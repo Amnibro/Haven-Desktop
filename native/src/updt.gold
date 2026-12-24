@@ -1,0 +1,218 @@
+into updt.he
+lang he
+namespace updt
+use std, os, json, proc, net.http, crypto.blake2, crypto.c25519, codec.deflate
+
+```he
+use core
+use e2e
+use dstr
+use page
+use hv_dom
+use vfmt
+use view
+use dsk
+use dtop
+use app
+use shell
+PUB := "RWTfb940kMOVzW5TEKsyRf88F46jy55YWdUXXjBL33PsDdqJkk+fkrUf"
+HOME := "https://github.com/Amnibro/Haven-Desktop/releases/latest"
+struct File { path byte[>..] = [], data byte[>..] = [], run bool = false }
+TFEED byte[>..] ~= []
+TPUB byte[>..] ~= []
+ST ~= 0
+JOB ~= 0
+KIND ~= -1
+WHEN ~= -1.0
+ASKED ~= false
+HID ~= false
+READY ~= false
+AGAIN ~= false
+PID ~= 0
+HOPS ~= 0
+SEEN ~= 0
+LAST ~= 0.0
+VER byte[>..] ~= []
+SIG byte[>..] ~= []
+URL byte[>..] ~= []
+MSG byte[>..] ~= []
+DRAWN byte[>..] ~= []
+Q net::Http[>..] ~= []
+off() bool: TFEED.len == 0 && (app::envs("HN_SHOT").len > 0 || app::envs("HN_NO_UPDATE").len > 0)
+hold() byte[>..]: str(app::dir(), "/update.bin")
+up(p const byte[:], n int = 1) byte[>..]:
+	k ~= p.len
+	for i n:
+		k -= 1
+		while k > 0 && p[k] != '/' && p[k] != '\\': k -= 1
+	str(p[0..max(k, 0)])
+can(d const byte[:]) bool: t := str(d, "/.haven-try"); ok := d.len > 0 && write_file(t[..], "1"); delete_file(t[..]); ok
+arch() const byte[:]: b byte[>..] ~= []; return if read_file_range(shell::exe()[..], 18, 2, b) && b.len == 2 && b[0] == 183 { "aarch64" } else { "x86_64" }
+owner() byte[>..]: r := proc::capture_simple(["pacman", "-Qqo", shell::exe()[..]], 7000); if r.ok && r.code == 0 { str(trim(r.stdout[..])) } else { str("") }
+kind() int:
+	e := shell::exe(); d := up(e[..]); ai := app::envs("APPIMAGE")
+	if os_kind() == 2: return if can(d[..]) { 7 } else { 0 }
+	if os_kind() == 1: return if find(e[..], ".app/Contents/MacOS/") > 0 && can(up(e[..], 4)[..]) { 8 } else { 0 }
+	if file_exists("/.flatpak-info"): return 5
+	if ai.len > 0 && app::envs("APPDIR").len > 0 && starts_with(e[..], app::envs("APPDIR")[..]): return if can(up(ai[..])[..]) { 2 } else { 0 }
+	if file_exists(str(d[..], "/bundle")[..]) && can(d[..]): return 1
+	if file_exists("/usr/bin/pacman") && owner().len > 0: return 4
+	if file_exists("/usr/bin/apt-get") && file_exists("/usr/bin/dpkg"): r := proc::capture_simple(["dpkg", "-S", e[..]], 7000); return if r.ok && r.code == 0 { 3 } else { 0 }
+	0
+target(k int) byte[>..]: if k == 7 { str("windows-x86_64") } else if k == 8 { str("darwin-aarch64") } else { str("linux-", arch(), if k == 1 { "-helium" } else if k == 3 { "-deb" } else { "" }) }
+get(u const byte[:]): Q.clear(); SEEN = 0; LAST = clock(); Q.push(net::http_start("GET", u, "User-Agent: Haven-Desktop\r\n", ""))
+pull() int:
+	t0 := clock(); r ~= net::HTTP_PENDING; more ~= true
+	while more && r == net::HTTP_PENDING && clock() - t0 < 0.007:
+		r = net::http_pump(Q[0]); n := Q[0].st * 7 + Q[0].body.len + Q[0].raw.len; more = n != SEEN
+		if more: SEEN = n; LAST = clock()
+	if r == net::HTTP_PENDING && clock() - LAST > 40.0: return net::HTTP_ERR
+	if r == net::HTTP_DONE && Q[0].status >= 301 && Q[0].status <= 308 && Q[0].status != 304:
+		to := net::http_header(Q[0].head[..], "location"); HOPS += 1
+		if HOPS > 7 || !(starts_with(to[..], "https://") || TFEED.len > 0): return net::HTTP_ERR
+		get(to[..]); return net::HTTP_PENDING
+	r
+fault() byte[>..]: if Q.len > 0 && Q[0].err.len > 0 { copy(Q[0].err) } else if Q.len > 0 && Q[0].status > 0 && Q[0].status != 200 { str("HTTP ", Q[0].status) } else { str("the connection stopped") }
+fail(why const byte[:]): MSG = dstr::t1("update.failed", "error", why); JOB = 0; Q.clear(); ST = 1
+good(b const byte[:]) bool:
+	raw := e2e::unb(SIG[..]); l := split(raw[..], '\n')
+	if l.len < 4: return false
+	s := e2e::unb(trim(l[1])); g := e2e::unb(trim(l[3])); k := e2e::unb(if TPUB.len > 0 { TPUB[..] } else { PUB }); c := trim(l[2]); lead := "trusted comment: "
+	if s.len != 74 || g.len != 64 || k.len != 42 || s[0..10] != str("ED", k[2..10])[..] || !starts_with(c, lead) || c[lead.len..c.len] != str("haven-desktop ", VER[..])[..]: return false
+	crypto::ed25519_verify(k[10..42], crypto::blake2b_512(b)[..], s[10..74]) && crypto::ed25519_verify(k[10..42], str(s[10..74], c[lead.len..c.len])[..], g[..])
+ask():
+	if off(): dsk::tell("", dstr::t("update.notPackaged")[..]); return
+	ASKED = true; HID = false
+	if JOB == 0: WHEN = -1.0
+news():
+	ok := Q[0].status == 200; d json::Doc ~= json::Doc{}; r, e := json::parse(if ok { Q[0].body[..] } else { "" }, d); v := if ok && r >= 0 { core::gs(d, r, "version") } else { str("") }
+	if v.len == 0:
+		if ASKED: dsk::tell("", dstr::t1("update.error", "error", fault()[..])[..])
+	else if !dtop::up_newer(v[..], dtop::VERSION):
+		if ASKED: dsk::tell("", dstr::t1("update.upToDate", "version", dtop::VERSION)[..])
+	else:
+		if KIND < 0: KIND = kind()
+		at := json::member(d, json::member(d, r, "platforms"), target(KIND)[..]); fresh := v[..] != VER[..]
+		if fresh: ST = 1; READY = false; MSG.clear(); HID = false
+		if fresh || ST < 3: SIG = if at >= 0 { core::gs(d, at, "signature") } else { str("") }; URL = if at >= 0 { core::gs(d, at, "url") } else { str("") }
+		VER = copy(v); dtop::UPVER = copy(v)
+	ASKED = false; JOB = 0; Q.clear()
+newer() bool: r := proc::capture_simple([shell::exe()[..], "--version"], 7000); k := find(r.stdout[..], "haven-desktop "); k >= 0 && dtop::up_newer(trim(r.stdout[k + 14..r.stdout.len]), dtop::VERSION)
+run(argv const byte[:][:]): PID = proc::spawn(argv, ""); JOB = if PID > 0 { 3 } else { 0 }; if PID <= 0 { fail("pkexec is missing") }
+start(a app::App&):
+	if JOB != 0: return
+	MSG.clear(); pk := if KIND == 4 { owner() } else { str("") }
+	if KIND == 4 && pk.len > 0: ST = 2; run(["pkexec", "pacman", "-Sy", "--noconfirm", pk[..]]); return
+	if KIND == 0 || URL.len == 0 || SIG.len == 0: app::open_url(a.srv[a.at], HOME); return
+	ST = 2; JOB = 2; HOPS = 0; get(URL[..])
+num(b const byte[:], o int, n int) int:
+	v ~= 0; i ~= n - 1
+	while i >= 0: v = v * 256 + (b[o + i] as int); i -= 1
+	v
+oct(b const byte[:]) int:
+	v ~= 0
+	for c b: v = if c >= '0' && c <= '7' { v * 8 + (c - '0') as int } else { v }
+	v
+upto(b const byte[:]) const byte[:]: k := find(b, "\0"); if k >= 0 { b[0..k] } else { b }
+add(out File[>..]&, base const byte[:], nm0 const byte[:], data const byte[:], run bool) bool:
+	nm := if starts_with(nm0, "./") { nm0[2..nm0.len] } else { nm0 }
+	if nm.len == 0 || nm[nm.len - 1] == '/': return true
+	if nm[0] == '/' || find(nm, "..") >= 0 || find(nm, ":") >= 0 || find(nm, "\\") >= 0: return false
+	out.push(File{path: str(base, "/", nm), data: vfmt::cp(data), run: run}); true
+untar(b const byte[:], base const byte[:], out File[>..]&) bool:
+	i ~= 0; long byte[>..] ~= []
+	while i + 512 <= b.len && b[i] != 0:
+		n := oct(b[i + 124..i + 136]); t := b[i + 156]; at := i + 512
+		if n < 0 || at + n > b.len: return false
+		if t == 'L': long = str(upto(b[at..at + n]))
+		else if t == '0' || t == 0:
+			lead := if b[i + 257..i + 263] == "ustar\0" { upto(b[i + 345..i + 500]) } else { "" }
+			nm := if long.len > 0 { copy(long) } else { str(lead, if lead.len > 0 { "/" } else { "" }, upto(b[i..i + 100])) }
+			long.clear()
+			if !add(out, base, nm[..], b[at..at + n], (oct(b[i + 100..i + 108]) & 64) != 0): return false
+		else if t != '5' && t != 'x' && t != 'g': return false
+		i = at + (n + 511) / 512 * 512
+	out.len > 0
+unzip(b const byte[:], base const byte[:], out File[>..]&) bool:
+	e ~= b.len - 22
+	while e >= 0 && num(b, e, 4) != 101010256: e -= 1
+	if e < 0: return false
+	n := num(b, e + 10, 2); p ~= num(b, e + 16, 4)
+	for i n:
+		if p + 46 > b.len || num(b, p, 4) != 33639248: return false
+		how := num(b, p + 10, 2); size := num(b, p + 20, 4); nl := num(b, p + 28, 2); at := num(b, p + 42, 4)
+		if p + 46 + nl > b.len || at + 30 > b.len: return false
+		from := at + 30 + num(b, at + 26, 2) + num(b, at + 28, 2); raw byte[>..] ~= []
+		if from + size > b.len || how != 0 && how != 8: return false
+		if how == 8 && !codec::inflate_raw(b[from..from + size], raw): return false
+		if !add(out, base, b[p + 46..p + 46 + nl], if how == 8 { raw[..] } else { b[from..from + size] }, false): return false
+		p += 46 + nl + num(b, p + 30, 2) + num(b, p + 32, 2)
+	out.len > 0
+place(fs const File[:]) bool:
+	ok ~= true
+	for f fs:
+		for i f.path.len: if i > 0 && f.path[i] == '/': make_dir(f.path[0..i])
+		t := str(f.path[..], ".new"); ok = ok && write_file(t[..], f.data[..]) && (!f.run || make_exec(t[..]))
+	for f fs:
+		t := str(f.path[..], ".new"); old := str(f.path[..], ".old")
+		if ok && os_kind() == 2: delete_file(old[..]); rename_file(f.path[..], old[..])
+		ok = ok && rename_file(t[..], f.path[..])
+		if !ok: delete_file(t[..])
+		if os_kind() == 2: delete_file(old[..])
+	ok
+install() bool:
+	b byte[>..] ~= []; raw byte[>..] ~= []; fs File[>..] ~= []
+	if !read_file(hold()[..], b) || !good(b[..]): return false
+	if KIND == 2: fs.push(File{path: app::envs("APPIMAGE"), data: b, run: true})
+	else if KIND == 7 && !unzip(b[..], up(shell::exe()[..])[..], fs): return false
+	else if KIND != 7 && (!codec::gzip_decompress(b[..], raw) || !untar(raw[..], up(shell::exe()[..], if KIND == 8 { 4 } else { 1 })[..], fs)): return false
+	READY = place(fs[..]); delete_file(hold()[..]); READY
+again():
+	if JOB != 0: return
+	if KIND == 3 && !READY: run(["pkexec", "apt-get", "install", "-y", hold()[..]]); return
+	if !READY && !install(): fail("the files could not be replaced"); return
+	AGAIN = true; app::LEAVE = true
+leave():
+	if ST == 3 && !READY && KIND != 3: install()
+	if !AGAIN: return
+	shell::free(); e := shell::exe(); ai := app::envs("APPIMAGE")
+	if KIND == 8: proc::spawn(["open", "-n", up(e[..], 3)[..]], "") else: proc::spawn([if KIND == 2 { ai[..] } else { e[..] }], "")
+draw():
+	h byte[>..] ~= []; n ~= page::el("haven-update-banner")
+	if ST > 0 && !HID:
+		msg := if MSG.len > 0 { copy(MSG) } else if ST == 3 { dstr::t("update.downloaded") } else if ST == 1 { dstr::t1("update.available", "version", VER[..]) } else if JOB == 2 && Q.len > 0 && Q[0].clen > 0 { dstr::t1("update.downloadingProgress", "percent", str(Q[0].body.len * 100 / Q[0].clen)[..]) } else { dstr::t("update.downloading") }
+		h.append(str("<span id=\"haven-update-msg\">", vfmt::e(msg[..])[..], "</span>")[..])
+		h.append(if KIND == 5 { str("<code>flatpak update com.haven.desktop</code>") } else { str("<button id=\"haven-update-btn\"", if JOB > 1 { " disabled" } else { "" }, " style=\"background:#fff;color:#6b4fdb;border:none;border-radius:4px;padding:4px 14px;font-weight:600;cursor:pointer;font-size:12px\">", vfmt::e(dstr::t(if ST == 3 { "update.restartNow" } else { "update.now" })[..])[..], "</button>") })
+		h.append(str("<button id=\"haven-update-close\" title=\"", vfmt::e(dstr::t("update.close")[..])[..], "\" style=\"background:none;border:none;color:rgba(255,255,255,.7);cursor:pointer;font-size:16px;padding:0 4px;margin-left:4px\">✕</button>")[..])
+	if h[..] == DRAWN[..] && (n != 0) == (h.len > 0): return
+	DRAWN = copy(h); dom::DIRTY = 1
+	if h.len == 0: dom::detach(n); return
+	if n == 0: n = dom::element("div"); page::attr(n, "id", "haven-update-banner"); page::attr(n, "style", "position:fixed;top:0;left:0;right:0;z-index:999998;background:linear-gradient(135deg,#6b4fdb,#8b6ce7);color:#fff;display:flex;align-items:center;justify-content:center;gap:12px;padding:8px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.3);"); dom::before(view::body(), n, 0)
+	page::fill(n, h[..])
+click(a app::App&, n int) bool:
+	b := page::el("haven-update-banner"); go := page::el("haven-update-btn"); x := page::el("haven-update-close")
+	if b == 0 || !dom::inside(n, b): return false
+	if x != 0 && dom::inside(n, x): HID = true
+	else if go != 0 && dom::inside(n, go): if ST == 3 { again() } else { start(a) }
+	true
+step(a app::App&):
+	if off(): return
+	if WHEN < 0.0 && LAST == 0.0: delete_file(hold()[..]); if os_kind() == 2 { delete_file(str(shell::exe(), ".old")[..]) }
+	if JOB == 0 && ST < 2 && clock() > WHEN:
+		feed := if TFEED.len > 0 { copy(TFEED) } else { str(HOME, "/download/latest.json") }
+		WHEN = clock() + 25200.0; JOB = 1; HOPS = 0; get(feed[..])
+	if JOB == 1 || JOB == 2:
+		r := pull()
+		if r != net::HTTP_PENDING && JOB == 1: news()
+		else if r != net::HTTP_PENDING:
+			fine := r == net::HTTP_DONE && Q[0].status == 200
+			if !fine: fail(fault()[..])
+			else if !good(Q[0].body[..]): fail("the signature does not match")
+			else if !write_file(hold()[..], Q[0].body[..]): fail("the disk is full")
+			else: ST = 3; JOB = 0; Q.clear()
+	else if JOB == 3:
+		code, done := proc::wait(PID, false)
+		if done && code == 0 && newer(): READY = true; ST = 3; JOB = 0; if KIND == 3 { delete_file(hold()[..]); again() }
+		else if done: was := ST; fail(if code == 126 || code == 127 { "permission was not given" } else if code == 0 { "the new version is not in the package repository yet" } else { "the package manager stopped" }); ST = if was == 3 { 3 } else { 1 }
+	draw()
+```

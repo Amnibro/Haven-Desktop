@@ -16,9 +16,6 @@ use wos
 use eye
 use lens
 use was
-extern "libopus.so.0?" {
-	o_ctl(st uint, req i32, v i32) i32 = "opus_encoder_ctl";
-}
 STORM ~= false; STALE ~= false; SEED ~= 77; BK ~= 0; HOW ~= 0; RES ~= 1080; FPS ~= 30; KBPS ~= 8000; CAPS ~= [900, 0]; VIEW ~= 0; KEYS ~= [true, true]; FRESH ~= [false, false]; SENT ~= [0.0, 0.0]; STILL ~= [0, 0]; EASE vpx::Ease[>..] ~= []; IN byte[>..] ~= []; OPEN ~= true
 ENC vpx::Enc[>..] ~= []; AENC codec::OpusEnc[>..] ~= []; BUF byte[>..] ~= []; PIC byte[>..] ~= []; PAT ~= 0; PW ~= 0; PH ~= 0; OUT byte[>..] ~= []; SENTO ~= 0; NOISE f32[>..] ~= []; TEST byte[>..] ~= []
 DUEV ~= 0.0; DUEA ~= 0.0; SEEN ~= 0.0; MOVED ~= 0.0; HUSH ~= 0; TN ~= 0; T0 ~= 0.0; EAR ~= false; WAS_W ~= 0; WAS_H ~= 0
@@ -82,7 +79,7 @@ sound(now real):
 	while now >= DUEA && n < 7:
 		DUEA += 0.02; n += 1; some := if os_kind() == 2 { was::mix(NOISE) } else { pwc::mix(NOISE) }; HUSH = if some { 0 } else { HUSH + 1 }
 		if HUSH > 25: continue
-		if AENC.len == 0: e, ok := codec::opus_enc_open(48000, 2, 2049); AENC.push(e); if ok: o_ctl(e.ptr, 4002 as i32, 128000 as i32)
+		if AENC.len == 0: e, ok := codec::opus_enc_open(48000, 2, 2049); AENC.push(e); if ok: vpx::opus_rate(e.ptr, 128000)
 		op, ok2 := codec::opus_encode_f32(AENC[0], NOISE[..], 960, 1200)
 		if ok2: tell('S', ((DUEA - T0) * 50.0 + 0.5) as int, 0, op[..])
 num(p const byte[:][:], i int, d int) int:

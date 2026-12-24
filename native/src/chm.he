@@ -13,6 +13,7 @@ use cty
 use sett
 use lang
 use tstamp
+use dlist
 use json
 use net.http
 use gfx
@@ -153,7 +154,13 @@ subnew(s core::Srv&, code const byte[:]):
 	for id ["create-sub-name", "create-sub-tag"]: hin::setvalue(page::el(id), "")
 	for id ["create-sub-private", "create-sub-temporary"]: dom::unset(page::el(id), "checked")
 	page::setstyle(page::el("sub-temp-duration-row"), "display", "none")
-	page::text(page::el("create-sub-parent-name"), str("# ", s.chans[k].name[..])[..])
+	page::text(page::el("create-sub-parent-name"), str("# ", s.chans[k].name[..])[..]); tags byte[>..][>..] ~= []
+	for c s.chans:
+		seen ~= c.parent != s.chans[k].id || c.cat.len == 0
+		for t tags: seen = seen || t[..] == c.cat[..]
+		if !seen: tags.push(copy(c.cat))
+	if tags.len > 1: sort(tags[..]) { x,y => x[..] < y[..] }
+	dlist::put("create-sub-tag-list", tags)
 	display("create-sub-modal", true)
 	hin::focus(page::el("create-sub-name"), false)
 subsend(s core::Srv&):
