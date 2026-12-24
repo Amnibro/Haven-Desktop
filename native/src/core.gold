@@ -1305,8 +1305,9 @@ read_update(s Srv&, code const byte[:], id int, forum bool):
 	s.chans[k].unread = 0; s.chans[k].ment = 0; s.rev += 1
 connection_end(s Srv&, failed bool):
 	why := copy(s.ss[0].err)
-	pin_bad := find(why[..],"certificate rejected") >= 0 && sec_vault::pin_hex_for(s.base[..]).len > 0
+	pin_bad := sec_vault::PIN_TOFU && find(why[..],"certificate rejected") >= 0 && sec_vault::pin_hex_for(s.base[..]).len > 0
 	bad := if pin_bad { 2 } else if s.kick == 1 { 1 } else if s.kick == 2 { 0 } else { delivery::refusal(why[..]) }
+	again := sec_vault::judge(s.ss[0].w.c, s.base[..]) == 1
 	if s.ss[0].st >= 0: net::sio_close(s.ss[0])
 	s.watch.due = 0.0; s.list_due = 0.0; s.rev += 1
 	if bad != 0:
@@ -1315,7 +1316,7 @@ connection_end(s Srv&, failed bool):
 		s.err = if pin_bad { str("Server cert changed — clear TLS pin in Settings") } else if why.len > 0 { copy(why) } else { str("Session expired. Sign in again.") }
 		s.st = S_AUTH; s.kick = 0; return
 	s.err = why
-	if s.kick == 2: s.retry = clock()+0.75
+	if s.kick == 2 || again: s.retry = clock()+0.75
 	else if failed && s.st == S_LINK:
 		s.streak += 1
 		j := crypto::random_bytes(1)
@@ -1842,7 +1843,7 @@ auth(s Srv&, base const byte[:], mode int, user const byte[:], pass const byte[:
 	for i b.len { b[i] = 0 }
 sign_in(s Srv&, base const byte[:], user const byte[:], pass const byte[:]): auth(s, base, 0, user, pass, "")
 login_step(s Srv&):
-	r := net::http_pump(s.hs[0])
+	r := sec_vault::pump(s.hs[0], s.base[..])
 	if r == net::HTTP_PENDING && clock() - s.retry < 15.0: return
 	if r != net::HTTP_DONE: s.err.clear(); s.errk = str("auth.errors.connection_error"); s.err.append(if r == net::HTTP_PENDING { "The server did not answer" } else if s.hs[0].err.len > 0 { s.hs[0].err[..] } else { "Could not reach that server" }); s.st = S_AUTH; return
 	sec_vault::note_pin(s.base[..], s.hs[0].c.pin[..])
@@ -1903,7 +1904,7 @@ ice_settings(c rtc::Call&, body const byte[:]) bool:
 	if !c.ro && c.sth.len == 0 && c.tuh.len > 0: c.sth = copy(c.tuh); c.stp = c.tup
 	!c.ro || c.tuh.len > 0
 ice_cfg(s Srv&):
-	h := net::http_json("GET", str(s.base, "/api/ice-servers")[..], s.token[..], "", 1500)
+	h ~= sec_vault::http_open("GET", str(s.base, "/api/ice-servers")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""); net::http_wait(h, 1500)
 	c ~= rtc::Call{}
 	s.iced = h.status == 200 && ice_settings(c, h.body[..]); s.icet = clock()
 	if !s.iced: return

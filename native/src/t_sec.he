@@ -112,4 +112,24 @@ main():
 	chk("apply_pin arms tls want pin", tl.want[..] == p1[..])
 	chk("clear_pin removes saved pin", sec_vault::clear_pin("https://pin.example.com") && sec_vault::pin_for("pin.example.com").len == 0)
 	delete_file("/tmp/haven_t_sec_pins/cert_pins.json")
+	sec_vault::PIN_TOFU = false; sec_vault::load_pins(pdir)
+	chk("loopback, local network and remote hosts are told apart", sec_vault::near("localhost") == 2 && sec_vault::near("a.localhost") == 2 && sec_vault::near("127.9.0.1") == 2 && sec_vault::near("::ffff:127.0.0.1") == 2 && sec_vault::near("nas.local.") == 1 && sec_vault::near("169.254.3.4") == 1 && sec_vault::near("172.31.0.1") == 1 && sec_vault::near("172.32.0.1") == 0 && sec_vault::near("100.64.0.1") == 0 && sec_vault::near("febf::1") == 1 && sec_vault::near("fec0::1") == 0 && sec_vault::near("fd12:3456::1") == 1 && sec_vault::near("fda.example.com") == 0 && sec_vault::near("127.0.0.1.evil.com") == 0)
+	c1 := crypto::Cert{raw: str("one"), issuer: str("\x30\x0e\x31\x0c\x30\x0a\x06\x03\x55\x04\x03\x0c\x03nas"), na: 1893456000}; c2 := crypto::Cert{raw: str("two")}
+	tl.err = str("certificate rejected (3)"); tl.pin = copy(p1); tl.want.clear(); tl.certs.push(c1); tl.host = str("192.168.1.9")
+	chk("first local certificate is remembered silently", sec_vault::judge(tl, "https://192.168.1.9:3000") == 1 && sec_vault::DOUBT.len == 0 && sec_vault::pin_hex_for("https://192.168.1.9").len == 64)
+	tl.pin = copy(p2); tl.certs[0] = c2
+	chk("changed local certificate asks once", sec_vault::judge(tl, "https://192.168.1.9:3000") == 2 && sec_vault::judge(tl, "https://192.168.1.9:3000") == 2 && sec_vault::DOUBT.len == 1 && sec_vault::DOUBT[0].changed && starts_with(sec_vault::DOUBT[0].prev[..], "sha256/"))
+	sec_vault::settle(false)
+	chk("refused certificate stays refused until the server is opened again", sec_vault::judge(tl, "https://192.168.1.9:3000") == 0 && sec_vault::DOUBT.len == 0)
+	sec_vault::forgive("https://192.168.1.9:3000")
+	chk("opening the server asks again", sec_vault::judge(tl, "https://192.168.1.9:3000") == 2 && sec_vault::asked("https://192.168.1.9:3000") >= 0)
+	sec_vault::settle(true); sec_vault::load_pins(pdir)
+	chk("trusted certificate survives a restart", sec_vault::judge(tl, "https://192.168.1.9:3000") == 1)
+	tl.host = str("chat.example.com"); tl.certs[0] = c1
+	chk("other hosts are refused without a question", sec_vault::judge(tl, "https://haven.example.com") == 0 && sec_vault::DOUBT.len == 0)
+	chk("remote server asks with its issuer", sec_vault::judge(tl, "https://chat.example.com") == 2 && !sec_vault::DOUBT[0].changed && sec_vault::DOUBT[0].issuer[..] == "nas" && sec_vault::DOUBT[0].until == 1893456000)
+	tn net::Tls ~= net::Tls{host: str("192.168.1.9"), plain: false}; tr net::Tls ~= net::Tls{host: str("127.0.0.1"), plain: false}
+	sec_vault::apply_pin(tn); sec_vault::apply_pin(tr)
+	chk("trust is bound to its host", tn.trust[..] == p2[..] && tn.want.len == 0 && !tn.insecure && tr.insecure && tr.trust.len == 0)
+	delete_file("/tmp/haven_t_sec_pins/cert_pins.json")
 	if BAD > 0: exit(1)

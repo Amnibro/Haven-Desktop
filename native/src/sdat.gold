@@ -4,6 +4,7 @@ namespace sdat
 use std, json
 
 ```he
+use sec_vault
 use core
 use page
 use hv_dom
@@ -316,7 +317,7 @@ rec(b const byte[:]):
 	page::text(st, m[..])
 rest(s core::Srv&, path const byte[:]):
 	RR.clear()
-	RR.push(net::http_start("GET", str(s.base[..], path)[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	RR.push(sec_vault::http_open("GET", str(s.base[..], path)[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
 formof(h int, cls const byte[:], id const byte[:]) int:
 	if h == 0: return 0
 	m ~= dom::step(h, h)
@@ -679,9 +680,9 @@ plugins(s core::Srv&):
 	look::BOUND = -1
 plugs(s core::Srv&):
 	PR.clear()
-	PR.push(net::http_start("GET", str(s.base[..], "/api/plugins")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	PR.push(sec_vault::http_open("GET", str(s.base[..], "/api/plugins")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
 	TR.clear()
-	TR.push(net::http_start("GET", str(s.base[..], "/api/themes")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	TR.push(sec_vault::http_open("GET", str(s.base[..], "/api/themes")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
 refresh(s core::Srv&):
 	net::sio_emit(s.ss[0], "get-sessions", "")
 	net::sio_emit(s.ss[0], "get-connections", "")
@@ -691,7 +692,7 @@ refresh(s core::Srv&):
 	rest(s, "/api/auth/recovery-codes/status")
 	plugs(s)
 	SR.clear()
-	SR.push(net::http_start("GET", str(s.base[..], "/api/sounds")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	SR.push(sec_vault::http_open("GET", str(s.base[..], "/api/sounds")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
 	AL = net::sio_call(s.ss[0], "get-layout-votes", "{}")
 	calls::mount(s)
 	acct::refresh(s)

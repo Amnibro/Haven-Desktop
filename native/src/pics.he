@@ -1,4 +1,5 @@
 namespace pics
+use sec_vault
 use app
 use core
 use e2e
@@ -113,7 +114,7 @@ fetch(a app::App&, act int, u const byte[:], quiet bool = false):
 	own := rel.len > 0 && rel[0] == '/'
 	if own && page::local() && read_file(str(page::BASE[..], rel)[..], b) || own && read_file(page::cachefile(rel[..])[..], b) && b.len > 0: got(a, t, b[..]); return
 	addr := if own { str(page::BASE[..], rel) } else { copy(rel) }; auth := if own { str("Authorization: Bearer ", page::TOKEN[..], "\r\n") } else { str("") }
-	t.h.push(net::http_start("GET", addr[..], auth[..], ""))
+	t.h.push(sec_vault::http_open("GET", addr[..], auth[..], ""))
 	TASKS.push(t)
 failed(t Task&, why const byte[:]):
 	if t.quiet: return

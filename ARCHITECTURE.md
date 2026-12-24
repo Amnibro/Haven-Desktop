@@ -52,6 +52,8 @@ Floating panels attach to `page::trunk()` (the `<body>` node) so they inherit th
 
 Endless animations redraw on their next visible step. `hv_anim` reports that moment and `page::render` waits for it.
 
+Right-to-left text is laid out in reading order and moved into visual order one line at a time. `layout::direct` cuts words into units by character class (`font::class`) and applies the Unicode rules for numbers, brackets and punctuation; `layout::visual` places the units. Fragments keep their logical order, so selection and copying need no extra mapping. `layout::within` turns a text position into a horizontal place for the caret, clicks and highlights.
+
 Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the center of the box and `shaders/hv.vert` applies it, so a warped border draws the same anywhere in the window.
 
 ## Network and security
@@ -60,7 +62,7 @@ Warped pictures carry their depth to the GPU. `hv_paint` normalizes it at the ce
 | --- | --- |
 | `core` | `Srv` holds one server's session, channels, messages, members, calls and uploads. Every server event is handled here |
 | `prefs`, `fprefs`, `delivery` | Account preferences, friend preferences, read and delivery rules |
-| `sec_vault` | Certificate pins, protected tokens, `http_open` |
+| `sec_vault` | Server certificates, protected tokens, `http_open`. Every request goes through `http_open`, which adds the trust kept for that host |
 | `e2e`, `e2ui` | Encrypted direct messages (P-256 with ML-KEM), key storage and the passphrase dialogs |
 | `grp`, `dsa` | Group encryption epochs and ML-DSA signatures |
 | `rtc`, `dtls`, `vpx`, `cam`, `gnm` | WebRTC transport, Opus audio, VP8 video, camera and screen frames, 3D avatar. `rtc::watch` replaces a lost microphone or speaker; `cam::gone` reports a lost camera |
@@ -99,7 +101,7 @@ A feature module usually has the same shape: `click(s, node)` returns true when 
 3. Encrypted conversations seal text and files in `core` through `e2e` or `grp` first.
 4. GIFs and stickers use the same reply target as text: `core::say` in a channel, `thr::post_reply` in a thread, `dmpip::quick` in a pop-out. The bar closes after the send.
 5. A chat opened by the server lands in `Srv.dmgo`. `ctl::landing` picks it up and `ctl::dm_open` chooses the pop-out or the full view. Sidebar clicks and channel links use the same function.
-5. The server's echo adds the message. `core::caught` marks what has been read.
+6. The server's echo adds the message. `core::caught` marks what has been read.
 
 ## Sharing a screen
 
@@ -122,6 +124,8 @@ A feature module usually has the same shape: `click(s, node)` returns true when 
 3. `avt` saves avatar, border and banner one request at a time. `mgr::ship` sends emoji, stickers and sounds, several files in one request, and `mgr::delivered` reports the result.
 4. `abk::form` builds the request body. A path list separated by newlines becomes one part per file.
 
+A certificate the system trusts is accepted. Loopback servers are always accepted. `sec_vault::judge` keeps the first certificate of a server on the local network, asks about a changed one and asks once about any other server's own certificate. `sec_vault::pump` repeats a request that was refused before a silent answer. `dsk::doubt` shows the question for the server you have open; `gate::trusted` opens the server again. A refusal holds until the user opens that server again. Trust is bound to the host and to the certificate's public key, so a renewal with the same key stays trusted.
+
 ## Files on disk
 
 The data folder is `~/.config/haven-native` on Linux, `~/Library/Application Support/Haven` on macOS and `%APPDATA%\Haven` on Windows. `--user-data-dir` or `HN_DIR` overrides it.
@@ -132,7 +136,7 @@ The data folder is `~/.config/haven-native` on Linux, `~/Library/Application Sup
 | `settings.json`, `shell.json` | Window, desktop options, welcome choices |
 | `prefs-*` | Account preferences per server |
 | `e2e-*.json` | Encryption keys per account |
-| `cert_pins.json` | Accepted certificates for self-hosted servers |
+| `cert_pins.json` | Accepted certificates for self-hosted servers: public key hash and fingerprint per host |
 | `gif.favs` | Favorite GIFs |
 | `app-activity` | Servers allowed to show activity from other apps |
 | `web-cache/`, `cache/` | Page files and pictures, safe to delete |
@@ -143,7 +147,7 @@ Tokens and keys stay out of logs, commits and bug reports.
 
 - Linux builds directly. macOS, Windows and Linux ARM64 compile the emitted C with `native/plat/haven_mac.c` or `native/plat/haven_win.c`, which fill the gaps in the operating system's C interface.
 - `native/plat/haven_gnm.c` builds the optional library behind 3D avatars. See [docs/gnm-v4.md](docs/gnm-v4.md).
-- `tools/pack.gold` builds and signs archives. `tools/haven-release.gold` updates the update feed, Amni OS, AUR and pacman. `tools/haven-runtime.gold` prepares the runtime that returns freed memory to Linux.
+- `tools/pack.gold` turns a finished build into an archive, an update, a `.deb`, an AppImage, a Windows zip or a Mac app and signs it. `tools/haven-release.gold` updates the update feed, Amni OS, AUR and pacman. `tools/haven-runtime.gold` prepares the runtime that returns freed memory to Linux.
 - `packaging/` holds the Arch, AUR and Flathub recipes.
 - Builds and tests run locally.
 

@@ -78,4 +78,15 @@ tools/pack                 # dist/haven-desktop-<version>-linux-x86_64.tar.gz
 tools/pack update          # dist/haven-desktop-<version>-linux-x86_64-update.tar.gz
 ```
 
-Options: `out=<dir>` (default `dist`), `base=<url>`, `key=<minisign secret key>`. Each signed run writes `<package>.sig` and `latest.json`.
+Options:
+
+| Option | Meaning |
+| --- | --- |
+| `kind=` | `tar` (default), `update`, `deb`, `appimage`, `zip` for Windows or `app` for macOS |
+| `arch=` | `x86_64` (default) or `aarch64` |
+| `from=<dir>` | a folder with a finished build: `haven-desktop` and `lib/libSDL3.so.0`, `Haven.exe` and its libraries, or `Haven.app` |
+| `out=<dir>` | output folder, default `dist` |
+| `runtime=<file>` | AppImage runtime for the target architecture |
+| `key=<file>` | minisign secret key; writes `<package>.sig` |
+
+The version comes from `VERSION` in `native/src/dtop.gold`. `tools/haven-release feed` writes the signed update feed `latest.json` for all eight targets.

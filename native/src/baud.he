@@ -1,4 +1,5 @@
 namespace baud
+use sec_vault
 use core
 use app
 use rtc
@@ -22,7 +23,7 @@ start(s core::Srv&, d json::Doc&, a int):
 	if len > 0.0 && off >= len: return
 	own := url[0] == '/'
 	NOW.id = id; NOW.at = clock(); NOW.off = off; NOW.len = len; NOW.live = true
-	NOW.h.push(net::http_start("GET", (if own { str(s.base, url) } else { copy(url) })[..], (if own { str("Authorization: Bearer ", s.token, "\r\n") } else { str("") })[..], ""))
+	NOW.h.push(sec_vault::http_open("GET", (if own { str(s.base, url) } else { copy(url) })[..], (if own { str("Authorization: Bearer ", s.token, "\r\n") } else { str("") })[..], ""))
 halt(d json::Doc&, a int):
 	id := core::gs(d, a, "playbackId")
 	if NOW.live && (id.len == 0 || id[..] == NOW.id[..]): stop()

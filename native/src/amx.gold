@@ -4,6 +4,7 @@ namespace amx
 use std, gfx, json
 
 ```he
+use sec_vault
 use core
 use page
 use hv_dom
@@ -38,7 +39,7 @@ sa(k const byte[:]) byte[>..]: page::tr(str("settings.admin.", k)[..])
 muted(t const byte[:]) byte[>..]: str("<p class=\"muted-text\">", vfmt::e(t)[..], "</p>")
 tunnel(s core::Srv&):
 	TQ.clear()
-	TQ.push(net::http_start("GET", str(s.base[..], "/api/tunnel/status")[..], abk::hdr(s, false)[..], ""))
+	TQ.push(sec_vault::http_open("GET", str(s.base[..], "/api/tunnel/status")[..], abk::hdr(s, false)[..], ""))
 status(body const byte[:]):
 	d json::Doc ~= json::Doc{}
 	root, e := json::parse(body, d)
@@ -66,7 +67,7 @@ toggle(s core::Srv&):
 	body := str("{\"enabled\":", want[..], ",\"provider\":", core::jq(if pv.len > 0 { pv[..] } else { "localtunnel" })[..], "}")
 	panels::flag("tunnel-toggle-btn", true)
 	TS.clear()
-	TS.push(net::http_start("POST", str(s.base[..], "/api/tunnel/sync")[..], abk::hdr(s, true)[..], body[..]))
+	TS.push(sec_vault::http_open("POST", str(s.base[..], "/api/tunnel/sync")[..], abk::hdr(s, true)[..], body[..]))
 	st := page::el("tunnel-status-display")
 	if st != 0: page::text(st, sa(if TON { "tunnel_stopping" } else { "tunnel_starting" })[..])
 tags(s core::Srv&): TH = net::sio_call(s.ss[0], "admin-list-tags", "{}")
@@ -168,7 +169,7 @@ confirmed(s core::Srv&, w const byte[:], v const byte[:]):
 		if k > 0: TK = str("tags_renamed"); TX = net::sio_call(s.ss[0], "admin-rename-tag", str("{\"tagId\":", v[0..k], ",\"newName\":", core::jq(v[k + 1..v.len])[..], "}")[..])
 	else if w == "amxshut":
 		SQ.clear()
-		SQ.push(net::http_start("POST", str(s.base[..], "/api/admin/shutdown")[..], abk::hdr(s, false)[..], ""))
+		SQ.push(sec_vault::http_open("POST", str(s.base[..], "/api/admin/shutdown")[..], abk::hdr(s, false)[..], ""))
 rolename(id const byte[:]) byte[>..]:
 	d json::Doc ~= json::Doc{}
 	r := cty::parse(TAGS, d)

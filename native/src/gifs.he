@@ -1,4 +1,5 @@
 namespace gifpick
+use sec_vault
 use dmpip
 use thr
 use core
@@ -95,7 +96,7 @@ fetch(s core::Srv&, path const byte[:], found bool):
 	REQ.clear()
 	SEARCHING = found
 	grid(empty(if found { "gifs.searching" } else { "thread_list.loading" })[..])
-	REQ.push(net::http_start("GET", str(s.base[..], path)[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	REQ.push(sec_vault::http_open("GET", str(s.base[..], path)[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
 trending(s core::Srv&): fetch(s, "/api/gif/trending?limit=20", false)
 search(s core::Srv&, q const byte[:]): fetch(s, str("/api/gif/search?q=", enc(q)[..], "&limit=20")[..], true)
 favorites():
@@ -214,7 +215,7 @@ slash(s core::Srv&, q const byte[:]):
 	dom::before(dom::NODES[area].up as int, p, area)
 	slashsay(page::tr("gifs.searching")[..])
 	SARG = str(q)
-	SQ.push(net::http_start("GET", str(s.base[..], "/api/gif/search?q=", enc(q)[..], "&limit=12")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	SQ.push(sec_vault::http_open("GET", str(s.base[..], "/api/gif/search?q=", enc(q)[..], "&limit=12")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
 slashed():
 	if SQ.len == 0 || net::http_pump(SQ[0]) == net::HTTP_PENDING: return
 	body := copy(SQ[0].body); SQ.clear()

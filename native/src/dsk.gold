@@ -4,6 +4,7 @@ namespace dsk
 use std, os, gfx, json
 
 ```he
+use sec_vault
 use app
 use core
 use ctl
@@ -30,6 +31,8 @@ use view
 BAR ~= 0
 POP ~= 0
 BOX ~= 0
+BOXAT ~= 0
+CERT ~= false
 INSP ~= 0
 OPENED ~= -1
 AT ~= -1
@@ -137,15 +140,32 @@ press(a app::App&, code int, shift bool):
 	e := gfx::Event{kind: gfx::EVENT_KEY, scancode: code as i32, keycode: 0 as i32, mods: (gfx::MOD_CTRL as int | (if shift { gfx::MOD_SHIFT as int } else { 0 })) as i32, down: true, repeat: false, button: 0 as i32, clicks: 0 as i32, codepoint: 0 as! u32, x: 0.0, y: 0.0}
 	if !gate::showing() && ctl::keys(a, e): return
 	hin::feed(e, page::ROOT)
-tell(act const byte[:], what const byte[:]):
+doubted(a app::App&) int: sec_vault::asked(if gate::MODE != 0 { gate::URL[..] } else if a.at >= 0 && a.at < a.srv.len { a.srv[a.at].base[..] } else { "" })
+doubt(a app::App&):
+	if BOX != 0 && BOXAT != page::PAGES: BOX = 0; CERT = false
+	if BOX != 0 || sec_vault::DOUBT.len == 0 || page::STAGE != 3 || view::body() == 0: return
+	i := doubted(a)
+	if i < 0: return
+	q := copy(sec_vault::DOUBT[i]); o ~= str(dstr::t("cert.title"), "\n", dstr::t1(if q.changed { "cert.changedMessage" } else { "cert.unknownMessage" }, "host", q.host[..]), "\n\n", dstr::t(if q.changed { "cert.changedDetail" } else { "cert.unknownDetail" }), "\n\n", dstr::t1("cert.fingerprint", "value", q.name[..]))
+	if q.prev.len > 0: o.append(str("\n", dstr::t1("cert.previousFingerprint", "value", q.prev[..]))[..])
+	if q.issuer.len > 0: o.append(str("\n", dstr::t1("cert.issuer", "value", q.issuer[..]))[..])
+	if q.until > 0: o.append(str("\n", dstr::t1("cert.expires", "value", vmsg::datetext(q.until)[..]))[..])
+	tell("", o[..], dstr::t(if q.changed { "cert.trustNew" } else { "cert.trust" })[..]); CERT = true
+over(a app::App&, yes bool):
+	gone(BOX); BOX = 0
+	i := doubted(a)
+	if !CERT || i < 0: CERT = false; return
+	CERT = false; h := copy(sec_vault::DOUBT[i].host)
+	sec_vault::settle(yes, i); gate::trusted(a, h[..], yes)
+tell(act const byte[:], what const byte[:], yes const byte[:] = ""):
 	i := find(what, "\n")
 	gone(BOX); BOX = 0
 	if view::body() == 0: return
-	BOX = dom::element("div")
+	BOX = dom::element("div"); BOXAT = page::PAGES
 	page::attr(BOX, "class", "hd-back")
 	dom::before(view::body(), BOX, 0)
 	head := if i < 0 { dstr::t("menu.checkForUpdates") } else { str(what[0..i]) }
-	page::fill(BOX, str("<div class=\"hd-box\"><h4>", vfmt::e(head[..])[..], "</h4><p>", vfmt::e(what[i + 1..what.len])[..], "</p><div><button class=\"main\" data-act=\"", act, "\">", vfmt::e(dstr::t("update.ok")[..])[..], "</button></div></div>")[..])
+	page::fill(BOX, str("<div class=\"hd-box\"><h4>", vfmt::e(head[..])[..], "</h4><p style=\"overflow-wrap:anywhere\">", vfmt::e(what[i + 1..what.len])[..], "</p><div>", if yes.len > 0 { str("<button class=\"yes\">", vfmt::e(yes)[..], "</button>") } else { str("") }, "<button class=\"hd-main\" data-act=\"", act, "\">", vfmt::e(dstr::t(if yes.len > 0 { "dialog.cancel" } else { "update.ok" })[..])[..], "</button></div></div>")[..])
 	dom::DIRTY = 1
 run(a app::App&, act const byte[:]):
 	if act == "undo": press(a, 29, false)
@@ -237,7 +257,7 @@ key(a app::App&, e gfx::Event) bool:
 	ALONE = false
 	if !e.down: return false
 	if BOX != 0:
-		if kn[..] == "Escape" || kn[..] == "Return" || kn[..] == "Keypad Enter": gone(BOX); BOX = 0
+		if kn[..] == "Escape" || kn[..] == "Return" || kn[..] == "Keypad Enter": over(a, false)
 		return true
 	if POP != 0:
 		if kn[..] == "Escape": shut()
@@ -267,8 +287,8 @@ event(a app::App&, e gfx::Event) bool:
 		return false
 	ALONE = false
 	if BOX != 0:
-		b := if n != 0 { dom::up_cls(n, "main") } else { 0 }
-		if !e.down && b != 0 && dom::inside(b, BOX): gone(BOX); BOX = 0
+		y := if n != 0 { dom::up_cls(n, "yes") } else { 0 }; b := if y != 0 { y } else if n != 0 { dom::up_cls(n, "main") } else { 0 }
+		if !e.down && b != 0 && dom::inside(b, BOX): over(a, y != 0)
 		return true
 	if inbar:
 		if !e.down || e.button as int != 1: return true
@@ -352,7 +372,7 @@ again(a app::App&):
 	if gate::showing(): gate::again()
 	else: ctl::reload(a)
 step(a app::App&):
-	mount()
+	mount(); doubt(a)
 	hit := shell::poll()
 	if hit.len > 0: run(a, hit[..])
 	again(a); ovl::step(a); mkeys::step(a)

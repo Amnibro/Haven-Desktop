@@ -685,8 +685,9 @@ glyphquad(k int, x real, y real, c float4, color bool, ctx int):
 	g := SLOTS[k]
 	t := ASIZE as f32
 	push(7, if color { 1 } else if STOUT { 2 } else { 0 }, float4{(x + g.left) as f32, (y - g.top) as f32, g.w as f32, g.h as f32}, zero(), c, zero(), zero(), float4{g.x as f32 / t, g.y as f32 / t, (g.x + g.w) as f32 / t, (g.y + g.h) as f32 / t}, ctx, 0)
+FLIP ~= false
 textrun(ch int, size real, src const byte[:], x real, base real, c u32, ls real, ctx int) real:
-	run := font::run(ch, size, src)
+	run := font::run(ch, size, src, FLIP)
 	cc := color4(c)
 	by := floor(base * S + 0.5)
 	chars ~= 0; seen ~= 0
@@ -706,7 +707,7 @@ textrun(ch int, size real, src const byte[:], x real, base real, c u32, ls real,
 		color ~= false
 		k := glyphslot(gl.face, gl.id as int, size * S, sub, color)
 		if k >= 0: glyphquad(k, ix, by - floor(gl.y * S + 0.5), cc, color, ctx)
-	run.width + (if ls != 0.0 { ls * countchars(src) } else { 0.0 })
+	run.width + (if ls != 0.0 { ls * layout::countchars(src) } else { 0.0 })
 blend(a u32, b u32, f real) u32:
 	m real[4] ~= [0.0; 4]
 	for q 4: m[q] = (value::chan(a, q) as real) + ((value::chan(b, q) as real) - (value::chan(a, q) as real)) * f + 0.5
@@ -729,7 +730,7 @@ gradrun(ch int, s style::Style, src const byte[:], x real, base real, ctx int) r
 	pos real[32] ~= [0.0; 32]
 	col u32[32] ~= [0; 32]
 	stops(L.at as int, k, len, pos, col)
-	w := font::run(ch, s.fsize, src).width + (if s.ls != 0.0 { s.ls * countchars(src) } else { 0.0 })
+	w := font::run(ch, s.fsize, src, FLIP).width + (if s.ls != 0.0 { s.ls * layout::countchars(src) } else { 0.0 })
 	at ~= floor(x * S) - 3.0
 	while at < (x + w) * S + 3.0:
 		u := (at + 1.5) / S - left; v := if wraps { u - floor(u / lw) as real * lw } else { u }
@@ -741,10 +742,6 @@ gradrun(ch int, s style::Style, src const byte[:], x real, base real, ctx int) r
 		textrun(ch, s.fsize, src, x, base, blend(col[p], col[j], f), s.ls, cliprect(float4{at as f32, ((base - s.fsize * 1.5) * S) as f32, 3.0, (s.fsize * 2.3 * S) as f32}, ctx))
 		at += 3.0
 	w
-countchars(src const byte[:]) int:
-	n ~= 0
-	for c src: if (c & 192) != 128: n += 1
-	n
 unseen(x real, y real, w real, h real, slack real, ctx int) bool:
 	r := bounds(device(x - slack, y - slack, w + slack * 2.0, h + slack * 2.0), CTXS[ctx])
 	c := CTXS[ctx].clip
@@ -775,7 +772,7 @@ textfrag(i int, ox real, oy real, ctx int):
 	if unseen(ox + f.x, oy + f.y, f.w, f.h, s.fsize, ctx): return
 	if s.pe == 0: readable(i, ox + f.x, oy + f.y, ctx)
 	ch := layout::chain(s)
-	x := ox + f.x; base := oy + f.base
+	x := ox + f.x; base := oy + f.base; FLIP = f.rt
 	src := layout::TXT[f.a..f.b]
 	for t s.tshadows..s.tshadows + s.ntshadows:
 		sh := style::SHADOWS[t]
@@ -789,10 +786,10 @@ textfrag(i int, ox real, oy real, ctx int):
 				ddy real := (if q % 2 == 0 { -1.0 } else { 1.0 }) * sh.blur * 0.25
 				textrun(ch, s.fsize, src, x + sh.x + ddx, base + sh.y + ddy, soft, s.ls, ctx)
 	grad := s.tgrad > 0 && (s.tfill == 1 || alpha(s.color) == 0)
-	if s.tfill == 1 && !grad: return
+	if s.tfill == 1 && !grad: FLIP = false; return
 	if grad: STOUT = false
 	w := if grad { gradrun(ch, s, src, x, base, ctx) } else { textrun(ch, s.fsize, src, x, base, s.color, s.ls, ctx) }
-	STOUT = os_kind() == 1
+	STOUT = os_kind() == 1; FLIP = false
 	if s.deco != 0:
 		pos, th := font::underline(ch, s.fsize)
 		thick := max(th, 1.0)

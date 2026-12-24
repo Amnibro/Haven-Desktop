@@ -1,4 +1,5 @@
 namespace thm
+use sec_vault
 use core
 use page
 use view
@@ -373,7 +374,7 @@ wear(s core::Srv&):
 		SHEETS.clear(); page::extra("")
 		if starts_with(t[..], "file:"):
 			page::attr(view::htmlel(), "data-theme", "haven")
-			SHEETS.push(net::http_start("GET", str(s.base[..], "/themes/", escaped(t[5..t.len])[..])[..], "", ""))
+			SHEETS.push(sec_vault::http_open("GET", str(s.base[..], "/themes/", escaped(t[5..t.len])[..])[..], "", ""))
 		else: page::attr(view::htmlel(), "data-theme", t[..])
 	if SHEETS.len == 0 || net::http_pump(SHEETS[0]) == net::HTTP_PENDING: return
 	if SHEETS[0].status == 200: page::extra(SHEETS[0].body[..])
@@ -400,7 +401,7 @@ publish(s core::Srv&, file const byte[:]):
 	AGAIN = clock() + 0.7
 fetch(s core::Srv&):
 	REQ.clear()
-	REQ.push(net::http_start("GET", str(s.base[..], "/api/themes")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	REQ.push(sec_vault::http_open("GET", str(s.base[..], "/api/themes")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
 step(s core::Srv&):
 	wear(s)
 	if !isopen(): return

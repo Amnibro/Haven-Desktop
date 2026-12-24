@@ -4,6 +4,7 @@ namespace app
 use std, codec.wav, os, gfx, ui, json, net.tcp, net.tls, net.http
 
 ```he
+use sec_vault
 use lang
 use core
 use pkr
@@ -290,7 +291,7 @@ sb_step(g Art&, s core::Srv&, open bool):
 		d json::Doc ~= json::Doc{}; root, e := json::parse(g.sbh[0].body[..], d); w ~= core::kids(d, json::member(d, root, "sounds")); g.sbn.clear(); g.sbu.clear(); g.sbv.clear()
 		while w >= 0: g.sbn.push(core::gs(d, w, "name")); g.sbu.push(core::gs(d, w, "url")); g.sbv.push(if json::member(d, w, "volume") >= 0 { core::gi(d, w, "volume") } else { 100 }); w = d.nodes[w].next
 		g.sbh.clear(); g.sbst = 2
-	if open && g.sbst == 0 && s.st == core::S_LIVE: g.sbst = 1; g.sbh.push(net::http_start("GET", str(s.base, "/api/sounds")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
+	if open && g.sbst == 0 && s.st == core::S_LIVE: g.sbst = 1; g.sbh.push(sec_vault::http_open("GET", str(s.base, "/api/sounds")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
 	if g.sbf.len > 0 && net::http_pump(g.sbf[0]) != net::HTTP_PENDING:
 		pcm f32[>..] ~= []; dir := if s.kdir.len > 0 { copy(s.kdir) } else { str("/tmp") }; good := g.sbf[0].status == 200
 		if good: sb_decode(g.sbf[0].body[..], dir[..], pcm)
@@ -323,7 +324,7 @@ sb_step(g Art&, s core::Srv&, open bool):
 		if ck >= 0 && s.chans[ck].nosb: core::note(s, page::tr("media.soundboard_disabled")[..], true); return
 		u := copy(g.sbu[q]); g.sbl = (g.sbv[q] as f32) / 100.0
 		if u.len < 2 || u[0] != '/' || find(u[..], "..") >= 0: return
-		g.sbf.push(net::http_start("GET", str(s.base, u)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
+		g.sbf.push(sec_vault::http_open("GET", str(s.base, u)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
 mmss(t real) byte[>..]: v := max(0, t as int); str(v / 60, ":", if v % 60 < 10 { "0" } else { "" }, v % 60)
 mus_kill(g Art&):
 	if g.mp > 0: proc::kill(g.mp, 9); xc, xo := proc::wait(g.mp, true)
@@ -367,7 +368,7 @@ mus_step(g Art&, s core::Srv&, vol f32):
 	if g.mst == 0 || g.mtid[..] != s.mus.tid[..]:
 		mus_kill(g); yt_kill(g); g.mh.clear(); g.mtid = copy(s.mus.tid); g.mdone = false; g.mend = false; g.msrc.clear(); u := copy(s.mus.url); g.mst = 4; s.rev += 1
 		if g.mout != 0: rtc::a_clear(g.mout)
-		if md::starts(u[..], "/uploads/") && find(u[..], "..") < 0 && find(u[..], "'") < 0: g.mst = 1; g.mh.push(net::http_start("GET", str(s.base, u)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
+		if md::starts(u[..], "/uploads/") && find(u[..], "..") < 0 && find(u[..], "'") < 0: g.mst = 1; g.mh.push(sec_vault::http_open("GET", str(s.base, u)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
 		if g.mst == 4 && mus_site(u[..]):
 			yp, yo, ye := proc::spawn_pipes(["yt-dlp", "-f", "bestaudio", "-g", "--no-playlist", "--", u[..]], "", [])
 			if yp > 0: g.yp = yp; g.yfd = yo; g.yer = ye; g.mst = 2; g.mt0 = clock()
@@ -475,7 +476,7 @@ grab_step(g Art&, s core::Srv&) bool:
 	if GRAB.len == 0 || s.st != core::S_LIVE: return false
 	g.gm.clear(); g.gm.append(GRAB[..]); GRAB.clear(); pu := core::up_path(g.gm[..])
 	if !md::starts(pu[..], "/uploads/") || find(pu[..], "..") >= 0 || find(pu[..], "'") >= 0: g.gm.clear(); return false
-	g.gh.push(net::http_start("GET", str(s.base, pu)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); true
+	g.gh.push(sec_vault::http_open("GET", str(s.base, pu)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); true
 pic_step(g Art&, s core::Srv&) bool:
 	if g.ph.len > 0:
 		if net::http_pump(g.ph[0]) == net::HTTP_PENDING: return false
@@ -485,7 +486,7 @@ pic_step(g Art&, s core::Srv&) bool:
 	if k < 0 || s.st != core::S_LIVE: return false
 	pu := core::up_path(g.pics[k].url[..]); ext := md::starts(pu[..], "http"); u := if !ext { str(s.base, pu) } else if g.mprox { str(s.base, "/api/media-proxy?url=", urlenc(g.pics[k].url[..]), "&mt=", g.mtok) } else { copy(g.pics[k].url) }
 	hd := if ext && !g.mprox { str("") } else { str("Authorization: Bearer ", s.token, "\r\n") }
-	g.pics[k].st = 1; g.pi = k; g.ph.push(net::http_start("GET", u[..], hd[..], "")); true
+	g.pics[k].st = 1; g.pi = k; g.ph.push(sec_vault::http_open("GET", u[..], hd[..], "")); true
 link_of(t const byte[:]) const byte[:]:
 	i := find(t, "https://"); j := if i < 0 { find(t, "http://") } else { i }; e ~= max(j, 0)
 	while j >= 0 && e < t.len && t[e] > 32 && t[e] != ')' && t[e] != '>' && t[e] != '|': e += 1
@@ -529,7 +530,7 @@ cust(g Art&, name const byte[:]) int:
 cust_step(g Art&, s core::Srv&, at int) bool:
 	b byte[>..] ~= []; d json::Doc ~= json::Doc{}
 	if g.ch.len == 0 && (g.cfor == at || s.st != core::S_LIVE): return false
-	if g.ch.len == 0: g.cfor = at; g.ch.push(net::http_start("GET", str(s.base, "/api/emojis")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); return false
+	if g.ch.len == 0: g.cfor = at; g.ch.push(sec_vault::http_open("GET", str(s.base, "/api/emojis")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); return false
 	if net::http_pump(g.ch[0]) == net::HTTP_PENDING: return false
 	b.append(g.ch[0].body[..]); g.ch.clear(); g.cn.clear(); g.cu.clear(); md::names.clear()
 	root, e := json::parse(b[..], d); n ~= if root >= 0 { core::kids(d, json::member(d, root, "emojis")) } else { -1 }
@@ -1205,7 +1206,7 @@ profile(c ui::Context, a App&, g Art&, s core::Srv&, W f32, H f32):
 barh(a App&) f32: n ~= 0; for i a.bl { n += if a.box[i] == '\n' { 1 } else { 0 } } BAR + (min(n, 7 - 1) as f32) * LH
 fetch(q Get&, s core::Srv&, path const byte[:]) bool:
 	if q.st != 0 && q.key[..] == path && q.h.len == 0: return false
-	if q.h.len == 0: q.key.clear(); q.key.append(path); q.body.clear(); q.st = 1; q.h.push(net::http_start("GET", str(s.base, path)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); return false
+	if q.h.len == 0: q.key.clear(); q.key.append(path); q.body.clear(); q.st = 1; q.h.push(sec_vault::http_open("GET", str(s.base, path)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); return false
 	if net::http_pump(q.h[0]) == net::HTTP_PENDING: return false
 	q.body.append(q.h[0].body[..]); q.h.clear(); q.st = 2; true
 urlenc(t const byte[:]) byte[>..]:
@@ -1510,7 +1511,7 @@ prepare():
 	else: make_dir(str(hm, "/.config")[..]); make_dir(str(hm, "/.cache")[..])
 	make_dir(d[..])
 	if os_kind() != 2 && envs("HN_NO_CHMOD").len == 0: proc::capture_simple(["chmod", "700", d[..]], 2000)
-	net::tls_system_roots()
+	net::tls_system_roots(); sec_vault::load_pins(d[..])
 	cd := str(d[..], "/certs"); ls byte[>..] ~= []; pem byte[>..] ~= []
 	if list_dir(cd[..], ls):
 		for nm in split(ls[..], '\n' as byte):

@@ -4,6 +4,7 @@ namespace srvh
 use std, json, os, net.http
 
 ```he
+use sec_vault
 use app
 use core
 use page
@@ -98,7 +99,7 @@ click(a app::App&, n int) bool:
 	true
 step(a app::App&):
 	if Q.len > 0:
-		if net::http_pump(Q[0]) == net::HTTP_PENDING && clock() - QT < 7.0: return
+		if sec_vault::pump(Q[0], QB[..]) == net::HTTP_PENDING && clock() - QT < 7.0: return
 		for i a.srv.len: if a.srv[i].base[..] == QB[..]: take(a.srv[i], Q[0])
 		Q.clear()
 	if clock() < DUE: return
@@ -106,5 +107,5 @@ step(a app::App&):
 	if AT >= a.srv.len: AT = -1; DUE = clock() + 30.0; pair(a); return
 	if a.srv[AT].base.len == 0: return
 	QB = copy(a.srv[AT].base); QT = clock()
-	Q.push(net::http_start("GET", str(QB[..], "/api/health")[..], "", ""))
+	Q.push(sec_vault::http_open("GET", str(QB[..], "/api/health")[..], "", ""))
 ```

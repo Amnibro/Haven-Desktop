@@ -4,6 +4,7 @@ namespace packs
 use std, json, os, net.http
 
 ```he
+use sec_vault
 use core
 use e2e
 use panels
@@ -41,7 +42,7 @@ hd(s core::Srv&) byte[>..]: str("Authorization: Bearer ", s.token[..], "\r\n")
 start_export(s core::Srv&):
 	if ST != 0 || s.token.len == 0: return
 	ITEMS.clear(); Q.clear(); AT = 0; ST = 1
-	Q.push(net::http_start("GET", str(s.base[..], "/api/emojis")[..], hd(s)[..], ""))
+	Q.push(sec_vault::http_open("GET", str(s.base[..], "/api/emojis")[..], hd(s)[..], ""))
 	panels::toast(page::tr("packs.working")[..], "info")
 finish_export(s core::Srv&, dir const byte[:]):
 	ST = 0; em ~= 0; sn ~= 0; o byte[>..] ~= []
@@ -109,7 +110,7 @@ step(s core::Srv&, dir const byte[:]):
 				nm := core::gs(d, k, "name"); u := core::gs(d, k, "url")
 				if nm.len > 0 && u.len > 0: ITEMS.push(Item{name: nm, url: u, snd: false})
 				k = d.nodes[k].next
-		ST = 2; Q.push(net::http_start("GET", str(s.base[..], "/api/sounds")[..], hd(s)[..], "")); return
+		ST = 2; Q.push(sec_vault::http_open("GET", str(s.base[..], "/api/sounds")[..], hd(s)[..], "")); return
 	if ST == 2:
 		if ok:
 			d json::Doc ~= json::Doc{}; r, e := json::parse(body[..], d); k ~= core::kids(d, json::member(d, r, "sounds"))
@@ -119,9 +120,9 @@ step(s core::Srv&, dir const byte[:]):
 				k = d.nodes[k].next
 		ST = 3; AT = 0
 		if ITEMS.len == 0: finish_export(s, dir); return
-		Q.push(net::http_start("GET", str(s.base[..], ITEMS[0].url[..])[..], "", "")); return
+		Q.push(sec_vault::http_open("GET", str(s.base[..], ITEMS[0].url[..])[..], "", "")); return
 	if ok && body.len > 0: ITEMS[AT].data = e2e::b64(body[..]); ITEMS[AT].mime = vfmt::cp(mime_of(ITEMS[AT].url[..], ITEMS[AT].snd))
 	AT += 1
 	if AT >= ITEMS.len: finish_export(s, dir); return
-	Q.push(net::http_start("GET", str(s.base[..], ITEMS[AT].url[..])[..], "", ""))
+	Q.push(sec_vault::http_open("GET", str(s.base[..], ITEMS[AT].url[..])[..], "", ""))
 ```

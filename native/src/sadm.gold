@@ -4,6 +4,7 @@ namespace sadm
 use std, gfx, json, os, net.http, net.tls, net.udp, net.rtc
 
 ```he
+use sec_vault
 use core
 use page
 use rtc
@@ -52,7 +53,7 @@ lone(kind const byte[:]):
 		else: i += 1
 send(s core::Srv&, kind const byte[:], method const byte[:], path const byte[:], body const byte[:] = ""):
 	lone(kind)
-	HK.push(str(kind)); HQ.push(net::http_start(method, str(s.base[..], path)[..], abk::hdr(s, body.len > 0)[..], body))
+	HK.push(str(kind)); HQ.push(sec_vault::http_open(method, str(s.base[..], path)[..], abk::hdr(s, body.len > 0)[..], body))
 box(id const byte[:], html const byte[:]): page::fill(page::el(id), html); panels::display(id, if html.len > 0 { if id == "update-status" { "block" } else { "" } } else { "none" }); dom::DIRTY = 1
 why(st int, body const byte[:]) byte[>..]:
 	d json::Doc ~= json::Doc{}
@@ -117,7 +118,7 @@ upload(s core::Srv&, pw const byte[:], code const byte[:]):
 	SIZE = shell::filesize(BACK[..]); SENT = 0; LEAD = head.len as int; ENDED = false; PHASE = 1; DRAWN = 0.0
 	HOME.clear(); HOME.append(s.base[..])
 	pin := if code.len > 0 { str("X-Haven-Code: ", abk::enc(code)[..], "\r\n") } else { str("") }
-	h ~= net::http_start("POST", str(s.base[..], "/api/admin/restore")[..], str(abk::hdr(s, false)[..], "X-Haven-Password: ", abk::enc(pw)[..], "\r\n", pin[..], "Content-Type: multipart/form-data; boundary=hvn7r\r\n")[..], "")
+	h ~= sec_vault::http_open("POST", str(s.base[..], "/api/admin/restore")[..], str(abk::hdr(s, false)[..], "X-Haven-Password: ", abk::enc(pw)[..], "\r\n", pin[..], "Content-Type: multipart/form-data; boundary=hvn7r\r\n")[..], "")
 	k := find(h.req[..], "Content-Length: 0\r\n")
 	req := if k >= 0 { str(h.req[0..k], "Content-Length: ", LEAD + SIZE + TAIL.len, h.req[k + 17..], head[..]) } else { copy(h.req) }
 	h.req = req

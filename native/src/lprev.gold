@@ -4,6 +4,7 @@ namespace lprev
 use std, json, os
 
 ```he
+use sec_vault
 use core
 use page
 use hv_dom
@@ -310,7 +311,7 @@ step(s core::Srv&):
 		MTT = 0.0
 	if MH.len == 0 && (MTT == 0.0 || clock() - MTT > 1800.0):
 		MTT = clock()
-		MH.push(net::http_start("GET", str(s.base[..], "/api/media-token")[..], abk::hdr(s, false)[..], ""))
+		MH.push(sec_vault::http_open("GET", str(s.base[..], "/api/media-token")[..], abk::hdr(s, false)[..], ""))
 	if MH.len > 0 && net::http_pump(MH[0]) != net::HTTP_PENDING:
 		d json::Doc ~= json::Doc{}
 		root, err := json::parse(MH[0].body[..], d)
@@ -337,7 +338,7 @@ step(s core::Srv&):
 		if k < 0: break
 		ST[k] = 1
 		HI.push(k)
-		HS.push(net::http_start("GET", str(s.base[..], "/api/link-preview?url=", abk::enc(UR[k][..])[..])[..], abk::hdr(s, false)[..], ""))
+		HS.push(sec_vault::http_open("GET", str(s.base[..], "/api/link-preview?url=", abk::enc(UR[k][..])[..])[..], abk::hdr(s, false)[..], ""))
 close() bool:
 	if MENU == 0: return false
 	if page::el("lp-size-menu") != 0: dom::detach(page::el("lp-size-menu"))

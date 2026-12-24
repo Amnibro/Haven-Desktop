@@ -4,6 +4,7 @@ namespace sheet
 use std, os, json, ui, gfx, net.tcp, net.tls, net.http, net.sio
 
 ```he
+use sec_vault
 use lang
 use core
 struct Fld { key byte[>..] = [], label byte[>..] = [], kind int = 0, buf byte[>..] = [], len int = 0, on bool = false, mk byte[>..] = [] }
@@ -113,7 +114,7 @@ go(v View&, s core::Srv&, d json::Doc&, rn int, ai int):
 	if s.st != core::S_LIVE || ev.len == 0: return
 	if sp > 0:
 		body := if tpl.len > 0 { fill(v, s, d, rn, tpl[..], false) } else { str("") }; path := fill(v, s, d, rn, ev[sp + 1..ev.len], true)
-		v.hs.clear(); v.hs.push(net::http_start(ev[0..sp], str(s.base, path)[..], str("Authorization: Bearer ", s.token, "\r\n", if body.len > 0 { "Content-Type: application/json\r\n" } else { "" })[..], body[..])); v.hkind = kind; return
+		v.hs.clear(); v.hs.push(sec_vault::http_open(ev[0..sp], str(s.base, path)[..], str("Authorization: Bearer ", s.token, "\r\n", if body.len > 0 { "Content-Type: application/json\r\n" } else { "" })[..], body[..])); v.hkind = kind; return
 	a := fill(v, s, d, rn, tpl[..], false)
 	if ai < 0 && rp.len > 0: s.want = rp; net::sio_emit(s.ss[0], ev[..], a[..]); return
 	v.ack = net::sio_call(s.ss[0], ev[..], a[..]); v.akind = kind; v.t0 = clock(); v.retry = 0

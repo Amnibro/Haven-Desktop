@@ -4,6 +4,7 @@ namespace adm
 use std, json, net.http
 
 ```he
+use sec_vault
 use core
 use page
 use hv_dom
@@ -146,7 +147,7 @@ locked(s core::Srv&, d json::Doc&, root int):
 	for id ["oidc-enabled", "oidc-create-users", "oidc-issuer-url", "oidc-client-id", "oidc-scopes", "oidc-button-label"]: page::flag(page::el(id), "disabled", !boss)
 	set := sv(d, root, "oidc_enabled")[..] == "1" && sv(d, root, "oidc_issuer_url").len > 0 && sv(d, root, "oidc_client_id").len > 0; key := str(s.base, s.setgen)
 	if !set: page::setstyle(page::el("oidc-secret-warning"), "display", "none"); OQ.clear()
-	if set && OK[..] != key[..]: OK = key; OQ.clear(); OQ.push(net::http_start("GET", str(s.base, "/api/public-config")[..], abk::hdr(s, false)[..], ""))
+	if set && OK[..] != key[..]: OK = key; OQ.clear(); OQ.push(sec_vault::http_open("GET", str(s.base, "/api/public-config")[..], abk::hdr(s, false)[..], ""))
 oidcstep():
 	if OQ.len == 0 || net::http_pump(OQ[0]) == net::HTTP_PENDING: return
 	d json::Doc ~= json::Doc{}; r, e := json::parse(OQ[0].body[..], d)

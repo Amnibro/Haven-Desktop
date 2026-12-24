@@ -35,7 +35,9 @@ main():
 	sheet::open(v, s, "Version", ""); print(if spin(v, s, 4.0, 1) && find(v.raw[..], "version") >= 0 { "PASS" } else { "FAIL" }, " http screen: ", v.raw[0..min(v.raw.len, 60)])
 	for i v.defs.len:
 		if v.defs[i].ctx || v.defs[i].ev.len == 0 || v.defs[i].ev[0] == '!': continue
-		tt := sheet::own(v.defs[i].title[..]); sheet::open(v, s, tt[..], ""); n += 1; got := spin(v, s, 3.0, 1); er := find(v.raw[..], "\"error\":\"") >= 0 && v.raw.len < 300 && find(v.raw[..], "not found") < 0 && find(v.raw[..], "\"mode\"") < 0
+		tt := sheet::own(v.defs[i].title[..]); sheet::open(v, s, tt[..], ""); n += 1; got ~= spin(v, s, 3.0, 1)
+		if !got: spin(v, s, 2.0, 7); sheet::open(v, s, tt[..], ""); got = spin(v, s, 7.0, 1)
+		er := find(v.raw[..], "\"error\":\"") >= 0 && v.raw.len < 300 && find(v.raw[..], "not found") < 0 && find(v.raw[..], "\"mode\"") < 0
 		if got && !er: ok += 1
 		if !got || er: bad.append(tt[..]); bad.append(if got { " (error: " } else { " (no answer" }); bad.append(if got { v.raw[0..min(v.raw.len, 70)] } else { "" }); bad.append("); ")
 	print(if ok == n { "PASS" } else { "FAIL" }, " every screen loads: ", ok, " of ", n); print("NOT LOADED: ", bad[..])

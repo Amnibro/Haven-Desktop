@@ -761,6 +761,7 @@ landing(a app::App&):
 	if evt::BANAT > 0.0 && clock() > evt::BANAT:
 		evt::BANAT = 0.0
 		if a.srv[a.at].base[..] == evt::BANNED[..]: core::call_leave(a.srv[a.at]); core::leave(a.srv[a.at]); SERVER = -1
+LINED ~= 0.0
 land(a app::App&):
 	view::fade()
 	if thn::WANT > 0 && a.srv[a.at].cur[..] == thn::WHERE[..] && a.srv[a.at].msgs.len > 0:
@@ -771,8 +772,13 @@ land(a app::App&):
 	m := if top { page::el("new-messages-divider") } else { view::message(id) }
 	msgs := page::el("messages")
 	if !view::center(msgs, m, top): return
-	page::STUCK = false; a.srv[a.at].goline = false
-	if top: page::cls(page::el("jump-to-bottom"), "visible", true); dom::DIRTY = 1; return
+	page::STUCK = false
+	if top:
+		if LINED == 0.0: LINED = clock(); page::cls(page::el("jump-to-bottom"), "visible", true); dom::DIRTY = 1
+		a.srv[a.at].goline = clock() - LINED < 0.7 && hin::MOVING == 0
+		LINED = if a.srv[a.at].goline { LINED } else { 0.0 }
+		return
+	a.srv[a.at].goline = false
 	view::flash(m)
 	a.srv[a.at].jump = 0
 checked(id const byte[:]) bool: dom::hasattr(page::el(id), "checked")

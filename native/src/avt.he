@@ -1,4 +1,5 @@
 namespace avt
+use sec_vault
 use page
 use hv_dom
 use hv_input
@@ -333,7 +334,7 @@ launch(s core::Srv&):
 		more := if job.len > 2 && job[2].len > 0 { str("avatarColor=", job[2]) } else { str("") }
 		RQ.push(abk::form(s, str("/api/upload-", kind[..])[..], kind[..], data[..], more[..])); return
 	route := if starts_with(kind[..], "remove-") { str("/api/", kind[..]) } else { str("/api/set-", kind[..]) }
-	RQ.push(net::http_start("POST", str(s.base[..], route[..])[..], str("Authorization: Bearer ", s.token[..], "\r\nContent-Type: application/json\r\n")[..], if data.len > 0 { data[..] } else { "{}" }))
+	RQ.push(sec_vault::http_open("POST", str(s.base[..], route[..])[..], str("Authorization: Bearer ", s.token[..], "\r\nContent-Type: application/json\r\n")[..], if data.len > 0 { data[..] } else { "{}" }))
 landed(s core::Srv&, body const byte[:]):
 	job := split(JOBS[0][..], '\t'); kind := str(job[0]); data := str(if job.len > 1 { job[1] } else { "" }); extra := str(if job.len > 2 { job[2] } else { "" })
 	d json::Doc ~= json::Doc{}; root, e := json::parse(body, d); cut := starts_with(kind[..], "remove-"); name := str(if cut { kind[7..kind.len] } else { kind[..] }); pair ~= str(data[..])

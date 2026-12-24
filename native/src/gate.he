@@ -1,4 +1,5 @@
 namespace gate
+use sec_vault
 use app
 use core
 use page
@@ -47,6 +48,7 @@ REQ net::Http[>..] ~= []
 WHAT int[>..] ~= []
 SEEN byte[>..] ~= []
 JOINING ~= false
+WAIT ~= false
 struct Past { url byte[>..] = [], name byte[>..] = [], last int = 0 }
 HIST Past[>..] ~= []
 HDIR byte[>..] ~= []
@@ -204,7 +206,7 @@ sync(a app::App&, loud bool):
 	if s.token.len == 0 || s.wrap.len == 0:
 		if loud: SADD = 0; msg := sumsg(); panels::toast(msg[..], "success")
 		return
-	SYNC.clear(); SYNC.push(net::http_start("GET", str(s.base, "/api/auth/user-servers")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
+	SYNC.clear(); SYNC.push(sec_vault::http_open("GET", str(s.base, "/api/auth/user-servers")[..], str("Authorization: Bearer ", s.token[..], "\r\n")[..], ""))
 	SSTEP = 1; SLOUD = loud; SAT = a.at; SADD = 0; SBASE = copy(s.base); SUSER = s.uid
 merge(a app::App&, body const byte[:]):
 	wrap := copy(a.srv[SAT].wrap); base := copy(a.srv[SAT].base); token := copy(a.srv[SAT].token)
@@ -309,7 +311,7 @@ merge(a app::App&, body const byte[:]):
 	if !ok || !ok2: return
 	all byte[>..] ~= []
 	all.append(salt[..]); all.append(iv[..]); all.append(ct[..])
-	SYNC.clear(); SYNC.push(net::http_start("PUT", str(base[..], "/api/auth/user-servers")[..], str("Authorization: Bearer ", token[..], "\r\nContent-Type: application/json\r\n")[..], str("{\"blob\":\"", e2e::b64(all[..])[..], "\"}")[..]))
+	SYNC.clear(); SYNC.push(sec_vault::http_open("PUT", str(base[..], "/api/auth/user-servers")[..], str("Authorization: Bearer ", token[..], "\r\nContent-Type: application/json\r\n")[..], str("{\"blob\":\"", e2e::b64(all[..])[..], "\"}")[..]))
 	SSTEP = 2
 SADD ~= 0
 sumsg() byte[>..]:
@@ -412,7 +414,7 @@ login(raw const byte[:]):
 	MODE = 2
 	reset()
 	url := neat(raw)
-	URL = copy(url)
+	URL = copy(url); sec_vault::forgive(url[..])
 	device()
 	page::OWN = str(pickcss())
 	page::PLUGINS.clear()
@@ -838,10 +840,7 @@ bind(a app::App&):
 			show("card-host", false)
 			tg := view::classed(page::el("page-choose"), "tagline")
 			if tg != 0: page::text(tg, "Your private, self-hosted communication hub - now on your phone.")
-		if JOINING:
-			panel("page-join")
-			hin::setvalue(page::el("server-url"), URL[..])
-			say("welcome.error.connectionFailed")
+		if JOINING: unreached()
 		return
 	for id ["login-username", "login-password", "admin-recover-code", "reg-username", "reg-password", "reg-confirm", "reg-token", "guest-username", "recover-username", "recover-code", "recover-new-password", "recover-confirm-password", "totp-code", "forced-new-password", "forced-confirm-password", "forced-old-password", "e2e-pass-input", "e2e-pass-confirm"]:
 		if page::el(id) != 0: page::attr(page::el(id), "data-submit", "1")
@@ -893,7 +892,7 @@ apply(k int, body const byte[:]):
 fetched(a app::App&):
 	i ~= 0
 	while i < REQ.len:
-		if net::http_pump(REQ[i]) == net::HTTP_PENDING: i += 1; continue
+		if sec_vault::pump(REQ[i], URL[..]) == net::HTTP_PENDING: i += 1; continue
 		b := copy(REQ[i].body); st := REQ[i].status; w := WHAT[i]
 		remove_at(REQ, i); remove_at(WHAT, i)
 		d json::Doc ~= json::Doc{}; r, e := json::parse(if w >= 4 && w != 7 { b[..] } else { "{}" }, d); em := core::gs(d, r, "error")
@@ -965,7 +964,13 @@ events(a app::App&):
 failed(a app::App&):
 	if MODE != 2 || page::STAGE != -1: return
 	welcome()
-	JOINING = true
+	WAIT = sec_vault::asked(URL[..]) >= 0; JOINING = !WAIT
+trusted(a app::App&, host const byte[:], yes bool):
+	for i a.srv.len: if yes && a.srv[i].st == core::S_OFF && sec_vault::url_host(a.srv[i].base[..])[..] == host: a.srv[i].retry = clock() + 0.5
+	if (MODE != 2 && !(MODE == 1 && WAIT)) || sec_vault::url_host(URL[..])[..] != host: return
+	WAIT = false; u := copy(URL)
+	if yes: login(u[..]) else if MODE == 1: unreached()
+unreached(): panel("page-join"); hin::setvalue(page::el("server-url"), URL[..]); say("welcome.error.connectionFailed")
 af_commit():
 	if app::envs("HN_MOBILE").len == 0: return
 	write_file_atomic(str(app::dir(), "/af-commit")[..], "1")
@@ -1042,7 +1047,7 @@ device():
 	if DEVS[0].base[..] == URL[..]: return
 	DEVS[0].base = copy(URL); DEVS[0].uid = -1; DEVS[0].uid = prefs::last(DEVS[0]); DEVS[0].settings.clear(); DEVS[0].setgen += 1
 ask(k int, how const byte[:], path const byte[:], body const byte[:]):
-	REQ.push(net::http_start(how, (if starts_with(path, "http") { str(path) } else { str(URL[..], path) })[..], if body.len > 0 { "Content-Type: application/json\r\n" } else { "" }, body)); WHAT.push(k)
+	REQ.push(sec_vault::http_open(how, (if starts_with(path, "http") { str(path) } else { str(URL[..], path) })[..], if body.len > 0 { "Content-Type: application/json\r\n" } else { "" }, body)); WHAT.push(k)
 trimmed(id const byte[:]) byte[>..]: str(trim(val(id)[..]))
 slot(a app::App&, mode int):
 	at ~= -1; HOLD = false

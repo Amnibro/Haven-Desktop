@@ -4,6 +4,7 @@ namespace impd
 use std, json, os, net.http
 
 ```he
+use sec_vault
 use core
 use page
 use vmsg
@@ -82,7 +83,7 @@ file(s core::Srv&, path const byte[:]):
 	show("import-dropzone", false); show("import-upload-progress", true)
 	bar(0); page::text(page::el("import-upload-status"), page::t1("settings.admin.import_uploading_file", "name", name)[..])
 	RQ.clear(); RQ.push(abk::form(s, "/api/import/discord/upload", "file", path)); RK = 1; BACK = 0.0
-post(s core::Srv&, kind int, path const byte[:], body const byte[:]): RQ.clear(); RQ.push(net::http_start("POST", str(s.base[..], "/api/import/discord/", path)[..], abk::hdr(s, true)[..], body)); RK = kind
+post(s core::Srv&, kind int, path const byte[:], body const byte[:]): RQ.clear(); RQ.push(sec_vault::http_open("POST", str(s.base[..], "/api/import/discord/", path)[..], abk::hdr(s, true)[..], body)); RK = kind
 connect(s core::Srv&, auth const byte[:], via bool):
 	AUTH = str(auth); VIAF = via
 	busy(if via { "import-ferry-connect-btn" } else { "import-connect-btn" }, true, "⏳")
@@ -320,7 +321,7 @@ step(s core::Srv&):
 		p := vfmt::cp(s.fpick[i][k + 1..s.fpick[i].len]); s.fpick[i].clear()
 		file(s, p[..])
 	if BACK > 0.0 && clock() >= BACK: BACK = 0.0; show("import-dropzone", true); show("import-upload-progress", false); bar(100)
-	if RQ.len == 0 && (RK == 5 || RK == 8) && clock() >= NEXTP: RQ.push(net::http_start("GET", str(s.base[..], "/api/import/discord/", if RK == 5 { "fetch/" } else { "execute/" }, abk::enc(JOB[..])[..])[..], abk::hdr(s, false)[..], ""))
+	if RQ.len == 0 && (RK == 5 || RK == 8) && clock() >= NEXTP: RQ.push(sec_vault::http_open("GET", str(s.base[..], "/api/import/discord/", if RK == 5 { "fetch/" } else { "execute/" }, abk::enc(JOB[..])[..])[..], abk::hdr(s, false)[..], ""))
 	if RQ.len == 0: return
 	if net::http_pump(RQ[0]) == net::HTTP_PENDING:
 		if RK != 1 || RQ[0].req.len == 0: return

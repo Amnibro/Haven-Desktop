@@ -21,6 +21,10 @@ PIN_TOFU ~= false
 PIN_DIR byte[>..] ~= []
 PHOST byte[>..][>..] ~= []
 PPIN byte[>..][>..] ~= []
+PNAME byte[>..][>..] ~= []
+struct Doubt { host byte[>..] = [], pin byte[>..] = [], name byte[>..] = [], prev byte[>..] = [], issuer byte[>..] = [], until int = 0, changed bool = false }
+DOUBT Doubt[>..] ~= []
+NO byte[>..][>..] ~= []
 hx_val(c byte) int: if c >= '0' && c <= '9' { (c - '0') as int } else if c >= 'a' && c <= 'f' { (c - 'a') as int + 10 } else if c >= 'A' && c <= 'F' { (c - 'A') as int + 10 } else { -1 }
 to_hex(b const byte[:]) byte[>..]:
 	o byte[>..] ~= []; d := "0123456789abcdef"
@@ -154,11 +158,11 @@ save_pins():
 	o byte[>..] ~= []; o.push('{')
 	for i PHOST.len:
 		if i > 0: o.push(',')
-		json::format_string(o, PHOST[i][..]); o.push(':'); json::format_string(o, to_hex(PPIN[i][..])[..])
+		json::format_string(o, PHOST[i][..]); o.push(':'); json::format_string(o, str(to_hex(PPIN[i][..]), if PNAME[i].len > 0 { " " } else { "" }, PNAME[i])[..])
 	o.push('}')
 	write_file_atomic(str(PIN_DIR, "/cert_pins.json")[..], o[..])
 load_pins(dir const byte[:]):
-	PIN_DIR = str(dir); PHOST.clear(); PPIN.clear()
+	PIN_DIR = str(dir); PHOST.clear(); PPIN.clear(); PNAME.clear()
 	b byte[>..] ~= []
 	if !read_file(str(dir, "/cert_pins.json")[..], b): return
 	d json::Doc ~= json::Doc{}; root, err := json::parse(b[..], d)
@@ -167,36 +171,81 @@ load_pins(dir const byte[:]):
 	while c >= 0:
 		k := json::key_of(d, c); sv, ok := json::as_string(d, c)
 		if ok && k.len > 0:
-			raw, hok := from_hex(sv)
-			if hok && raw.len == 32: PHOST.push(low_s(k)); PPIN.push(raw)
+			cut := find(sv, " "); raw, hok := from_hex(if cut < 0 { sv } else { sv[0..cut] })
+			if hok && raw.len == 32: PHOST.push(low_s(k)); PPIN.push(raw); PNAME.push(if cut < 0 { str("") } else { str(sv[cut + 1..sv.len]) })
 		c = d.nodes[c].next
+keep(host const byte[:], pin const byte[:], name const byte[:]):
+	k := find_pin_idx(host)
+	if k >= 0: PPIN[k] = str(pin); PNAME[k] = str(name) else: PHOST.push(low_s(host)); PPIN.push(str(pin)); PNAME.push(str(name))
+	save_pins()
+near(host const byte[:]) int:
+	l ~= low_s(trim(host))
+	if l.len > 0 && l[l.len - 1] == '.': l.pop()
+	if starts_with(l[..], "::ffff:"): return near(l[7..l.len])
+	if l[..] == "localhost" || l[..] == "::1" || ends_with(l[..], ".localhost"): return 2
+	a, b, c, d, ok := ipv4_octets(l[..])
+	if ok: return if a == 127 { 2 } else if a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || (a == 169 && b == 254) { 1 } else { 0 }
+	x := if l.len > 4 && l[4] == ':' && l[0] == 'f' && hx_val(l[3]) >= 0 { hx_val(l[2]) } else { -1 }
+	if ends_with(l[..], ".local") || (x >= 8 && x <= 11 && l[1] == 'e') || (x >= 0 && (l[1] == 'c' || l[1] == 'd')) { 1 } else { 0 }
+named(der const byte[:]) byte[>..]:
+	for kind [3, 10, 11]:
+		k := find(der, [6 as byte, 3, 85, 4, kind as! byte][..])
+		if k >= 0 && k + 7 <= der.len && k + 7 + der[k + 6] as int <= der.len: return str(der[k + 7..k + 7 + der[k + 6] as int])
+	str("")
+judge(t net::Tls&, base const byte[:]) int:
+	h := low_s(t.host[..])
+	if find(t.err[..], "certificate rejected") < 0 || t.pin.len != 32 || t.certs.len == 0 || h[..] != url_host(base)[..]: return 0
+	k := find_pin_idx(h[..])
+	if k >= 0 && PPIN[k][..] == t.pin[..]: return 1
+	b byte[>..] ~= []; base64::encode(b, crypto::sha256(t.certs[0].raw)[..]); name := str("sha256/", b)
+	if k < 0 && near(h[..]) == 1: keep(h[..], t.pin[..], name[..]); return 1
+	for i DOUBT.len: if DOUBT[i].host[..] == h[..] && DOUBT[i].pin[..] == t.pin[..]: return 2
+	mark := str(h, " ", to_hex(t.pin[..]))
+	for i NO.len: if NO[i][..] == mark[..]: return 0
+	DOUBT.push(Doubt{host: h, pin: str(t.pin[..]), name: name, prev: if k >= 0 { copy(PNAME[k]) } else { str("") }, issuer: named(t.certs[0].issuer[..]), until: t.certs[0].na, changed: k >= 0})
+	2
+asked(url const byte[:]) int:
+	h := url_host(url)
+	for i DOUBT.len: if DOUBT[i].host[..] == h[..]: return i
+	-1
+settle(yes bool, i int = 0):
+	if i < 0 || i >= DOUBT.len: return
+	if yes: keep(DOUBT[i].host[..], DOUBT[i].pin[..], DOUBT[i].name[..]) else: NO.push(str(DOUBT[i].host, " ", to_hex(DOUBT[i].pin[..])))
+	remove_at(DOUBT, i)
+forgive(url const byte[:]):
+	lead := str(url_host(url), " "); i ~= 0
+	while i < NO.len: if starts_with(NO[i][..], lead[..]) { remove_at(NO, i) } else { i += 1 }
+pump(h net::Http&, base const byte[:]) int:
+	r := net::http_pump(h)
+	if r != net::HTTP_ERR || judge(h.c, base) != 1: return r
+	u, ok := net::url_parse(base); n ~= net::Http{req: copy(h.req), nobody: h.nobody}
+	n.c = net::stream_open(u.secure, u.host, u.port, "http/1.1"); apply_pin(n.c); h = n
+	net::HTTP_PENDING
 note_pin(url const byte[:], spki const byte[:]) bool:
 	if !PIN_TOFU || spki.len != 32: return true
 	u, ok := net::url_parse(url)
 	if !ok || !u.secure: return true
 	h := low_s(u.host[..]); k := find_pin_idx(h[..])
 	if k >= 0: return crypto::ct_eq(PPIN[k][..], spki)
-	PHOST.push(h); p byte[>..] ~= []; p.append(spki); PPIN.push(p)
-	save_pins(); true
+	keep(h[..], spki, ""); true
 set_pin_hex(url const byte[:], hex const byte[:]) bool:
 	h := url_host(url); raw, ok := from_hex(trim(hex))
 	if h.len == 0 || !ok || raw.len != 32: return false
-	k := find_pin_idx(h[..])
-	if k >= 0: PPIN[k] = raw
-	else: PHOST.push(h); PPIN.push(raw)
-	save_pins(); true
+	keep(h[..], raw[..], ""); true
 clear_pin(url const byte[:]) bool:
 	h := url_host(url); k := find_pin_idx(h[..])
 	if k < 0: return false
-	remove_at(PHOST, k); remove_at(PPIN, k); save_pins(); true
+	remove_at(PHOST, k); remove_at(PPIN, k); remove_at(PNAME, k); save_pins(); true
 pin_label(url const byte[:]) byte[>..]:
 	if !PIN_TOFU: return str("Off")
 	hx := pin_hex_for(url)
 	if hx.len >= 12 { str("Pinned (sha256:", hx[0..12], "…)") } else { str("TOFU armed (pins on HTTPS)") }
 apply_pin(t net::Tls&):
-	if t.plain || t.want.len > 0 || t.host.len == 0: return
-	p := pin_for(t.host[..])
-	if p.len == 32: t.want = p
+	if t.plain || t.want.len > 0 || t.trust.len > 0 || t.insecure || t.host.len == 0: return
+	k := find_pin_idx(t.host[..])
+	if PIN_TOFU && k >= 0: t.want = copy(PPIN[k]); return
+	t.insecure = near(t.host[..]) == 2
+	if k >= 0: t.trust = copy(PPIN[k])
 http_open(method const byte[:], url const byte[:], headers const byte[:], body const byte[:]) net::Http:
 	if STRICT_HTTPS && !url_allowed(url):
 		h ~= net::Http{}; h.st = -1; h.err = str("HTTPS required for remote servers (HTTP is LAN-only)"); return h

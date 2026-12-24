@@ -58,6 +58,7 @@ extern "libharfbuzz.so.0" {
 	hb_buffer_reset(b uint);
 	hb_buffer_add_utf8(b uint, text uint, len i32, offset u32, itemlen i32);
 	hb_buffer_guess_segment_properties(b uint);
+	hb_buffer_set_direction(b uint, way i32);
 	hb_shape(f uint, b uint, features uint, n u32);
 	hb_buffer_get_glyph_infos(b uint, len uint) uint;
 	hb_buffer_get_glyph_positions(b uint, len uint) uint;
@@ -620,11 +621,32 @@ pick(ch int, cp int, presentation bool) int:
 	if fb < 0: fb = fallback(cp, C.weight, C.italic)
 	if fb >= 0: return fb
 	CFACES[C.at]
-group(f int, s const byte[:], a int, b int, size real, x real&):
+class(cp int) int:
+	if cp < 128: return if cp >= '0' && cp <= '9' { 3 } else if (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') { 1 } else if cp == '#' || cp == '$' || cp == '%' { 5 } else if cp == '+' || cp == '-' { 6 } else if cp == ',' || cp == '.' || cp == '/' || cp == ':' { 7 } else if cp == '(' || cp == ')' || cp == '[' || cp == ']' || cp == '{' || cp == '}' { 9 } else { 0 }
+	if (cp >= 0x300 && cp <= 0x36F) || (cp >= 0x591 && cp <= 0x5C7 && cp != 0x5BE && cp != 0x5C0 && cp != 0x5C3 && cp != 0x5C6) || (cp >= 0x610 && cp <= 0x61A) || (cp >= 0x64B && cp <= 0x65F) || cp == 0x670 || (cp >= 0x6D6 && cp <= 0x6E4 && cp != 0x6DD && cp != 0x6DE) || cp == 0x200D || (cp >= 0xFE00 && cp <= 0xFE0F): return 10
+	if cp >= 0x6F0 && cp <= 0x6F9: return 3
+	if (cp >= 0x660 && cp <= 0x669) || cp == 0x66B || cp == 0x66C: return 8
+	if (cp >= 0xA2 && cp <= 0xA5) || cp == 0xB0 || cp == 0xB1 || cp == 0x609 || cp == 0x60A || cp == 0x66A || (cp >= 0x2030 && cp <= 0x2034) || (cp >= 0x20A0 && cp <= 0x20CF): return 5
+	if cp == 0x2212: return 6
+	if cp == 0xA0 || cp == 0x60C || cp == 0x202F: return 7
+	if (cp >= 0x600 && cp <= 0x7BF) || (cp >= 0x860 && cp <= 0x8FF) || (cp >= 0xFB50 && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFE): return 4
+	if (cp >= 0x590 && cp <= 0x85F) || (cp >= 0xFB1D && cp <= 0xFB4F) || cp == 0x200F: return 2
+	if (cp >= 0xC0 && cp < 0x2000 && cp != 0xD7 && cp != 0xF7) || cp == 0x200E || (cp >= 0x2C00 && cp < 0x2E00) || (cp >= 0x3041 && cp < 0xFE00) || (cp >= 0xFF21 && cp < 0xFFF0) { 1 } else { 0 }
+script(s const byte[:]) int:
+	i ~= 0; digits ~= 0
+	while i < s.len:
+		n ~= 1
+		c := class(utf(s, i, n))
+		if c == 1: return 1
+		if c == 2 || c == 4: return 2
+		digits = if c == 3 || c == 8 { 3 } else { digits }; i += n
+	digits
+group(f int, s const byte[:], a int, b int, size real, x real&, rt bool):
 	F := FACES[f]
 	hb_buffer_reset(BUF)
 	hb_buffer_add_utf8(BUF, ffi::ptr(s), s.len as i32, a as u32, (b - a) as i32)
 	hb_buffer_guess_segment_properties(BUF)
+	if rt: hb_buffer_set_direction(BUF, 5 as i32)
 	hb_shape(F.hb, BUF, 0, 0)
 	cnt byte[8] ~= [0; 8]
 	infos := hb_buffer_get_glyph_infos(BUF, ffi::ptr(cnt[..]))
@@ -643,8 +665,8 @@ group(f int, s const byte[:], a int, b int, size real, x real&):
 		yo := le(pb[..], i * 20 + 12, 4) * k
 		GL.push(Glyph{f as i32, gid as u32, (x + xo) as f32, (-yo) as f32, adv as f32, cluster as i32})
 		x += adv
-shape(ch int, size real, s const byte[:]) Run:
-	at := GL.len
+shape(ch int, size real, s const byte[:], rt bool) Run:
+	at := GL.len; back := rt || script(s) == 2; gs dom::Sp[>..] ~= []; fs int[>..] ~= []
 	x ~= 0.0
 	i ~= 0; start ~= 0; cur ~= -1
 	while i < s.len:
@@ -657,23 +679,24 @@ shape(ch int, size real, s const byte[:]) Run:
 			f = pick(ch, cp, next == 0xFE0F || next == 0x20E3 || emojiish(cp))
 		else if cp != 0x200D && !has(cur, cp) && cp != 0xFE0F: f = pick(ch, cp, false)
 		if f != cur && cur >= 0:
-			group(sized(cur, size), s, start, i, size, x)
+			gs.push(dom::Sp{start as i32, i as i32}); fs.push(cur)
 			start = i
 		cur = f
 		i += n
-	if cur >= 0: group(sized(cur, size), s, start, s.len, size, x)
+	if cur >= 0: gs.push(dom::Sp{start as i32, s.len as i32}); fs.push(cur)
+	for k gs.len: q := if back { gs.len - 1 - k } else { k }; group(sized(fs[q], size), s, gs[q].a as int, gs[q].n as int, size, x, back)
 	R ~= Run{at as i32, (GL.len - at) as i32, x as f32, 0.0, 0.0}; last ~= -1
 	for g at..GL.len:
 		w := GL[g].face as int
 		if w != last: last = w; R.up = max(R.up, (rise(w, size) + floor(slack(w, size) / 2.0)) as f32); R.down = max(R.down, (drop(w, size) + slack(w, size) - floor(slack(w, size) / 2.0)) as f32)
 	R
-run(ch int, size real, s const byte[:]) Run:
+run(ch int, size real, s const byte[:], rt bool = false) Run:
 	if s.len == 0: return Run{0, 0, 0.0, 0.0, 0.0}
-	h := (hash(s) as int) ^ (ch * 1000003) ^ ((round(size * 64.0) as int) << 32)
+	h := (hash(s) as int) ^ (ch * 1000003) ^ ((round(size * 64.0) as int) << 32) ^ (if rt { 7777777 } else { 0 })
 	got := CACHE.get(h, -1 as i32)
 	if got >= 0 && KEYB[RKEYS[got].a..RKEYS[got].a + RKEYS[got].n] == s: return RUNS[got]
 	if GL.len > 400000: flush()
-	r := shape(ch, size, s)
+	r := shape(ch, size, s, rt)
 	k := KEYB.len
 	KEYB.append(s)
 	id := RUNS.len

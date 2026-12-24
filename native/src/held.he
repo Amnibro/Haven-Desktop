@@ -1,4 +1,5 @@
 namespace held
+use sec_vault
 use core
 use vfmt
 use json
@@ -24,7 +25,7 @@ step(s core::Srv&):
 		URLS.push(copy(u))
 		if starts_with(u[..], "/api/ferry/emote/"): again(s); continue
 		if OFF || !starts_with(u[..], "/uploads/"): continue
-		RQ.push(URLS.len - 1); REQ.push(net::http_start("GET", str(s.base, "/api/upload-status?path=", code(u[9..u.len])[..])[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
+		RQ.push(URLS.len - 1); REQ.push(sec_vault::http_open("GET", str(s.base, "/api/upload-status?path=", code(u[9..u.len])[..])[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
 	i ~= 0
 	while i < REQ.len:
 		if net::http_pump(REQ[i]) == net::HTTP_PENDING: i += 1; continue

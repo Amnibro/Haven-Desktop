@@ -4,6 +4,7 @@ namespace roles
 use std, json, os, gfx, net.http, gfx.codec_png
 
 ```he
+use sec_vault
 use core
 use page
 use rac
@@ -658,7 +659,7 @@ step(s core::Srv&):
 				bd byte[>..] ~= []
 				bd.append("--hvn7r\r\nContent-Disposition: form-data; name=\"icon\"; filename=\"role-icon.png\"\r\nContent-Type: image/png\r\n\r\n")
 				bd.append(f[..]); bd.append("\r\n--hvn7r--\r\n")
-				IRQ.clear(); IRQ.push(net::http_start("POST", str(s.base, "/api/upload-role-icon")[..], str("Authorization: Bearer ", s.token, "\r\nContent-Type: multipart/form-data; boundary=hvn7r\r\n")[..], bd[..]))
+				IRQ.clear(); IRQ.push(sec_vault::http_open("POST", str(s.base, "/api/upload-role-icon")[..], str("Authorization: Bearer ", s.token, "\r\nContent-Type: multipart/form-data; boundary=hvn7r\r\n")[..], bd[..]))
 			else: toast(page::tr("settings.admin.role_form.icon_too_large")[..], "error")
 	if IRQ.len > 0 && net::http_pump(IRQ[0]) != net::HTTP_PENDING:
 		d json::Doc ~= json::Doc{}; r := cty::parse(IRQ[0].body, d); pt := core::gs(d, r, "path"); er := core::gs(d, r, "error"); IRQ.clear()

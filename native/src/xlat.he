@@ -1,9 +1,12 @@
 namespace xlat
+use sec_vault
 use core
 use hv_dom
 use vfmt
 use look
 use prefs
+use json
+use os
 use json
 use os
 BASE byte[>..] ~= []
@@ -157,12 +160,12 @@ step(s core::Srv&, app_lang const byte[:]):
 	tl := target(s, app_lang)
 	if BASE[..] != s.base[..] || OWNER != s.uid:
 		reset(); OWNER = s.uid; BASE = str(s.base[..]); LANG = str(tl[..]); CUR = str(s.cur[..])
-		STH.push(net::http_start("GET", str(s.base[..], "/api/translate/status")[..], hdr(s, false)[..], ""))
+		STH.push(sec_vault::http_open("GET", str(s.base[..], "/api/translate/status")[..], hdr(s, false)[..], ""))
 		return
 	if STH.len > 0 && net::http_pump(STH[0]) != net::HTTP_PENDING: parse_status()
 	if REQ.len > 0 && net::http_pump(REQ[0]) != net::HTTP_PENDING: parse_batch(s)
 	if ON == -1 && STH.len == 0:
-		STH.push(net::http_start("GET", str(s.base[..], "/api/translate/status")[..], hdr(s, false)[..], ""))
+		STH.push(sec_vault::http_open("GET", str(s.base[..], "/api/translate/status")[..], hdr(s, false)[..], ""))
 		return
 	if ON != 1: return
 	if LANG[..] != tl[..]: LANG = str(tl[..]); clear_chan(); s.rev += 1
@@ -200,7 +203,7 @@ step(s core::Srv&, app_lang const byte[:]):
 	body.append(",\"messageIds\":[")
 	body.append(ids[..])
 	body.append("]}")
-	REQ.push(net::http_start("POST", str(s.base[..], "/api/translate/messages")[..], hdr(s, true)[..], body[..]))
+	REQ.push(sec_vault::http_open("POST", str(s.base[..], "/api/translate/messages")[..], hdr(s, true)[..], body[..]))
 lname(code const byte[:], viewer const byte[:]) const byte[:]:
 	pt := viewer == "pt"
 	if code == "en": if pt { "inglês" } else { "English" }

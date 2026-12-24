@@ -29,6 +29,9 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - **Server management.** Added personas, user groups, badges, bot accounts, webhooks, Discord bridge and import, channel permissions, member defaults, server updates, restore, templates, the setup wizard and layout editing.
 - **Member administration.** Clean up many accounts at once with filters, a preview and a confirmation. Handing the server to someone else asks for an authenticator code when you sign in through SSO, and shows why a transfer was refused.
 - **Suggestion lists.** Fields that offer known servers, tags or members now show them while you type.
+- **Servers with their own certificate.** A server with a self-made certificate opens. The first certificate on your local network is remembered. For any other server, or when a certificate changes, Haven shows its fingerprint, issuer and expiry date and asks before it connects.
+- **Arabic, Hebrew and mixed text.** Words run right to left with numbers, links and mentions in the right place. Messages, the message box, the caret and selection follow the reading direction.
+- **Times stay current.** The status bar clock ticks, relative times count up and Today turns into Yesterday at midnight.
 - **Server sync.** Syncing the server list spins its button and reports the result.
 - **Text on the Mac.** Letters, emoji and line heights match the web client on macOS. The system font uses Apple's own size and spacing rules, Chinese, Japanese, Arabic, Hebrew, Thai and Hindi use the system's matching fonts, and light text is as bold as in the browser.
 - Lines with symbols from another font are as tall as in the browser on every system. Themes that ask for Helvetica, Times or Courier get the same stand-in font as in the browser.

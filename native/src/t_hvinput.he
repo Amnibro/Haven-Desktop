@@ -4,6 +4,8 @@ use hv_css
 use hv_style
 use hv_layout
 use hv_ua
+use gfx
+use os
 BAD ~= 0
 check(name const byte[:], ok bool):
 	if !ok: BAD += 1
@@ -16,6 +18,16 @@ key(name const byte[:], root int):
 	e ~= gfx::Event{..}
 	e.kind = gfx::EVENT_KEY; e.scancode = gfx::scancode_of(name) as i32; e.down = true
 	hin::feed(e, root)
+seen(n int, t const byte[:], root int) byte[>..]:
+	dom::inner(n, str("<p style=\"unicode-bidi:plaintext\">", t, "</p>")[..]); style::restyle(root); layout::run(root, 800.0, 600.0)
+	o byte[>..] ~= []; left ~= -1.0e18; p := layout::boxof(dom::NODES[n].first as int); let B .= layout::BOXES[p]
+	for step B.fc:
+		best ~= -1
+		for k B.fa..B.fa + B.fc: if layout::FR[k].kind == 1 && layout::FR[k].x > left && (best < 0 || layout::FR[k].x < layout::FR[best].x): best = k
+		if best < 0: break
+		f := layout::FR[best]; left = f.x as real
+		if f.b > f.a: o.append(str(if f.rt { "<" } else { "" }, layout::TXT[f.a..f.b], "|")[..])
+	o
 main():
 	root := dom::document("<html><body><div id=\"d\"><span>old</span><b>older</b></div><textarea id=\"t\" data-submit=\"1\"></textarea><div id=\"roll\" style=\"overflow:auto;width:120px;height:120px\"><div id=\"item\" style=\"height:800px;width:800px\"></div></div></body></html>")
 	ua::load()
@@ -104,6 +116,13 @@ main():
 	check("shift narrows the selection", hin::ANCHOR == 0 && hin::CARET == 3)
 	hin::keyed("Right", false, false, root)
 	check("arrow collapses the selection", hin::ANCHOR == 3 && hin::CARET == 3)
+	hin::setvalue(fresh, "שלום"); layout::run(root, 800.0, 600.0); hin::keyed("Home", false, false, root); hin::keyed("Left", false, false, root)
+	check(str("Left moves forward through right-to-left text, caret ", hin::CARET, " focus ", hin::FOCUSED == fresh)[..], hin::CARET == 2)
+	hin::keyed("Right", false, false, root)
+	check("Right moves back through right-to-left text", hin::CARET == 0)
+	for w in ["שלום (בדיקה 123) מה?|<מה?|< |<)|123|< |<(בדיקה|< |<שלום|", "مرحبا @amber 45.5% تم|<تم|< |amber| |45.5%|<@|< |<مرحبا|", "تم 45.5%|<%|45.5|< |<تم|", "Say שלום, ok (3)|Say| |<שלום|,| |ok| |(3)|", "a b|a| |b|", "שלום (abc) def|def|< |<)|abc|<(|< |<שלום|"]:
+		k := find(w, "|"); got := seen(d, w[..k], root)
+		check(str("reading order of ", w[..k], if got[..] == w[k + 1..w.len] { "" } else { str(" gave ", got) })[..], got[..] == w[k + 1..w.len])
 	hin::caret(); hin::reveal(); hin::blink(); hin::leave(); hin::scrollend(0, 0.0)
 	for e gfx::events(): hin::feed(e, 0)
 	css::reset()

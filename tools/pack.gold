@@ -14,30 +14,38 @@ opt(k const byte[:], d const byte[:]) byte[>..]:
 sh(c const byte[:]) bool:
 	write_stdout(str("+ ", c, "\n")[..])
 	run_command(c) == 0
+stage(st const byte[:], from const byte[:], at const byte[:]) bool: sh(str("mkdir -p ", q(str(st, at)[..]), "/lib && cp ", q(from), "/haven-desktop ", q(str(st, at)[..]), "/ && cp -r res ", q(str(st, at)[..]), "/ && cp -L ", q(from), "/lib/libSDL3.so.0 ", q(str(st, at)[..]), "/lib/")[..])
+card(st const byte[:], at const byte[:]) bool:
+	o byte[>..] ~= []; o.append(str("install -Dm644 flatpak/com.haven.desktop.desktop ", q(str(st, at, "/applications/com.haven.desktop.desktop")[..]), " && install -Dm644 flatpak/com.haven.desktop.metainfo.xml ", q(str(st, at, "/metainfo/com.haven.desktop.metainfo.xml")[..]), " && install -Dm644 assets/icon.svg ", q(str(st, at, "/icons/hicolor/scalable/apps/com.haven.desktop.svg")[..]))[..])
+	for n in ["32", "64", "128", "256", "512"]: o.append(str(" && install -Dm644 assets/icon", if n == "512" { "" } else { "-" }, if n == "512" { "" } else { n }, ".png ", q(str(st, at, "/icons/hicolor/", n, "x", n, "/apps/com.haven.desktop.png")[..]))[..])
+	sh(o[..])
+deb(st const byte[:], from const byte[:], out const byte[:], ver const byte[:], arch const byte[:]) bool:
+	ok ~= stage(st, from, "/data/usr/lib/haven-desktop") && card(st, "/data/usr/share") && sh(str("mkdir -p ", q(str(st, "/data/usr/bin")[..]), " ", q(str(st, "/control")[..]), " && du -sk ", q(str(st, "/data")[..]), " | cut -f1 > ", q(str(st, "/size")[..]))[..])
+	kb byte[>..] ~= []; run := str(st, "/data/usr/bin/haven-desktop")
+	ok = ok && read_file(str(st, "/size")[..], kb) && write_file(run[..], "#!/bin/sh\nexport LD_LIBRARY_PATH=\"/usr/lib/haven-desktop/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\nexec /usr/lib/haven-desktop/haven-desktop \"$@\"\n") && make_exec(run[..]) && write_file(str(st, "/debian-binary")[..], "2.0\n")
+	ok = ok && write_file(str(st, "/control/control")[..], str("Package: haven\nVersion: ", ver, "\nArchitecture: ", arch, "\nMaintainer: Amni-Scient <support@amni-scient.com>\nInstalled-Size: ", trim(kb[..]), "\nProvides: haven-desktop\nReplaces: haven-desktop\nConflicts: haven-desktop\nDepends: libc6 (>= 2.34), libfreetype6, libharfbuzz0b, libfontconfig1\nRecommends: libopus0, libspeexdsp1, libvpx9 | libvpx7 | libvpx12\nSection: net\nPriority: optional\nHomepage: https://amni-scient.com/amni-haven.html\nDescription: Haven Desktop (native Helium client)\n Pure native Helium + SDL3 Vulkan desktop client for Haven private chat.\n Zero Chromium, zero WebKitGTK, zero Tauri.\n")[..])
+	ok && sh(str("cd ", q(st), " && W=$OLDPWD && for t in 'control z gz' 'data J xz'; do set -- $t; tar --format=gnu --sort=name --owner=0 --group=0 --numeric-owner -c${2}f $1.tar.$3 -C $1 . || exit 1; done && F=$(cd \"$W\" && realpath -m ", q(out), ") && rm -f \"$F\" && ar rcD \"$F\" debian-binary control.tar.gz data.tar.xz")[..])
+image(st const byte[:], from const byte[:], out const byte[:], runtime const byte[:]) bool:
+	run := str(st, "/AppRun")
+	stage(st, from, "/usr/lib/haven-desktop") && sh(str("mkdir -p ", q(str(st, "/usr/bin")[..]), " && ln -s ../lib/haven-desktop/haven-desktop ", q(str(st, "/usr/bin/haven-desktop")[..]), " && cp flatpak/com.haven.desktop.desktop ", q(st), "/ && cp assets/icon-256.png ", q(st), "/com.haven.desktop.png && ln -s com.haven.desktop.png ", q(st), "/.DirIcon")[..]) && write_file(run[..], "#!/bin/sh\nH=\"$(dirname \"$(readlink -f \"$0\")\")\"\nexport LD_LIBRARY_PATH=\"$H/usr/lib/haven-desktop/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\nexec \"$H/usr/lib/haven-desktop/haven-desktop\" \"$@\"\n") && make_exec(run[..]) && sh(str("mksquashfs ", q(st), " ", q(out), ".sq -root-owned -noappend -comp zstd -quiet -no-progress && cat ", q(runtime), " ", q(out), ".sq > ", q(out), " && rm -f ", q(out), ".sq && chmod 755 ", q(out))[..])
 main() int:
-	src byte[>..] ~= []
-	if !read_file("native/src/haven.gold", src) || !file_exists("haven-desktop") { write_stderr("run pack from a built haven-desktop checkout\n"); return 1 }
-	k := find(src[..], "haven-desktop ", 0) + 14
-	ver := src[k..find(src[..], "\\n", k)]
-	up := opt("update", "?").len > 0
-	out := opt("out", "dist")
-	base := opt("base", "https://github.com/Amnibro/Haven-Desktop/releases/latest/download")
-	key := opt("key", "")
-	name := str("haven-desktop-", ver, "-linux-x86_64", if up { "-update" } else { "" })
-	st := str(out, "/", name)
-	tgz := str(st, ".tar.gz")
-	ok ~= sh(str("rm -rf ", q(st[..]), " && mkdir -p ", q(st[..]), " && cp -r haven-desktop res ", q(st[..]), "/")[..]) && write_file(str(st, "/bundle")[..], "linux-x86_64-helium\n")
-	if !up && file_exists("lib/libSDL3.so.0") { ok = ok && sh(str("mkdir -p ", q(st[..]), "/lib && cp -L lib/libSDL3.so.0 ", q(st[..]), "/lib/")[..]) }
-	ok = ok && sh(str("tar --format=gnu --owner=0 --group=0 --numeric-owner -czf ", q(tgz[..]), " -C ", q(st[..]), " . && rm -rf ", q(st[..]))[..])
+	src byte[>..] ~= []; up := opt("update", "?").len > 0; kind := opt("kind", if up { "update" } else { "tar" }); from := opt("from", "."); arch := opt("arch", "x86_64")
+	if !read_file("native/src/dtop.gold", src) || !file_exists(str(from, if kind[..] == "zip" { "/Haven.exe" } else if kind[..] == "app" { "/Haven.app/Contents/Info.plist" } else { "/haven-desktop" })[..]): write_stderr("run pack from a haven-desktop checkout and point from= at a built program\n"); return 1
+	k := find(src[..], "VERSION := \"", 0) + 12; ver := src[k..find(src[..], "\"", k)]; out := opt("out", "dist"); base := opt("base", "https://github.com/Amnibro/Haven-Desktop/releases/latest/download"); key := opt("key", ""); chip := if arch[..] == "aarch64" { "arm64" } else { "amd64" }
+	name := if kind[..] == "deb" { str("Haven_", ver, "_", chip, ".deb") } else if kind[..] == "appimage" { str("Haven_", ver, "_", chip, ".AppImage") } else if kind[..] == "zip" { str("Haven-Desktop-x64.zip") } else if kind[..] == "app" { str("Haven.app.tar.gz") } else { str("haven-desktop-", ver, "-linux-", arch, if kind[..] == "update" { "-update.tar.gz" } else { ".tar.gz" }) }
+	file := str(out, "/", name); st := str(file, ".d"); tar := "tar --format=gnu --sort=name --owner=0 --group=0 --numeric-owner -czf "
+	ok ~= sh(str("rm -rf ", q(st[..]), " && mkdir -p ", q(st[..]))[..])
+	if ok && kind[..] == "deb": ok = deb(st[..], from[..], file[..], ver, chip)
+	else if ok && kind[..] == "appimage": ok = image(st[..], from[..], file[..], opt("runtime", "")[..])
+	else if ok && kind[..] == "zip": ok = sh(str("cp ", q(from[..]), "/Haven.exe ", q(st[..]), "/ && cp -r res ", q(st[..]), "/ && rm -f ", q(file[..]), " && (Z=$(realpath -m ", q(file[..]), ") && cd ", q(st[..]), " && zip -q -9 -X -r \"$Z\" .)")[..])
+	else if ok && kind[..] == "app": ok = sh(str(tar, q(file[..]), " -C ", q(from[..]), " Haven.app")[..])
+	else if ok: ok = stage(st[..], from[..], "") && (kind[..] != "update" || sh(str("rm -r ", q(st[..]), "/lib")[..])) && write_file(str(st, "/bundle")[..], str("linux-", arch, "-helium\n")[..]) && sh(str(tar, q(file[..]), " -C ", q(st[..]), " .")[..])
+	ok = ok && sh(str("rm -rf ", q(st[..]))[..])
 	sig byte[>..] ~= []
 	if ok && key.len > 0:
-		ms := str(tgz, ".minisig")
-		raw byte[>..] ~= []
-		ok = sh(str("minisign -S -s ", q(key[..]), " -m ", q(tgz[..]), " -x ", q(ms[..]), " -t ", q(str("haven-desktop ", ver)[..]))[..]) && read_file(ms[..], raw)
-		if ok { base64::encode(sig, raw[..]); write_file(str(tgz, ".sig")[..], sig[..]); delete_file(ms[..]) }
-	if !ok { write_stderr("pack failed\n"); return 1 }
-	if sig.len == 0 { write_stdout(str(tgz, " is not signed; pass key=<minisign secret key>\n")[..]); return 0 }
-	write_file(str(out, "/latest.json")[..], str("{\"version\":\"", ver, "\",\"notes\":\"\",\"platforms\":{\"linux-x86_64-helium\":{\"signature\":\"", trim(sig[..]), "\",\"url\":\"", base, "/", name, ".tar.gz\"}}}\n")[..])
-	write_stdout(str("packed ", tgz, " and ", out, "/latest.json\n")[..])
-	0
+		ms := str(file, ".minisig"); raw byte[>..] ~= []
+		ok = sh(str("minisign -S -s ", q(key[..]), " -m ", q(file[..]), " -x ", q(ms[..]), " -t ", q(str("haven-desktop ", ver)[..]))[..]) && read_file(ms[..], raw)
+		if ok: base64::encode(sig, raw[..]); write_file(str(file, ".sig")[..], sig[..]); delete_file(ms[..])
+	if !ok: write_stderr("pack failed\n"); return 1
+	write_stdout(str("packed ", file, if sig.len == 0 { " without a signature; pass key=<minisign secret key>\n" } else { "\n" })[..]); 0
 ```

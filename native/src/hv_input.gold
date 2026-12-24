@@ -28,7 +28,7 @@ CHANGE := 4
 SUBMIT := 5
 BLUR := 7
 struct Ev { kind int = 0, node int = 0, x f32 = 0.0, y f32 = 0.0 }
-struct Piece { a int = 0, b int = 0, x f32 = 0.0, y f32 = 0.0, w f32 = 0.0, h f32 = 0.0 }
+struct Piece { a int = 0, b int = 0, x f32 = 0.0, y f32 = 0.0, w f32 = 0.0, h f32 = 0.0, rt bool = false }
 OUT Ev[>..] ~= []
 SC ~= 1.0
 HOT ~= 0
@@ -457,7 +457,8 @@ pieces(vb int, shown const byte[:], out Piece[>..]&):
 		s := layout::TXT[f.a..f.b]
 		at := find(shown[pos..shown.len], s)
 		if at < 0: continue
-		out.push(Piece{pos + at, pos + at + s.len, f.x, f.y, f.w, f.h}); pos += at + s.len
+		out.push(Piece{pos + at, pos + at + s.len, f.x, f.y, f.w, f.h, f.rt}); pos += at + s.len
+course(vb int, shown const byte[:]) int: if layout::st(vb).bidi != 0 { font::script(shown) } else { 1 }
 fieldfont(vb int) int, real, real, real:
 	let s .= layout::st(vb)
 	ch := layout::chain(s)
@@ -470,7 +471,8 @@ spot(vb int, shown const byte[:], ps Piece[:], j int) real, real:
 	top := if ps.len > 0 { ps[0].y as real } else { (B.pt + B.bt) as real }
 	at ~= -1
 	for i ps.len: if ps[i].a <= j && j <= ps[i].b: at = i
-	if at >= 0: return (ps[at].x as real) + font::width(ch, size, shown[ps[at].a..j]), ps[at].y as real
+	way := course(vb, shown)
+	if at >= 0: return (ps[at].x as real) + layout::within(ch, size, shown[ps[at].a..ps[at].b], j - ps[at].a, ps[at].rt), ps[at].y as real
 	last ~= -1
 	for i ps.len: if ps[i].b <= j: last = i
 	from := if last >= 0 { ps[last].b } else { 0 }
@@ -479,8 +481,8 @@ spot(vb int, shown const byte[:], ps Piece[:], j int) real, real:
 	for i from..j: if shown[i] == '\n': lines += 1; start = i + 1
 	base := if last >= 0 { ps[last].y as real } else { top }
 	if lines > 0: return left + font::width(ch, size, shown[start..j]), base + lines * lh
-	x := if last >= 0 { (ps[last].x + ps[last].w) as real } else { left }
-	return x + font::width(ch, size, shown[from..j]), base
+	x := if last >= 0 { if way == 2 { ps[last].x as real } else { (ps[last].x + ps[last].w) as real } } else { left }
+	return x + (if way == 2 { 0.0 } else { font::width(ch, size, shown[from..j]) }), base
 locate(n int, x real, y real) int:
 	vb := valuebox(n)
 	if vb == 0: return 0
@@ -496,11 +498,10 @@ locate(n int, x real, y real) int:
 	top := if ps.len > 0 { ps[0].y as real } else { 0.0 }
 	row := max(floor((ry - top) / max(lh, 1.0)) as int, 0)
 	want := top + row * lh
-	best ~= -1
+	best ~= -1; gap ~= 1.0e18
 	for i ps.len:
-		if abs((ps[i].y as real) - want) < lh * 0.5:
-			best = i
-			if rx < ps[i].x + ps[i].w: break
+		d := max(max((ps[i].x as real) - rx, rx - ps[i].x - ps[i].w), 0.0)
+		if abs((ps[i].y as real) - want) < lh * 0.5 && d < gap: best = i; gap = d
 	if best < 0:
 		lines ~= 0
 		for i shown.len:
@@ -509,11 +510,11 @@ locate(n int, x real, y real) int:
 		return v.len
 	p := ps[best]
 	j ~= p.a
-	near ~= abs(rx - p.x)
+	near ~= abs(rx - (p.x + layout::within(ch, size, shown[p.a..p.b], 0, p.rt)))
 	k ~= p.a
 	while k < p.b:
 		k = fwd(shown[..], k)
-		d := abs(rx - (p.x + font::width(ch, size, shown[p.a..k])))
+		d := abs(rx - (p.x + layout::within(ch, size, shown[p.a..p.b], k - p.a, p.rt)))
 		if d < near: near = d; j = k
 	fromview(v[..], j, hide)
 caret():
@@ -549,7 +550,9 @@ caret():
 	if hi > lo:
 		for i ps.len:
 			a := max(ps[i].a, lo); z := min(ps[i].b, hi)
-			if z > a: paint::SELR.push(float4{(ps[i].x + font::width(ch, size, shown[ps[i].a..a])) as f32, ps[i].y, font::width(ch, size, shown[a..z]) as f32, ps[i].h})
+			if z <= a: continue
+			l := layout::within(ch, size, shown[ps[i].a..ps[i].b], a - ps[i].a, ps[i].rt); r := layout::within(ch, size, shown[ps[i].a..ps[i].b], z - ps[i].a, ps[i].rt)
+			paint::SELR.push(float4{(ps[i].x + min(l, r)) as f32, ps[i].y, abs(r - l) as f32, ps[i].h})
 reveal():
 	n := FOCUSED
 	if !field(n) || dom::tagname(n) != "textarea" || paint::EDITBOX == 0: return
@@ -682,8 +685,9 @@ keyed(name const byte[:], ctrl bool, shift bool, root int):
 	else if name == "Delete":
 		if CARET == ANCHOR: ANCHOR = if ctrl { wordf(v[..], CARET) } else { fwd(v[..], CARET) }
 		if ANCHOR != CARET: splice("")
-	else if name == "Left": to = if CARET != ANCHOR && !shift { min(CARET, ANCHOR) } else if ctrl { wordb(v[..], CARET) } else { back(v[..], CARET) }
-	else if name == "Right": to = if CARET != ANCHOR && !shift { max(CARET, ANCHOR) } else if ctrl { wordf(v[..], CARET) } else { fwd(v[..], CARET) }
+	else if name == "Left" || name == "Right":
+		fore := (name == "Right") != (font::script(v[..]) == 2)
+		to = if CARET != ANCHOR && !shift { if fore { max(CARET, ANCHOR) } else { min(CARET, ANCHOR) } } else if fore { if ctrl { wordf(v[..], CARET) } else { fwd(v[..], CARET) } } else if ctrl { wordb(v[..], CARET) } else { back(v[..], CARET) }
 	else if name == "Home" || name == "End":
 		j ~= CARET
 		if name == "Home":
@@ -812,7 +816,7 @@ readat(x real, y real, exact bool) int, int:
 	f := layout::FR[q.frag]
 	ch, size, tall, lh := fieldfont(f.box)
 	src := layout::TXT[f.a..f.b]
-	w := (x - q.x) / max(q.scale, 0.001)
+	along := (x - q.x) / max(q.scale, 0.001); w := if f.rt { font::run(ch, size, src, true).width - along } else { along }
 	pos ~= 0; prior ~= 0.0
 	while pos < src.len:
 		end := fwd(src, pos)
@@ -843,8 +847,8 @@ marktext(j int, off int):
 			else if q.r.x > prev.z + 1.0 && COPIED[COPIED.len - 1] != ' ' && src[a] != ' ': COPIED.push(' ')
 		prior = k; COPIED.append(src[a..b])
 		ch, size, tall, lh := fieldfont(f.box)
-		left := font::width(ch, size, src[..a])
-		paint::MARKS[k] = paint::Mark{q.node, q.frag, left, font::width(ch, size, src[..b]) - left}
+		l := layout::within(ch, size, src, a, f.rt); r := layout::within(ch, size, src, b, f.rt)
+		paint::MARKS[k] = paint::Mark{q.node, q.frag, min(l, r), abs(r - l)}
 point(x real, y real):
 	MX = x; MY = y
 	if DRAGNODE != 0: drag(); return

@@ -1,4 +1,5 @@
 namespace abk
+use sec_vault
 use core
 use page
 use hv_dom
@@ -37,17 +38,17 @@ form(s core::Srv&, route const byte[:], field const byte[:], path const byte[:],
 		if got: b.append(f[..])
 		b.append("\r\n")
 	b.append("--hvn7r--\r\n")
-	net::http_start("POST", str(s.base[..], route)[..], str(hdr(s, false)[..], "Content-Type: multipart/form-data; boundary=hvn7r\r\n")[..], b[..])
+	sec_vault::http_open("POST", str(s.base[..], route)[..], str(hdr(s, false)[..], "Content-Type: multipart/form-data; boundary=hvn7r\r\n")[..], b[..])
 avatar_mb(s core::Srv&) int: n := core::setint(s, "max_avatar_mb", 2); if n >= 1 && n <= 10 { n } else { 2 }
 hdr(s core::Srv&, js bool) byte[>..]: str("Authorization: Bearer ", s.token[..], "\r\n", if js { "Content-Type: application/json\r\n" } else { "" })
 call(s core::Srv&, kind const byte[:], method const byte[:], path const byte[:], body const byte[:]):
 	BK.clear()
 	BK.append(kind)
 	BA.clear()
-	BA.push(net::http_start(method, str(s.base[..], path)[..], hdr(s, body.len > 0)[..], body))
+	BA.push(sec_vault::http_open(method, str(s.base[..], path)[..], hdr(s, body.len > 0)[..], body))
 refresh(s core::Srv&):
 	BL.clear()
-	BL.push(net::http_start("GET", str(s.base[..], "/api/admin/auto-backups")[..], hdr(s, false)[..], ""))
+	BL.push(sec_vault::http_open("GET", str(s.base[..], "/api/admin/auto-backups")[..], hdr(s, false)[..], ""))
 open(s core::Srv&):
 	if vmsg::me(s).admin: refresh(s)
 enc(v const byte[:]) byte[>..]:
