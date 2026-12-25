@@ -14,7 +14,25 @@ opt(k const byte[:], d const byte[:]) byte[>..]:
 sh(c const byte[:]) bool:
 	write_stdout(str("+ ", c, "\n")[..])
 	run_command(c) == 0
-stage(st const byte[:], from const byte[:], at const byte[:]) bool: sh(str("mkdir -p ", q(str(st, at)[..]), "/lib && cp ", q(from), "/haven-desktop ", q(str(st, at)[..]), "/ && cp -r res ", q(str(st, at)[..]), "/ && cp -L ", q(from), "/lib/libSDL3.so.0 ", q(str(st, at)[..]), "/lib/")[..])
+word(b const byte[:], i int) int:
+	v ~= 0
+	for k 8: v |= (b[i + k] as int) << (k * 8)
+	v
+own_lib(f const byte[:]) bool:
+	b byte[>..] ~= []; path := "$ORIGIN/lib"; at := 352; dyn ~= 0; strs ~= 0; spare ~= 0
+	if !read_file(f, b) || b.len < 4096 || b[0..4] != "\x7fELF": return false
+	for k word(b[..], 56) & 65535: h := word(b[..], 32) + k * 56; dyn = if word(b[..], h) & 4294967295 == 2 { word(b[..], h + 8) } else { dyn }
+	i ~= dyn
+	while dyn > 0 && word(b[..], i) != 0:
+		if word(b[..], i) == 29: return true
+		strs = if word(b[..], i) == 5 { word(b[..], i + 8) } else { strs }; spare = if word(b[..], i) == 1879048187 { i } else { spare }; i += 16
+	base := word(b[..], 80) - 64
+	for k path.len + 1: if b[at + k] != 0: return false
+	if strs == 0 || spare == 0: return false
+	for k path.len: b[at + k] = path[k]
+	for k 8: b[spare + k] = (if k == 0 { 29 } else { 0 }) as byte; b[spare + 8 + k] = (((base + at - strs) >> (k * 8)) & 255) as byte
+	write_file(f, b[..])
+stage(st const byte[:], from const byte[:], at const byte[:]) bool: sh(str("mkdir -p ", q(str(st, at)[..]), "/lib && cp ", q(from), "/haven-desktop ", q(str(st, at)[..]), "/ && cp -r res ", q(str(st, at)[..]), "/ && cp -L ", q(from), "/lib/* ", q(str(st, at)[..]), "/lib/")[..]) && own_lib(str(st, at, "/haven-desktop")[..])
 card(st const byte[:], at const byte[:]) bool:
 	o byte[>..] ~= []; o.append(str("install -Dm644 flatpak/com.haven.desktop.desktop ", q(str(st, at, "/applications/com.haven.desktop.desktop")[..]), " && install -Dm644 flatpak/com.haven.desktop.metainfo.xml ", q(str(st, at, "/metainfo/com.haven.desktop.metainfo.xml")[..]), " && install -Dm644 assets/icon.svg ", q(str(st, at, "/icons/hicolor/scalable/apps/com.haven.desktop.svg")[..]))[..])
 	for n in ["32", "64", "128", "256", "512"]: o.append(str(" && install -Dm644 assets/icon", if n == "512" { "" } else { "-" }, if n == "512" { "" } else { n }, ".png ", q(str(st, at, "/icons/hicolor/", n, "x", n, "/apps/com.haven.desktop.png")[..]))[..])
@@ -23,7 +41,7 @@ deb(st const byte[:], from const byte[:], out const byte[:], ver const byte[:], 
 	ok ~= stage(st, from, "/data/usr/lib/haven-desktop") && card(st, "/data/usr/share") && sh(str("mkdir -p ", q(str(st, "/data/usr/bin")[..]), " ", q(str(st, "/control")[..]), " && du -sk ", q(str(st, "/data")[..]), " | cut -f1 > ", q(str(st, "/size")[..]))[..])
 	kb byte[>..] ~= []; run := str(st, "/data/usr/bin/haven-desktop")
 	ok = ok && read_file(str(st, "/size")[..], kb) && write_file(run[..], "#!/bin/sh\nexport LD_LIBRARY_PATH=\"/usr/lib/haven-desktop/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\nexec /usr/lib/haven-desktop/haven-desktop \"$@\"\n") && make_exec(run[..]) && write_file(str(st, "/debian-binary")[..], "2.0\n")
-	ok = ok && write_file(str(st, "/control/control")[..], str("Package: haven\nVersion: ", ver, "\nArchitecture: ", arch, "\nMaintainer: Amni-Scient <support@amni-scient.com>\nInstalled-Size: ", trim(kb[..]), "\nProvides: haven-desktop\nReplaces: haven-desktop\nConflicts: haven-desktop\nDepends: libc6 (>= 2.34), libfreetype6, libharfbuzz0b, libfontconfig1\nRecommends: libopus0, libspeexdsp1, libvpx9 | libvpx7 | libvpx12\nSection: net\nPriority: optional\nHomepage: https://amni-scient.com/amni-haven.html\nDescription: Haven Desktop (native Helium client)\n Pure native Helium + SDL3 Vulkan desktop client for Haven private chat.\n Zero Chromium, zero WebKitGTK, zero Tauri.\n")[..])
+	ok = ok && write_file(str(st, "/control/control")[..], str("Package: haven\nVersion: ", ver, "\nArchitecture: ", arch, "\nMaintainer: Amni-Scient <support@amni-scient.com>\nInstalled-Size: ", trim(kb[..]), "\nProvides: haven-desktop\nReplaces: haven-desktop\nConflicts: haven-desktop\nDepends: libc6 (>= 2.34), libfreetype6, libharfbuzz0b, libfontconfig1\nRecommends: libopus0, libspeexdsp1\nSection: net\nPriority: optional\nHomepage: https://amni-scient.com/amni-haven.html\nDescription: Haven Desktop (native Helium client)\n Pure native Helium + SDL3 Vulkan desktop client for Haven private chat.\n Zero Chromium, zero WebKitGTK, zero Tauri.\n")[..])
 	ok && sh(str("cd ", q(st), " && W=$OLDPWD && for t in 'control z gz' 'data J xz'; do set -- $t; tar --format=gnu --sort=name --owner=0 --group=0 --numeric-owner -c${2}f $1.tar.$3 -C $1 . || exit 1; done && F=$(cd \"$W\" && realpath -m ", q(out), ") && rm -f \"$F\" && ar rcD \"$F\" debian-binary control.tar.gz data.tar.xz")[..])
 image(st const byte[:], from const byte[:], out const byte[:], runtime const byte[:]) bool:
 	run := str(st, "/AppRun")

@@ -25,7 +25,7 @@ The native Helium client ships on Linux x86-64 and ARM64, Windows x64 and Apple 
 
 - Follow threads, send encrypted direct messages, share a screen or join a voice or video call.
 - On Linux, install FFmpeg with `ffmpeg` on PATH for video attachments. Haven requests up to 2 MiB for a visible preview. A play button remains available when the preview lacks frame data. Click the video to download it to a temporary file and play it inline with audio. Click again to pause or resume. Click the filename to save a copy.
-- ~117 MB live GPU PSS on Linux Vulkan (~6x lower RAM than CEF) and 4–8 MB downloads across all platforms (down from 106–140 MB CEF archives).
+- Ready in about 0.4 seconds with a saved sign-in, down from about 0.95 with the original app, and about 185 MB of memory in use, down from about 450 MB. See [Speed and memory](ARCHITECTURE.md#speed-and-memory). Downloads are 5–11 MB, down from 106–140 MB.
 - Native security hardening verified by `native/src/t_sec.he` (53/53 pass): constant-time/authenticated E2E key & file cleanup, path-traversal guards, URL/music host validation, bounded Ogg/GIF/CSS parsers, and shell injection protection.
 - Camera calls can drive a 3D avatar from Google's Apache-2.0 [GNM v4](https://github.com/google/GNM) head suite (GLR-Small, the OpenXR expression mapper, and `gnm_openxr_head.npz`). Weights are cached locally and are not in git. See [docs/gnm-v4.md](docs/gnm-v4.md).
 
@@ -84,9 +84,11 @@ Options:
 | --- | --- |
 | `kind=` | `tar` (default), `update`, `deb`, `appimage`, `zip` for Windows or `app` for macOS |
 | `arch=` | `x86_64` (default) or `aarch64` |
-| `from=<dir>` | a folder with a finished build: `haven-desktop` and `lib/libSDL3.so.0`, `Haven.exe` and its libraries, or `Haven.app` |
+| `from=<dir>` | a folder with a finished build: `haven-desktop` with `lib/libSDL3.so.0`, `lib/libvpx.so.12` and `lib/libvpx.LICENSE`, `Haven.exe` and its libraries, or `Haven.app` |
 | `out=<dir>` | output folder, default `dist` |
 | `runtime=<file>` | AppImage runtime for the target architecture |
 | `key=<file>` | minisign secret key; writes `<package>.sig` |
+
+Build `libvpx.so.12` from libvpx 1.17.0 with `--enable-shared --disable-static --enable-pic --disable-vp9 --disable-examples --disable-tools --disable-docs --disable-unit-tests` on glibc 2.36 or older. The packer points the program at its own `lib` folder.
 
 The version comes from `VERSION` in `native/src/dtop.gold`. `tools/haven-release feed` writes the signed update feed `latest.json` for all eight targets.

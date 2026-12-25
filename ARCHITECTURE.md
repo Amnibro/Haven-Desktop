@@ -172,6 +172,20 @@ Tokens and keys stay out of logs, commits and bug reports.
 
 Live tests need a loopback server, a throwaway account and a disposable `HOME`. `testguard` stops them otherwise. Details are in [docs/parity-review.md](docs/parity-review.md).
 
+## Speed and memory
+
+Measured on 2026-12-24 with Haven Desktop 1.10.1, the original Electron app, and 3.2.0 on the same Linux x64 PC. Both used the same account and server, a 1280×800 window and software drawing. Memory is PSS over the whole process tree 30 seconds after start. CPU is the share of one core over the next 30 seconds.
+
+| | Original | 3.2.0 |
+| --- | --- | --- |
+| Window ready with a saved sign-in | 0.85–1.05 s | 0.36–0.48 s |
+| Memory, plain theme | 432–445 MB | 164–183 MB |
+| Memory, water theme | 432–453 MB | 185–187 MB |
+| CPU at rest, plain theme, focused | 7.7–9.7 % | 1.6–1.8 % |
+| CPU, water theme moving, focused | 8.3–9.4 % | 18.5–20.5 % |
+
+Kernel page tables add about 38 MB to 3.2.0 and about 2 MB to the original. A moving theme is the one case where software drawing costs more than the original. With a graphics chip the same theme takes about 1 % of a core on an Apple silicon Mac.
+
 ## Where to start
 
 | Task | Look at |

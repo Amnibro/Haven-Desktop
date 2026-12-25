@@ -45,6 +45,8 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 - Repaint only the parts of the window that changed. Moving theme effects no longer redraw everything around them.
 - Rest between events. A quiet window sleeps longer and an unfocused one longer still.
 - Open the window faster on Linux. Haven no longer checks every keyboard and mouse for a game controller at startup.
+- Show the highlight and quick buttons for the first message the mouse meets, and clear them when it leaves the window.
+- Include the VP8 video library in every Linux package, so cameras and screen sharing work on Ubuntu, Debian and Flatpak too.
 - Keep the emoji list in one block of memory. This frees thousands of small reservations and the page tables behind them.
 - Draw large moving gradients such as the water theme at the right size and speed.
 - Scale, convert and encode shared screens in a separate helper process, so the window stays responsive while you share. The helper carries the sound of the whole computer or one app and leaves Haven's own sound out.
