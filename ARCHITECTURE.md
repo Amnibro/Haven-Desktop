@@ -25,8 +25,8 @@ window events ─► hv_input ─► ctl ────┘                    hv_l
 2. `ctl` reads window events. Shortcuts, the lightbox, the theme navigator and recorders get first refusal; `hv_input` handles the rest (hover, focus, selection, editing, scrolling) and queues clicks.
 3. Each feature module gets its `step(s)`. A module compares a generation counter or its own flag before touching the page.
 4. `page::loadstep` advances downloads. `STAGE` moves from -1 (failed) through 0–2 (loading) to 3 (ready).
-5. `page::render` does the least work that is correct: restyle when `dom::DIRTY` is set, lay out when `hin::RELAYOUT` is set, paint when `hin::REPAINT` is set or an animation is due.
-6. `ctl::idle` sleeps until input or the next network check when nothing changed.
+5. `page::render` does the least work that is correct: restyle when `dom::DIRTY` is set, lay out when `hin::RELAYOUT` is set, paint when `hin::REPAINT` is set or an animation is due. `paint::partial` compares the new draw list with the last one and redraws only the areas that differ.
+6. `ctl::idle` sleeps until input or the next network check when nothing changed. Waits grow after a quiet spell (`QUIET`) and again while the window is unfocused.
 
 Signed-out screens take the `ctl::front` path, which hands the frame to `gate`.
 
@@ -50,7 +50,13 @@ Signed-out screens take the `ctl::front` path, which hands the frame to `gate`.
 
 Floating panels attach to `page::trunk()` (the `<body>` node) so they inherit theme colors.
 
-Endless animations redraw on their next visible step. `hv_anim` reports that moment and `page::render` waits for it.
+Endless animations redraw on their next visible step. `hv_anim` reports that moment and `page::render` waits for it. Effects larger than their box, such as the water theme, scroll a repeating strip. They pause while the window is unfocused.
+
+`paint::partial` keeps the last draw list in `PRIOR` and collects changed rectangles in `DAMAGE`. Items hidden behind solid ones are skipped. A canvas color, blur or transparency change repaints the whole window. In `t_ctl` the verb `exact` compares the partial picture with a full repaint pixel by pixel.
+
+Every growing array reserves its own address range, which costs page tables even when the array is short. Pack large sets of short strings into one buffer with `dom::Sp` spans, as `pickers` does with `INK`, `ink` and `said`.
+
+Use `layout::rect` for the place of one element: it climbs the parents. Use `layout::chart` when many places are needed: it walks the page once and fills the shared lists `SPOT` and `SEEN`.
 
 Right-to-left text is laid out in reading order and moved into visual order one line at a time. `layout::direct` cuts words into units by character class (`font::class`) and applies the Unicode rules for numbers, brackets and punctuation; `layout::visual` places the units. Fragments keep their logical order, so selection and copying need no extra mapping. `layout::within` turns a text position into a horizontal place for the caret, clicks and highlights.
 
@@ -174,4 +180,4 @@ Live tests need a loopback server, a throwaway account and a disposable `HOME`. 
 | A button does nothing | `ctl::events`, then the module that owns the button's id |
 | New server event | `core::on_event`, then a generation counter and a `step` |
 | Page fails to load | `page::loadstep`, `web-cache/` |
-| High memory or CPU | `ctl::idle`, `hv_img` budgets, modules that set `dom::DIRTY` each frame |
+| High memory or CPU | `ctl::idle`, `hv_img` budgets, modules that set `dom::DIRTY` each frame, whole-page lists built in a `step` (use `layout::rect`), `paint::DAMAGE` covering more than what moved |

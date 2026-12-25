@@ -13,14 +13,15 @@ use json
 use net.http
 use os
 NAMES byte[>..][>..] ~= []
-ITEMS byte[>..][>..] ~= []
+INK byte[>..] ~= []
+ITEMS dom::Sp[>..] ~= []
 FROM int[>..] ~= []
 CN byte[>..][>..] ~= []
 CU byte[>..][>..] ~= []
 BW byte[>..][>..] ~= []
-NK byte[>..][>..] ~= []
-NO byte[>..][>..] ~= []
-NX byte[>..][>..] ~= []
+NK dom::Sp[>..] ~= []
+NO dom::Sp[>..] ~= []
+NX dom::Sp[>..] ~= []
 NP int[>..] ~= []
 NH int[>..] ~= []
 SC byte[>..][>..] ~= []
@@ -66,7 +67,7 @@ ADJQ ~= false
 LOADED ~= false
 LASTHOT ~= 0
 reset():
-	NAMES.clear(); ITEMS.clear(); FROM.clear(); CN.clear(); CU.clear(); BW.clear(); NK.clear(); NO.clear(); NX.clear(); NP.clear(); NH.clear(); SC.clear(); SA.clear(); SD.clear(); SH.clear(); BI.clear(); BC.clear(); BD.clear(); TN.clear(); TU.clear(); TP.clear(); TK.clear(); PN.clear(); PI.clear(); MB.clear(); WROOT = -1; REQ.clear(); GOT = 0; OPEN = 0; ANCHOR = 0
+	NAMES.clear(); INK.clear(); ITEMS.clear(); FROM.clear(); CN.clear(); CU.clear(); BW.clear(); NK.clear(); NO.clear(); NX.clear(); NP.clear(); NH.clear(); SC.clear(); SA.clear(); SD.clear(); SH.clear(); BI.clear(); BC.clear(); BD.clear(); TN.clear(); TU.clear(); TP.clear(); TK.clear(); PN.clear(); PI.clear(); MB.clear(); WROOT = -1; REQ.clear(); GOT = 0; OPEN = 0; ANCHOR = 0
 fetch(s core::Srv&):
 	if HOST[..] == s.base[..] && (REQ.len > 0 || NAMES.len > 0 || time() < FAIL + 30.0): return
 	reset()
@@ -86,7 +87,7 @@ quoted(src const byte[:], out byte[>..][>..]&):
 category(name const byte[:], list byte[>..][>..]&):
 	if list.len == 0: return
 	NAMES.push(str(name)); FROM.push(ITEMS.len)
-	for k list.len: ITEMS.push(copy(list[k]))
+	for k list.len: ITEMS.push(ink(list[k][..]))
 pull(src const byte[:], name const byte[:]):
 	at := find(src, str("'", name, "':")[..])
 	if at < 0: return
@@ -113,6 +114,8 @@ builtins(js const byte[:]):
 			z := if f >= 0 && (x < 0 || f < x) { find(js[w + f + 11..js.len], "'") } else { -1 }
 			BW.push(if z < 0 { str("") } else { low(js[w + f + 11..w + f + 11 + z]) })
 		at = from + e
+ink(s const byte[:]) dom::Sp: at := INK.len; INK.append(s); dom::Sp{at as i32, s.len as i32}
+said(p dom::Sp) const byte[:]: INK[p.a..p.a + p.n]
 named_url(n const byte[:]) byte[>..]:
 	for i vfmt::EMOTES.len: if vfmt::EMOTES[i].id == 0 && vfmt::EMOTES[i].name[..] == n: return copy(vfmt::EMOTES[i].to)
 	for i CN.len: if CN[i][..] == n: return copy(CU[i])
@@ -203,7 +206,7 @@ names(d json::Doc&, root int, js const byte[:]):
 	c ~= if nm >= 0 { core::kids(d, nm) } else { -1 }
 	while c >= 0:
 		t, ok := json::as_string(d, c)
-		if ok: NK.push(str(json::key_of(d, c))); NO.push(str(t))
+		if ok: NK.push(ink(json::key_of(d, c))); NO.push(ink(t))
 		c = d.nodes[c].next
 	lit byte[>..][>..] ~= []
 	at := find(js, "this.emojiNames = {")
@@ -211,16 +214,16 @@ names(d json::Doc&, root int, js const byte[:]):
 	pairs := lit.len / 2
 	for k pairs:
 		hit ~= -1
-		for i NK.len: if NK[i][..] == lit[k * 2][..]: hit = i; break
-		if hit >= 0: NO[hit] = str(lit[k * 2 + 1][..])
-		else: NK.push(str(lit[k * 2][..])); NO.push(str(lit[k * 2 + 1][..]))
+		for i NK.len: if said(NK[i]) == lit[k * 2][..]: hit = i; break
+		if hit >= 0: NO[hit] = ink(lit[k * 2 + 1][..])
+		else: NK.push(ink(lit[k * 2][..])); NO.push(ink(lit[k * 2 + 1][..]))
 	NH.clear()
 	for i NK.len: NH.push(0)
 	hid := if root >= 0 { json::member(d, root, "hidden") } else { -1 }
 	h ~= if hid >= 0 { core::kids(d, hid) } else { -1 }
 	while h >= 0:
 		t, ok := json::as_string(d, h)
-		if ok: for i NK.len: if NK[i][..] == t: NH[i] = 1
+		if ok: for i NK.len: if said(NK[i]) == t: NH[i] = 1
 		h = d.nodes[h].next
 finish(slang const byte[:]):
 	sl byte[>..][>..] ~= []
@@ -231,16 +234,16 @@ finish(slang const byte[:]):
 	for k pairs: sk.push(noVs(sl[k * 2][..]))
 	NX.clear(); NP.clear()
 	for i NK.len:
-		key := noVs(NK[i][..])
+		key := noVs(said(NK[i]))
 		kw ~= str("")
 		m := if WROOT >= 0 { json::member(WORDS, WROOT, key[..]) } else { -1 }
 		if m >= 0:
 			t, ok := json::as_string(WORDS, m)
 			if ok: kw = str(t)
 		for k pairs: if sk[k][..] == key[..]: kw = if kw.len > 0 { str(kw[..], " ", sl[k * 2 + 1][..]) } else { str(sl[k * 2 + 1][..]) }
-		NX.push(kw)
+		NX.push(ink(kw[..]))
 		spot ~= 1048575
-		for j ITEMS.len: if ITEMS[j][..] == NK[i][..]: spot = j; break
+		for j ITEMS.len: if said(ITEMS[j]) == said(NK[i]): spot = j; break
 		NP.push(spot)
 value(line const byte[:], key const byte[:]) byte[>..]:
 	at := find(line, key)
@@ -347,13 +350,13 @@ rank(raw const byte[:], out int[>..]&):
 	keys i64[>..] ~= []
 	for i NK.len:
 		if NH[i] != 0: continue
-		sc := score(NK[i][..], low(NO[i][..])[..], NX[i][..], q[..], r)
+		sc := score(said(NK[i]), low(said(NO[i]))[..], said(NX[i]), q[..], r)
 		if sc >= 0: keys.push(((sc as i64) << 40) | ((NP[i] as i64) << 20) | (i as i64))
 	sort(keys[..])
 	for k keys.len: out.push((keys[k] & 1048575) as int)
 label(i int) byte[>..]:
-	k := find(NO[i][..], " ")
-	str(NO[i][0..if k < 0 { NO[i].len } else { k }])
+	w := said(NO[i]); k := find(w, " ")
+	str(w[0..if k < 0 { w.len } else { k }])
 tr(k const byte[:]) byte[>..]: vfmt::e(page::tr(k)[..])
 catname(n const byte[:]) byte[>..]:
 	k := str("emoji.categories.", n)
@@ -478,11 +481,11 @@ found(q const byte[:]) byte[>..][>..]:
 	o byte[>..][>..] ~= []
 	idx int[>..] ~= []
 	rank(q, idx)
-	for k idx.len: add(o, NK[idx[k]][..])
+	for k idx.len: add(o, said(NK[idx[k]]))
 	lq := low(q)
 	for c NAMES.len:
 		if find(low(NAMES[c][..])[..], lq[..]) >= 0:
-			for i FROM[c]..FROM[c + 1]: add(o, ITEMS[i][..])
+			for i FROM[c]..FROM[c + 1]: add(o, said(ITEMS[i]))
 	for e custom(): if find(low(e[1..e.len - 1])[..], lq[..]) >= 0: add(o, e[..])
 	for i CN.len: if find(CN[i][..], lq[..]) >= 0 || find(BW[i][..], lq[..]) >= 0: add(o, str(":", CN[i][..], ":")[..])
 	o
@@ -518,7 +521,7 @@ grid(raw const byte[:]) byte[>..]:
 	for c NAMES.len:
 		head(o, NAMES[c][..])
 		o.append("<div class=\"emoji-cat-grid\">")
-		for i FROM[c]..FROM[c + 1]: button(o, ITEMS[i][..])
+		for i FROM[c]..FROM[c + 1]: button(o, said(ITEMS[i]))
 		o.append("</div></div>")
 	o
 grp(i int) byte[>..]: if TP[i].len == 0 { str("General") } else { copy(TP[i]) }

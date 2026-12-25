@@ -2,7 +2,7 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
-## Unreleased (v3.2.0)
+## v3.2.0 (2026-12-24)
 
 ### Closer to the web client
 
@@ -42,6 +42,11 @@ Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop
 
 ### Speed, calls and fixes
 
+- Repaint only the parts of the window that changed. Moving theme effects no longer redraw everything around them.
+- Rest between events. A quiet window sleeps longer and an unfocused one longer still.
+- Open the window faster on Linux. Haven no longer checks every keyboard and mouse for a game controller at startup.
+- Keep the emoji list in one block of memory. This frees thousands of small reservations and the page tables behind them.
+- Draw large moving gradients such as the water theme at the right size and speed.
 - Scale, convert and encode shared screens in a separate helper process, so the window stays responsive while you share. The helper carries the sound of the whole computer or one app and leaves Haven's own sound out.
 - Shrink large windows in even steps for the share dialog, so thin text stays readable in the small pictures.
 - Keep memory flat while watching a stream or using the camera. The app reuses one picture buffer and one encoder per stream.
