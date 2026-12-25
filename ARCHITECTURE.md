@@ -192,9 +192,9 @@ Measured on 2026-12-25 with Haven Desktop 1.10.1, the original Electron app, and
 | Time between frames while scrolling, longest | 225 ms | 183 ms | Large pictures are decoded beside the page. |
 | First window on screen | **0.33 s** | 0.65 s | The original shows an empty window first. |
 | Kernel page tables | **8 MB** | 17 MB | Every growable list reserves its own address range. |
-| Download, AppImage | 122 MB | 9.7 MB | No bundled browser. |
-| Download, Debian package | 103 MB | 6.9 MB | |
-| Download, Windows | 115 MB | 9.2 MB | |
+| Download, AppImage | 122 MB | 9.5 MB | No bundled browser. |
+| Download, Debian package | 103 MB | 6.5 MB | |
+| Download, Windows | 115 MB | 9.7 MB | |
 | Installed size, Linux | 324 MB | 32 MB | |
 
 The test PC drew both apps without its graphics chip. On 3.2.1 about two thirds of the scrolling cost was the processor standing in for that chip.
