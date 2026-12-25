@@ -15,7 +15,7 @@ struct View { vp float4 }
 struct Batch { first i32, count i32, tex i32, target i32, fresh bool }
 struct Ctx { clip float4, rclip float4, cradii float4, m float4, ox f32, oy f32, alpha f32, bright f32, gray f32, poly f32, gx f32 = 0.0, gy f32 = 0.0, gw f32 = 1.0 }
 struct Slot { x i32, y i32, w i32, h i32, left i32, top i32, color bool }
-struct Img { tex gfx::Texture, w i32, h i32, at int, changing bool, frame gfx::Texture, animated bool }
+struct Img { tex gfx::Texture, w i32, h i32, at int, dirty bool, frame gfx::Texture, animated bool, last u32 = 0 }
 struct Decoration { box int = 0, base int = 0, x real = 0.0, y real = 0.0, offset int = -1, from int = 0, count int = 0 }
 MOTION Decoration[>..] ~= []
 SAMPLERS int[>..] ~= []
@@ -26,23 +26,24 @@ END_AT ~= 0
 SAMPLE_AT ~= 0
 MATCH ~= false
 PATCHED ~= 0
+LOOSE ~= false
 capture(b int, x real, y real, base int):
 	let B .= layout::BOXES[b]
-	if (B.flags & (layout::BEFORE | layout::AFTER)) == 0 || B.first != 0 || B.fc != 0: return
+	if B.kind == layout::REPLACED || B.first != 0 || B.fc != 0: return
 	let s .= layout::st(b)
-	if s.anim <= 0 || s.pe == 0 || s.position != style::P_ABS || s.poly != 0 || s.mask != 0 || s.fblur > 0.0 || s.bblur > 0.0 || s.nlayers == 0: return
+	if s.anim <= 0 || s.pe == 0 || (s.position != style::P_ABS && s.position != style::P_FIXED) || s.poly != 0 || s.mask != 0 || s.bblur > 0.0 || s.nlayers == 0: return
 	for i s.nlayers:
 		u := style::LAYERS[s.layers+i].url
 		if u > 0 && hasimage(u): return
 	MOTION.push(Decoration{box:b,base:base,x:x,y:y})
 redraw(upload bool = true) bool:
-	if FULL || BLURRED || POLYS.len != 0 || MOTION.len == 0 || MOTION.len != anim::HELD.len: return false
+	if FULL || LOOSE || POLYS.len != 0 || MOTION.len == 0: return false
 	for h anim::HELD:
 		got ~= false
 		for m MOTION:
 			if m.offset < 0 || m.box >= layout::BOXES.len || m.base >= CTXS.len: return false
 			if layout::BOXES[m.box].st == h.st: got = true
-		if !got: return false
+		if !got && (h.s.opacity <= 0.001 || layout::BS[h.st].opacity <= 0.001): return false
 	ctxs := CTXS.len
 	MATCH = true
 	for m MOTION:
@@ -179,7 +180,7 @@ image(url int, rgba byte[:], w int, h int, opaque bool = false):
 	if w <= 0 || h <= 0 || rgba.len < w * h * 4: return
 	k := IKEYS.get(url as i32, 0 as i32)
 	if opaque && k > 0 && IMGS[k-1].w == w && IMGS[k-1].h == h:
-		gfx::update_texture(IMGS[k-1].tex,rgba[..w*h*4]); IMGS[k-1].changing = true; return
+		gfx::update_texture(IMGS[k-1].tex,rgba[..w*h*4]); IMGS[k-1].dirty = true; return
 	px byte[>..] ~= []
 	px.append(rgba[..w * h * 4])
 	for i w * h:
@@ -195,7 +196,7 @@ image(url int, rgba byte[:], w int, h int, opaque bool = false):
 			m.tex = gfx::texture(gfx::TextureDesc{width: w as i32, height: h as i32})
 			m.w = w as i32; m.h = h as i32
 		gfx::update_texture(m.tex, px[..])
-		m.changing = true
+		m.dirty = true
 		return
 	t := gfx::texture(gfx::TextureDesc{width: w as i32, height: h as i32})
 	gfx::update_texture(t, px[..])
@@ -252,7 +253,6 @@ color4(c u32) float4: float4{value::chan(c, 0) as f32 / 255.0, value::chan(c, 1)
 alpha(c u32) int: value::chan(c, 3) as int
 surfaces(w int, h int):
 	forget_scene()
-	if STILL.id != 0: gfx::release(STILL); STILL = gfx::Texture{0}
 	for t LAYERTEX: gfx::release(t)
 	LAYERTEX.clear()
 	for k 6:
@@ -309,7 +309,7 @@ groupend(prev int, alpha real, ctx int, sigma real = 0.0):
 		let one .= BATCHES[BATCHES.len - 1]
 		if one.target == layer && one.fresh && one.count == 1 && one.tex >= 0:
 			INSTS[one.first].fx.z *= (alpha * CTXS[ctx].alpha) as f32
-			one.target = 0; one.fresh = false; return
+			one.target = 0; TAGS[one.first].target = 0; one.fresh = false; return
 	m := ceil(sigma * 3.0)
 	x := floor(max(r.x - m, 0.0)); y := floor(max(r.y - m, 0.0))
 	w := ceil(min(r.z + m, WIDTH as real)) - x; h := ceil(min(r.w + m, HEIGHT as real)) - y
@@ -362,7 +362,7 @@ push(kind int, flags int, rect float4, radii float4, c0 float4, c1 float4, param
 		INSTS[REWRITE] = item
 		REWRITE += 1; return
 	if RECORD: SAMPLERS.push(tex)
-	INSTS.push(item)
+	INSTS.push(item); TAGS.push(Tag{tex as i32, CUR as i32})
 	i := INSTS.len - 1
 	if DEPTH > 0: grow(rect, c)
 	if BATCHES.len == 0 || FRESH || BATCHES[BATCHES.len - 1].target != CUR:
@@ -529,8 +529,9 @@ layers(s style::Style, x real, y real, w real, h real, bt real, br real, bb real
 			len := abs(lw * dx) + abs(lh * dy)
 			period ~= 1.0 as f32
 			row := lutrow(L.at, L.n, len, L.repeat == 7, period)
-			if L.size == 3 && (lw < aw - 0.01 || lh < ah - 0.01):
+			if L.size == 3 && (abs(lw - aw) > 0.01 || abs(lh - ah) > 0.01):
 				tc := cliprect(device(x, y, w, h), ctx)
+				if r.x > 0.0 || r.y > 0.0 || r.z > 0.0 || r.w > 0.0: CTXS[tc].rclip = bounds(device(x, y, w, h), CTXS[ctx]); CTXS[tc].cradii = r
 				once := L.repeat == 1
 				ty ~= if once { py } else { py - ceil((py - y) / max(lh, 1.0)) * max(lh, 1.0) }
 				while ty < y + h:
@@ -636,6 +637,9 @@ hit(node int, kind int, x real, y real, w real, h real, ctx int):
 	c := CTXS[ctx]; r := bounds(device(x, y, w, h), c)
 	k := float4{max(r.x, c.clip.x), max(r.y, c.clip.y), min(r.z, c.clip.z), min(r.w, c.clip.w)}
 	if node != 0 && k.z > k.x && k.w > k.y: HITS.push(Hit{node as i32, kind as i32, float4{k.x, k.y - LIFT, k.z, k.w - LIFT}})
+loosen(st int):
+	if st < 0 || REWRITE >= 0 || layout::BS[st].anim <= 0: return
+	for h anim::HELD: if h.live && h.st == st: LOOSE = true
 decorate(b int, x real, y real, ctx int):
 	let B .= layout::BOXES[b]
 	if B.kind == layout::TEXT || B.kind == layout::INLINE || B.kind == layout::BR: return
@@ -646,6 +650,7 @@ decorate(b int, x real, y real, ctx int):
 		for i MOTION.len:
 			if MOTION[i].box == b:
 				mark = i; MOTION[i].offset = INSTS.len; MOTION[i].from = SAMPLERS.len; RECORD = true; break
+	if mark < 0: loosen(B.st as int)
 	if B.node != BACK || s.nlayers > 0: box(s, x, y, B.w, B.h, B.bt, B.br, B.bb, B.bl, ctx, B.node as int)
 	if mark >= 0: RECORD = false; MOTION[mark].count = INSTS.len - MOTION[mark].offset
 atlasput(w int, h int) int, int:
@@ -1023,13 +1028,13 @@ recursive flow(b int, x real, y real, ctx int):
 			if f.kind == 2:
 				if layout::st(f.box).pe == 0 && layout::st(f.box).vis != 1: hit(layout::BOXES[f.box].node, 0, ox + f.x, oy + f.y, f.w, f.h, inner)
 				soft := if style::BLURS { inblur(f.box) } else { 0.0 }; prev := if soft > 0.0 { groupbegin() } else { 0 }
-				box(layout::st(f.box), ox + f.x, oy + f.y, f.w, f.h, layout::BOXES[f.box].bt, layout::BOXES[f.box].br, layout::BOXES[f.box].bb, layout::BOXES[f.box].bl, inner)
+				loosen(layout::BOXES[f.box].st as int); box(layout::st(f.box), ox + f.x, oy + f.y, f.w, f.h, layout::BOXES[f.box].bt, layout::BOXES[f.box].br, layout::BOXES[f.box].bb, layout::BOXES[f.box].bl, inner)
 				if soft > 0.0: groupend(prev, 1.0, inner, soft * S)
 			i -= 1
 		for k B.fa..B.fa + B.fc:
 			if layout::FR[k].kind != 1: continue
 			soft := if style::BLURS { inblur(layout::FR[k].box) } else { 0.0 }; prev := if soft > 0.0 { groupbegin() } else { 0 }
-			textfrag(k, ox, oy, inner)
+			loosen(layout::BOXES[layout::FR[k].box].st as int); textfrag(k, ox, oy, inner)
 			if soft > 0.0: groupend(prev, 1.0, inner, soft * S)
 	if edit && CARETC != 0: fill(ox + CARETR.x, oy + CARETR.y, CARETR.z, CARETR.w, zero(), CARETC, inner)
 	c ~= B.first as int
@@ -1337,8 +1342,8 @@ canvas(root int) u32:
 begin(w int, h int):
 	NEAR.clear(); MOVIES.clear(); MOVIE_SEEN = false
 	READABLE.clear()
-	WIDTH = w; HEIGHT = h; STAMP += 1; GATES.clear(); MOTION.clear(); SAMPLERS.clear()
-	INSTS.clear(); POLYS.clear(); BATCHES.clear(); CTXS.clear(); LATER.clear(); HITS.clear()
+	WIDTH = w; HEIGHT = h; STAMP += 1; GATES.clear(); MOTION.clear(); SAMPLERS.clear(); LOOSE = false
+	INSTS.clear(); TAGS.clear(); POLYS.clear(); BATCHES.clear(); CTXS.clear(); LATER.clear(); HITS.clear()
 	CUR = 0; DEPTH = 0; FRESH = false; BLURRED = false
 	if w != LW || h != LH: surfaces(w, h)
 	if font::GL.len > 400000: font::flush()
@@ -1367,49 +1372,102 @@ pack_range(a int, z int):
 		if BATCHES[i].target == 1:
 			b ~= BATCHES[i]; b.fresh = first; PACKED.push(b); first = false
 	for i a..z: if BATCHES[i].target == 0: PACKED.push(BATCHES[i])
-STILL ~= gfx::Texture{0}
-HISTORY Batch[>..<] ~= []
-PAST byte[>..] ~= []
+struct Tag { tex i32, target i32 }
+TAGS Tag[>..<] ~= []
+PRIOR Inst[>..<] ~= []
+WORN Tag[>..<] ~= []
+BENT byte[>..] ~= []
+DAMAGE float4[>..] ~= []
 BASECOLOR ~= 0 as u32
-SAVED ~= 0
+AIM ~= 0
+SOFT ~= false
+FROM ~= 0
+PARTS ~= 0
+UNDER int[>..] ~= []
 forget_scene():
-	HISTORY.clear(); PAST.clear(); SAVED = 0
-stable(clear u32) int:
-	if BLURRED || POLYS.len > 0 || INSTS.len < 77 || INSTS.len > 32768 || WIDTH * HEIGHT > 9437184:
-		forget_scene(); return 0
-	raw := bytes_of(INSTS[..])
-	same := BASECOLOR == clear
-	cut ~= 0; limit ~= 0; moving ~= INSTS.len
-	for m MOTION: moving = min(moving,m.offset)
-	for i BATCHES.len:
-		b := BATCHES[i]
-		if b.first + b.count > moving: break
-		if b.tex > 0 && b.tex < POSTER && IMGS[b.tex - 1].changing: break
-		limit = i + 1
-		if !same || i >= HISTORY.len: continue
-		h := HISTORY[i]
-		if h.first != b.first || h.count != b.count || h.tex != b.tex || h.target != b.target || h.fresh != b.fresh: break
-		a := b.first as int * 192; z := a + b.count as int * 192
-		if PAST[a..z] != raw[a..z]: break
-		if b.target == 0 && z >= 77 * 192:
-			cut = i + 1
-			if cut == SAVED: return cut
-	if cut == 0:
-		forget_scene(); BASECOLOR = clear
-		if limit > 0:
-			last := BATCHES[limit - 1]
-			HISTORY.append(BATCHES[..limit]); PAST.append(raw[..(last.first as int + last.count as int) * 192])
-	cut
-transfer(src gfx::Texture, dest gfx::Texture):
-	w := WIDTH as u32; h := HEIGHT as u32
-	q ~= gfx::CBlit{gfx::TEXS[gfx::ix(src.id)].tex, 0, 0, 0, 0, w, h, gfx::TEXS[gfx::ix(dest.id)].tex, 0, 0, 0, 0, w, h, 2, 0.0, 0.0, 0.0, 0.0, 0, 0, false}
-	gfx::s_blit(gfx::cmd(), gfx::pp(q))
-pack_layers(cut int = 0):
+	PRIOR.clear(); WORN.clear()
+whole(v f32) bool: floor(v) == v
+extent(t const Inst&) float4:
+	if t.ex.z > 7.5 && t.ex.z < 8.5 && t.c1.y > 0.5: return float4{0.0, 0.0, WIDTH as f32, HEIGHT as f32}
+	p := if whole(t.rect.x + t.ex.x) && whole(t.rect.y + t.ex.y) && whole(t.rect.z) && whole(t.rect.w) { 0.0 as f32 } else { 1.0 as f32 }
+	a := t.rect.x - p; b := t.rect.y - p; c := t.rect.x + t.rect.z + p; d := t.rect.y + t.rect.w + p
+	l := min(t.xf.x * a, t.xf.x * c) + min(t.xf.z * b, t.xf.z * d) + t.ex.x; r := max(t.xf.x * a, t.xf.x * c) + max(t.xf.z * b, t.xf.z * d) + t.ex.x
+	u := min(t.xf.y * a, t.xf.y * c) + min(t.xf.w * b, t.xf.w * d) + t.ex.y; v := max(t.xf.y * a, t.xf.y * c) + max(t.xf.w * b, t.xf.w * d) + t.ex.y
+	float4{max(floor(max(l, t.clip.x)), 0.0) as f32, max(floor(max(u, t.clip.y)), 0.0) as f32, min(ceil(min(r, t.clip.z)), WIDTH as f32) as f32, min(ceil(min(v, t.clip.w)), HEIGHT as f32) as f32}
+meets(a float4, b float4, m f32 = 0.0) bool: a.x - m < b.z && b.x < a.z + m && a.y - m < b.w && b.y < a.w + m
+around(a float4, b float4) float4: float4{min(a.x, b.x), min(a.y, b.y), max(a.z, b.z), max(a.w, b.w)}
+spread(a float4) real: (a.z - a.x) as real * (a.w - a.y) as real
+recursive hurt(r float4, near f32 = 14.0):
+	if r.z <= r.x || r.w <= r.y: return
+	q ~= r; i ~= 0
+	while i < DAMAGE.len:
+		e := DAMAGE[i]; wide := spread(around(e, q)) > (spread(e) + spread(q)) * 1.27
+		if !meets(e, q) && (wide || !meets(e, q, near)): i += 1; continue
+		if wide && DAMAGE.len < 5:
+			hurt(float4{q.x, q.y, q.z, min(q.w, e.y)}, 0.0); hurt(float4{q.x, max(q.y, e.w), q.z, q.w}, 0.0)
+			hurt(float4{q.x, max(q.y, e.y), min(q.z, e.x), min(q.w, e.w)}, 0.0); hurt(float4{max(q.x, e.z), max(q.y, e.y), q.z, min(q.w, e.w)}, 0.0)
+			return
+		q = around(DAMAGE[i], q); DAMAGE[i] = DAMAGE[DAMAGE.len - 1]; DAMAGE.pop(); i = 0
+	DAMAGE.push(q)
+	if DAMAGE.len <= 7: return
+	best ~= 0; cost ~= 1.0e18
+	for k DAMAGE.len - 1:
+		grown := spread(around(DAMAGE[k], q)) - spread(DAMAGE[k])
+		if grown < cost: cost = grown; best = k
+	q = around(DAMAGE[best], q); DAMAGE.pop(); DAMAGE[best] = DAMAGE[DAMAGE.len - 1]; DAMAGE.pop()
+	hurt(q)
+touched(r float4) bool:
+	for d DAMAGE: if meets(d, r): return true
+	false
+crossed(b Batch) bool:
+	for k b.first..b.first + b.count: if touched(extent(INSTS[k])): return true
+	false
+reach(list const Inst[:], tags const Tag[:], i int) float4:
+	k ~= i
+	while k < list.len - 1 && tags[k].target != 0: k += 1
+	extent(list[k])
+stale(t int) bool:
+	if t <= 0: return false
+	m := IMGS[(if t >= POSTER { t - POSTER } else { t }) - 1]
+	m.dirty || (t < POSTER && m.last != (if m.frame.id != 0 { m.frame.id } else { m.tex.id }))
+same(i int, j int) bool: TAGS[i].tex == WORN[j].tex && TAGS[i].target == WORN[j].target && bytes_of(INSTS[i..i + 1]) == bytes_of(PRIOR[j..j + 1])
+partial(target gfx::Texture, clear u32) bool:
+	DAMAGE.clear(); FROM = 0
+	if PRIOR.len == 0 || INSTS.len == 0 || INSTS.len != TAGS.len || SHEER || BASECOLOR != clear || AIM != target.id as int || SOFT != BLURRED || BENT[..] != bytes_of(POLYS[..]): return false
+	n := INSTS.len; m := PRIOR.len; limit := WIDTH as real * HEIGHT as real * 0.7
+	i ~= 0; j ~= 0
+	FROM = n
+	while i < n || j < m:
+		if i < n && j < m && same(i, j):
+			if i != j: FROM = min(FROM, i)
+			if stale(TAGS[i].tex as int): hurt(reach(INSTS[..], TAGS[..], i))
+			i += 1; j += 1; continue
+		FROM = min(FROM, i)
+		gap := (n - i) - (m - j)
+		skip ~= 0
+		for k 1..78:
+			if gap == 0 || skip > 0: break
+			if gap > 0 && j < m && i + k < n && same(i + k, j): skip = k
+			if gap < 0 && i < n && j + k < m && same(i, j + k): skip = k
+		a := if skip == 0 { min(1, n - i) } else if gap > 0 { skip } else { 0 }
+		b := if skip == 0 { min(1, m - j) } else if gap < 0 { skip } else { 0 }
+		for k a: hurt(reach(INSTS[..], TAGS[..], i + k))
+		for k b: hurt(reach(PRIOR[..], WORN[..], j + k))
+		i += a; j += b
+		total ~= 0.0
+		for d DAMAGE: total += spread(d)
+		if total > limit: FROM = 0; return false
+	if BLURRED: for k n: if TAGS[k].target >= 200 && TAGS[k].target != 300 && TAGS[k].tex == -1 && touched(extent(INSTS[k])): FROM = 0; return false
+	true
+remember(target gfx::Texture, clear u32):
+	PRIOR.clear(); PRIOR.append(INSTS[..]); WORN.clear(); WORN.append(TAGS[..]); BENT.clear(); BENT.append(bytes_of(POLYS[..]))
+	BASECOLOR = clear; AIM = target.id as int; SOFT = BLURRED
+	for i IMGS.len: IMGS[i].dirty = false; IMGS[i].last = if IMGS[i].frame.id != 0 { IMGS[i].frame.id } else { IMGS[i].tex.id }
+pack_layers():
 	if BLURRED || LAYERTEX.len != 1 || BATCHES.len < 4: return
 	base ~= 0
 	PACKED.clear(); AREAS.clear()
 	for i BATCHES.len:
-		if cut > 0 && i == cut: pack_range(base, i); base = i; AREAS.clear()
 		b := BATCHES[i]
 		if b.target != 1: continue
 		if b.tex < 0: return
@@ -1425,51 +1483,68 @@ pack_layers(cut int = 0):
 		AREAS.push(r)
 	pack_range(base, BATCHES.len)
 	BATCHES.clear(); BATCHES.append(PACKED[..])
+solid(t const Inst&, q float4) bool: t.ex.z == 0.0 && t.ex.w == 0.0 && t.c0.w >= 1.0 && t.fx.z >= 1.0 && t.fx.w == 0.0 && bytes_of([t.radii, t.cradii, t.xf]) == bytes_of([zero(), zero(), float4{1.0, 0.0, 0.0, 1.0}]) && t.rect.x + t.ex.x <= q.x && t.rect.y + t.ex.y <= q.y && t.rect.x + t.rect.z + t.ex.x >= q.z && t.rect.y + t.rect.w + t.ex.y >= q.w && t.clip.x <= q.x && t.clip.y <= q.y && t.clip.z >= q.z && t.clip.w >= q.w
+bury():
+	UNDER.clear()
+	for q DAMAGE:
+		i ~= INSTS.len as int - 1
+		while i >= 0 && !(TAGS[i].target == 0 && solid(INSTS[i], q)): i -= 1
+		UNDER.push(i)
+stamped(count int, first int):
+	for k DAMAGE.len:
+		q := DAMAGE[k]; s := max(first, UNDER[k])
+		if s >= first + count || (first >= INSTS.len && UNDER[k] >= 0): continue
+		gfx::scissor(q.x as int, q.y as int, (q.z - q.x) as int, (q.w - q.y) as int); gfx::draw(4, first + count - s, 0, s)
 draw(target gfx::Texture, clear u32, replay bool = false):
-	cut ~= if replay { SAVED } else { stable(clear) }
-	if cut > 0 && STILL.id == 0: STILL = rendertex(LW, LH)
-	if STILL.id == 0: cut = 0
-	reuse := cut > 0 && cut == SAVED
-	start := if !reuse { 0 } else if cut == BATCHES.len { INSTS.len } else { BATCHES[cut].first as int }
-	SAVED = 0
+	part ~= partial(target, clear)
 	if replay: REPLAYS += 1
-	else: pack_layers(cut)
+	else: pack_layers()
 	n := INSTS.len
-	need := n + (POLYS.len + 11) / 12
+	need := n + (POLYS.len + 11) / 12 + 1
 	if need > CAP:
 		gfx::release(BUF)
 		while CAP < need: CAP *= 2
 		z := bytes(CAP * 192)
 		BUF = gfx::buffer(gfx::BUFFER_STORAGE, CAP * 192, z[..])
-	if !replay && n > start: gfx::update_buffer(BUF, start * 192, bytes_of(INSTS[..])[start * 192..n * 192])
+		FROM = 0
+	if !replay && n > FROM: gfx::update_buffer(BUF, FROM * 192, bytes_of(INSTS[..])[FROM * 192..n * 192])
 	if !replay && POLYS.len > 0: gfx::update_buffer(BUF, n * 192, bytes_of(POLYS[..])[..POLYS.len * 16])
 	c := color4(clear)
+	remember(target, clear)
+	if part && DAMAGE.len == 0: return
+	if part:
+		PARTS += 1; bury()
+		whole := float4{0.0, 0.0, WIDTH as f32, HEIGHT as f32}
+		wash Inst[1] ~= [Inst{float4{-7.0, -7.0, (WIDTH + 14) as f32, (HEIGHT + 14) as f32}, whole, whole, zero(), zero(), float4{c.x, c.y, c.z, 1.0}, zero(), zero(), zero(), float4{1.0, 0.0, 0.0, 1.0}, zero(), float4{1.0, 0.0, 1.0, 0.0}}]
+		gfx::update_buffer(BUF, (need - 1) * 192, bytes_of(wash[..]))
 	main := if BLURRED { SCENE } else { target }
-	open ~= -1
+	open ~= -1; owed ~= -1
 	cleared ~= false
-	if reuse: transfer(STILL, main); cleared = true; SAVED = cut
 	for k BATCHES.len:
-		if reuse && k < cut: continue
-		if !reuse && cut > 0 && k == cut:
-			if open >= 0: gfx::end_pass(); open = -1
-			transfer(main, STILL); SAVED = cut
-		B := BATCHES[k]
+		B ~= BATCHES[k]
 		to := B.target as int
+		top := to == 0 || to == 300
+		if part && !top && !touched(reach(INSTS[..], TAGS[..], B.first as int)):
+			if B.fresh: owed = to
+			continue
+		if part && to == 0 && cleared && !crossed(B): continue
+		if to == owed: B.fresh = true; owed = -1
 		if to != open || B.fresh:
 			if open >= 0: gfx::end_pass()
-			wipe := B.fresh || (to == 0 && !cleared)
+			wipe := !(part && top) && (B.fresh || (to == 0 && !cleared))
 			d ~= gfx::PassDesc{clear_color: wipe, color_value: if to == 0 && !SHEER { float4{c.x, c.y, c.z, 1.0} } else { float4{0.0, 0.0, 0.0, 0.0} }, cycle: 2}
 			d.color[0] = surface(to, main, target)
 			if !gfx::begin_pass(d): return
-			if to == 0: cleared = true
 			open = to
 			gfx::bind(PIPE)
 			gfx::bind_storage_buffer(gfx::VERTEX, 0, BUF)
 			gfx::uniforms(gfx::VERTEX, 0, View{float4{(n * 12) as f32, HEIGHT as f32, 2.0 / WIDTH as f32, 2.0 / HEIGHT as f32}})
-		gfx::bind_texture(gfx::FRAGMENT, 0, ATLAS, SMP)
-		gfx::bind_texture(gfx::FRAGMENT, 1, LUT, SMP)
+			gfx::bind_texture(gfx::FRAGMENT, 0, ATLAS, SMP)
+			gfx::bind_texture(gfx::FRAGMENT, 1, LUT, SMP)
+			if part && to == 0 && !cleared: gfx::bind_texture(gfx::FRAGMENT, 2, BLANK, SMP); stamped(1, need - 1)
+			if to == 0: cleared = true
 		gfx::bind_texture(gfx::FRAGMENT, 2, if B.tex >= POSTER { IMGS[B.tex - POSTER - 1].tex } else if B.tex > 0 { if IMGS[B.tex - 1].frame.id != 0 { IMGS[B.tex - 1].frame } else { IMGS[B.tex - 1].tex } } else if B.tex < 0 { surface(-B.tex - 1, main, target) } else { BLANK }, SMP)
-		gfx::draw(4, B.count, 0, B.first)
+		if part && (top || !BLURRED): stamped(B.count as int, B.first as int)
+		else: gfx::draw(4, B.count, 0, B.first)
 	if open >= 0: gfx::end_pass()
-	else if !cleared && gfx::begin_pass(target, gfx::Texture{0}, if SHEER { float4{0.0, 0.0, 0.0, 0.0} } else { float4{c.x, c.y, c.z, 1.0} }): gfx::end_pass()
-	if !reuse && cut > 0 && cut == BATCHES.len: transfer(main, STILL); SAVED = cut
+	else if !part && gfx::begin_pass(target, gfx::Texture{0}, if SHEER { float4{0.0, 0.0, 0.0, 0.0} } else { float4{c.x, c.y, c.z, 1.0} }): gfx::end_pass()

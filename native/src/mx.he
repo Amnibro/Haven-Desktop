@@ -306,25 +306,25 @@ perch():
 	for id ["messages", "thread-messages", "dm-pip-messages"]: if list == 0: list = dom::upid(m, id)
 	sx, sy := layout::scrolled(layout::boxof(list)); mark := str(n, " ", layout::boxof(bar), " ", sx, " ", sy, " ", page::TALL)
 	if mark[..] == SEAT[..]: return
-	pos real[>..] ~= []; seen int[>..] ~= []; pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0); layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
-	l := pos[bar * 4]; r := pos[bar * 4 + 2]; end := pos[m * 4 + 3]; low := end - 2.0; high := low - (pos[bar * 4 + 3] - pos[bar * 4 + 1]); top ~= end
+	layout::chart(page::TOP)
+	l := layout::SPOT[bar * 4]; r := layout::SPOT[bar * 4 + 2]; end := layout::SPOT[m * 4 + 3]; low := end - 2.0; high := low - (layout::SPOT[bar * 4 + 3] - layout::SPOT[bar * 4 + 1]); top ~= end
 	row := view::classed(m, "reactions-row"); c ~= if row != 0 { dom::NODES[row].first as int } else { 0 }
 	while c != 0:
-		if seen[c] != 0 && pos[c * 4 + 2] > l - 8.0 && pos[c * 4] < r && pos[c * 4 + 3] > high && pos[c * 4 + 1] < low: top = min(top, pos[c * 4 + 1])
+		if layout::SEEN[c] != 0 && layout::SPOT[c * 4 + 2] > l - 8.0 && layout::SPOT[c * 4] < r && layout::SPOT[c * 4 + 3] > high && layout::SPOT[c * 4 + 1] < low: top = min(top, layout::SPOT[c * 4 + 1])
 		c = dom::NODES[c].next as int
-	past := if list != 0 { low - pos[list * 4 + 3] } else { 0.0 }
+	past := if list != 0 { low - layout::SPOT[list * 4 + 3] } else { 0.0 }
 	want := if top < end { str(end - top + 4.0, "px") } else if past > 0.0 { str(past + 7.0, "px") } else { str("") }
 	if want[..] != LIFT[..]: LIFT = copy(want); page::setstyle(bar, "bottom", want[..]); dom::DIRTY = 1; return
 	SEAT = copy(mark); wide := dom::up_cls(n, "msg-toolbar-more"); more := if wide != 0 { wide } else { dom::up_cls(n, "thread-msg-more") }; drop := if wide != 0 { view::classed(more, "msg-toolbar-overflow") } else if more != 0 { view::classed(more, "thread-msg-overflow") } else { 0 }
-	if drop != 0 && seen[drop] != 0:
-		tall := max(pos[drop * 4 + 3] - pos[drop * 4 + 1], 40.0) + 8.0; above := pos[more * 4 + 1] - (if list != 0 { pos[list * 4 + 1] } else { 0.0 }); under := (if list != 0 { pos[list * 4 + 3] } else { page::TALL }) - pos[more * 4 + 3]; flip := above < tall && under > above
+	if drop != 0 && layout::SEEN[drop] != 0:
+		tall := max(layout::SPOT[drop * 4 + 3] - layout::SPOT[drop * 4 + 1], 40.0) + 8.0; above := layout::SPOT[more * 4 + 1] - (if list != 0 { layout::SPOT[list * 4 + 1] } else { 0.0 }); under := (if list != 0 { layout::SPOT[list * 4 + 3] } else { page::TALL }) - layout::SPOT[more * 4 + 3]; flip := above < tall && under > above
 		if dom::iscls(drop, "flip-below") != flip: page::cls(drop, "flip-below", flip); dom::DIRTY = 1
 	blocks int[>..] ~= []; modal::all(m, "code-block", blocks)
 	for b blocks:
 		btn := view::classed(b, "code-block-copy")
-		if btn == 0 || seen[btn] == 0: continue
-		w := pos[btn * 4 + 2] - pos[btn * 4]; h := pos[btn * 4 + 3] - pos[btn * 4 + 1]; x := pos[b * 4 + 2] - 8.0 - w; y := pos[b * 4 + 1] + 4.0
-		over := x < r && x + w > l && y < pos[bar * 4 + 3] && y + h > pos[bar * 4 + 1]
+		if btn == 0 || layout::SEEN[btn] == 0: continue
+		w := layout::SPOT[btn * 4 + 2] - layout::SPOT[btn * 4]; h := layout::SPOT[btn * 4 + 3] - layout::SPOT[btn * 4 + 1]; x := layout::SPOT[b * 4 + 2] - 8.0 - w; y := layout::SPOT[b * 4 + 1] + 4.0
+		over := x < r && x + w > l && y < layout::SPOT[bar * 4 + 3] && y + h > layout::SPOT[bar * 4 + 1]
 		if dom::iscls(b, "copy-button-shifted") != over: page::cls(b, "copy-button-shifted", over); dom::DIRTY = 1
 step(s core::Srv&):
 	perch()

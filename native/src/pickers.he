@@ -712,35 +712,29 @@ recursive gather(n int, name const byte[:], out int[>..]&):
 			else: gather(k, name, out)
 		k = dom::NODES[k].next as int
 nearest(area int, target int):
-	pos real[>..] ~= []
-	seen int[>..] ~= []
-	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
-	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	layout::chart(page::TOP)
 	b := layout::boxof(area)
-	if b == 0 || seen[target] == 0: return
+	if b == 0 || layout::SEEN[target] == 0: return
 	x, y := layout::scrolled(b)
 	mx, my := layout::reach(b)
-	top := pos[target * 4 + 1] - pos[area * 4 + 1]
-	bottom := top + pos[target * 4 + 3]
-	port := pos[area * 4 + 3]
+	top := layout::SPOT[target * 4 + 1] - layout::SPOT[area * 4 + 1]
+	bottom := top + layout::SPOT[target * 4 + 3] - layout::SPOT[target * 4 + 1]
+	port := layout::SPOT[area * 4 + 3] - layout::SPOT[area * 4 + 1]
 	layout::scroll(area, x, clamp(if top < 0.0 { y + top } else if bottom > port { y + bottom - port } else { y }, 0.0, my))
 	dom::DIRTY = 1
 vertical(items int[>..]&, at int, dir int) int:
-	pos real[>..] ~= []
-	seen int[>..] ~= []
-	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
-	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	layout::chart(page::TOP)
 	cur := items[at]
-	cx := pos[cur * 4] + pos[cur * 4 + 2] / 2.0
-	cy := pos[cur * 4 + 1] + pos[cur * 4 + 3] / 2.0
+	cx := (layout::SPOT[cur * 4] + layout::SPOT[cur * 4 + 2]) / 2.0
+	cy := (layout::SPOT[cur * 4 + 1] + layout::SPOT[cur * 4 + 3]) / 2.0
 	best ~= at
 	score ~= 1000000000000.0
 	for i items.len:
 		n := items[i]
-		if i == at || seen[n] == 0: continue
-		dy := pos[n * 4 + 1] + pos[n * 4 + 3] / 2.0 - cy
+		if i == at || layout::SEEN[n] == 0: continue
+		dy := (layout::SPOT[n * 4 + 1] + layout::SPOT[n * 4 + 3]) / 2.0 - cy
 		if (if dir == 1 { dy <= 2.0 } else { dy >= -2.0 }): continue
-		dx := pos[n * 4] + pos[n * 4 + 2] / 2.0 - cx
+		dx := (layout::SPOT[n * 4] + layout::SPOT[n * 4 + 2]) / 2.0 - cx
 		sc := max(dy, -dy) * 1000.0 + max(dx, -dx)
 		if sc < score:
 			score = sc
@@ -810,16 +804,13 @@ take() byte[>..]:
 	STICK.clear()
 	o
 reveal(area int, target int, mid bool = false):
-	pos real[>..] ~= []
-	seen int[>..] ~= []
-	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
-	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	layout::chart(page::TOP)
 	b := layout::boxof(area)
-	if b == 0 || seen[target] == 0: return
+	if b == 0 || layout::SEEN[target] == 0: return
 	x, y := layout::scrolled(b)
 	mx, my := layout::reach(b)
-	off := if mid { ((pos[area * 4 + 3] - pos[area * 4 + 1]) - (pos[target * 4 + 3] - pos[target * 4 + 1])) / 2.0 } else { 0.0 }
-	layout::scroll(area, x, clamp(y + pos[target * 4 + 1] - pos[area * 4 + 1] - off, 0.0, my))
+	off := if mid { ((layout::SPOT[area * 4 + 3] - layout::SPOT[area * 4 + 1]) - (layout::SPOT[target * 4 + 3] - layout::SPOT[target * 4 + 1])) / 2.0 } else { 0.0 }
+	layout::scroll(area, x, clamp(y + layout::SPOT[target * 4 + 1] - layout::SPOT[area * 4 + 1] - off, 0.0, my))
 	dom::DIRTY = 1
 fill(area int, q const byte[:]):
 	KB = 0
@@ -858,11 +849,8 @@ refresh():
 	b := layout::boxof(area)
 	sx, sy := layout::scrolled(b)
 	first := child(area, 0)
-	pos real[>..] ~= []
-	seen int[>..] ~= []
-	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
-	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
-	ADJH = if q.len == 0 && first != 0 { pos[first * 4 + 3] } else { 0.0 }
+	layout::chart(page::TOP)
+	ADJH = if q.len == 0 && first != 0 { layout::SPOT[first * 4 + 3] } else { 0.0 }
 	ADJY = sy
 	ADJE = if KB != 0 { str(dom::attrv(KB, "data-emoji")) } else { str("") }
 	ADJF = KB != 0 && q.len == 0 && dom::up_cls(KB, "emoji-cat") == first
@@ -876,11 +864,8 @@ settle():
 	area := view::classed(box, "emoji-grid")
 	if area == 0 || OPEN != 2: return
 	first := child(area, 0)
-	pos real[>..] ~= []
-	seen int[>..] ~= []
-	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
-	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
-	after := if ADJQ && first != 0 { pos[first * 4 + 3] } else { 0.0 }
+	layout::chart(page::TOP)
+	after := if ADJQ && first != 0 { layout::SPOT[first * 4 + 3] } else { 0.0 }
 	b := layout::boxof(area)
 	mx, my := layout::reach(b)
 	layout::scroll(area, 0.0, clamp(ADJY + (if ADJQ { after - ADJH } else { 0.0 }), 0.0, my))
@@ -989,16 +974,13 @@ follow():
 	x, y := layout::scrolled(b)
 	if y == SPOS: return
 	SPOS = y
-	pos real[>..] ~= []
-	seen int[>..] ~= []
-	pos.resize(dom::NODES.len * 4, 0.0); seen.resize(dom::NODES.len, 0)
-	layout::bounds(page::TOP, 0.0, 0.0, pos, seen)
+	layout::chart(page::TOP)
 	cur ~= 0
 	c ~= dom::NODES[area].first as int
 	k ~= 0
 	while c != 0:
 		if dom::NODES[c].tag != 0:
-			if seen[c] != 0 && pos[c * 4 + 1] - pos[area * 4 + 1] <= 8.0: cur = k
+			if layout::SEEN[c] != 0 && layout::SPOT[c * 4 + 1] - layout::SPOT[area * 4 + 1] <= 8.0: cur = k
 			k += 1
 		c = dom::NODES[c].next as int
 	if cur != CAT: settab(cur)

@@ -147,10 +147,14 @@ animate(a int, data const byte[:], px const byte[:], w int, h int):
 		ANIMS.push(Anim{}); DATA.push(str("")); CV.push(str("")); KEEP.push(str("")); LOOPS.push(cels); INDEX.push(-1); at = ANIMS.len - 1
 	else: discard(at)
 	key := paint::IKEYS.get(a as i32, 0 as i32)
-	if key > 0: paint::IMGS[key - 1].animated = true; paint::IMGS[key - 1].changing = true
+	if key > 0: paint::IMGS[key - 1].animated = true; paint::IMGS[key - 1].dirty = true
 	LOOPS[at].push(Cel{gfx::Texture{0}, f.ms})
 	ANIMS[at] = Anim{a, w, h, gn, f.p, f.disp, f.x, f.y, f.w, f.h, clock() + f.ms as real / 1000.0}
 	DATA[at].clear(); DATA[at].append(data); CV[at].clear(); CV[at].append(px); KEEP[at].clear()
+due() real:
+	next ~= 1.0e18
+	for i ANIMS.len: next = min(next, ANIMS[i].due)
+	next
 play(now real) bool:
 	hit ~= false
 	for i ANIMS.len:
@@ -189,12 +193,12 @@ play(now real) bool:
 				t := gfx::texture(gfx::TextureDesc{width: m.w as i32, height: m.h as i32})
 				if t.id != 0:
 					gfx::update_texture(t, CV[i][..]); RESIDENT += size; CELLS += 1
-					LOOPS[i].push(Cel{t, f.ms}); paint::IMGS[k - 1].changing = true
+					LOOPS[i].push(Cel{t, f.ms}); paint::IMGS[k - 1].dirty = true
 					paint::IMGS[k - 1].frame = t; hit = true; continue
 			discard(i,false)
 		if paint::IMGS[k - 1].frame.id == 0: paint::IMGS[k - 1].frame = gfx::texture(gfx::TextureDesc{width: m.w as i32, height: m.h as i32})
 		if paint::IMGS[k - 1].frame.id == 0: continue
-		gfx::update_texture(paint::IMGS[k - 1].frame, CV[i][..])
+		gfx::update_texture(paint::IMGS[k - 1].frame, CV[i][..]); paint::IMGS[k - 1].dirty = true
 		hit = true
 	hit
 want(url const byte[:]):

@@ -158,9 +158,11 @@ playback():
 		FRAME = gfx::texture(gfx::TextureDesc{width: WIDE as i32, height: HIGH as i32})
 		k := paint::IKEYS.get(ACTIVE as i32, 0 as i32)
 		if k <= 0 || FRAME.id == 0: finish(false); return
-		paint::IMGS[k - 1].frame = FRAME; paint::IMGS[k - 1].changing = true
+		paint::IMGS[k - 1].frame = FRAME; paint::IMGS[k - 1].dirty = true
 		paint::RUNNING = true
 	gfx::update_texture(FRAME, PIX[..bulk()])
+	shown := paint::IKEYS.get(ACTIVE as i32, 0 as i32)
+	if shown > 0: paint::IMGS[shown - 1].dirty = true
 	rest := str(PIX[bulk()..PIX.len]); PIX.clear(); PIX.append(rest[..])
 	COUNT += 1; UNTIL = clock() + 7.0; hin::REPAINT = true
 launch():

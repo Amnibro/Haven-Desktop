@@ -776,7 +776,7 @@ render() bool:
 	if laid: for h holds: if h != 0 && h != low && !(h == STICK && (STUCK || held)): keep::settle(h)
 	for h holds: if h != 0: keep::take(h, GEOMETRY)
 	now := clock()
-	motion := anim::RUNNING && (gfx::focused() || anim::FINITE) && now >= anim::NEXT && now - LASTDRAW >= (if anim::FINITE { 0.016 } else { 0.033 })
+	motion := anim::RUNNING && (gfx::focused() || anim::FINITE) && now >= anim::NEXT && now - LASTDRAW >= (if anim::FINITE { 0.016 } else { anim::PACE })
 	if gfx::focused() && img::play(now):
 		if !hin::REPAINT && !anim::RUNNING && paint::INSTS.len > 0 && !paint::FULL:
 			paint::draw(gfx::screen(),paint::canvas(ROOT),true)
@@ -798,6 +798,7 @@ render() bool:
 	hin::reveal()
 	PAINTED += 1
 	true
+due() real: min(if anim::RUNNING { max(anim::NEXT, LASTDRAW + anim::PACE) } else { 1.0e18 }, img::due())
 faces():
 	while paint::NEAR.len > 0 && PENDING + img::WANT.len < 7:
 		id := paint::NEAR.pop()

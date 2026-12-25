@@ -1365,6 +1365,7 @@ front(a app::App&, g app::Art&) bool:
 	if page::STAGE == 3 && view::PROBE == 0: view::scheme()
 	painted := page::render()
 	if page::STAGE == 3: view::scheme(); dsk::settle()
+	if ev.len > 0: QUIET = clock()
 	if !painted && !moved && ev.len == 0: idle(false)
 	painted
 fit():
@@ -1380,11 +1381,13 @@ fit():
 	room := layout::lineheight(layout::st(b)) + (B.pt + B.pb) as real
 	top := if page::WIDE as real / page::SCALE <= 480.0 { 90.0 } else { 120.0 }
 	page::setstyle(box, "height", str(min(floor(max(B.sh as real, room) + 0.5), top) as int, "px")[..])
+QUIET ~= 0.0
 idle(calling bool):
 	if hin::MOVING != 0 && !calling && clips::VIDEO < 0: wait_event(0 as uint,clamp(7 - ((clock()-hin::STAMP)*1000.0) as int,1,7) as i32); return
 	if clips::VIDEO >= 0 && clips::HALT == 0.0: wait_event(0 as uint, 2); return
 	if calling: sleep_ms(4); return
-	wait_event(0 as uint, if page::STAGE != 3 || page::PENDING > 0 { 7 } else if !gfx::focused() { 70 } else { 16 })
+	now := clock()
+	wait_event(0 as uint, if page::STAGE != 3 || page::PENDING > 0 { 7 } else if !gfx::focused() { 140 } else if now - QUIET < 0.7 || (anim::RUNNING && anim::FINITE) { 16 } else { clamp(((page::due() - now) * 1000.0 + 1.0) as int, 2, 70) as i32 })
 LASTPOST ~= 0.0
 drop_panel() int:
 	if gfx::dropped_files().len == 0 || page::STAGE != 3: return 0
@@ -1519,6 +1522,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 		rail::draw(a); srvh::step(a); warn::step(a.srv[a.at])
 		qsw::settle(); qsw::marks(a); dsk::settle()
 		view::scheme()
+	if ev.len > 0: QUIET = clock()
 	if !painted && !moved && ev.len == 0: idle(core::in_call(a.srv[a.at]))
 	painted
 editrow(id int) int: if view::message(id) != 0 { view::message(id) } else if dmpip::message(id) != 0 { dmpip::message(id) } else { thr::row(id) }

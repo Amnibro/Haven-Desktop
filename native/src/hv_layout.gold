@@ -47,6 +47,8 @@ SCROLL ~= dictionary<i32, int>{}
 VW ~= 1280.0
 VH ~= 800.0
 DOCROOT ~= 0
+SPOT real[>..] ~= []
+SEEN int[>..] ~= []
 st(b int) style::Style&: BS[BOXES[b].st]
 image(src const byte[:], w int, h int):
 	IMAGES.insert(dom::atom(src) as i32, (w << 32) | h);
@@ -117,17 +119,45 @@ stuck(c int) real, real:
 	if s.top.k != value::AUTO: dy = max(0.0, P.bt + P.pt + value::solve(s.top, P.h) - ry); if u != m: dy = min(dy, max(0.0, py + U.h - U.bb - U.pb - C.mb - ry - C.h))
 	else if s.bottom.k != value::AUTO: dy = max(min(0.0, P.h - P.bb - P.low - P.pb - value::solve(s.bottom, P.h) - ry - C.h), min(0.0, py + U.bt + U.pt + C.mt - ry))
 	return dx, dy
-origin(b int) real, real:
+origin(b int, moved bool = false) real, real:
 	x ~= 0.0; y ~= 0.0; k ~= b
 	while k != 0:
 		x += BOXES[k].x as real; y += BOXES[k].y as real
 		if st(k).position == style::P_STICKY && BOXES[k].kind != TEXT: ex, ey := stuck(k); x += ex; y += ey
+		if moved && st(k).xform > 0 && BOXES[k].kind != TEXT && BOXES[k].kind != INLINE:
+			X := style::XFORMS[st(k).xform - 1]; w := BOXES[k].w as real; h := BOXES[k].h as real
+			x += value::solve(X.tx, w) + value::solve(X.ox, w) * (1.0 - X.sx); y += value::solve(X.ty, h) + value::solve(X.oy, h) * (1.0 - X.sy)
 		u := BOXES[k].up as int
 		if u != 0:
 			sx, sy := scrolled(u)
 			x -= sx; y -= sy
 		k = u
 	return x, y
+under(b int, top int) bool:
+	k ~= b
+	while k != 0 && k != top: k = BOXES[k].up as int
+	k == top && k != 0
+rect(n int, top int) real, real, real, real:
+	b := boxof(n)
+	if b == 0 || BOXES[b].node != n || !under(b, top): return 0.0, 0.0, 0.0, 0.0
+	if BOXES[b].kind != INLINE:
+		x, y := origin(b, true); t := st(b).xform as int
+		return x, y, x + BOXES[b].w as real * (if t > 0 { style::XFORMS[t - 1].sx as real } else { 1.0 }), y + BOXES[b].h as real * (if t > 0 { style::XFORMS[t - 1].sy as real } else { 1.0 })
+	m ~= b
+	while m != 0 && BOXES[m].kind == INLINE: m = BOXES[m].up as int
+	if m == 0: return 0.0, 0.0, 0.0, 0.0
+	x, y := origin(m, true); sx, sy := scrolled(m); hit ~= false; x0 ~= 0.0; y0 ~= 0.0; x1 ~= 0.0; y1 ~= 0.0
+	for i BOXES[m].fa..BOXES[m].fa + BOXES[m].fc:
+		f := FR[i]
+		if f.kind != 2 || BOXES[f.box].node != n || (BOXES[f.box].flags & (ANON | BEFORE | AFTER)) != 0: continue
+		fx := x - sx + f.x; fy := y - sy + f.y
+		x0 = if hit { min(x0, fx) } else { fx }; y0 = if hit { min(y0, fy) } else { fy }
+		x1 = if hit { max(x1, fx + f.w) } else { fx + f.w }; y1 = if hit { max(y1, fy + f.h) } else { fy + f.h }
+		hit = true
+	return x0, y0, x1, y1
+chart(top int):
+	SPOT.clear(); SEEN.clear(); SPOT.resize(dom::NODES.len * 4, 0.0); SEEN.resize(dom::NODES.len, 0)
+	bounds(top, 0.0, 0.0, SPOT, SEEN)
 reset():
 	BULLETS = dom::Sp{0, 0}
 	IMAGES = dictionary<i32, int>{}

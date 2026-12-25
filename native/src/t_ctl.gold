@@ -358,7 +358,7 @@ step(s const byte[:]):
 		shown ~= 0
 		for a img::ANIMS:
 			if paint::shown(a.url): shown += 1
-		print("MOTION chat ",paint::CHAT," avatar ",paint::AVATAR," reduced ",paint::REDUCED," visible ",shown," total ",img::ANIMS.len," watched ",paint::GATES.len," loops ",img::CELLS," stamps ",paint::STAMP," patched ",paint::PATCHED," replays ",paint::REPLAYS," focus ",gfx::focused()," animation ",anim::RUNNING)
+		print("MOTION chat ",paint::CHAT," avatar ",paint::AVATAR," reduced ",paint::REDUCED," visible ",shown," total ",img::ANIMS.len," watched ",paint::GATES.len," loops ",img::CELLS," stamps ",paint::STAMP," patched ",paint::PATCHED," replays ",paint::REPLAYS," parts ",paint::PARTS," focus ",gfx::focused()," animation ",anim::RUNNING)
 	else if verb == "photo":
 		print("PHOTO open ",lbox::OPEN," item ",lbox::IDX," count ",lbox::IMAGES.len," scale ",lbox::ZOOM," pan ",lbox::TX," ",lbox::TY," geometry ",page::GEOMETRY)
 	else if verb == "zoom":
@@ -368,6 +368,13 @@ step(s const byte[:]):
 	else if verb == "hold":
 		deadline := clock() + min(27, ctl::num(arg)) as real
 		while clock() < deadline: tick(); sleep_ms(7)
+	else if verb == "exact":
+		kept := gfx::read_pixels(gfx::screen()); marks := paint::DAMAGE.len; parts := paint::PARTS
+		paint::forget_scene(); paint::draw(gfx::screen(),paint::canvas(page::ROOT),true); gfx::flush()
+		whole := gfx::read_pixels(gfx::screen())
+		off ~= 0; worst ~= 0; lx ~= paint::WIDTH; ly ~= paint::HEIGHT; hx ~= 0; hy ~= 0
+		for i min(kept.len, whole.len): if kept[i] != whole[i]: off += 1; worst = max(worst, abs(kept[i] as int - whole[i] as int)); lx = min(lx, i / 4 % paint::WIDTH); hx = max(hx, i / 4 % paint::WIDTH); ly = min(ly, i / 4 / paint::WIDTH); hy = max(hy, i / 4 / paint::WIDTH)
+		print("EXACT bytes ",kept.len," differ ",off," worst ",worst," box ",lx," ",ly," ",hx," ",hy," partial frames ",parts," last areas ",marks)
 	else if verb == "ctls": ctls()
 	else if verb == "shot": gfx::save_png(gfx::screen(), arg); print("SHOT ", arg)
 	else: print("UNKNOWN ", s)

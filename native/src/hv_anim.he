@@ -7,7 +7,7 @@ use dictionary
 use math
 use os
 START dictionary<i32, real> ~= dictionary<i32, real>{}
-struct Held { st int = 0, s style::Style }
+struct Held { st int = 0, s style::Style, live bool = true }
 HELD Held[>..<] ~= []
 MARKS ~= 0
 LMARK ~= 0
@@ -15,6 +15,7 @@ SMARK ~= 0
 XMARK ~= 0
 RUNNING ~= false
 FINITE ~= false
+PACE real ~= 0.033
 NOW real ~= 0.0
 NEXT real ~= 0.0
 lerp(a real, b real, t real) real: a + (b - a) * t
@@ -139,7 +140,7 @@ sample(base style::Style, p real, w real, h real) style::Style:
 	o
 apply(now real, reduced bool = false):
 	RUNNING = false
-	FINITE = false; NOW = now; NEXT = now + 1.0
+	FINITE = false; NOW = now; NEXT = now + 1.0; PACE = 0.07
 	HELD.clear()
 	LMARK = style::LAYERS.len; SMARK = style::SHADOWS.len; XMARK = style::XFORMS.len
 	if reduced || style::ANIMS.len == 0: START = dictionary<i32, real>{}; return
@@ -160,8 +161,10 @@ apply(now real, reduced bool = false):
 		seen.insert(key, began)
 		p := phase(style::ANIMS[s.anim - 1], now - began)
 		if p < 0.0: continue
-		HELD.push(Held{st: st, s: s})
+		a := style::ANIMS[s.anim - 1]; live := a.count < 0.0 || now - began - a.delay as real < a.count as real * max(a.dur as real, 0.001); wake := NEXT; beat := PACE
+		HELD.push(Held{st: st, s: s, live: live})
 		layout::BS[st] = sample(s, p, layout::BOXES[i].w as real, layout::BOXES[i].h as real)
+		if !live: NEXT = wake; PACE = beat
 	START = seen
 restore():
 	for h HELD: layout::BS[h.st] = h.s
@@ -171,4 +174,5 @@ restore():
 	style::XFORMS.resize(XMARK, style::Xform{tx: value::px(0.0), ty: value::px(0.0), sx: 1.0, sy: 1.0, rot: 0.0, ox: value::px(0.0), oy: value::px(0.0)})
 soon(a style::Anim, t real, wide real, f style::Frame):
 	n := if f.steps > 0 { f.steps as real } else { a.steps as real }
+	if n <= 0.0 || a.dir != 0: PACE = 0.033
 	NEXT = min(NEXT, if n <= 0.0 { NOW } else if a.dir != 0 { NOW + wide / n } else { NOW + ((floor(t * n) as real + 1.0) / n - t) * wide + 0.001 })
