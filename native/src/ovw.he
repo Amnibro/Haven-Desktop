@@ -41,6 +41,7 @@ extern "libSDL3.so.0" {
 	ow_free(p uint) = "SDL_free";
 	ow_area(d u32, r uint) bool = "SDL_GetDisplayUsableBounds";
 	ow_zoom(d u32) f32 = "SDL_GetDisplayContentScale";
+	ow_mode(d u32) uint = "SDL_GetCurrentDisplayMode";
 	ow_face(w uint) uint = "SDL_GetWindowSurface";
 	ow_turn(w i32, h i32, sf u32, src uint, sp i32, df u32, dst uint, dp i32) bool = "SDL_ConvertPixels";
 	ow_push(w uint) bool = "SDL_UpdateWindowSurface";
@@ -102,6 +103,11 @@ onsome(x int, y int, w int, h int, part int) bool:
 	seen
 home():
 	if !SET || !onsome(WX + 10, WY + 10, 1, 1, 1): corner(0)
+beat() real:
+	b byte[32] ~= [0; 32]; p := ow_mode(ow_on(gfx::WIN))
+	if p != 0 as uint: ffi::read(p, b[..])
+	n := sg(b[..], 24); d := sg(b[..], 28)
+	if n > 0 && d > 0 { clamp(d as real / n as real, 0.004, 0.034) } else { 1.0 / 60.0 }
 within() bool: ((ow_state(gfx::WIN) as int) & 1024) != 0
 frame() int4:
 	b byte[16] ~= [0; 16]; at := ffi::ptr(b[..])
