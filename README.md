@@ -6,7 +6,7 @@ Join your Haven server from Windows, Linux or macOS. The Helium client uses SDL3
 
 - **Linux x86_64**: `.AppImage`, `.deb`, `.tar.gz`, Flatpak, Arch/AUR (`haven-chat-bin`), and Amni OS
 - **Linux ARM64 (`aarch64`)**: `.deb`, `.tar.gz` (Raspberry Pi 4/5, ARM laptops and servers; glibc 2.34+)
-- **macOS Apple Silicon (`arm64`)**: signed self-contained `Haven.app` / `Haven-Desktop-arm64.dmg` (Metal GPU)
+- **macOS 15 or newer on Apple Silicon (`arm64`)**: signed self-contained `Haven.app` / `Haven-Desktop-arm64.dmg` (Metal GPU)
 - **Windows x64**: standalone static `Haven.exe` + `res/` in `Haven-Desktop-x64.zip` (Vulkan GPU, no runtime install required)
 
 ## Layout
@@ -66,7 +66,7 @@ Remove the private staging directory after the build. The binary has no dependen
 HC_LIB=<helium>/hc/lib <helium>/build/hcn native/src/haven.he build/haven_native.c --static
 ```
 
-- **macOS (`arm64`)**: compile `haven_native.c` + `native/plat/haven_mac.c` with `-fwrapv -DHR_PROTO_libSDL3_so_0 -DHR_PROTO_libc_so_6 -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-implicit-function-declaration -include native/plat/haven_mac_pre.h`. Link SDL3, FreeType, HarfBuzz, Opus, libvpx and SpeexDSP, the `ApplicationServices`, `Foundation`, `AppKit`, `ScreenCaptureKit`, `CoreMedia`, `CoreVideo` and `MediaPlayer` frameworks, and `-Wl,-undefined,dynamic_lookup` for functions other systems provide.
+- **macOS (`arm64`)**: set `MACOSX_DEPLOYMENT_TARGET=15.0`, link the `arm64_sequoia` Homebrew libraries and compile `haven_native.c` + `native/plat/haven_mac.c` with `-fwrapv -DHR_PROTO_libSDL3_so_0 -DHR_PROTO_libc_so_6 -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-implicit-function-declaration -include native/plat/haven_mac_pre.h`. Link SDL3, FreeType, HarfBuzz, Opus, libvpx and SpeexDSP, the `ApplicationServices`, `Foundation`, `AppKit`, `ScreenCaptureKit`, `CoreMedia`, `CoreVideo` and `MediaPlayer` frameworks, and `-Wl,-undefined,dynamic_lookup` for functions other systems provide.
 - **Windows (`x64`)**: cross-compile `haven_native.c` + `native/plat/haven_win.c` with `-include native/plat/haven_win_pre.h -mwindows` linking static SDL3, HarfBuzz, FreeType, Opus, libvpx, SpeexDSP, `ws2_32`, `advapi32`, `dwmapi`, `ntdll`, `mmdevapi`, and `runtimeobject`. Compile `native/plat/haven_win.rc` with `x86_64-w64-mingw32-windres` for the icon and version, and pass `@native/plat/haven_win.rsp` to the linker for functions only other systems provide.
 - **Linux (`aarch64`)**: emit without `--static` and compile with `aarch64-linux-gnu-gcc -O2 -fwrapv -Wl,-rpath,'$ORIGIN/lib' -lm -ldl -lpthread -lrt`.
 
