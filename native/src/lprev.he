@@ -4,6 +4,8 @@ use core
 use page
 use hv_dom
 use vfmt
+use hv_input
+use clips
 use alg
 use abk
 use prefs
@@ -18,6 +20,12 @@ DA byte[>..][>..] ~= []
 ST int[>..] ~= []
 HS net::Http[>..] ~= []
 HI int[>..] ~= []
+TRIES int[>..] ~= []
+DUE real[>..] ~= []
+SH int[>..] ~= []
+add(u const byte[:], shared bool):
+	none byte[>..] ~= []
+	UR.push(str(u)); DA.push(none); ST.push(0); TRIES.push(0); DUE.push(0.0); SH.push(if shared { 1 } else { 0 })
 CL byte[>..][>..] ~= []
 OP byte[>..][>..] ~= []
 RV byte[>..][>..] ~= []
@@ -40,17 +48,6 @@ size(s core::Srv&) byte[>..]:
 	v := prefs::get(s, "embed.size", "medium")
 	if v[..] == "small" || v[..] == "full": return v
 	str("medium")
-unamp(u const byte[:]) byte[>..]:
-	o byte[>..] ~= []
-	i ~= 0
-	while i < u.len:
-		if starts_with(u[i..u.len], "&amp;"):
-			o.push(38 as byte)
-			i += 5
-		else:
-			o.push(u[i])
-			i += 1
-	o
 host(u const byte[:]) byte[>..]:
 	a := find(u, "://")
 	o byte[>..] ~= []
@@ -91,9 +88,8 @@ bare(u const byte[:]) byte[>..]:
 		o.push(if c >= 65 && c <= 90 { (c + 32) as byte } else { u[i] })
 	o
 pictured(u const byte[:]) bool:
-	p := bare(u)
-	for x split(".jpg|.jpeg|.png|.gif|.webp", '|'):
-		if p.len >= x.len && p[p.len - x.len..p.len] == x: return true
+	p := vfmt::lower(u)
+	for x split(".jpg|.jpeg|.png|.gif|.webp", '|'): if ends_with(p[..], x) || find(p[..], str(x, "?")[..]) >= 0: return true
 	false
 skip(s core::Srv&, u const byte[:]) bool:
 	if !starts_with(u, "http://") && !starts_with(u, "https://"): return true
@@ -102,12 +98,18 @@ skip(s core::Srv&, u const byte[:]) bool:
 	h := host(u)
 	if find(h[..], ".giphy.com") >= 0 && starts_with(h[..], "media"): return true
 	h[..] == "media.tenor.com" || h[..] == "c.tenor.com"
-src(s core::Srv&, u const byte[:]) byte[>..]:
+far(u const byte[:]) bool: starts_with(u, "https://") || starts_with(u, "http://")
+via(base const byte[:], u const byte[:]) byte[>..]:
 	o byte[>..] ~= []
 	if u.len == 0: return o
-	if starts_with(u, "/") || starts_with(u, "data:") || (s.base.len > 0 && starts_with(u, s.base[..])) || PX == 2: o.append(u)
-	else if PX == 1 && MT.len > 0: o.append(str("/api/media-proxy?url=", abk::enc(u)[..], "&mt=", abk::enc(MT[..])[..])[..])
+	if starts_with(u, "/") || starts_with(u, "data:") || (base.len > 0 && starts_with(u, base) && (u.len == base.len || u[base.len] == '/')) || PX == 2: o.append(u)
+	else if PX == 1 && MT.len > 0 && far(u): o.append(str("/api/media-proxy?url=", abk::enc(u)[..], "&mt=", abk::enc(MT[..])[..])[..])
 	o
+src(s core::Srv&, u const byte[:]) byte[>..]: via(s.base[..], u)
+refused(u const byte[:]) bool:
+	if PX != 1 || !starts_with(u, "/api/media-proxy?") || (MT.len > 0 && (!ends_with(u, abk::enc(MT[..])[..]) || clock() - MTT < 7.0)): return false
+	MT.clear(); MTT = 0.0
+	true
 header(s core::Srv&, site const byte[:], shut bool, play const byte[:], view const byte[:]) byte[>..]:
 	sz := size(s)
 	o byte[>..] ~= []
@@ -134,7 +136,14 @@ count(n int) byte[>..]:
 	if n >= 1000: return tail(n, 1000, "K")
 	str(n)
 tail(n int, d int, u const byte[:]) byte[>..]:
-	t := (n * 10 + d / 2) / d
+	t ~= n * 10 / d
+	r := n * 10 % d
+	if r * 2 > d: t += 1
+	else if r * 2 == d:
+		y ~= n as real / d as real
+		up ~= 0
+		while y < 4503599627370496.0: y *= 2.0; up += 1
+		if (y as int) * 20 >= (2 * t + 1) << up: t += 1
 	if t % 10 == 0: return str(t / 10, u)
 	str(t / 10, ".", t % 10, u)
 rich(s core::Srv&, u const byte[:], b const byte[:], slot int) byte[>..]:
@@ -161,7 +170,7 @@ rich(s core::Srv&, u const byte[:], b const byte[:], slot int) byte[>..]:
 		pu, pok := json::as_string(d, c)
 		if pok && pics.len < 4: pics.push(str(pu))
 		c = d.nodes[c].next
-	many := !lite && pics.len >= 2
+	many := !lite && pics.len >= 2; film := inline && !many && far(video[..])
 	shut := folded(s, u, slot, many || inline || image.len > 0)
 	acc := core::gs(d, root, "accentColor")
 	eu := vfmt::e(u)
@@ -181,6 +190,9 @@ rich(s core::Srv&, u const byte[:], b const byte[:], slot int) byte[>..]:
 		media.append(str("<div class=\"link-preview-gallery\" data-count=\"", pics.len, "\">")[..])
 		for i pics.len: media.append(str("<img class=\"link-preview-gallery-img\" src=\"", vfmt::e(src(s, pics[i][..])[..])[..], "\" alt=\"\">")[..])
 		media.append("</div>")
+	else if inline:
+		p := if lite { str("") } else { src(s, image[..]) }; pose := if p.len > 0 { str(" poster=\"", vfmt::e(p[..])[..], "\"") } else { str("") }
+		media.append(str("<div class=\"file-video-wrap\">", vfmt::player(vfmt::e(video[..])[..], "lp-video", pose[..])[..], "</div>")[..])
 	else if image.len > 0 && !lite:
 		p := src(s, image[..])
 		if p.len > 0: media.append(str("<a class=\"lp-media\" href=\"", eu[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\"><img class=\"lp-image\" src=\"", vfmt::e(p[..])[..], "\" alt=\"\">", if video.len > 0 { "<span class=\"lp-play\"></span>" } else { "" }, "</a>")[..])
@@ -190,20 +202,21 @@ rich(s core::Srv&, u const byte[:], b const byte[:], slot int) byte[>..]:
 		for row split("💬|replies,🔁|reposts,❤️|likes,👁|views", ','):
 			cutat := find(row, "|")
 			key := row[cutat + 1..row.len]
-			if json::member(d, st, key) >= 0: stats.append(str("<span>", row[0..cutat], " ", count(core::gi(d, st, key))[..], "</span>")[..])
-	o.append(str("<div class=\"link-preview link-preview--rich", if social { " link-preview--social" } else { "" }, if many { " link-preview--gallery" } else { "" }, if shut { " lp-collapsed" } else { "" }, "\" data-url=\"", eu[..], "\"", if acc.len > 0 && (acc[0] as int) == 35 { str(" style=\"--lp-accent: ", vfmt::e(acc[..])[..], "\"") } else { str("") }, ">")[..])
-	o.append(str(header(s, core::gs(d, root, "siteName")[..], shut, "", "")[..], "<div class=\"lp-content\">", if meta.len > 0 { str("<a class=\"lp-meta\" href=\"", eu[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">", meta[..], "</a>") } else { str("") }, media[..], if stats.len > 0 { str("<div class=\"lp-stats\">", stats[..], "</div>") } else { str("") }, "</div></div>")[..])
+			v := json::member(d, st, key)
+			if v >= 0 && json::kind(d, v) != json::K_NULL && core::gi(d, st, key) >= 0: stats.append(str("<span>", row[0..cutat], " ", count(core::gi(d, st, key))[..], "</span>")[..])
+	o.append(str("<div class=\"link-preview link-preview--rich", if social { " link-preview--social" } else { "" }, if many { " link-preview--gallery" } else { "" }, if film && clips::mode("theater", video[..]) { " media-theater" } else { "" }, if shut { " lp-collapsed" } else { "" }, "\" data-url=\"", eu[..], "\"", if acc.len > 0 && (acc[0] as int) == 35 { str(" style=\"--lp-accent: ", vfmt::e(acc[..])[..], "\"") } else { str("") }, ">")[..])
+	play := if film { str(vfmt::mflag("loop", video[..], "media-loop", "app.messages.loop", "loop")[..], vfmt::mflag("keep", video[..], "media-keep", "app.messages.keep_playing", "keep")[..]) } else { str("") }
+	show := if film { str(vfmt::mflag("theater", video[..], "media-theater-btn", "app.messages.embed_theater", "theater")[..], vfmt::mbtn("media-fullscreen-btn", "app.messages.embed_fullscreen", "fullscreen", "")[..]) } else { str("") }
+	o.append(str(header(s, core::gs(d, root, "siteName")[..], shut, play[..], show[..])[..], "<div class=\"lp-content\">", if meta.len > 0 { str("<a class=\"lp-meta\" href=\"", eu[..], "\" target=\"_blank\" rel=\"noopener noreferrer nofollow\">", meta[..], "</a>") } else { str("") }, media[..], if stats.len > 0 { str("<div class=\"lp-stats\">", stats[..], "</div>") } else { str("") }, "</div></div>")[..])
 	o
-card(s core::Srv&, u const byte[:], slot int) byte[>..]:
+card(s core::Srv&, u const byte[:], slot int, shared bool = false) byte[>..]:
 	id := ytid(u)
 	if id.len > 0: return tube(s, u, id[..], slot)
 	k := idx(UR, u)
 	o byte[>..] ~= []
-	if k < 0:
-		UR.push(str(u))
-		e byte[>..] ~= []
-		DA.push(e)
-		ST.push(0)
+	if k < 0: add(u, shared); return o
+	if shared && SH[k] == 0: SH[k] = 1; (if ST[k] == 2 && DA[k].len == 0 { DUE[k] = 0.0 })
+	if ST[k] == 2 && DA[k].len == 0: (if clock() > DUE[k] { ST[k] = 0; TRIES[k] = 0 })
 	else if ST[k] == 2: o = rich(s, u, DA[k][..], slot)
 	o
 full(s core::Srv&, u const byte[:]) byte[>..]: if starts_with(u, "/") { str(s.base, u) } else { str(u) }
@@ -237,7 +250,7 @@ films(s core::Srv&, html const byte[:]) byte[>..]:
 		if i < 0: break
 		a := p + i; q := find(html[a..html.len], " src=\""); z := find(html[a..html.len], tail)
 		if q < 0 || z < q: break
-		b := a + q + 6; url := unamp(html[b..b + max(find(html[b..html.len], "\""), 0)]); off := idx(RV, full(s, url[..])[..]) < 0; cut ~= if off { a } else { -1 }
+		b := a + q + 6; url := vfmt::unesc(html[b..b + max(find(html[b..html.len], "\""), 0)]); off := idx(RV, full(s, url[..])[..]) < 0; cut ~= if off { a } else { -1 }
 		while cut > p && !starts_with(html[cut..html.len], keys): cut -= 1
 		o.append(html[p..if cut > p { cut } else { a }]); if cut > p: o.append(ends)
 		if off: o.append(veil(url[..], "video")[..])
@@ -256,7 +269,7 @@ held(s core::Srv&, html const byte[:], every bool) byte[>..]:
 		tag := html[a..a + g + 1]
 		off := if starts_with(tag, "<img src=\"") { 10 } else if starts_with(tag, "<img data-e2e-src=\"") { 19 } else { 0 }
 		q := find(tag[off..tag.len], "\"")
-		url := if off > 0 && q > 0 { unamp(tag[off..off + q]) } else { str("") }
+		url := if off > 0 && q > 0 { vfmt::unesc(tag[off..off + q]) } else { str("") }
 		o.append(html[p..a])
 		whole := full(s, url[..])
 		if find(tag, "class=\"chat-image") >= 0 && (every && idx(RV, whole[..]) < 0 || idx(HIDE, whole[..]) >= 0): o.append(veil(whole[..], "")[..])
@@ -274,7 +287,19 @@ veiled(html const byte[:], to int) bool:
 		if p > 0 && html[p - 1] == '<': d += 1; at = if at == 0 && starts_with(html[p..html.len], "span class=\"spoiler\"") { d } else { at }
 		else if p > 1 && html[p - 1] == '/' && html[p - 2] == '<': at = if at == d { 0 } else { at }; d -= 1
 	at > 0
-dress(s core::Srv&, html const byte[:]) byte[>..]:
+sole(u const byte[:]) byte[>..]:
+	id := ytid(u); low := vfmt::lower(u); at := find(low[..], "://") + 3
+	if id.len > 0: return str("yt:", id)
+	if at < 3: return str(u)
+	rest := low[at..low.len]; cut := if starts_with(rest, "www.") { 4 } else if starts_with(rest, "mobile.") { 7 } else { 0 }; site := rest[cut..rest.len]
+	for x split("twitter.com/|x.com/|fxtwitter.com/|vxtwitter.com/|fixupx.com/", '|'):
+		if !starts_with(site, x): continue
+		tail := site[x.len..site.len]; who := find(tail, "/"); k := if who > 0 { who + (if starts_with(tail[who..tail.len], "/status/") { 8 } else if starts_with(tail[who..tail.len], "/statuses/") { 10 } else { 0 }) } else { 0 }; e ~= k
+		if k <= who: continue
+		while e < tail.len && tail[e] >= '0' && tail[e] <= '9': e += 1
+		if e > k: return str("tw:", tail[k..e])
+	str(u)
+dress(s core::Srv&, html const byte[:], shared bool = false) byte[>..]:
 	hidden(s); every := opt(s, "hide-media-toggle"); o ~= if every || HIDE.len > 0 { held(s, html, every) } else { str(html) }
 	if every: v := films(s, o[..]); o = v
 	if opt(s, "hide-embeds-toggle"): return o
@@ -289,10 +314,10 @@ dress(s core::Srv&, html const byte[:]) byte[>..]:
 		t := find(html[a..html.len], ">")
 		p = a + e
 		if t < 0 || find(html[a..a + t], "nofollow") < 0: continue
-		u := unamp(html[a..a + e])
-		if skip(s, u[..]) || idx(seen, u[..]) >= 0: continue
-		seen.push(str(u[..]))
-		cd := card(s, u[..], seen.len - 1)
+		u := vfmt::unesc(html[a..a + e]); mark := sole(u[..])
+		if skip(s, u[..]) || idx(seen, mark[..]) >= 0: continue
+		seen.push(str(mark[..]))
+		cd := card(s, u[..], seen.len - 1, shared)
 		if cd.len == 0 || !veiled(html, a): o.append(cd[..]); continue
 		if starts_with(cd[..], "<div class=\"") && ends_with(cd[..], "</div>"): o.append(str("<div class=\"lp-spoiler ", if idx(SPOT, u[..]) >= 0 { "revealed " } else { "" }, cd[12..cd.len - 6], "<span class=\"spoiler-media-tag\">👁️ ", vfmt::e(page::tr("app.messages.spoiler")[..]), "</span></div>")[..])
 	o
@@ -316,6 +341,7 @@ step(s core::Srv&):
 		MT.clear()
 		if on: MT.append(core::gs(d, root, "token")[..])
 		PX = if on { 1 } else { 2 }
+		hin::REPAINT = true
 		MH.clear()
 		if UR.len > 0 || RV.len > 0: s.rev += 1
 	i ~= 0
@@ -323,7 +349,14 @@ step(s core::Srv&):
 		if net::http_pump(HS[i]) == net::HTTP_PENDING: i += 1
 		else:
 			k := HI[i]
+			if HS[i].status == 429 && TRIES[k] < 4:
+				ask, ok := parse_int(net::http_header(HS[i].head[..], "retry-after")[..])
+				DUE[k] = clock() + (if ok && ask > 0 { ask as real } else { min(1.2 * (1 << TRIES[k]) as real, 8.0) }) + 0.07 * (k % 7) as real
+				TRIES[k] += 1; ST[k] = 0
+				remove_at(HS, i); remove_at(HI, i)
+				continue
 			if HS[i].status == 200: DA[k].append(HS[i].body[..])
+			if DA[k].len == 0: DUE[k] = clock() + 67.0
 			ST[k] = 2
 			remove_at(HS, i)
 			remove_at(HI, i)
@@ -331,11 +364,11 @@ step(s core::Srv&):
 	while HS.len < 3:
 		k ~= -1
 		for j ST.len:
-			if ST[j] == 0 && k < 0: k = j
+			if ST[j] == 0 && k < 0 && DUE[j] <= clock(): k = j
 		if k < 0: break
 		ST[k] = 1
 		HI.push(k)
-		HS.push(sec_vault::http_open("GET", str(s.base[..], "/api/link-preview?url=", abk::enc(UR[k][..])[..])[..], abk::hdr(s, false)[..], ""))
+		HS.push(sec_vault::http_open("GET", str(s.base[..], "/api/link-preview?url=", abk::enc(UR[k][..])[..], if SH[k] != 0 { "&shared=1" } else { "" })[..], abk::hdr(s, false)[..], ""))
 close() bool:
 	if MENU == 0: return false
 	if page::el("lp-size-menu") != 0: dom::detach(page::el("lp-size-menu"))
@@ -419,6 +452,7 @@ click(s core::Srv&, n int) bool:
 		t := vfmt::e(page::tr(if shut { "app.messages.expand" } else { "app.messages.collapse" })[..])
 		dom::setattr(col, "title", t[..])
 		return true
+	if view::classed(cd, "lp-video") != 0: return false
 	for k split("lp-mute|media-loop|media-keep|media-theater-btn|media-fullscreen-btn", '|'):
 		if dom::up_cls(n, k) != 0:
 			app::open_url(s, dom::attrv(cd, "data-url"))

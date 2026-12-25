@@ -142,6 +142,7 @@ DEEP ~= 0
 IDLE ~= 0
 MOVIES i32[>..<] ~= []
 PLAYING ~= -1
+FACE ~= -1
 RUNNING ~= false
 PAUSED ~= false
 MOVIE_SEEN ~= false
@@ -1190,13 +1191,10 @@ scrollbar(b int, x real, y real, ctx int):
 lazyface(n int) bool: dom::iscls(n, "user-item-avatar-img") || dom::iscls(n, "message-avatar-img")
 playmark(x real, y real, w real, h real, ctx int, ready bool, busy bool):
 	if !ready: fill(x, y, w, h, zero(), 0xff382638, ctx)
-	if w < 40.0 || h < 40.0: return
+	if !busy || w < 40.0 || h < 40.0: return
 	mx := x + w * 0.5; my := y + h * 0.5
 	fill(mx - 20.0, my - 20.0, 40.0, 40.0, float4{20.0,20.0,20.0,20.0}, 0xdd291b17, ctx)
-	if busy:
-		for i 3: fill(mx - 9.0 + 7.0 * i, my - 2.0, 4.0, 4.0, zero(), 0xffffffff, ctx)
-	else:
-		for i 15: fill(mx - 5.0 + i, my - 9.0 + i * 0.57, 1.1, 18.0 - i * 1.14, zero(), 0xffffffff, ctx)
+	for i 3: fill(mx - 9.0 + 7.0 * i, my - 2.0, 4.0, 4.0, zero(), 0xffffffff, ctx)
 replaced(b int, x real, y real, ctx int):
 	let B .= layout::BOXES[b]
 	let s .= layout::st(b)
@@ -1224,12 +1222,16 @@ replaced(b int, x real, y real, ctx int):
 		key := dom::known(url)
 		src := if key < 0 && (clip || lazy) && url.len > 0 { dom::atom(str(url)[..]) } else { key }
 		if src < 0: return
-		k := held(src)
+		face := if clip && dom::hasattr(B.node, "poster") { dom::atom(str(dom::attrv(B.node, "poster"))[..]) } else { -1 }
+		k ~= held(src)
 		vec := k == 0 && svg::docof(src) > 0
-		if clip && PLAYING == src: MOVIE_SEEN = true
+		if clip && PLAYING == src: MOVIE_SEEN = true; FACE = face
+		if face >= 0 && k == 0:
+			k = held(face)
+			if k == 0: NEAR.push(face as i32); WISH.insert(face as i32, ceil(max(cw, chh) as real * S) as i32)
 		if lazy && k == 0 && !vec: NEAR.push(src as i32); WISH.insert(src as i32, ceil(max(cw, chh) as real * S) as i32)
 		if clip && k == 0:
-			MOVIES.push(src as i32)
+			if face < 0: MOVIES.push(src as i32)
 			playmark(cx, cy, cw, chh, ctx, false, PLAYING == src)
 			return
 		if k == 0 && !vec: return
@@ -1501,22 +1503,26 @@ partial(target gfx::Texture, clear u32) bool:
 	DAMAGE.clear(); FROM = 0
 	if PRIOR.len == 0 || INSTS.len == 0 || INSTS.len != TAGS.len || SHEER || BASECOLOR != clear || AIM != target.id as int || SOFT != BLURRED || BENT[..] != bytes_of(POLYS[..]): return false
 	n := INSTS.len; m := PRIOR.len; limit := WIDTH as real * HEIGHT as real * 0.7
-	i ~= 0; j ~= 0
+	i ~= 0; j ~= 0; tail ~= 0; tries ~= 0
 	FROM = n
-	while i < n || j < m:
-		if i < n && j < m && same(i, j):
+	while tail < n && tail < m && same(n - 1 - tail, m - 1 - tail): tail += 1
+	e := n - tail; f := m - tail
+	for k e..n: if stale(TAGS[k].tex as int): hurt(reach(INSTS[..], TAGS[..], k))
+	while i < e || j < f:
+		if i < e && j < f && same(i, j):
 			if i != j: FROM = min(FROM, i)
 			if stale(TAGS[i].tex as int): hurt(reach(INSTS[..], TAGS[..], i))
 			i += 1; j += 1; continue
 		FROM = min(FROM, i)
-		gap := (n - i) - (m - j)
-		skip ~= 0
+		gap := (e - i) - (f - j)
+		skip ~= if gap > 0 && j < f && same(i + gap, j) { gap } else if gap < 0 && i < e && same(i, j - gap) { -gap } else { 0 }
 		for k 1..78:
-			if gap == 0 || skip > 0: break
-			if gap > 0 && j < m && i + k < n && same(i + k, j): skip = k
-			if gap < 0 && i < n && j + k < m && same(i, j + k): skip = k
-		a := if skip == 0 { min(1, n - i) } else if gap > 0 { skip } else { 0 }
-		b := if skip == 0 { min(1, m - j) } else if gap < 0 { skip } else { 0 }
+			if gap == 0 || skip > 0 || tries > 77: break
+			if gap > 0 && j < f && i + k < e && same(i + k, j): skip = k
+			if gap < 0 && i < e && j + k < f && same(i, j + k): skip = k
+		if skip == 0: tries += 1
+		a := if skip == 0 { min(1, e - i) } else if gap > 0 { skip } else { 0 }
+		b := if skip == 0 { min(1, f - j) } else if gap < 0 { skip } else { 0 }
 		for k a: hurt(reach(INSTS[..], TAGS[..], i + k))
 		for k b: hurt(reach(PRIOR[..], WORN[..], j + k))
 		i += a; j += b

@@ -575,7 +575,9 @@ fuse_preview():
 	pn := page::el("sd-preview")
 	line := if at < 0 { str(ph[..]) } else { str(ph[0..at], parts[..], ph[at + 8..ph.len]) }
 	if pn != 0: page::text(pn, line[..])
+TAPING ~= 0
 fuse_open():
+	TAPING = 0
 	put("sd-amount", "")
 	shows("sd-error", false)
 	shows("sd-logging", false)
@@ -592,9 +594,9 @@ fuse_send(s core::Srv&):
 		box := page::el("sd-amount")
 		if box != 0: hin::focus(box, false)
 		return
-	s.fuses = max(1, min(86400, (ms + 500) / 1000))
-	s.resend = true
-	close("self-destruct-modal")
+	secs := max(1, min(86400, (ms + 500) / 1000)); close("self-destruct-modal")
+	if TAPING < 0: TAPING = secs; return
+	s.fuses = secs; s.resend = true
 numv(id const byte[:]) int:
 	t := clean(val(id)[..])
 	if t.len == 0: return 0

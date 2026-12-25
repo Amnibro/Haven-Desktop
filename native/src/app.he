@@ -53,6 +53,8 @@ envs(k const byte[:]) byte[>..]: o byte[>..] ~= []; env(k, o); o
 skin ~= 0
 SKN ~= 36
 GRAB byte[>..] ~= []
+GROOM byte[>..] ~= []
+GWAS byte[>..] ~= []
 GO byte[>..] ~= []
 SLO ~= 0x191a22
 SHI ~= 0xe6e7ee
@@ -212,19 +214,20 @@ popok(s core::Srv&) bool:
 	if clock() - LPOP < (wait as real) / 1000.0: return false
 	LPOP = clock()
 	true
+AWAY ~= false
 notify(a App&):
 	for i a.srv.len:
 		for k a.srv[i].reads.len: shell::unpost(a.srv[i].base[..], a.srv[i].reads[k][..])
 		k ~= 0; away := i != a.at || !gfx::focused(); name := if i == a.at { str("") } else { str(npv::clip(rail::label(a.srv[i])[..], 80, 80), " · ") }
 		while k + 3 < a.srv[i].pops.len:
 			mode := copy(a.srv[i].pops[k + 3])
-			due := if mode[..] == "message" { away || a.srv[i].pops[k + 2][..] != a.srv[i].cur[..] } else if mode[..] == "unfocused" { away } else if mode[..] == "hidden" { i != a.at || a.hid || gfx::MIN } else { true }
+			due := if mode[..] == "message" { away || a.srv[i].pops[k + 2][..] != a.srv[i].cur[..] } else if mode[..] == "unfocused" { away } else if mode[..] == "hidden" { i != a.at || AWAY } else { true }
 			if due && (mode[..] == "unfocused" || popok(a.srv[i])): shell::post(a.srv[i].base[..], a.srv[i].pops[k + 2][..], str(name, a.srv[i].pops[k])[..], a.srv[i].pops[k + 1][..])
 			k += 4
 		a.srv[i].reads.clear(); a.srv[i].pops.clear(); a.srv[i].alerts.clear()
 inside(p float2, r ui::Rect) bool: p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
-open_url(s core::Srv&, u const byte[:]):
-	if core::is_sealed(u) || md::starts(u, "/uploads/"): GRAB.clear(); GRAB.append(u); return
+open_url(s core::Srv&, u const byte[:], room const byte[:] = ""):
+	if core::is_sealed(u) || md::starts(u, "/uploads/"): GRAB.clear(); GRAB.append(u); GROOM = if room.len > 0 { str(room) } else { copy(s.cur) }; return
 	lc byte[>..] ~= []
 	if core::link_of(s, u, lc) >= 0: GO.clear(); GO.append(u); return
 	if !(md::starts(u, "/") || md::starts(u, "http://") || md::starts(u, "https://")): return
@@ -475,14 +478,14 @@ dl_name(raw const byte[:]) byte[>..]:
 grab_step(g Art&, s core::Srv&) bool:
 	if g.gh.len > 0:
 		if net::http_pump(g.gh[0]) == net::HTTP_PENDING: return true
-		pl byte[>..] ~= []; hm byte[>..] ~= []; env("HOME", hm); nm := dl_name(core::up_name(g.gm[..])[..]); good := g.gh[0].status == 200 && core::blob_get(s, g.gm[..], g.gh[0].body[..], pl); dir := str(hm, "/Downloads"); path ~= str(dir, "/", nm); probe byte[>..] ~= []; n ~= 1
+		pl byte[>..] ~= []; hm byte[>..] ~= []; env("HOME", hm); nm := dl_name(core::up_name(g.gm[..])[..]); good := g.gh[0].status == 200 && core::blob_get(s, g.gm[..], g.gh[0].body[..], pl, GWAS[..]); dir := str(hm, "/Downloads"); path ~= str(dir, "/", nm); probe byte[>..] ~= []; n ~= 1
 		g.gh.clear(); g.gm.clear()
 		if !good: core::note(s, lang::t("That file could not be opened"), true); return true
 		make_dir(dir[..])
 		while read_file(path[..], probe) && n < 999: probe.clear(); path = str(dir, "/", n, "-", nm); n += 1
 		write_file_atomic(path[..], pl[..]); core::note(s, str(lang::t("Saved to Downloads:"), " ", nm)[..]); return true
 	if GRAB.len == 0 || s.st != core::S_LIVE: return false
-	g.gm.clear(); g.gm.append(GRAB[..]); GRAB.clear(); pu := core::up_path(g.gm[..])
+	g.gm.clear(); g.gm.append(GRAB[..]); GRAB.clear(); GWAS = copy(GROOM); pu := core::up_path(g.gm[..])
 	if !md::starts(pu[..], "/uploads/") || find(pu[..], "..") >= 0 || find(pu[..], "'") >= 0: g.gm.clear(); return false
 	g.gh.push(sec_vault::http_open("GET", str(s.base, pu)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); true
 pic_step(g Art&, s core::Srv&) bool:
@@ -1135,6 +1138,7 @@ stage(s core::Srv&, p const byte[:], panel int = 0, clip bool = false):
 		s.pastefiles.push(copy(q))
 	n, last := core::staged(s, panel); k := core::find_chan(s, if panel == 2 { s.pip[..] } else { s.cur[..] }); pic := core::is_pic(q[..]); mb := core::capmb(s); off := panel == 0 && k >= 0 && shut_media(s.chans[k].js[..])
 	if off: core::tell(s, "media.uploads_disabled", "error", "Uploads are off in this channel")
+	else if shell::filesize(q[..]) > mb * 1048576 && core::capword(s).len > 0: core::note(s, core::capword(s)[..], true)
 	else if shell::filesize(q[..]) > mb * 1048576: core::tell(s, if pic { "media.image_too_large" } else { "media.file_too_large" }, "error", "File too large", "maxMb", str(mb)[..])
 	else if n >= core::maxatt(s): core::tell(s, "media.max_attachments_n", "error", "Too many attachments", "n", str(core::maxatt(s))[..])
 	else if core::stage_att(s, q[..], panel): return

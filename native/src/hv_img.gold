@@ -1,7 +1,7 @@
 into hv_img.he
 lang he
 namespace img
-use std, base64, gfx, gfx.codec_png, gfx.codec_jpeg, gfx.codec_webp
+use std, ffi, base64, gfx, gfx.codec_png, gfx.codec_jpeg, gfx.codec_webp
 
 ```he
 use gif
@@ -77,8 +77,52 @@ turn(px byte[>..]&, w int, h int, way int) int, int:
 			p := ((if fy { h - 1 - b } else { b }) * w + (if fx { w - 1 - a } else { a })) * 4; o := (y * nw + x) * 4
 			for k 4: px[o + k] = src[p + k]
 	return nw, nh
+LIMIT := 207000000
+pair(b const byte[:], i int) int: (b[i] as int) << 8 | b[i + 1] as int
+risky(m int) bool: m >= 192 && m < 197 || m >= 218 && m < 222 || m == 255
+vet(b const byte[:]) int:
+	if (b[0] as int) == 137:
+		if b.len < 33 || b[12..16] != "IHDR" || pair(b, 8) != 0 || pair(b, 10) != 13 || (pair(b, 16) << 16 | pair(b, 18)) * (pair(b, 20) << 16 | pair(b, 22)) > LIMIT: return 0
+		i ~= 33
+		while i + 12 <= b.len && b[i + 4..i + 8] != "IEND":
+			if b[i + 4..i + 8] == "IHDR": return 0
+			i += 12 + (pair(b, i) << 16 | pair(b, i + 2))
+	if (b[0] as int) != 255: return 1
+	i ~= 2; parts ~= 0; layered ~= false; code ~= 1
+	while i + 4 <= b.len:
+		m := b[i + 1] as int
+		if (b[i] as int) != 255 || m == 255: i += 1; continue
+		if m == 217: break
+		if m == 1 || m >= 208 && m < 216: i += 2; continue
+		n := pair(b, i + 2); s := i + 4; e := i + 2 + n
+		if n < 2 || e > b.len: return code
+		if m == 219:
+			p ~= s
+			while p < e: p += if (b[p] as int) >> 4 == 0 { 65 } else { 129 }
+			if p > b.len: return 0
+		else if m == 196:
+			p ~= s
+			while p + 17 <= e:
+				c ~= 0
+				for k 16: c += b[p + 1 + k] as int
+				if (b[p] as int) >> 4 > 1 || c > 256: return 0
+				p += 17 + c
+		else if m >= 192 && m < 195:
+			if parts > 0 || n < 8: return 0
+			parts = b[s + 5] as int; layered = m == 194
+			if parts < 1 || n < 8 + 3 * parts || pair(b, s + 1) * pair(b, s + 3) > LIMIT: return 0
+		else if m == 221 && n < 4: return 0
+		else if m == 218:
+			c := if n > 2 { b[s] as int } else { 0 }
+			if c < 1 || c > parts || c > 4 || n < 6 + 2 * c: return 0
+			for k c: (if (b[s + 2 + k * 2] as int) >> 4 > 3 || (b[s + 2 + k * 2] as int) & 15 > 3 { return 0 })
+			if layered && ((b[s + 1 + c * 2] as int) > 63 || (b[s + 2 + c * 2] as int) > 63): return 0
+			if code == 1: for k e..b.len - 1: if (b[k] as int) == 255 && risky(b[k + 1] as int): code = 2; break
+		i = e
+		if m == 218: while i + 1 < b.len && !((b[i] as int) == 255 && b[i + 1] != 0 && ((b[i + 1] as int) < 208 || (b[i + 1] as int) > 215)): i += 1
+	code
 decode(b const byte[:], px byte[>..]&) int, int, bool:
-	if b.len < 16: return 0, 0, false
+	if b.len < 16 || vet(b) == 0: return 0, 0, false
 	if (b[0] as int) == 137: w, h, ok := codec_png::decode(b, px); codec_png::idat = []; codec_png::raw = []; return w, h, ok
 	if (b[0] as int) == 255: w, h, ok := codec_jpeg::decode(b, px); codec_jpeg::planes = []; codec_jpeg::coefs = []; tw, th := turn(px, w, h, facing(b)); return tw, th, ok
 	if b[0] == 'R': w, h, ok := codec_webp::decode(b, px); codec_webp::src = []; codec_webp::argb = []; codec_webp::tmp2 = []; codec_webp::tr_px = []; codec_webp::scr = []; codec_webp::ent = []; codec_webp::pl = []; codec_webp::al = []; codec_webp::co = []; tw, th := turn(px, w, h, facing(b)); return tw, th, ok
@@ -108,11 +152,65 @@ datauri(u const byte[:], out byte[>..]&) bool:
 			i += 1
 	true
 reset():
+	LOST = AT >= 0; DONE = dictionary<i32, int>{}
 	PRIVATE_IDS.clear(); PRIVATE_DATA.clear(); TOTAL = 0
 	for i ANIMS.len: discard(i)
 	LOOPS.clear(); INDEX.clear()
 	paint::clear_images(); WANT.clear(); ANIMS.clear(); DATA.clear(); CV.clear(); KEEP.clear()
 known(url int) bool: paint::hasimage(url) || svg::docof(url) > 0
+struct Wake { on bool = false }
+struct Raw { p uint = 0 as uint, n int = 0 }
+struct Dry { p uint = 0 as uint, n int = 0, w int = 0, h int = 0, ok bool = false, held bool = false }
+struct Over { ok bool = false }
+EASEL ~= -1
+AT ~= -1
+LOST ~= false
+HAND byte[>..] ~= []
+NAME byte[>..] ~= []
+DONE ~= dictionary<i32, int>{}
+thread_fn painter():
+	j := qget<Raw>(); b := ffi::bytes(j.p, j.n); px byte[>..] ~= []; w, h, ok := decode(b[..], px); good := ok && w > 0 && h > 0 && px.len >= w * h * 4
+	if good: qput(Dry{p: ffi::ptr(px[..]), n: px.len, w: w, h: h, ok: true, held: true}); o := qget<Over>()
+	else: qput(Dry{})
+thread_fn easel():
+	while true:
+		k := qget<Wake>()
+		if !k.on: break
+		if !thread_wait(thread_spawn_contained(painter)): qput(Dry{})
+studio(): if EASEL < 0: EASEL = thread_spawn(easel)
+twin(b const byte[:], i int) int: (b[i + 1] as int) << 8 | b[i] as int
+extent(b const byte[:]) int, int:
+	if b.len < 30: return 0, 0
+	if (b[0] as int) == 137: return pair(b, 16) << 16 | pair(b, 18), pair(b, 20) << 16 | pair(b, 22)
+	if b[0] == 'R' && b[12..16] == "VP8X": return (twin(b, 24) | (b[26] as int) << 16) + 1, (twin(b, 27) | (b[29] as int) << 16) + 1
+	if b[0] == 'R' && b[12..16] == "VP8L": n := twin(b, 21) | twin(b, 23) << 16; return (n & 16383) + 1, (n >> 14 & 16383) + 1
+	if b[0] == 'R': return twin(b, 26) & 16383, twin(b, 28) & 16383
+	if (b[0] as int) == 255: w, h, ok := codec_jpeg::size(b); return w, h
+	return 0, 0
+heavy(b const byte[:]) bool:
+	if EASEL < 0 || b.len < 30 || b[0] == 'G' || vectorish(b): return false
+	w, h := extent(b); w * h >= 170000 || b.len >= 170000 || vet(b) == 2
+hang(a int, url const byte[:], px byte[:], w int, h int, fit int): paint::image(a, px, w, h, false, fit); layout::image(url, w, h)
+collect() bool:
+	if AT < 0: return false
+	v, got := qpoll<Dry>()
+	if !got: return false
+	mine := !LOST; a := AT; px byte[>..] ~= []
+	if v.ok && mine: px = ffi::bytes(v.p, v.n)
+	if v.held: qput(Over{ok: true})
+	AT = -1; LOST = false
+	if v.ok && mine: hang(a, NAME[..], px[..], v.w, v.h, paint::fitting(a, v.w, v.h)); (if starts_with(NAME[..], "sealed:") { remember(a, HAND[..]) })
+	if mine: DONE.insert(a as i32, if v.ok { 1 } else { 2 })
+	HAND = []; mine
+take(a int) int:
+	r := DONE.get(a as i32, 0)
+	if r != 0: DONE.insert(a as i32, 0)
+	if r == 2 { -1 } else if r == 1 && known(a) { 1 } else { 0 }
+paint(url const byte[:], data const byte[:]) int:
+	a := dom::atom(url); fresh := collect(); r := take(a)
+	if r != 0: return r
+	if AT >= 0 || data.len == 0: return 0
+	NAME = []; NAME.append(url); HAND = []; HAND.append(data); AT = a; qput(Raw{p: ffi::ptr(HAND[..]), n: HAND.len}); qput(Wake{on: true}); 0
 admit(url const byte[:], data const byte[:]) bool:
 	a := dom::atom(url)
 	if vectorish(data):
@@ -123,8 +221,7 @@ admit(url const byte[:], data const byte[:]) bool:
 	px byte[>..] ~= []
 	w, h, ok := decode(data, px)
 	if !ok: return false
-	paint::image(a, px[..], w, h, false, if data[0] == 'G' { 0 } else { paint::fitting(a, w, h) })
-	layout::image(url, w, h)
+	hang(a, url, px[..], w, h, if data[0] == 'G' { 0 } else { paint::fitting(a, w, h) })
 	if data[0] == 'G': animate(a, data, px[..], w, h)
 	if starts_with(url, "sealed:"): remember(a, data)
 	true
@@ -212,10 +309,14 @@ want(url const byte[:]):
 	for q WANT: if q == a: return
 	WANT.push(a as i32)
 weight(m const paint::Img&) int: if m.photo && !m.gone { m.tw as int * (m.tw as int * m.h as int / max(m.w as int, 1)) * 4 } else { 0 }
+HEFT ~= 0
+IDLE ~= 0
 shed():
 	total ~= 0
 	for m paint::IMGS: total += weight(m)
 	if total < 47 << 20: return
+	k := total * 7 + dom::NODES.len; IDLE = if k == HEFT { (IDLE + 1) % 7 } else { 0 }; HEFT = k
+	if IDLE != 0: return
 	live ~= dictionary<i32, bool>{}
 	for n dom::NODES.len: if dom::NODES[n].tag != 0 && dom::tagname(n) == "img": live.insert(dom::known(dom::attrv(n, "src")) as i32, true)
 	for L style::LAYERS: if L.kind == 3: live.insert(L.url as i32, true)
@@ -227,7 +328,7 @@ shed():
 needs_size(url const byte[:]) bool:
 	for i layout::BOXES.len:
 		let b .= layout::BOXES[i]
-		if b.kind != layout::REPLACED || !dom::valid(b.node) || dom::attrv(b.node, "src") != url: continue
+		if b.kind != layout::REPLACED || !dom::valid(b.node) || (dom::attrv(b.node, "src") != url && dom::attrv(b.node, "poster") != url): continue
 		let s .= layout::st(i)
 		if s.w.k != value::FIXED || s.h.k != value::FIXED || value::percentish(s.w) || value::percentish(s.h): return true
 	false

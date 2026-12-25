@@ -2,6 +2,22 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
+## v3.2.2 (2026-12-25)
+
+- **Windows works from the first start.** 3.2.1 opened to a blank window on a new PC because Haven could not read its own files. The welcome screen, saved sign-in, settings, attachments and in-app updates now work, also with accented file names. Installs of 3.2.1 or earlier need this version downloaded once.
+- **The player menu works.** The ⋮ button on videos and audio offers Download and Playback speed, from 0.25 to 2. Timelines and volume can be dragged. Controls sit where the web client puts them and a finished clip stays on its last picture.
+- **Repeat clicks on player buttons register.** Pausing, resuming and muting without moving the pointer no longer misses.
+- **Videos keep time.** A slow drawing step drops pictures so sound and picture stay together.
+- **Long songs start at once** and no longer unpack into memory.
+- **Smoother scrolling.** About 30 % more frames reach the screen, and older messages load before you reach the top.
+- **Big pictures no longer hold up the page.** Large pictures are prepared to the side while you scroll. Damaged pictures are turned away before they are opened. The longest pause in the scrolling test fell from about 425 ms to about 180 ms.
+- **Edits, reactions, deletes and older pages** redraw only the messages that changed. Revealed spoilers and open sections stay as you left them.
+- **Less idle work and memory.** Countdown, notification and server checks rest when nothing needs them. Servers in the background no longer pile up events.
+- **Pictures.** A picture link inside a sentence shows the picture, also on forum cards. A picture the server no longer has makes way for the initial instead of closing Haven at startup.
+- **Jumping to a message** cancels older pages that are still loading. A jump to a thread reply lands on its parent.
+- **Voice messages** stay with the channel they were started in.
+- **The message box starts with one + button,** like the web client. A saved choice still wins.
+
 ## v3.2.1 (2026-12-25)
 
 - **Group chats read their messages again.** Group keys are sealed the way the web client seals them, so members no longer wait for someone to share a key that was already sent.

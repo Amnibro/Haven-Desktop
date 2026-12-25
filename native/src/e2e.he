@@ -5,6 +5,8 @@ use crypto.hash
 use crypto.aead
 use crypto.rand
 use crypto.pqc
+MET byte[>..] ~= []
+TIE byte[>..] ~= []
 struct Keys { priv byte[>..] = [], pub byte[>..] = [], seed byte[>..] = [], ek byte[>..] = [], dk byte[>..] = [], own byte[>..] = [], on bool = false, pq bool = false, dseed byte[>..] = [] }
 struct Peer { id int = 0, pub byte[>..] = [], ek byte[>..] = [], sk byte[>..] = [] }
 bval(c byte) int: if c >= 'A' && c <= 'Z' { (c as int) - 65 } else if c >= 'a' && c <= 'z' { (c as int) - 71 } else if c >= '0' && c <= '9' { (c as int) + 4 } else if c == '+' || c == '-' { 62 } else if c == '/' || c == '_' { 63 } else { -1 }
@@ -49,6 +51,7 @@ wrap(sec const byte[:], plain const byte[:], aad const byte[:]) byte[>..], byte[
 	ct, ok2 := crypto::aead_seal(crypto::AES_GCM, wk[..], iv[..], aad, plain); blob.append(iv[..]); blob.append(ct[..]); back, ok3 := unwrap(sec, b64(blob[..])[..], b64(salt[..])[..], aad)
 	return b64(blob[..]), b64(salt[..]), ok2 && ok3 && back[..] == plain
 set_priv(k Keys&, d const byte[:]) bool:
+	zero(TIE)
 	p, ok := crypto::ec_public(crypto::P256, d); k.priv.clear(); k.priv.append(d); k.pub = p; k.on = ok && d.len == 32; k.on
 set_seed(k Keys&, seed const byte[:]) bool:
 	if seed.len != 64: return false
@@ -68,12 +71,18 @@ load(k Keys&, sec const byte[:], enc const byte[:], salt const byte[:], pqenc co
 	if ok2: set_seed(k, unb(field(p[..], "kemSeed")[..])[..]); k.dseed = unb(field(p[..], "dsaSeed")[..])
 	true
 point(x const byte[:], y const byte[:]) byte[>..]: o byte[>..] ~= []; o.push(4 as! byte); o.append(unb(x)[..]); o.append(unb(y)[..]); o
+shared(k Keys&, peer const byte[:]) byte[>..], bool:
+	n := k.pub.len
+	if TIE.len > 0 && MET.len == n + peer.len && MET[..n] == k.pub[..] && MET[n..] == peer: return copy(TIE), true
+	ss, ok := crypto::ecdh(crypto::P256, k.priv[..], peer)
+	if ok: zero(TIE); TIE.append(ss[..]); MET.clear(); MET.append(k.pub[..]); MET.append(peer)
+	return ss, ok
 key2(k Keys&, peer const byte[:]) byte[>..], bool:
-	e byte[>..] ~= []; ss, ok := crypto::ecdh(crypto::P256, k.priv[..], peer)
+	e byte[>..] ~= []; ss, ok := shared(k, peer)
 	if !ok: return e, false
 	r, ok2 := crypto::hkdf(crypto::SHA256, ss[..], "haven-e2e-dm-v1", "aes-gcm-key", 32); return r, ok2
 key4(k Keys&, peer const byte[:], ks const byte[:], ek const byte[:]) byte[>..], bool:
-	e byte[>..] ~= []; ss, ok := crypto::ecdh(crypto::P256, k.priv[..], peer); ikm byte[>..] ~= []
+	e byte[>..] ~= []; ss, ok := shared(k, peer); ikm byte[>..] ~= []
 	if !ok: return e, false
 	ikm.append(ss[..]); ikm.append(ks); r, ok2 := crypto::hkdf(crypto::SHA256, ikm[..], "haven-pq-dm-v4", str("aes-gcm-key|", b64(crypto::sha256(ek)[..]))[..], 32); return r, ok2
 open(k Keys&, c const byte[:], peer const byte[:]) byte[>..], bool:
@@ -104,4 +113,4 @@ seal(k Keys&, text const byte[:], peer const byte[:], pek const byte[:]) byte[>.
 zero(b byte[>..]&):
 	for i b.len { b[i] = 0 }
 	b.clear()
-drop(k Keys&): zero(k.priv); k.pub.clear(); zero(k.seed); k.ek.clear(); zero(k.dk); zero(k.own); zero(k.dseed); k.on = false; k.pq = false
+drop(k Keys&): zero(TIE); MET.clear(); zero(k.priv); k.pub.clear(); zero(k.seed); k.ek.clear(); zero(k.dk); zero(k.own); zero(k.dseed); k.on = false; k.pq = false

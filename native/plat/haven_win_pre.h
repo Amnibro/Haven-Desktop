@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <io.h>
+#include <stdio.h>
+int hr_win_rename(const char *a, const char *b);
 int64_t hr_win_read(int32_t fd, uint64_t b, uint64_t n);
 int64_t hr_win_write(int32_t fd, uint64_t b, uint64_t n);
 int32_t hr_win_socket(int32_t d, int32_t t, int32_t p);
@@ -25,4 +27,5 @@ int32_t hr_win_close_or_sock(int32_t fd);
 #define close hr_win_close_or_sock
 #define read hr_win_read
 #define write hr_win_write
+#define rename hr_win_rename
 #endif

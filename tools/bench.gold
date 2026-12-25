@@ -60,11 +60,12 @@ main():
 	while clock() < t0 + 30.0: sleep_ms(20)
 	weigh(g[..], "rest"); c0 := cpu(g[..]); r0 := clock(); sleep_ms(30000); c1 := cpu(g[..]); print("rest_cpu ", (c1 - c0) as real / 10000.0 / (clock() - r0))
 	x(["mousemove", sx, sy]); sleep_ms(700); s Cam ~= film("640x420", str(bar, ",170")[..], 120, 160, 105); roll(s, clock() + 14.0, 70); s0 := s.at.len; c2 := cpu(g[..]); q0 := clock()
-	for b ["4", "5"]: p := proc::spawn(["xdotool", "click", "--repeat", "100", "--delay", "50", b], ""); roll(s, clock() + 5.5); proc::wait(p)
-	c3 := cpu(g[..]); q := clock() - q0; gaps int[>..] ~= []; last ~= -1; shown ~= 0
-	for i s0..s.at.len: if diff(s, i, i - 1, 0, 0, 160, 105, 3) > 0 { if last >= 0 && i - last < 60 { gaps.push(i - last) }; last = i; shown += 1 }
+	turn ~= 0
+	for b ["4", "5"]: turn = s.at.len; p := proc::spawn(["xdotool", "click", "--repeat", "100", "--delay", "50", b], ""); roll(s, clock() + 5.5); proc::wait(p)
+	c3 := cpu(g[..]); q := clock() - q0; gaps int[>..] ~= []; last ~= -1; shown ~= 0; big ~= 0; where ~= 0.0
+	for i s0..s.at.len: if diff(s, i, i - 1, 0, 0, 160, 105, 3) > 0 { if last >= 0 && i - last < 60 && !(last < turn && i >= turn) { if i - last > big { big = i - last; where = s.at[last] - q0 }; gaps.push(i - last) }; last = i; shown += 1 }
 	sort(gaps[..]); m := gaps.len
-	print("scroll_cpu ", (c3 - c2) as real / 10000.0 / q, " scroll_seen ", s.at.len - s0, " scroll_shown ", shown, " scroll_gap_ms median ", if m > 0 { gaps[m / 2] as real * 1000.0 / 120.0 } else { 0.0 }, " p95 ", if m > 0 { gaps[m * 95 / 100] as real * 1000.0 / 120.0 } else { 0.0 }, " worst ", if m > 0 { gaps[m - 1] as real * 1000.0 / 120.0 } else { 0.0 })
+	print("scroll_cpu ", (c3 - c2) as real / 10000.0 / q, " scroll_seen ", s.at.len - s0, " scroll_shown ", shown, " scroll_gap_ms median ", if m > 0 { gaps[m / 2] as real * 1000.0 / 120.0 } else { 0.0 }, " p95 ", if m > 0 { gaps[m * 95 / 100] as real * 1000.0 / 120.0 } else { 0.0 }, " worst ", if m > 0 { gaps[m - 1] as real * 1000.0 / 120.0 } else { 0.0 }, " worst_at_s ", where)
 	still(s, s.at.len - 1, str(out, "-scroll.pgm")[..]); cut(s); s.buf.clear()
 	x(["mousemove", sx, ty, "click", "1"]); sleep_ms(700); c4 := cpu(g[..]); k0 := clock(); x(["type", "--delay", "80", "the quick brown fox jumps over the lazy dog and then it runs back to the river again for one more go"]); print("type_cpu ", (cpu(g[..]) - c4) as real / 10000.0 / (clock() - k0))
 	k Cam ~= film("640x80", str(bar, ",715")[..], 120, 320, 40); roll(k, clock() + 14.0, 70); ms int[>..] ~= []

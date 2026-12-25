@@ -4,6 +4,8 @@ namespace clips
 use std, os, net.http, net.tls, dictionary, gfx
 ```he
 use sec_vault
+use core
+use lprev
 use proc
 use hv_dom
 use hv_paint
@@ -12,6 +14,9 @@ use hv_input
 use vfmt
 use rtc
 use hv_value
+extern "libc.so.6?" {
+	c_fcntl(fd i32, cmd i32, arg i32) i32 = "fcntl";
+}
 extern "libSDL3.so.0" {
 	pause_stream(s uint) bool = "SDL_PauseAudioStreamDevice";
 }
@@ -50,6 +55,20 @@ PATH byte[>..] ~= []
 TEMP byte[>..] ~= []
 POSTER byte[>..] ~= []
 FAILED ~= false
+SEALED ~= false
+HOPS ~= 0
+LOCKED ~= false
+AT byte[>..] ~= []
+ROOM byte[>..] ~= []
+absolute(from const byte[:], to const byte[:]) byte[>..]:
+	a := find(from, "://"); q := find(from, "?"); base := if q >= 0 { from[0..q] } else { from }
+	if a < 0 || to.len == 0 || starts_with(to, "https://") || starts_with(to, "http://"): return str(to)
+	if starts_with(to, "//"): return str(from[0..a + 1], to)
+	k := find(base[a + 3..base.len], "/"); host := if k >= 0 { base[0..a + 3 + k] } else { base }
+	if to[0] == '/': return str(host, to)
+	e ~= base.len
+	while e > host.len && base[e - 1] != '/': e -= 1
+	if e > host.len { str(base[0..e], to) } else { str(host, "/", to) }
 mode(k const byte[:], u const byte[:]) bool:
 	want := str(k, " ", u)
 	for i MODES.len: if MODES[i][..] == want[..]: return true
@@ -59,7 +78,7 @@ flip(k const byte[:], u const byte[:]) bool:
 	for i MODES.len: if MODES[i][..] == want[..]: remove_at(MODES, i); return false
 	MODES.push(want); true
 bulk() int: WIDE * HIGH * 4
-now() real: FROM + COUNT as real / RATE
+now() real: FROM + COUNT as real / RATE * gait(PACE)
 close_http():
 	if HTTP.len > 0 && HTTP[0].c.fd >= 0: net::tls_close(HTTP[0].c)
 	HTTP.clear()
@@ -76,6 +95,7 @@ stop(keep bool = false):
 		k := paint::IKEYS.get(ACTIVE as i32, 0 as i32)
 		if k > 0: paint::IMGS[k - 1].frame = gfx::Texture{0}
 		gfx::release(FRAME); FRAME = gfx::Texture{0}
+	LOCKED = false; STILL = false; OVER = false
 	VIDEO = -1; AUDIO = -1; SOUND = 0; STREAM = 0 as uint; PROBE = -1; GAUGE = 0; SPAN.clear(); FROM = 0.0
 	if !keep: LONG = 0.0
 	START = 0.0; HALT = 0.0; COUNT = 0; PLAYED = 0; PIX.clear(); PCM.clear()
@@ -87,18 +107,44 @@ stop(keep bool = false):
 reset():
 	stop(); TRIED = dictionary<i32, i32>{}; paint::MOVIES.clear(); FAILED = false; FULL = false; BIG = false
 MUTED ~= false
+struct Tune { u byte[>..] = [], pace int = 3, gain real = 1.0 }
+TUNES Tune[>..] ~= []
+PACE ~= 3
+STILL ~= false
+OVER ~= false
+SEEN ~= 0.0
+paces(k int) byte[>..]: str((k + 1) / 4, ["", ".25", ".5", ".75"][(k + 1) % 4])
+gait(k int) real: (k + 1) as real / 4.0
+tuned(u const byte[:]) int:
+	for i TUNES.len: if TUNES[i].u[..] == u: return i
+	-1
+tune(u const byte[:]) int:
+	k := tuned(u)
+	if k >= 0: return k
+	if TUNES.len >= 147: remove_at(TUNES, 0)
+	TUNES.push(Tune{u: str(u)}); TUNES.len as int - 1
+paceof(u const byte[:]) int: k := tuned(u); if k < 0 { 3 } else { TUNES[k].pace }
+gainof(u const byte[:]) real: k := tuned(u); if k < 0 { 1.0 } else { TUNES[k].gain }
+tempo(k int) byte[>..]: if k == 3 { str("anull") } else if k == 0 { str("atempo=0.5,atempo=0.5") } else { str("atempo=", paces(k)[..]) }
+loud(): if STREAM != 0 && ACTIVE >= 0: rtc::a_gain(STREAM, (if MUTED { 0.0 } else { gainof(dom::name(ACTIVE)) }) as f32)
+hush(on bool): MUTED = on; loud()
 playing(n int) bool: ACTIVE >= 0 && paint::PLAYING == ACTIVE && !paint::PAUSED && dom::name(ACTIVE) == dom::attrv(n, "src")
 looped() bool: ACTIVE >= 0 && mode("loop", dom::name(ACTIVE))
-again(at real):
+again(at real, hold bool = false):
 	id := ACTIVE; p := copy(PATH); t := copy(TEMP); shot := copy(POSTER)
 	TEMP.clear(); POSTER.clear(); stop(true)
-	ACTIVE = id; PATH = p; TEMP = t; POSTER = shot; paint::PLAYING = id; FROM = at; launch()
+	ACTIVE = id; PATH = p; TEMP = t; POSTER = shot; paint::PLAYING = id; FROM = at; launch(); STILL = hold && ACTIVE == id
+rest():
+	close_http(); reap(CHILD); reap(SOUND); proc::close_fd(VIDEO); proc::close_fd(AUDIO)
+	if STREAM != 0: rtc::recall(STREAM)
+	VIDEO = -1; AUDIO = -1; SOUND = 0; CHILD = 0; STREAM = 0 as uint; LONG = max(LONG, now()); FROM = LONG; COUNT = 0; PIX.clear(); PCM.clear()
+	STILL = false; OVER = true; paint::PAUSED = true
 grow(on bool):
 	if BIG == on: return
 	BIG = on
 	if VIDEO >= 0 && paint::PLAYING >= 0: again(now())
 shape():
-	k := paint::IKEYS.get(ACTIVE as i32, 0 as i32); w ~= 512.0; h ~= 288.0
+	own := paint::IKEYS.get(ACTIVE as i32, 0 as i32); k := if own <= 0 && paint::FACE >= 0 { paint::IKEYS.get(paint::FACE as i32, 0 as i32) } else { own }; w ~= 512.0; h ~= 288.0
 	if k > 0 && paint::IMGS[k - 1].w > 0.0 && paint::IMGS[k - 1].h > 0.0: w = paint::IMGS[k - 1].w; h = paint::IMGS[k - 1].h
 	f := min((if BIG { 1280.0 } else { 512.0 }) / w, (if BIG { 720.0 } else { 288.0 }) / h)
 	WIDE = max(2, ((w * f / 2.0 + 0.5) as int) * 2); HIGH = max(2, ((h * f / 2.0 + 0.5) as int) * 2)
@@ -111,9 +157,11 @@ gauge():
 	if ok: LONG = v as real
 finish(ok bool):
 	if ok && looped() && paint::PLAYING >= 0: again(0.0); return
+	if ok && paint::PLAYING >= 0 && FRAME.id != 0: rest(); hin::REPAINT = true; return
 	if paint::PLAYING >= 0 && !ok: FAILED = mode("bad", dom::name(ACTIVE)) || flip("bad", dom::name(ACTIVE))
 	stop(); hin::REPAINT = true
 toggle():
+	if OVER: again(0.0); return
 	if VIDEO < 0: stop(); hin::REPAINT = true; return
 	paint::PAUSED = !paint::PAUSED
 	if paint::PAUSED:
@@ -134,22 +182,25 @@ sound():
 		if n == -1: break
 		if n <= 0:
 			proc::close_fd(AUDIO); AUDIO = -1; reap(SOUND); SOUND = 0; break
-		if MUTED: for i PCM.len: PCM[i] = 0 as! byte
-		STREAM = rtc::lend(STREAM)
+		STREAM = rtc::lend(STREAM); loud()
 		if STREAM != 0 && rtc::a_put(STREAM, PCM[..]): PLAYED += n
 playback():
 	if paint::PAUSED: return
 	if paint::RUNNING && !paint::MOVIE_SEEN && !ROAM: toggle(); return
 	if START > 0.0: sound()
 	if clock() > UNTIL: finish(false); return
-	end := clock() + 0.003
-	while PIX.len < bulk() && clock() < end:
-		n := proc::read_fd(VIDEO, PIX)
-		if n == -1: return
-		if n <= 0:
-			if n == 0 && COUNT > 0 && clock() - START < COUNT / RATE: return
-			finish(n == 0 && (COUNT > 0 || FROM > 0.0)); return
-	if PIX.len < bulk() || clock() - START < COUNT / RATE: return
+	late := START > 0.0 && clock() - START >= COUNT / RATE; end := clock() + (if late { 0.007 } else { 0.003 })
+	for _ 27:
+		while PIX.len < bulk() && clock() < end:
+			n := proc::read_fd(VIDEO, PIX)
+			if n == -1 && !late: return
+			if n == -1: sleep_ms(1); continue
+			if n <= 0:
+				if n == 0 && COUNT > 0 && clock() - START < COUNT / RATE: return
+				finish(n == 0 && (COUNT > 0 || FROM > 0.0)); return
+		if PIX.len < bulk() || clock() - START < COUNT / RATE: return
+		if COUNT == 0 || STILL || clock() - START < (COUNT + 2) / RATE || clock() - SEEN > 0.1: break
+		skip := str(PIX[bulk()..PIX.len]); PIX.clear(); PIX.append(skip[..]); COUNT += 1
 	if COUNT == 0:
 		START = clock(); sound()
 		if !paint::hasimage(ACTIVE): paint::image(ACTIVE, PIX[..bulk()], WIDE, HIGH)
@@ -163,41 +214,54 @@ playback():
 	shown := paint::IKEYS.get(ACTIVE as i32, 0 as i32)
 	if shown > 0: paint::IMGS[shown - 1].dirty = true
 	rest := str(PIX[bulk()..PIX.len]); PIX.clear(); PIX.append(rest[..])
-	COUNT += 1; UNTIL = clock() + 7.0; hin::REPAINT = true
+	COUNT += 1; SEEN = clock(); UNTIL = clock() + 7.0; hin::REPAINT = true
+	if STILL: STILL = false; toggle()
 launch():
 	if paint::PLAYING >= 0:
-		shape(); ms := (FROM * 1000.0) as int; at := str(ms / 1000, ".", if ms % 1000 < 100 { "0" } else { "" }, if ms % 1000 < 10 { "0" } else { "" }, ms % 1000)
-		vf := str("fps=30,scale=", WIDE, ":", HIGH, ":force_original_aspect_ratio=decrease,pad=", WIDE, ":", HIGH, ":(ow-iw)/2:(oh-ih)/2")
+		shape(); PACE = paceof(dom::name(ACTIVE)); heard := tempo(PACE); ms := (FROM * 1000.0) as int; at := str(ms / 1000, ".", if ms % 1000 < 100 { "0" } else { "" }, if ms % 1000 < 10 { "0" } else { "" }, ms % 1000)
+		vf := str(if PACE == 3 { str("") } else { str("setpts=PTS/", paces(PACE)[..], ",") }, "fps=30,scale=", WIDE, ":", HIGH, ":force_original_aspect_ratio=decrease,pad=", WIDE, ":", HIGH, ":(ow-iw)/2:(oh-ih)/2")
 		if LONG <= 0.0: g, gf, ge := proc::spawn_pipes(["ffprobe","-v","quiet","-protocol_whitelist","file","-format_whitelist",FORMATS,"-show_entries","format=duration","-of","csv=p=0",PATH[..]],"",[]); GAUGE = g; PROBE = gf; proc::close_fd(ge)
 		v, fd, err := proc::spawn_pipes(["ffmpeg","-nostdin","-v","quiet","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-ss",at[..],"-i",PATH[..],"-an","-vf",vf[..],"-threads","1","-pix_fmt","rgba","-f","rawvideo","pipe:1"],"",[])
-		CHILD = v; VIDEO = fd; proc::close_fd(err)
-		a, pcm, ae := proc::spawn_pipes(["ffmpeg","-nostdin","-v","quiet","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-ss",at[..],"-i",PATH[..],"-vn","-ac","1","-ar","48000","-f","f32le","pipe:1"],"",[])
+		CHILD = v; VIDEO = fd; proc::close_fd(err); (if os_kind() == 0 && fd >= 0 { c_fcntl(fd as i32, 1031 as i32, 1048576 as i32) })
+		a, pcm, ae := proc::spawn_pipes(["ffmpeg","-nostdin","-v","quiet","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-ss",at[..],"-i",PATH[..],"-vn","-af",heard[..],"-ac","1","-ar","48000","-f","f32le","pipe:1"],"",[])
 		SOUND = a; AUDIO = pcm; proc::close_fd(ae); UNTIL = clock() + 7.0
 	else:
-		CHILD = proc::spawn(["ffmpeg","-nostdin","-v","error","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-i",PATH[..],"-an","-vf","scale=480:270:force_original_aspect_ratio=decrease,thumbnail=9","-frames:v","1","-threads","1","-y",POSTER[..]], "")
+		CHILD = proc::spawn(["ffmpeg","-nostdin","-v","error","-threads","1","-protocol_whitelist","file","-format_whitelist",FORMATS,"-i",PATH[..],"-an","-vf","scale='min(iw,960)':'min(ih,540)':force_original_aspect_ratio=decrease,thumbnail=9","-frames:v","1","-threads","1","-y",POSTER[..]], "")
 		UNTIL = clock() + 7.0
 	if CHILD <= 0: finish(false)
 start(id int, play bool, base const byte[:], token const byte[:], cache const byte[:], local bool):
-	u := str(dom::name(id))
-	if !vfmt::uploadpath(u[..]) || cache.len == 0:
+	u := str(dom::name(id)); hid := core::is_sealed(u[..]); away := lprev::far(u[..]); path := if hid { core::up_path(u[..]) } else { str(u[..]) }
+	if away && !play && lprev::PX != 2: return
+	if (!away && !vfmt::uploadpath(path[..])) || cache.len == 0 || ((hid || away) && local):
 		if play: FAILED = mode("bad", u[..]) || flip("bad", u[..])
 		return
 	stop()
-	ACTIVE = id
+	ACTIVE = id; SEALED = hid; HOPS = if away { 5 } else { 0 }
 	if play: paint::PLAYING = id; hin::REPAINT = true; MUTED = false; BIG = FULL || mode("theater", u[..])
 	name := str(cache, "/clip-", proc::pid())
 	POSTER = str(name, ".png")
 	if local:
 		PATH = str(base, u); launch(); return
 	TEMP = str(name, ".media"); PATH = str(TEMP)
-	head ~= if token.len > 0 { str("Authorization: Bearer ", token, "\r\n") } else { str("") }
-	if !play: head.append(str("Range: bytes=0-", LIMIT - 1, "\r\n")[..])
-	HTTP.push(sec_vault::http_open("GET", str(base, u)[..], head[..], ""))
+	head ~= if token.len > 0 && !away { str("Authorization: Bearer ", token, "\r\n") } else { str("") }
+	if !play && !hid: head.append(str("Range: bytes=0-", LIMIT - 1, "\r\n")[..])
+	goal := if away { str(path[..]) } else { str(base, path) }
+	AT = str(goal[..]); ROOM.clear()
+	HTTP.push(sec_vault::http_open("GET", goal[..], head[..], ""))
 	UNTIL = clock() + 17.0
+moved() bool:
+	code := HTTP[0].status
+	if HOPS <= 0 || (code != 301 && code != 302 && code != 303 && code != 307 && code != 308): return false
+	to := absolute(AT[..], net::http_header(HTTP[0].head[..], "location")[..]); left := HOPS - 1
+	close_http()
+	if starts_with(to[..], "https://"): HOPS = left; AT = str(to[..]); HTTP.push(sec_vault::http_open("GET", to[..], "", "")); UNTIL = clock() + 17.0
+	else: finish(false)
+	true
 download():
+	r := net::http_pump(HTTP[0])
+	if moved(): return
 	let h .= HTTP[0]
-	r := net::http_pump(h)
-	preview := paint::PLAYING < 0
+	preview := paint::PLAYING < 0 && !SEALED
 	if r == net::HTTP_ERR || clock() > UNTIL || (h.status != 0 && h.status != 200 && !(preview && h.status == 206)) || h.raw.len > 8388608: finish(false); return
 	if h.body.len > 0:
 		n := if preview { min(h.body.len, LIMIT - TOTAL) } else { h.body.len }
@@ -209,8 +273,11 @@ download():
 		h.body.clear(); UNTIL = clock() + 17.0
 	if r == net::HTTP_PENDING && (!preview || TOTAL < LIMIT): return
 	if TOTAL == 0: finish(false); return
-	close_http(); launch()
+	close_http()
+	if SEALED: LOCKED = true; return
+	launch()
 tick(base const byte[:], token const byte[:], cache const byte[:], local bool):
+	if LOCKED: return
 	if HTTP.len > 0: download(); return
 	gauge()
 	if VIDEO >= 0: playback(); return
@@ -223,12 +290,12 @@ tick(base const byte[:], token const byte[:], cache const byte[:], local bool):
 		if paint::PLAYING < 0 && rc == 0:
 			raw byte[>..] ~= []
 			if read_file(POSTER[..], raw):
-				url := str(dom::name(ACTIVE))
-				img::admit(url[..], raw[..])
+				url := str(dom::name(ACTIVE)); paint::WISH.insert(ACTIVE as i32, 9999 as i32)
+				if img::admit(url[..], raw[..]): TRIED.insert(ACTIVE as i32, 0 as i32); (if img::needs_size(url[..]) { hin::RELAYOUT = true })
 		finish(rc == 0); return
 	while paint::MOVIES.len > 0:
 		id := paint::MOVIES.pop()
-		if TRIED.get(id as i32, 0 as i32) != 0: continue
+		if TRIED.get(id as i32, 0 as i32) != 0 || (lprev::PX != 2 && lprev::far(dom::name(id))): continue
 		TRIED.insert(id as i32, 1 as i32)
 		start(id, false, base, token, cache, local)
 		return

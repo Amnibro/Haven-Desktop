@@ -13,6 +13,6 @@ main():
 	take := "if RT_NFREE > 0 { RT_NFREE -= 1; "
 	i := find(src[..], anchor); p := find(src[..], pool); v := find(src[..], decl); t := find(src[..], take)
 	if v < 0 || t < v || p < t || i < p: print("Unsupported Helium runtime"); exit(1)
-	o := str(src[0..v], decl, "var RT_GVN int; var RT_LOW int\n", src[v + decl.len..t], take, "if RT_NFREE < RT_LOW { RT_LOW = RT_NFREE } ", src[t + take.len..p], "if RT_NFREE >= 700 { rt_unmap(b); return }", src[p + pool.len..i], "u ~= 0; if used > 32768 { sys3(28, b + 8192, (min(used, rt_lim(b)) - 8192 + 4095) & -4096, 4) } RT_GVN += 1; if RT_GVN >= 2048 { k := min(RT_LOW, RT_NFREE) / 2; for q k { rt_unmap(RT_FREE[q]) } for q RT_NFREE - k { RT_FREE[q] = RT_FREE[q + k] } RT_NFREE -= k; RT_LOW = RT_NFREE; RT_GVN = 0 }", src[i + anchor.len..src.len])
+	o := str(src[0..v], decl, "var RT_GVN int; var RT_LOW int\n", src[v + decl.len..t], take, "if RT_NFREE < RT_LOW { RT_LOW = RT_NFREE } ", src[t + take.len..p], "if RT_NFREE >= 700 { rt_unmap(b); return }", src[p + pool.len..i], "u ~= 0; if used > 8192 { sys3(28, b + 8192, (min(used, rt_lim(b)) - 8192 + 4095) & -4096, 4) } RT_GVN += 1; if RT_GVN >= 2048 { k := min(RT_LOW, RT_NFREE) / 2; for q k { rt_unmap(RT_FREE[q]) } for q RT_NFREE - k { RT_FREE[q] = RT_FREE[q + k] } RT_NFREE -= k; RT_LOW = RT_NFREE; RT_GVN = 0 }", src[i + anchor.len..src.len])
 	if !write_file_atomic(av[2][..], o[..]): exit(1)
 ```

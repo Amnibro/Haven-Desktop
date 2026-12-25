@@ -22,6 +22,7 @@ key(name const byte[:], root int):
 	e ~= gfx::Event{..}
 	e.kind = gfx::EVENT_KEY; e.scancode = gfx::scancode_of(name) as i32; e.down = true
 	hin::feed(e, root)
+swapped(n int) byte[>..]: k := layout::BOXES[layout::boxof(n)].fa; copy(layout::TXT[layout::FR[k].a..layout::FR[k].b])
 seen(n int, t const byte[:], root int) byte[>..]:
 	dom::inner(n, str("<p style=\"unicode-bidi:plaintext\">", t, "</p>")[..]); style::restyle(root); layout::run(root, 800.0, 600.0)
 	o byte[>..] ~= []; left ~= -1.0e18; p := layout::boxof(dom::NODES[n].first as int); let B .= layout::BOXES[p]
@@ -143,6 +144,14 @@ main():
 	dom::cls(many, "off", true); dom::cls(tuck, "off", true); style::restyle(root)
 	dom::cls(tuck, "off", false)
 	check("a part hidden during a full restyle opens again", style::sub_check(tuck) && style::PST.len > 0)
+	dom::inner(d, "<div style=\"display:flex\"><span id=\"clk\">12:34:56</span></div><p>at <span id=\"tick\">09:08</span> now</p><p id=\"loud\" style=\"text-transform:uppercase\">abc</p>"); style::restyle(root); layout::run(root, 800.0, 600.0)
+	clk := dom::byid("clk"); loud := dom::byid("loud"); letters := layout::TXT.len; ink := dom::POOL.len
+	dom::text(clk, "12:34:57")
+	check("a clock tick swaps its letters without a new layout", layout::reword(clk) && layout::TXT.len == letters && dom::POOL.len == ink && swapped(clk)[..] == "12:34:57")
+	tick := dom::byid("tick"); dom::text(tick, "09:07"); check("a time inside a sentence swaps too", layout::reword(tick) && find(layout::TXT[..], "09:07") >= 0 && find(layout::TXT[..], "09:08") < 0)
+	dom::text(clk, "WW:WW:WW"); check("wider letters ask for a new layout", !layout::reword(clk))
+	style::restyle(root); layout::run(root, 800.0, 600.0); dom::text(clk, "WW:WW"); check("a shorter text asks for a new layout", !layout::reword(clk))
+	dom::text(loud, "abd"); check("capitalized text asks for a new layout", !layout::reword(loud))
 	print(if BAD == 0 { "ALL PASS" } else { "FAILURES " }, if BAD == 0 { "" } else { str(BAD) })
 	if BAD != 0: exit(1)
 ```

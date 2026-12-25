@@ -41,14 +41,30 @@ SHOWN byte[>..] ~= []
 CAT byte[>..] ~= []
 folded(s core::Srv&, key const byte[:]) bool: prefs::get(s, str("fold.", hash(key))[..], "0")[..] == "1"
 fold(s core::Srv&, key const byte[:]): prefs::set(s, str("fold.", hash(key))[..], if folded(s, key) { "0" } else { "1" }); s.rev += 1
-put(slot int, id const byte[:], html const byte[:], extend bool = false) bool:
+KNOTS int[>..] ~= []
+SEAMS int[>..] ~= []
+piece(s const byte[:], cuts const int[:], i int) const byte[:]: s[cuts[i]..if i + 1 < cuts.len { cuts[i + 1] } else { s.len }]
+weave(slot int, id const byte[:], html const byte[:], cuts const int[:], keep bool) bool:
+	while LAST.len <= slot: LAST.push(vfmt::cp(""))
+	if LAST[slot][..] == html && (id != "messages" || html.len > 0 || dom::NODES[page::el(id)].first as int == 0): return false
+	n := page::el(id); live ~= keep && LAST[slot].len > 0 && KNOTS.len > 0 && KNOTS.len == SEAMS.len && dom::valid(n)
+	for k KNOTS: if k != 0 && (!dom::valid(k) || dom::NODES[k].up as int != n): live = false
+	if !live: page::fill(n, ""); KNOTS.clear(); SEAMS.clear()
+	a := KNOTS.len; b := cuts.len; h ~= 0; t ~= 0; lo ~= 0; hi ~= 0
+	while h < a && h < b && piece(LAST[slot][..], SEAMS[..], h) == piece(html, cuts, h): h += 1
+	while t < a - h && t < b - h && piece(LAST[slot][..], SEAMS[..], a - 1 - t) == piece(html, cuts, b - 1 - t): t += 1
+	for k h..a - t: if lo == 0: lo = KNOTS[k]
+	for k a - t..a: if hi == 0: hi = KNOTS[k]
+	fresh := page::weave(n, lo, hi, html[..if t > 0 { cuts[b - t] } else { html.len }], cuts[h..b - t])
+	knots int[>..] ~= []
+	knots.append(KNOTS[..h]); knots.append(fresh[..]); knots.append(KNOTS[a - t..a])
+	KNOTS = knots; SEAMS.clear(); SEAMS.append(cuts); LAST[slot] = vfmt::cp(html)
+	true
+put(slot int, id const byte[:], html const byte[:]) bool:
 	if slot < 2 && dnd::held(): return false
 	while LAST.len <= slot: LAST.push(vfmt::cp(""))
-	if LAST[slot][..] == html: return false
-	n := page::el(id); size := LAST[slot].len
-	if extend && size > 0 && html.len > size && html[..size] == LAST[slot][..] && dom::valid(n) && dom::NODES[n].last != 0:
-		page::more(n,html[size..],true)
-	else: page::fill(n, html)
+	if LAST[slot][..] == html && (id != "messages" || html.len > 0 || dom::NODES[page::el(id)].first as int == 0): return false
+	page::fill(page::el(id), html)
 	LAST[slot] = vfmt::cp(html)
 	true
 forget():
@@ -400,6 +416,7 @@ userbar(s core::Srv&):
 		page::setstyle(face, "background-color", back[..])
 		put(5, "user-bar-face", inner[..])
 TOCK ~= 0
+REST ~= false
 DAY ~= -1
 ages(s core::Srv&, t int):
 	day := tstamp::localsecs(t) / 86400
@@ -449,18 +466,18 @@ names(s core::Srv&):
 	while m >= 0:
 		login := core::gs(md, m, "loginName"); shown := core::gs(md, m, "username"); id := core::gi(md, m, "id")
 		alias := usr::nick(s, id, "")
-		if login.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: vfmt::cp(login[..]), to: core::first(alias[..], shown[..], login[..]), id: id})
-		if shown.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: vfmt::cp(shown[..]), to: copy(alias), id: id})
-		if alias.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: copy(alias), to: copy(alias), id: id})
+		if login.len > 0: vfmt::PEOPLE.push(vfmt::ink(login[..], core::first(alias[..], shown[..], login[..])[..], id))
+		if shown.len > 0: vfmt::PEOPLE.push(vfmt::ink(shown[..], alias[..], id))
+		if alias.len > 0: vfmt::PEOPLE.push(vfmt::ink(alias[..], alias[..], id))
 		m = md.nodes[m].next
-	if vfmt::SELF.len > 0: vfmt::PEOPLE.push(vfmt::Names{name: vfmt::cp(vfmt::SELF[..]), to: vfmt::cp(""), id: 0})
-	for i pers::NAMES.len: vfmt::PEOPLE.push(vfmt::Names{name: copy(pers::NAMES[i]), to: vfmt::cp(""), id: 0})
+	if vfmt::SELF.len > 0: vfmt::PEOPLE.push(vfmt::ink(vfmt::SELF[..], "", 0))
+	for i pers::NAMES.len: vfmt::PEOPLE.push(vfmt::ink(pers::NAMES[i][..], "", 0))
 	for i s.msgs.len:
 		if find(s.msgs[i].js[..], "\"persona_username\":\"") < 0: continue
 		pd json::Doc ~= json::Doc{}
 		pr, pe := json::parse(s.msgs[i].js[..], pd)
 		mask := if pr >= 0 { core::gs(pd, pr, "persona_username") } else { str("") }
-		if mask.len > 0 && vfmt::person(mask[..]) < 0: vfmt::PEOPLE.push(vfmt::Names{name: copy(mask), to: usr::nick(s, core::gi(pd, pr, "user_id"), ""), id: 0})
+		if mask.len > 0 && vfmt::person(mask[..]) < 0: vfmt::PEOPLE.push(vfmt::ink(mask[..], usr::nick(s, core::gi(pd, pr, "user_id"), "")[..], 0))
 	rd json::Doc ~= json::Doc{}
 	rr, re := json::parse(s.roles[..], rd)
 	r ~= if rr >= 0 { core::kids(rd, rr) } else { -1 }
@@ -474,10 +491,10 @@ names(s core::Srv&):
 			style ~= vfmt::cp("")
 			if c1.len > 0: style = str(" style=\"--role-color:", c1[..], "\"")
 			held := find(mine[..], str(",", core::gi(rd, r, "id"), ",")[..]) >= 0
-			vfmt::ROLES.push(vfmt::Names{name: vfmt::cp(name[..]), to: str("<span class=\"mention mention-role", if held { " mention-self" } else { "" }, "\"", style[..], ">", text[..], "</span>"), id: 0})
+			vfmt::ROLES.push(vfmt::ink(name[..], str("<span class=\"mention mention-role", if held { " mention-self" } else { "" }, "\"", style[..], ">", text[..], "</span>")[..], 0))
 		r = rd.nodes[r].next
 	for i s.chans.len:
-		if !s.chans[i].dm && s.chans[i].name.len > 0: vfmt::ROOMS.push(vfmt::Names{name: vfmt::cp(s.chans[i].name[..]), to: vfmt::cp(s.chans[i].code[..]), id: 0})
+		if !s.chans[i].dm && s.chans[i].name.len > 0: vfmt::ROOMS.push(vfmt::ink(s.chans[i].name[..], s.chans[i].code[..], 0))
 	for i s.chans.len:
 		cd json::Doc ~= json::Doc{}
 		cr, ce := json::parse(s.chans[i].js[..], cd)
@@ -488,7 +505,7 @@ names(s core::Srv&):
 		f ~= if old.len > 0 && oroot >= 0 { core::kids(od, oroot) } else { -1 }
 		while f >= 0:
 			was, ok := json::as_string(od, f)
-			if ok: vfmt::ROOMS.push(vfmt::Names{name: vfmt::cp(was), to: vfmt::cp(s.chans[i].code[..]), id: 1})
+			if ok: vfmt::ROOMS.push(vfmt::ink(was, s.chans[i].code[..], 1))
 			f = od.nodes[f].next
 	ed json::Doc ~= json::Doc{}
 	er, ee := json::parse(s.emj[..], ed)
@@ -1587,7 +1604,8 @@ layfresh():
 	LMOVES.clear(); LMADE.clear(); LCLS.clear(); LCLSN.clear(); LATTR.clear(); LSTY.clear(); LSTYN.clear(); LTXT.clear(); LNA.clear(); LNAK.clear()
 	FCED = 0; BRMENU = 0; BRHEX = 0; BRHOLD = 0; BRREV = -1; FCH.clear(); FCA.clear(); FCL.clear(); LNOW.clear()
 layframe(s core::Srv&):
-	if time() as int != TOCK: ages(s, time() as int)
+	now := time() as int
+	if now != TOCK && (!REST || now / 30 != TOCK / 30): ages(s, now)
 	layfresh()
 	if !LEDIT && LNOW[..] == "BraidLayout": brframe(s)
 laywear(s core::Srv&):
@@ -1804,11 +1822,12 @@ chat(s core::Srv&):
 		page::STUCK = true
 		if own: layout::scroll(box, 0.0, 0.0)
 	for cl ["calendar-view", "bracket-view", "docs-view", "overview-view"]: page::cls(box, cl, cl == cview::cls(m))
-	page::cls(box, "forum-view", m == 1)
 	if m != 1: frm::unchrome(box)
+	page::cls(box, "forum-view", m == 1)
+	if m == 1 || own: KNOTS.clear()
 	if m == 1: frm::paint(s)
 	else if own: put(3, "messages", cview::html(s)[..])
-	else: put(3, "messages", vmsg::list(s)[..],same)
+	else: h := vmsg::list(s); weave(3, "messages", h[..], vmsg::CUTS[..], same)
 LIT int[>..] ~= []
 LITEND real[>..] ~= []
 center(box int, m int, top bool = false, near bool = false) bool:

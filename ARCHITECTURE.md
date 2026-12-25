@@ -174,29 +174,32 @@ Live tests need a loopback server, a throwaway account and a disposable `HOME`. 
 
 ## Speed and memory
 
-Measured on 2026-12-25 with Haven Desktop 1.10.1, the original Electron app, and 3.2.1 on the same Linux x64 PC. Both used the same account, server and channel, a 1280×800 window and software drawing. Figures are medians of five runs, three for the water theme. Memory is PSS plus swap over every process. CPU is the share of one core.
+Measured on 2026-12-25 with Haven Desktop 1.10.1, the original Electron app, and 3.2.2 on the same Linux x64 PC. Both used the same account, server and channel, a 1280×800 window and software drawing. Figures are medians of five runs, three for the quiet channel. Memory is PSS plus swap over every process. CPU is the share of one core. Bold marks a line the original wins.
 
-| | Original | 3.2.1 | Why |
+| | Original | 3.2.2 | Why |
 | --- | --- | --- | --- |
-| Memory, busy channel | 597 MB | 205 MB | One program draws the page. The original runs a full browser. |
-| Memory after scrolling and typing | 703 MB | 218 MB | Pictures are kept at the size chat shows them and released when unused. |
+| Memory, busy channel | 513 MB | 210 MB | One program draws the page. The original runs a full browser. |
+| Memory after scrolling and typing | 693 MB | 225 MB | Pictures are kept at the size chat shows them and released when unused. |
 | Processes | 10 | 1 | The browser splits its work across helper programs. |
-| Channel list ready, saved sign-in | 3.2 s | 1.0 s | The page is built directly from saved files. |
-| Key press to letter on screen | 54 ms | 36 ms | Only the text box is drawn again. |
-| CPU while typing | 46 % | 41 % | |
-| CPU at rest, busy channel | 23 % | 22 % | Both redraw the same moving avatars and names. |
-| CPU at rest, water theme | 37 % | 28 % | Only the parts that move are drawn again. |
-| CPU while scrolling | **72 %** | 151 % | 3.2.1 draws the message area again for each frame. The original slides finished tiles. |
-| Typical time between scroll frames | 17 ms | 17 ms | |
-| Longest time between scroll frames | **67 ms** | 117 ms | Older messages are laid out as they arrive. |
-| First pixels on screen | **0.57 s** | 0.75 s | The original shows an empty window first. |
-| Kernel page tables | **7 MB** | 15–23 MB | Every growable list reserves its own address range. |
-| Download, Linux AppImage | 122 MB | 9.7 MB | The original ships a whole browser. |
+| Channel list ready, saved sign-in | 2.6 s | 0.9 s | The page is built directly from saved files. |
+| Key press to letter on screen | 52 ms | 34 ms | Only the text box is drawn again. |
+| CPU while typing | 31 % | 17 % | |
+| CPU at rest, busy channel | 8 % | 2 % | Moving avatars and names are drawn again on their own. |
+| CPU at rest, quiet channel | 5.7 % | 2.1 % | The app sleeps between changes and wakes about a quarter as often. |
+| CPU while scrolling | **69 %** | 187 % | 3.2.2 draws the message area again for each frame. The original slides a finished picture of it. |
+| Frames shown in the scrolling test | 507 | 669 | |
+| Time between frames while scrolling, typical | 17 ms | 8 ms | |
+| Time between frames while scrolling, longest | 225 ms | 183 ms | Large pictures are decoded beside the page. |
+| First window on screen | **0.33 s** | 0.65 s | The original shows an empty window first. |
+| Kernel page tables | **8 MB** | 17 MB | Every growable list reserves its own address range. |
+| Download, AppImage | 122 MB | 9.7 MB | No bundled browser. |
 | Download, Debian package | 103 MB | 6.9 MB | |
 | Download, Windows | 115 MB | 9.2 MB | |
 | Installed size, Linux | 324 MB | 32 MB | |
 
-Bold marks the results the original wins. About two thirds of the scrolling cost in 3.2.1 is the processor standing in for a graphics chip. A PC with a graphics chip moves that part off the processor.
+The test PC drew both apps without its graphics chip. On 3.2.1 about two thirds of the scrolling cost was the processor standing in for that chip.
+
+Where 184 MB went in one run of 3.2.2: 54 MB for the software drawing driver, 35 MB for pictures and drawing surfaces, 26 MB for Haven's own data, 23 MB for the shared heap that the libraries use, 20 MB for other system libraries, 19 MB for the Haven program and 6 MB for fonts and small items.
 
 ## Where to start
 

@@ -442,7 +442,9 @@ toolbar(s core::Srv&, i Info&) byte[>..]:
 isfile(line const byte[:]) bool:
 	t := if starts_with(line, "spoiler-img:") { line[12..line.len] } else { line }
 	starts_with(t, "[file:")
-ispic(w const byte[:]) bool: vfmt::uploadimage(w) || vfmt::remoteimage(w)
+ispic(w const byte[:]) bool:
+	u := if starts_with(w, "spoiler-img:") { w[12..w.len] } else { w }
+	vfmt::uploadimage(u) || vfmt::remoteimage(u) || starts_with(u, "e2e-img:")
 lines(text const byte[:]) byte[>..][>..]:
 	o byte[>..][>..] ~= []
 	for ln split(text, '\n'):
@@ -483,17 +485,34 @@ title_of(s core::Srv&, d json::Doc&, r int) byte[>..]:
 	if h > 0: first = str(vfmt::trim(first[h..first.len]))
 	if first.len > 4 && starts_with(first[..], "**") && ends_with(first[..], "**"): first = str(first[2..first.len - 2])
 	clip(first[..], 120)
+picsof(raw const byte[:]) byte[>..][>..]:
+	o byte[>..][>..] ~= []; low := vfmt::lower(raw); at ~= 0
+	while at < raw.len:
+		a, b := vfmt::pulled(low[..], at)
+		if a < 0 || b <= a: break
+		if !(a >= 12 && raw[a - 12..a] == "spoiler-img:"): o.push(str(raw[a..b]))
+		at = b
+	o
+squeeze(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c t:
+		gap := c == ' ' || c == '\n' || c == '\t' || c == '\r'
+		if !gap || (o.len > 0 && o[o.len - 1] != ' '): o.push(if gap { ' ' } else { c })
+	o
 snippet_of(d json::Doc&, r int) byte[>..]:
-	l := lines(core::gs(d, r, "content")[..])
+	raw := core::gs(d, r, "content"); left ~= str(raw[..])
+	for u picsof(raw[..]): left = replace(left[..], u[..], " ")
+	l := lines(left[..])
 	o byte[>..] ~= []
 	for i (if core::gs(d, r, "title").len > 0 { 0 } else { 1 })..l.len: o.append(str(if o.len > 0 { " " } else { "" }, l[i])[..])
 	m := vmsg::masked(o[..])
 	p byte[>..] ~= []
 	for c m: if c != '*' && c != '_' && c != '`' && c != '>' && c != '#': p.push(c)
-	clip(p[..], 220)
+	clip(squeeze(p[..])[..], 220)
 thumb_of(s core::Srv&, d json::Doc&, r int) byte[>..]:
 	if lprev::opt(s, "hide-media-toggle"): return str("")
-	raw := core::gs(d, r, "content")
+	raw := core::gs(d, r, "content"); found := picsof(raw[..])
+	if found.len > 0: return copy(found[0])
 	w := word(raw[..])
 	if w.len > 0: return w
 	if lprev::opt(s, "hide-embeds-toggle"): return str("")
@@ -571,17 +590,14 @@ passes(d json::Doc&, r int) bool:
 		if ok && chosen(P.tags, v) >= 0: n += 1
 		c = d.nodes[c].next
 	if P.every { n >= P.tags.len } else { n > 0 }
-ask(u const byte[:], i Info&):
-	if u.len == 0 || !i.embeds || lprev::idx(lprev::UR, u) >= 0: return
-	none byte[>..] ~= []
-	lprev::UR.push(str(u)); lprev::DA.push(none); lprev::ST.push(0)
+ask(s core::Srv&, u const byte[:], i Info&): (if u.len > 0 && i.embeds && lprev::idx(lprev::UR, u) < 0 { lprev::add(u, !core::is_grp(s, core::find_chan(s, s.cur[..]))) })
 keyof(s core::Srv&, m core::Msg&, i Info&, u const byte[:]) uint:
 	k := if u.len > 0 { lprev::idx(lprev::UR, u) } else { -1 }
 	mark := str(hash(m.js[..]), if m.pinned { "p" } else { "-" }, if m.arch { "a" } else { "-" }, m.id, i.sig, if k >= 0 { lprev::ST[k] } else { -1 }, i.votes)
 	hash(mark[..])
 entry(s core::Srv&, m core::Msg&, i Info&, d json::Doc&, r int) Card:
 	u := lead(lines(core::gs(d, r, "content")[..]))
-	ask(u[..], i)
+	ask(s, u[..], i)
 	Card{id: m.id, key: keyof(s, m, i, u[..]), lead: u, pin: m.pinned, shut: mx::yes(d, r, "closed"), mode: hash(str(core::gs(d, r, "request_status"), "|", core::gs(d, r, "topic_kind"))[..])}
 before(a Rank&, b Rank&) bool:
 	if a.pin != b.pin: return a.pin
@@ -909,7 +925,7 @@ attach(s core::Srv&, path const byte[:]):
 	k := core::find_chan(s, ECODE[..])
 	if k >= 0 && app::shut_media(s.chans[k].js[..]): panels::toast(page::tr("media.uploads_disabled")[..], "error"); return
 	cap := core::capmb(s)
-	if shell::filesize(path) > cap * 1048576: panels::toast(page::t1("media.file_too_large", "maxMb", str(cap)[..])[..], "error"); return
+	if shell::filesize(path) > cap * 1048576: word := core::capword(s); panels::toast((if word.len > 0 { word } else { page::t1("media.file_too_large", "maxMb", str(cap)[..]) })[..], "error"); return
 	UPS.push(str(path))
 raster(path const byte[:]) bool:
 	m := core::mime(path)

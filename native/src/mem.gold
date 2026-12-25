@@ -375,11 +375,15 @@ step(s core::Srv&):
 		cq := vfmt::lower(vfmt::trim(hin::value(page::el("all-members-search"))[..])[..])
 		cf := hin::value(page::el("all-members-filter"))
 		if cq[..] != LQ[..] || cf[..] != LF[..]: members(s)
+	if s.evover && s.st == core::S_LIVE:
+		s.evover = false; net::sio_emit(s.ss[0], "get-group-invites", ""); net::sio_emit(s.ss[0], "get-link-policy", "null"); net::sio_emit(s.ss[0], "get-channels", "")
+		if s.cur.len > 0: core::present(s)
 	while s.evn.len > 0:
 		nm := str(s.evn[0][..])
 		dt := str(s.evd[0][..])
 		remove_at(s.evn, 0)
 		remove_at(s.evd, 0)
+		if nm[..] == "server-setting-changed" && (find(dt[..], "\"server_icon\"") >= 0 || find(dt[..], "\"server_name\"") >= 0): srvh::poke(s)
 		if nm[..] == "member-defaults-applied": mdef::took(s, dt[..]); continue
 		if nm[..] == "message-tags-updated": tagp::event(s, dt[..]); continue
 		if safe::event(s, nm[..], dt[..]) || mx::event(s, nm[..], dt[..]) || rcpt::event(nm[..], dt[..]): continue

@@ -19,6 +19,7 @@ Q net::Http[>..] ~= []
 QB byte[>..] ~= []
 QT ~= 0.0
 AT ~= -1
+ROUND ~= 0
 DUE ~= 0.0
 LATER ~= false
 ONE byte[>..] ~= []
@@ -97,6 +98,7 @@ click(a app::App&, n int) bool:
 	for i a.srv.len:
 		if a.srv[i].base[..] == drop[..]: gate::forget(a, i); rail::drop(a, i); return true
 	true
+poke(s core::Srv&): s.hup = -1; DUE = 0.0
 step(a app::App&):
 	if Q.len > 0:
 		if sec_vault::pump(Q[0], QB[..]) == net::HTTP_PENDING && clock() - QT < 7.0: return
@@ -104,8 +106,8 @@ step(a app::App&):
 		Q.clear()
 	if clock() < DUE: return
 	AT += 1
-	if AT >= a.srv.len: AT = -1; DUE = clock() + 30.0; pair(a); return
-	if a.srv[AT].base.len == 0: return
+	if AT >= a.srv.len: AT = -1; ROUND += 1; DUE = clock() + 30.0; pair(a); return
+	if a.srv[AT].base.len == 0 || (a.srv[AT].st == core::S_LIVE && a.srv[AT].hup == 1 && a.srv[AT].fp.len > 0 && ROUND % 10 != 0): return
 	QB = copy(a.srv[AT].base); QT = clock()
 	Q.push(sec_vault::http_open("GET", str(QB[..], "/api/health")[..], "", ""))
 ```

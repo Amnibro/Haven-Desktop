@@ -8,6 +8,7 @@ use hv_layout
 use hv_paint
 use hv_anim
 use vfmt
+use lprev
 use hv_ua
 use hv_img
 use clips
@@ -28,7 +29,7 @@ extern "libSDL3.so.0" {
 	sdl_locales(n uint) uint = "SDL_GetPreferredLocales";
 	sdl_free(p uint) = "SDL_free";
 }
-struct Job { cached bool = false, url byte[>..] = [], img byte[>..] = [], h net::Http[>..] = [], body byte[>..] = [], st int = 0 }
+struct Job { sat bool = false, cached bool = false, url byte[>..] = [], img byte[>..] = [], h net::Http[>..] = [], body byte[>..] = [], st int = 0, tried bool = false, due real = 0.0 }
 BASE byte[>..] ~= []
 TOKEN byte[>..] ~= []
 CACHE byte[>..] ~= []
@@ -36,6 +37,9 @@ SHEET byte[>..] ~= []
 PAGE byte[>..] ~= []
 JOBS Job[>..] ~= []
 PENDING ~= 0
+HELD ~= 0
+TURN ~= false
+working() bool: PENDING > 0 || img::AT >= 0
 DICT json::Doc ~= json::Doc{}
 DROOT ~= -1
 EDICT json::Doc ~= json::Doc{}
@@ -232,23 +236,38 @@ finish(i int, ok bool):
 	else if !JOBS[i].cached: JOBS[i].cached = read_file(path[..], JOBS[i].body)
 	JOBS[i].st = if ok || JOBS[i].body.len > 0 { 2 } else { 3 }
 	if JOBS[i].h[0].c.fd >= 0: net::tls_close(JOBS[i].h[0].c)
-	JOBS[i].h.clear()
+	JOBS[i].h = []
 pump() bool:
-	if PENDING == 0: return false
+	fresh := img::collect(); turn := TURN; TURN = false; (if fresh { hin::REPAINT = true })
+	if fresh && HELD > 0: for i JOBS.len: (if JOBS[i].sat { r := img::take(dom::atom(JOBS[i].img[..])); (if r != 0 { landed(i, r > 0) }) })
+	if PENDING == 0: return fresh
 	until := clock() + 0.004
 	busy ~= 0
-	got ~= false
-	for i JOBS.len: if JOBS[i].st == 1: busy += 1
+	got ~= fresh
+	for i JOBS.len: if JOBS[i].st == 1 && !JOBS[i].sat: busy += 1
 	for i JOBS.len:
 		if got && STAGE == 3 && clock() >= until: break
-		if JOBS[i].st == 0 && busy < 7:
+		if JOBS[i].st == 0 && busy < 7 && (HELD < 17 || JOBS[i].img.len == 0) && JOBS[i].due <= clock():
 			start(i)
 			if JOBS[i].st == 1: busy += 1
 			else: got = true; arrived(i)
+		else if JOBS[i].sat:
+			if turn || img::AT >= 0: continue
+			r := img::paint(JOBS[i].img[..], JOBS[i].body[..])
+			if r != 0: got = true; landed(i, r > 0)
 		else if JOBS[i].st == 1:
 			if sec_vault::pump(JOBS[i].h[0], BASE[..]) == net::HTTP_PENDING: continue
-			finish(i, JOBS[i].h[0].status >= 200 && JOBS[i].h[0].status < 300); got = true; (if JOBS[i].st == 3 && JOBS[i].img.len > 0 { vfmt::LOST.push(copyof(JOBS[i].url[..])) }); arrived(i)
+			code := JOBS[i].h[0].status; finish(i, code >= 200 && code < 300); got = true
+			if JOBS[i].st == 3 && JOBS[i].img.len > 0 && !JOBS[i].tried && (code < 400 || code >= 500): JOBS[i].tried = true; JOBS[i].st = 0; JOBS[i].due = clock() + 0.4; continue
+			if JOBS[i].st == 3 && JOBS[i].img.len > 0: hin::RELAYOUT = true; lostpic(i, code)
+			arrived(i)
 	got
+hold(i int): JOBS[i].st = 1; JOBS[i].sat = true; PENDING += 1; HELD += 1
+landed(i int, ok bool): JOBS[i].sat = false; JOBS[i].st = 2; PENDING -= 1; HELD -= 1; hung(i, ok)
+hung(i int, ok bool):
+	if ok: hin::REPAINT = true; (if !hin::RELAYOUT && img::needs_size(JOBS[i].img[..]) { hin::RELAYOUT = true })
+	else: JOBS[i].st = 3; hin::RELAYOUT = true
+	if JOBS[i].cached: JOBS[i].body = []
 arrived(i int):
 	PENDING -= 1
 	u := copyof(JOBS[i].url[..])
@@ -257,10 +276,9 @@ arrived(i int):
 		imports(JOBS[i].body[..], list)
 		for k list.len: want(resolve(list[k][..], parent(u[..]))[..])
 	if JOBS[i].img.len > 0 && JOBS[i].st == 2:
-		if img::admit(JOBS[i].img[..], JOBS[i].body[..]):
-			hin::REPAINT = true
-			if !hin::RELAYOUT && img::needs_size(JOBS[i].img[..]): hin::RELAYOUT = true
-	if JOBS[i].cached && (JOBS[i].img.len > 0 || starts_with(u[..], "/fonts/")): JOBS[i].body = []
+		if STAGE == 3 && img::heavy(JOBS[i].body[..]): hold(i); return
+		hung(i, img::admit(JOBS[i].img[..], JOBS[i].body[..]))
+	if JOBS[i].cached && starts_with(u[..], "/fonts/"): JOBS[i].body = []
 	if STAGE == 3 && u[..] == LAYOUT[..] && JOBS[i].st == 2: resheet()
 parent(u const byte[:]) byte[>..]:
 	i ~= u.len
@@ -302,8 +320,8 @@ open(base const byte[:], token const byte[:], page const byte[:], sheet const by
 	BASE = copyof(base); TOKEN = copyof(token); CACHE = copyof(cache); PAGE = copyof(page); SHEET = copyof(sheet)
 	make_dir(CACHE[..])
 	for i JOBS.len:
-		if JOBS[i].st == 1: cancel(JOBS[i].h)
-	PENDING = 0
+		if JOBS[i].st == 1 && !JOBS[i].sat: cancel(JOBS[i].h)
+	PENDING = 0; HELD = 0
 	JOBS.clear(); STAGE = 1; DROOT = -1
 	EXTRA.clear(); LAYCSS.clear(); LOCALS.clear(); LATEFONT = 0
 	if page != "/index.html" || token.len > 0: OWN.clear()
@@ -479,16 +497,21 @@ unseal(s core::Srv&, n int) bool:
 		line = attachment
 	if !core::is_sealed(line[..]) || core::up_path(line[..])[..] != u[..]: return true
 	key := str("sealed:", room, "/", id, u)
-	if !img::known(dom::atom(key[..])):
+	spot := dom::atom(key[..])
+	if img::AT == spot: return false
+	if img::DONE.get(spot as i32, 0) == 2: return true
+	if !img::known(spot):
 		j := want(u[..])
 		if JOBS[j].st < 2: return false
 		if JOBS[j].st != 2: return true
+		if img::AT >= 0: TURN = true; return false
 		b byte[>..] ~= []
 		if JOBS[j].body.len > 0: b.append(JOBS[j].body[..])
 		else if !read_file(cachefile(u[..])[..], b): return true
 		fk := core::up_fk(line[..])
 		raw, valid := core::blob_open(s, fk[..], b[..], room[..])
 		if JOBS[j].cached: JOBS[j].body = []
+		if valid && img::heavy(raw[..]): return img::paint(key[..], raw[..]) < 0
 		if !valid || img::vectorish(raw[..]) || !img::admit(key[..], raw[..]): return true
 	dom::setattr(n, "src", key[..]); dom::cls(n, "e2e-img-pending", false); hin::dirty(n)
 	true
@@ -553,7 +576,7 @@ sheets():
 	css::sheet("html.server-bar-bottom #app>.server-bar #native-remote-servers{display:flex!important;flex-direction:row;align-items:center;gap:.35rem}")
 	if PAGE[..] == "/index.html" && local(): css::sheet(":root{--bg:#0d0f12;--on-accent:#120c03;--surface:#161a20;--surface2:#20262e;--text:#edeff2;--text-dim:#b0b8c4;--text-muted:#909aa8;--titlebar:#08090b}#page-choose .tagline{max-width:31rem}#page-choose .card{border:1px solid #39414d;border-radius:15px;background:linear-gradient(145deg,#1c2128,#111418)}#page-choose .card:hover,#page-choose .card:focus-visible{border-color:var(--accent);background:linear-gradient(145deg,#30271b,#161a20)}#page-choose .card-icon{color:var(--accent)}#page-choose .card-desc{font-size:13px}")
 	if EXTRA.len > 0: css::sheet(EXTRA[..])
-	css::sheet(".vid{position:absolute;left:0;right:0;bottom:0;height:2.5rem;display:flex;align-items:center;gap:.5rem;padding:0 .5rem;color:#fff;font-size:14px;background:linear-gradient(transparent,rgba(0,0,0,.75));border-radius:0 0 .25rem .25rem}.vid.run{display:none}.file-video-wrap:hover .vid.run,#clip-full:hover .vid.run{display:flex}.vid button{flex:none;width:24px;height:24px;padding:0;border:0;background:none;cursor:pointer}.vid .aud-time{flex:none;white-space:nowrap}.vid .aud-seek{flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,.35);cursor:pointer}.vid .aud-fill{width:0;height:4px;border-radius:2px;background:#fff}.vid-end{display:none}#clip-full{position:fixed;left:0;top:0;right:0;bottom:0;z-index:100003;background:#000}#clip-full .file-video{display:block;width:100%;height:100%;max-width:100%;max-height:100%;margin:0;border-radius:0}")
+	css::sheet(".vid{position:absolute;left:0;right:0;bottom:.34em;height:112px;max-height:100%;box-sizing:border-box;display:flex;flex-direction:column;justify-content:flex-end;padding:0 0 13px;overflow:hidden;color:#fff;font-size:14px;border-radius:0 0 .25rem .25rem;pointer-events:none;user-select:none;background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.02) 9%,rgba(0,0,0,.07) 18%,rgba(0,0,0,.157) 27%,rgba(0,0,0,.273) 36%,rgba(0,0,0,.417) 45%,rgba(0,0,0,.51) 50%,rgba(0,0,0,.657) 59%,rgba(0,0,0,.838) 71%,rgba(0,0,0,.94) 80%,rgba(0,0,0,.98) 89%,#000)}.vid.run{display:none}.file-video-wrap:hover .vid.run,#clip-full:hover .vid.run{display:flex}#clip-full .vid,.media-theater .vid{bottom:0}.vid button,.aud button{flex:none;display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:24px;height:24px;padding:0;border:0;background:none;cursor:pointer;pointer-events:auto}.vid button{width:48px;height:48px}.vid .aud-play{padding-left:2px}.vid-row{flex:none;display:flex;align-items:center;height:48px}.vid-gap{flex:1}.vid-end{display:none}.aud{display:flex;align-items:center;box-sizing:border-box;width:100%;height:32px;padding:0 0 0 15px;border-radius:16px;background:#38393b;color:#e5e5e5;font-size:14px;user-select:none}.aud .aud-more{margin:0 14px 0 8px}.aud-time{flex:none;white-space:nowrap;font-family:Roboto,sans-serif}.aud .aud-time{width:67px;margin-left:8px}.vid.slim.cold .aud-time{display:none}.aud-seek,.vol-seek{display:flex;align-items:center;cursor:pointer;pointer-events:auto}.aud .aud-seek{flex:1;height:32px;margin:0 20px 0 15px}.vid .aud-seek{flex:none;height:20px;margin:-8px 16px 0}.aud-rail{flex:1;height:4px;border-radius:2px;background:#b5b6b7}.aud.cold .aud-rail,.aud .vol-seek .aud-rail{background:#5f6062}.vid .aud-rail{background:rgba(255,255,255,.678)}.vid.cold .aud-rail,.vid .vol-seek .aud-rail{background:rgba(255,255,255,.3)}.aud-fill,.vol-fill{position:relative;width:0;height:4px;border-radius:2px;background:#fff}.vol-fill{width:100%;background:#b5b6b7}.aud-knob{display:none;position:absolute;right:-6px;top:-4px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 0 5px rgba(0,0,0,.7)}.aud-seek:hover .aud-knob,.vol-seek:hover .aud-knob{display:block}.vid.cold .aud-knob,.aud.cold .aud-knob{display:none}.volbox{flex:none;display:flex;align-items:center}.vol-seek{width:0;height:32px}.aud:not(.cold) .volbox:hover .vol-seek,.vid.wide:not(.cold):not(.mum) .volbox:hover .vol-seek{width:52px;margin:0 4px 0 12px}.cold .aud-vol,.mum .aud-vol,.vid.cold .vid-full{opacity:.3}#clip-full{position:fixed;left:0;top:0;right:0;bottom:0;z-index:100003;background:#000}#clip-full .file-video{display:block;width:100%;height:100%;max-width:100%;max-height:100%;margin:0;border-radius:0}#media-menu{position:fixed;z-index:100007;width:200px;max-height:250px;overflow-y:auto;background:#3b3b3b;color:#fff;font:12px Arial,sans-serif;scrollbar-width:auto;box-shadow:0 1px 9px rgba(0,0,0,.4);user-select:none}.pm-item{position:relative;display:flex;align-items:center;gap:16px;box-sizing:border-box;height:46px;padding:0 0 0 16px;cursor:pointer}.pm-item.at{background:#545454}.pm-item svg,.pm-item i{flex:none;width:24px;height:24px}.tune .pm-item{padding-left:11px;gap:10px}.deep .pm-item{height:48px;padding-left:17px;gap:17px}.pm-item .pm-tick{position:absolute;left:133px;top:12px}")
 	css::sheet("html[data-compact-layout] .sidebar>#server-bar{flex-direction:row;width:100%;height:3.75rem;min-height:3.75rem;flex-shrink:0;overflow-x:auto;overflow-y:hidden;gap:.375rem;padding:.5rem .75rem;border-right:none;border-bottom:1px solid var(--border)}html[data-compact-layout] #server-list{display:flex;flex-direction:row;gap:.375rem}html[data-compact-layout] #server-bar>.server-separator{width:1px;height:1.75rem}html[data-compact-layout] #server-bar .server-icon{flex-shrink:0}html[data-compact-layout] #server-bar .server-icon.home.active{color:var(--accent-text)}")
 	src := if LAYOUT.len > 0 { body(LAYOUT[..]) } else { "" }
 	ps int[>..] ~= []; zs int[>..] ~= []; ks int[>..] ~= []
@@ -711,23 +734,46 @@ retry(j int, url const byte[:]):
 	if JOBS[j].st != 2: return
 	JOBS[j].st = 0; JOBS[j].img = str(url); PENDING += 1
 images():
+	late i32[>..] ~= []; gone i32[>..] ~= []
 	for u img::WANT:
 		url := copyof(dom::name(u))
 		if url.len == 0 || starts_with(url[..], "data:"): continue
 		if starts_with(url[..], "file:"):
 			fp := url[5..url.len]
 			okf := ((local() || (CACHE.len > 0 && starts_with(fp, CACHE[..]))) && find(fp, "..") < 0) || listed(fp)
-			b byte[>..] ~= []
-			if okf && read_file(fp, b) && img::admit(url[..], b[..]): hin::RELAYOUT = true
+			j ~= job(url[..]); b byte[>..] ~= []
+			if !okf || j >= 0 && (JOBS[j].sat || JOBS[j].st == 3) || !read_file(fp, b): continue
+			if STAGE == 3 && img::heavy(b[..]):
+				if j < 0: JOBS.push(Job{url: copyof(url[..]), img: copyof(url[..])}); j = JOBS.len - 1
+				JOBS[j].cached = true; JOBS[j].body = b; hold(j)
+			else if img::admit(url[..], b[..]): hin::RELAYOUT = true
 			continue
-		full := resolve(url[..], "/")
+		full := if lprev::far(url[..]) { lprev::via(BASE[..], url[..]) } else { resolve(url[..], "/") }
+		if full.len == 0: late.push(u as i32); continue
 		j := job(full[..])
 		if j >= 0:
 			if paint::dropped(u as int): retry(j, url[..])
+			if JOBS[j].st == 3: gone.push(u as i32)
 			continue
 		JOBS.push(Job{url: full, img: url})
 		PENDING += 1
 	img::WANT.clear()
+	for u late: img::WANT.push(u)
+	if gone.len > 0: veil(gone[..])
+veil(gone const i32[:]):
+	for n 1..dom::NODES.len:
+		if dom::NODES[n].tag == 0 || dom::tagname(n) != "img" || dom::upid(n, "messages") == 0 && dom::upid(n, "online-users") == 0: continue
+		u := dom::known(dom::attrv(n, "src")); hit ~= false
+		for g gone: if g as int == u: hit = true
+		if !hit: continue
+		hide(n); f ~= dom::NODES[n].next as int
+		while f != 0 && dom::NODES[f].tag == 0: f = dom::NODES[f].next as int
+		if f != 0 && (dom::iscls(f, "message-avatar") || dom::iscls(f, "user-item-avatar")): show(f, "flex")
+	if hin::STYLES.len > 0: hin::restyle()
+lostpic(i int, code int):
+	u := copyof(JOBS[i].url[..]); pic := copyof(JOBS[i].img[..])
+	if (code == 401 || code == 403 || code == 404) && lprev::refused(u[..]) && lprev::far(pic[..]): img::WANT.push(dom::atom(pic[..]) as i32); return
+	vfmt::LOST.push(copyof(if lprev::far(pic[..]) { pic[..] } else { u[..] }))
 GEOMETRY ~= 0
 LASTDRAW ~= 0.0
 render() bool:
@@ -783,7 +829,7 @@ render() bool:
 	for h holds: if h != 0: keep::take(h, GEOMETRY)
 	now := clock()
 	motion := anim::RUNNING && (gfx::focused() || anim::FINITE) && now >= anim::NEXT && now - LASTDRAW >= (if anim::FINITE { 0.016 } else { anim::PACE })
-	if gfx::focused() && img::play(now):
+	if gfx::focused() && (hin::MOVING == 0 || hin::REPAINT) && img::play(now):
 		if !hin::REPAINT && !anim::RUNNING && paint::INSTS.len > 0 && !paint::FULL:
 			paint::draw(gfx::screen(),paint::canvas(ROOT),true)
 			LASTDRAW = clock(); faces(); return true
@@ -806,16 +852,16 @@ render() bool:
 	true
 due() real: min(if anim::RUNNING { max(anim::NEXT, LASTDRAW + anim::PACE) } else { 1.0e18 }, img::due())
 faces():
-	while paint::NEAR.len > 0 && PENDING + img::WANT.len < 7:
+	while paint::NEAR.len > 0 && PENDING - HELD + img::WANT.len < 7:
 		id := paint::NEAR.pop()
 		url := copyof(dom::name(id))
 		img::want(url[..])
 		if img::known(id): hin::REPAINT = true
 	while paint::SHARP.len > 0:
 		url := copyof(dom::name(paint::SHARP.pop() as int))
-		if starts_with(url[..], "sealed:"): continue
-		j := job(resolve(url[..], "/")[..]); raw byte[>..] ~= []
-		if j >= 0: retry(j, url[..])
+		if starts_with(url[..], "sealed:") || core::is_sealed(url[..]): continue
+		j := job((if lprev::far(url[..]) { lprev::via(BASE[..], url[..]) } else { resolve(url[..], "/") })[..]); raw byte[>..] ~= []
+		if j >= 0 && !starts_with(url[..], "file:"): retry(j, url[..])
 		else if starts_with(url[..], "data:"): hin::REPAINT = img::datauri(url[..], raw) && img::admit(url[..], raw[..]) || hin::REPAINT
 		else: img::WANT.push(dom::atom(url[..]) as i32)
 	if img::WANT.len > 0: images()
@@ -834,7 +880,8 @@ text(n int, s const byte[:]):
 	dom::text(n, v[..])
 	if ICONMODE.len > 0: packicon(dom::NODES[n].first as int)
 	dom::DIRTY = keep
-	hin::dirty(n)
+	if keep == 0 && !hin::RELAYOUT && layout::reword(n): hin::REPAINT = true
+	else: hin::dirty(n)
 fill(n int, html const byte[:]):
 	if !dom::valid(n): return
 	if hin::MOVING != 0 && n != hin::MOVING && dom::inside(hin::MOVING,n): hin::brake()
@@ -844,7 +891,34 @@ fill(n int, html const byte[:]):
 	glyphs(n)
 	dom::DIRTY = keep
 	hin::dirty(n)
-more(n int, html const byte[:], tail bool = false):
+weave(n int, lo int, hi int, html const byte[:], cuts const int[:]) int[>..]:
+	o int[>..] ~= []
+	if !dom::valid(n): return o
+	if hin::MOVING != 0 && n != hin::MOVING && dom::inside(hin::MOVING, n): hin::brake()
+	keep := dom::DIRTY
+	x ~= lo
+	while x != 0 && x != hi: y := dom::NODES[x].next as int; dom::drop(x); x = y
+	prior := if hi != 0 { dom::NODES[hi].prev as int } else { dom::NODES[n].last as int }
+	for i cuts.len:
+		part := copyof(html[cuts[i]..if i + 1 < cuts.len { cuts[i + 1] } else { html.len }])
+		box := if hi == 0 { n } else { dom::element("div") }
+		was := dom::NODES[box].last as int
+		dom::append_html(box, part[..])
+		glyphs(box, was)
+		c ~= if was == 0 { dom::NODES[box].first as int } else { dom::NODES[was].next as int }
+		o.push(c)
+		while c != 0:
+			e := dom::NODES[c].next as int
+			hin::dirty(c)
+			if hi != 0: dom::detach(c); dom::before(n, c, hi)
+			c = e
+		if hi != 0: dom::drop(box)
+	if prior != 0: hin::dirty(prior)
+	if hi != 0: hin::dirty(hi)
+	if prior == 0 && hi == 0: hin::dirty(n)
+	dom::DIRTY = keep
+	return o
+more(n int, html const byte[:]):
 	if !dom::valid(n): return
 	v := copyof(html)
 	keep := dom::DIRTY
@@ -852,11 +926,7 @@ more(n int, html const byte[:], tail bool = false):
 	dom::append_html(n, v[..])
 	glyphs(n,last)
 	dom::DIRTY = keep
-	if !tail || last == 0: hin::dirty(n); return
-	m ~= last
-	while m != 0:
-		hin::dirty(m)
-		m = dom::NODES[m].next as int
+	hin::dirty(n)
 cls(n int, c const byte[:], on bool):
 	if !dom::valid(n) || dom::iscls(n, c) == on: return
 	keep := dom::DIRTY

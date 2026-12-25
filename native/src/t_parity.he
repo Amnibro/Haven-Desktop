@@ -42,8 +42,15 @@ use e2e
 use crop
 use mgr
 use mx
+use frm
+use mvm
+use clips
+use hv_img
+use proc
+use aplay
 use net.sio
 use gfx
+use os
 check(ok bool, name const byte[:]):
 	if !ok: print("FAIL ", name); exit(1)
 	print("PASS ", name)
@@ -78,6 +85,7 @@ test_people():
 	a ~= app::App{}; a.srv.push(core::Srv{uid:7,cur:str("group")}); a.srv[0].info = str("{\"effectiveLevel\":25}")
 	a.srv[0].ss.push(net::Sio{st:3,poll:true}); a.srv[0].st = core::S_LIVE
 	check(ctl::author(page::el("poster")) == 21 && ctl::author(page::el("pad")) == 0,"thread author and compact spacer hit testing")
+	check(starts_with(look::df(), "compact-composer|1\n") && find(mdef::rows(), "compact_composer|b|compact-composer|0|") >= 0,"one + button until a choice is saved")
 	check(ctl::panel(a,page::el("dm")) && find(a.srv[0].ss[0].outq[..],"start-dm") >= 0 && dom::hasattr(page::el("dm"),"disabled"),"member message button starts DM")
 	dmm::release_dm()
 	check(!dom::hasattr(page::el("dm"),"disabled"),"member DM button recovers")
@@ -168,6 +176,12 @@ test_groups():
 	for i 10: ten.append(str("/uploads/",i,".png\n")[..])
 	run := vfmt::format(ten[..],"copy","spoiler")
 	check(find(run[..],"mg-hidden") >= 0 && find(run[..],">+2</span>") >= 0,"the ninth tile opens all photos")
+	shown := vfmt::format("Look at https://www.gstatic.com/webp/gallery/1.jpg, nice", "copy", "spoiler")
+	check(find(shown[..], "<img src=\"https://www.gstatic.com/webp/gallery/1.jpg\"") > 0 && find(shown[..], "Look at") == 0 && find(shown[..], ">, nice") > 0 && find(shown[..], "<a ") < 0, "a picture link inside a sentence shows the picture")
+	check(find(vfmt::format("`https://a.test/1.jpg` here", "copy", "spoiler")[..], "<img") < 0 && find(vfmt::format("see https://a.test/page now", "copy", "spoiler")[..], "<a ") > 0, "code and page links stay as they are")
+	both := vfmt::format("https://a.test/1.PNG?w=7 /uploads/images/b-7.v2.webp end", "copy", "spoiler")
+	check(find(both[..], "1.PNG?w=7\"") > 0 && find(both[..], "/uploads/images/b-7.v2.webp\"") > 0 && find(both[..], ">end") > 0, "two pictures and a word in one line")
+	check(vfmt::remoteimage("https://a.test/get?file=x.png") && vfmt::remoteimage("https://media2.giphy.com/media/x7") && vfmt::remoteimage("https://cdn.discordapp.com/attachments/1/2/photo") && !vfmt::remoteimage("https://media.giphy.com") && !vfmt::remoteimage("https://a.test/x.png/page"), "picture hosts match the web client")
 	dom::reset(); page::PAGES += 1; layout::reset(); css::reset(); style::flush()
 	page::ROOT = dom::document("<html><body><div style='display:grid;width:384px;aspect-ratio:4 / 3;grid-template-columns:repeat(6,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:3px'><div id='first' style='min-height:0;grid-column:span 3;grid-row:span 2'></div><div id='upper' style='grid-column:span 3'></div><div id='lower' style='grid-column:span 3'></div></div></body></html>")
 	ua::load(); css::viewport(1280.0,800.0); style::restyle(page::ROOT)
@@ -244,6 +258,10 @@ main():
 	test_groups()
 	test_images()
 	test_chord()
+	test_history()
+	test_formats()
+	test_tape()
+	test_player()
 	test_dm_order()
 	test_channel_menu()
 	test_people()
@@ -271,7 +289,7 @@ main():
 	check(!vfmt::medialine("[file:a](/uploads/../other)") && !vfmt::medialine("[file:b](https://invalid.test/uploads/b)"), "file cards require local uploads")
 	input_hook::clear()
 	check(input_hook::bind("mute", "CommandOrControl+Shift+M", false), "bind default voice shortcut")
-	input_hook::feed_key(29, true); input_hook::feed_key(42, true)
+	input_hook::feed_key(if os_kind() == 1 { 125 } else { 29 }, true); input_hook::feed_key(42, true)
 	mkey := input_hook::key_code("M")
 	input_hook::feed_key(mkey, true); input_hook::feed_key(mkey, true); input_hook::feed_key(mkey, false)
 	check(!input_hook::held(0) && input_hook::presses(0) == 1 && input_hook::presses(0) == 0, "quick mute survives release without key repeat")
@@ -565,6 +583,7 @@ main():
 		page::safe_update(); page::safe_update()
 		check(page::RESHEETS == count + 1 && page::SAFECSS.len == 0, "clear old safe area rules once")
 		gfx::close()
+	test_easel()
 test_crop():
 	px byte[>..] ~= []; for i 12: for v [(i * 20) as byte, 7 as byte, (255 - i * 9) as byte, (if i == 5 { 77 } else { 255 }) as byte]: px.push(v)
 	raw byte[>..] ~= []; back byte[>..] ~= []; crop::png(px[..], 4, 3, raw)
@@ -620,3 +639,181 @@ test_chord():
 	rail::shift(a, perm)
 	check(a.srv[0].base[..] == "https://d.test" && a.srv[1].base[..] == "https://b.test" && a.srv[2].base[..] == "https://a.test" && a.srv[3].base[..] == "https://c.test" && a.at == 1, "server order keeps the current server's slot")
 	print("chord ok")
+sheet(from int, n int, more const byte[:]) byte[>..]:
+	o ~= str("{\"channelCode\":\"lobby\"", more, ",\"messages\":[")
+	for i n: o.append(str(if i > 0 { "," } else { "" }, "{\"id\":", from + i, ",\"user_id\":3,\"username\":\"ann\",\"content\":\"m\",\"created_at\":\"2026-12-25T01:00:00Z\"}")[..])
+	o.append("]}")
+	o
+feedpage(s core::Srv&, text const byte[:]):
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(text, d)
+	core::history(s, d, r)
+fmt(src const byte[:], want const byte[:], name const byte[:]):
+	got := vfmt::format(src, "Copy", "Spoiler")
+	if got[..] != want: print(got[..]); print(want)
+	check(got[..] == want, name)
+test_formats():
+	fmt("> quote\n- one\n- two", "<blockquote class=\"chat-blockquote\"><div class=\"chat-blockquote-body\">quote</div></blockquote><ul class=\"chat-list\"><li>one</li><li>two</li></ul>", "a list right under a quote stays a list")
+	fmt("| a | b |  \n| --- | --- | \n| 1 | 2 |\t\nafter", "<div class=\"chat-table-wrap\"><table class=\"chat-table\"><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>after", "a table takes trailing blanks")
+	fmt("c#(dotnet)", "c#(dotnet)", "a word in brackets is no color")
+	fmt("https://exa%mple.com", "https://exa%mple.com", "a broken address stays text")
+	fmt("🇺🇸", "🇺🇸", "a lone flag keeps the text size")
+	fmt("👨‍👩‍👧", "<span class=\"emoji-only-msg\">👨‍👩‍👧</span>", "a joined family counts as emoji")
+	check(core::size_text(1023)[..] == "1023 B" && core::size_text(1590)[..] == "1.6 KB" && core::size_text(5 * 1048576 + 524288)[..] == "5.5 MB", "file sizes round")
+	check(clips::absolute("https://a.test/x/y?z=1/2", "v.mp4")[..] == "https://a.test/x/v.mp4" && clips::absolute("https://a.test/x/y", "/v.mp4")[..] == "https://a.test/v.mp4" && clips::absolute("https://a.test/x", "//b.test/v")[..] == "https://b.test/v" && clips::absolute("https://a.test", "v")[..] == "https://a.test/v", "a moved video keeps its host")
+	s ~= core::Srv{base: str("http://127.0.0.1:1"), uid: 7, st: core::S_LIVE, cur: str("lobby"), kdir: str("/tmp")}
+	none := lprev::card(s, "https://a.test/shared", 0, true); alone := lprev::card(s, "https://a.test/own", 0)
+	check(none.len == 0 && alone.len == 0 && lprev::SH[lprev::idx(lprev::UR, "https://a.test/shared")] == 1 && lprev::SH[lprev::idx(lprev::UR, "https://a.test/own")] == 0 && lprev::DUE.len == lprev::UR.len && lprev::TRIES.len == lprev::UR.len, "a public channel asks for the shared preview")
+	print("formats ok")
+be4(o byte[>..]&, v int): for k 4: o.push((v >> (24 - k * 8) & 255) as byte)
+flatpng(w int, h int) byte[>..]:
+	o byte[>..] ~= []; for v [137, 80, 78, 71, 13, 10, 26, 10]: o.push(v as byte)
+	be4(o, 13); o.append("IHDR"); be4(o, w); be4(o, h); for v [8, 6, 0, 0, 0]: o.push(v as byte)
+	be4(o, 0); raw byte[>..] ~= []; row byte[>..] ~= [0 as byte]
+	for i w { row.push(200 as byte); row.push(100 as byte); row.push(50 as byte); row.push(255 as byte) }
+	for i h { raw.append(row[..]) }
+	z byte[>..] ~= [120 as byte, 1 as byte]; at ~= 0
+	while at < raw.len:
+		n := min(raw.len - at, 65535); z.push((if at + n >= raw.len { 1 } else { 0 }) as byte); z.push((n & 255) as byte); z.push((n >> 8) as byte); z.push((255 - (n & 255)) as byte); z.push((255 - (n >> 8)) as byte); z.append(raw[at..at + n]); at += n
+	a ~= 1; b ~= 0
+	for i raw.len: a = (a + (raw[i] as int)) % 65521; b = (b + a) % 65521
+	be4(z, b << 16 | a); be4(o, z.len); o.append("IDAT"); o.append(z[..]); be4(o, 0); be4(o, 0); o.append("IEND"); be4(o, 0)
+	o
+settled(url const byte[:], data const byte[:]) int:
+	r ~= 0; t := clock()
+	while r == 0 && clock() - t < 7.0: r = img::paint(url, data); (if r == 0 { sleep_ms(1) })
+	r
+test_easel():
+	big := flatpng(500, 400); small := flatpng(40, 30); w, h := img::extent(big[..])
+	check(w == 500 && h == 400 && !img::heavy(big[..]), "without a helper every picture decodes in place")
+	img::studio(); check(img::heavy(big[..]) && !img::heavy(small[..]) && !img::heavy("<svg xmlns='x' width='900' height='900'></svg>"), "only large pictures go to the helper")
+	check(img::paint("ea", big[..]) == 0 && img::AT == dom::atom("ea") && img::paint("eb", big[..]) == 0 && img::AT == dom::atom("ea"), "a second picture waits its turn")
+	check(settled("ea", big[..]) == 1 && img::AT < 0 && img::HAND.len == 0 && img::known(dom::atom("ea")), "a picture arrives from the helper")
+	check(settled("eb", big[..]) == 1 && img::known(dom::atom("eb")), "the waiting picture follows")
+	bad := copy(big[..]); for i 300..bad.len: bad[i] = 255 as byte
+	check(settled("ec", bad[..]) == -1 && img::AT < 0 && !img::known(dom::atom("ec")), "a damaged picture reports a failure")
+	check(settled("ed", big[..]) == 1, "the helper keeps going after a damaged picture")
+	k := img::paint("ee", big[..]); img::LOST = true; check(k == 0 && settled("ef", big[..]) == 1 && !img::known(dom::atom("ee")) && !img::LOST, "a picture from the previous server is dropped")
+	left := img::paint("sealed:eg", big[..]); t ~= clock()
+	while img::AT >= 0 && clock() - t < 7.0: (if !img::collect() { sleep_ms(1) })
+	check(left == 0 && img::known(dom::atom("sealed:eg")) && settled("eh", big[..]) == 1, "a picture nobody waits for never blocks the next one")
+	twin := copy(big[..]); q ~= img::paint("ei", big[..]); t = clock()
+	while img::AT >= 0 && clock() - t < 7.0: (if !img::collect() { sleep_ms(1) })
+	q += img::paint("ej", twin[..]); t = clock()
+	while img::AT >= 0 && clock() - t < 7.0: (if !img::collect() { sleep_ms(1) })
+	check(q == 0 && img::paint("ei", big[..]) == 1 && img::AT < 0 && img::paint("ej", twin[..]) == 1 && img::AT < 0, "two pictures that finish back to back are decoded once each")
+	sof := [255, 194, 0, 17, 8, 58, 152, 58, 152, 3, 1, 17, 0, 2, 17, 0, 3, 17, 0]; soi byte[>..] ~= []; for v [255, 216]: soi.push(v as byte)
+	trap := copy(soi[..]); for v sof: trap.push(v as byte)
+	many := copy(trap[..]); for v [255, 218, 0, 16, 5, 1, 0, 2, 0, 3, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0]: many.push(v as byte)
+	dht := copy(trap[..]); for v [255, 196, 0, 19, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]: dht.push(v as byte)
+	again := copy(trap[..]); for v sof: again.push(v as byte)
+	check(img::vet(trap[..]) == 0 && img::vet(many[..]) == 0 && img::vet(dht[..]) == 0 && img::vet(again[..]) == 0, "a booby-trapped JPEG is refused before it is decoded")
+	base := copy(soi[..]); for v [255, 192, 0, 11, 8, 0, 8, 0, 8, 1, 1, 17, 0, 255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 1, 2, 3, 255, 0, 255, 208, 7]: base.push(v as byte)
+	odd := copy(base[..]); for v [255, 196, 0, 19, 32]: odd.push(v as byte)
+	for v [255, 217]: base.push(v as byte)
+	check(img::vet(base[..]) == 1 && !img::heavy(base[..]) && img::vet(odd[..]) == 2 && img::heavy(odd[..]), "a small JPEG with more tables after its first scan goes to the helper")
+	huge := flatpng(40, 30); huge[16] = 0 as byte; huge[17] = 0 as byte; huge[18] = 128 as byte; huge[22] = 128 as byte
+	two byte[>..] ~= []; two.append(small[0..33]); two.append(small[8..small.len])
+	check(img::vet(small[..]) == 1 && img::vet(huge[..]) == 0 && img::vet(two[..]) == 0, "a PNG with a second header or an absurd size is refused")
+	page::STAGE = 3; page::JOBS.clear(); page::PENDING = 0; page::HELD = 0; page::LOCALS.clear(); img::WANT.clear()
+	for f ["/tmp/hvpic-a.png", "/tmp/hvpic-b.png", "/tmp/hvpic-c.png"]: page::LOCALS.push(str(f)); img::WANT.push(dom::atom(str("file:", f)[..]) as i32)
+	saved := write_file("/tmp/hvpic-a.png", big[..]) && write_file("/tmp/hvpic-b.png", bad[..]) && write_file("/tmp/hvpic-c.png", small[..])
+	page::images(); check(saved && page::HELD == 2 && page::PENDING == 2 && page::working() && img::known(dom::atom("file:/tmp/hvpic-c.png")), "large attachment previews wait for the helper and small ones show at once"); t = clock()
+	while page::HELD > 0 && clock() - t < 7.0: (if !page::pump() { sleep_ms(1) })
+	check(page::PENDING == 0 && !page::working() && img::known(dom::atom("file:/tmp/hvpic-a.png")) && !img::known(dom::atom("file:/tmp/hvpic-b.png")), "a preview arrives from the helper and a damaged one gives up")
+	img::WANT.push(dom::atom("file:/tmp/hvpic-b.png") as i32); page::images(); check(page::HELD == 0 && page::PENDING == 0, "a damaged preview is not tried again")
+	paint::SHARP.clear(); paint::SHARP.push(dom::atom("file:/tmp/hvpic-a.png") as i32); page::faces(); check(page::HELD == 1 && page::JOBS[page::job("file:/tmp/hvpic-a.png")].sat, "a sharper preview is read from disk again"); t = clock()
+	while page::HELD > 0 && clock() - t < 7.0: (if !page::pump() { sleep_ms(1) })
+	page::JOBS.clear(); page::LOCALS.clear(); page::PENDING = 0; page::STAGE = 0; for f ["a", "b", "c"]: delete_file(str("/tmp/hvpic-", f, ".png")[..])
+	j byte[>..] ~= []; for v [255, 216, 255, 224, 0, 4, 1, 2, 255, 255, 194, 0, 17, 8, 7, 128, 5, 0, 3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]: j.push(v as byte)
+	x byte[>..] ~= []; x.append("RIFF    WEBPVP8X          "); for v [0, 0, 0, 0]: x.push(v as byte)
+	x[24] = 127 as byte; x[25] = 7 as byte; x[26] = 0 as byte; x[27] = 55 as byte; x[28] = 4 as byte
+	jw, jh := img::extent(j[..]); xw, xh := img::extent(x[..]); check(jw == 1280 && jh == 1920 && xw == 1920 && xh == 1080, "sizes read from JPEG and WebP headers")
+test_player():
+	u := "/uploads/tune.mp4"; host := dom::element("div"); dom::before(view::body(), host, 0); dom::inner(host, vfmt::player(u)[..]); film := view::classed(host, "vid")
+	check(clips::paces(0)[..] == "0.25" && clips::paces(3)[..] == "1" && clips::paces(6)[..] == "1.75" && clips::paces(7)[..] == "2" && abs(clips::gait(4) - 1.25) < 0.001, "playback speeds run from a quarter to double")
+	check(clips::paceof(u) == 3 && clips::gainof(u) == 1.0 && clips::tempo(3)[..] == "anull" && clips::tempo(5)[..] == "atempo=1.5" && clips::tempo(0)[..] == "atempo=0.5,atempo=0.5", "a clip starts at normal speed and full volume")
+	check(film != 0 && dom::iscls(film, "cold") && view::classed(film, "aud-more") != 0 && view::classed(film, "vol-seek") != 0 && view::classed(film, "aud-seek") != 0, "the player has a menu, a timeline and a volume bar")
+	s ~= core::Srv{base: str("http://127.0.0.1:1"), uid: 7, st: core::S_LIVE, cur: str("lobby"), kdir: str("/tmp")}
+	l int[>..] ~= []; aplay::options(s, film); modal::all(aplay::MENU, "pm-item", l)
+	check(l.len == 2 && dom::iscls(aplay::MENU, "film") && dom::iscls(l[0], "at") && dom::attrv(l[0], "data-act") == "save" && dom::attrv(l[1], "data-act") == "pace", "the player menu offers download and playback speed")
+	aplay::key(s, "Down"); aplay::key(s, "Return"); l.clear(); modal::all(aplay::MENU, "pm-item", l)
+	check(l.len == 9 && dom::iscls(aplay::MENU, "deep") && dom::attrv(l[0], "data-act") == "back" && dom::iscls(l[4], "at") && view::classed(l[4], "pm-tick") != 0, "the speed list opens on the current speed")
+	aplay::key(s, "Down"); aplay::key(s, "Down"); aplay::key(s, "Return")
+	check(aplay::MENU == 0 && clips::paceof(u) == 5, "a chosen speed is kept and closes the menu")
+	aplay::options(s, film); shown := aplay::MENU != 0; aplay::options(s, film); again := aplay::MENU == 0; aplay::options(s, film); aplay::key(s, "Escape")
+	check(shown && again && aplay::MENU == 0 && !aplay::shut(), "the menu closes on a second press and on Escape")
+	aplay::quiet(film); off := clips::MUTED; aplay::quiet(film)
+	check(off && !clips::MUTED && clips::gainof(u) == 1.0, "mute keeps the volume")
+	key := view::classed(film, "aud-play"); aplay::icon(key, 1); art := dom::NODES[key].first as int; aplay::icon(key, 1)
+	check(art != 0 && dom::NODES[key].first as int == art, "an unchanged player icon is left alone")
+	paint::HITS.clear(); gone := dom::element("i"); dom::before(host, gone, 0); paint::HITS.push(paint::Hit{key as i32, 0 as i32, float4{0.0, 0.0, 50.0, 50.0}}); paint::HITS.push(paint::Hit{gone as i32, 0 as i32, float4{0.0, 0.0, 50.0, 50.0}}); dom::drop(gone); seen, sort := hin::under(7.0, 7.0)
+	check(seen == key && sort == 0, "a press passes through a node that is gone"); paint::HITS.clear()
+	dom::drop(host); clips::TUNES.clear()
+test_tape():
+	home := proc::get_env("HOME"); make_dir(str(home, "/.cache")[..])
+	gone := "http://127.0.0.1:1/uploads/gone.png"; page::JOBS.clear(); vfmt::LOST.clear(); page::JOBS.push(page::Job{url: str(gone), img: str(gone), st: 3}); page::lostpic(0, 404)
+	check(vfmt::LOST.len == 1 && vfmt::LOST[0][..] == gone, "a picture that is gone is remembered"); page::JOBS.clear(); vfmt::LOST.clear()
+	host := dom::element("div"); dom::setattr(host, "id", "messages"); dom::inner(host, "<img src=\"/uploads/gone.png\"><div class=\"message-avatar\" style=\"display:none\">A</div><img src=\"/uploads/here.png\">")
+	mark i32[>..] ~= []; mark.push(dom::atom("/uploads/gone.png") as i32); page::veil(mark[..]); lost := dom::NODES[host].first as int; face := dom::NODES[lost].next as int; kept := dom::NODES[face].next as int
+	check(find(dom::attrv(lost, "style"), "none") >= 0 && find(dom::attrv(face, "style"), "flex") >= 0 && !dom::hasattr(kept, "style"), "a picture that is gone makes way for the initial"); dom::setattr(host, "id", "gone-list")
+	dir := str("/tmp/haven-parity-", proc::pid()); make_dir(dir[..]); song := str(dir[..], "/long.mp3")
+	made := proc::capture_simple(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=frequency=440:duration=420", "-ac", "1", "-b:a", "32k", "-y", song[..]], 30000)
+	raw byte[>..] ~= []
+	if !read_file(song[..], raw) || raw.len < 1000: print("tape skipped"); delete_file(song[..]); return
+	check(aplay::decode(raw[..]) && aplay::FLOW && aplay::secs(aplay::total()) >= 419 && aplay::secs(aplay::total()) <= 421 && aplay::PCM.len == 0, "a seven minute song plays without unpacking it all")
+	check(aplay::open_stream(), "the sound output opens"); aplay::start_at(aplay::PRATE * 400)
+	for i 300:
+		aplay::topup(); sleep_ms(5)
+		if aplay::PPOS > aplay::PRATE * 401: break
+	check(aplay::PON && aplay::PPOS > aplay::PRATE * 400 && aplay::queued() <= aplay::PRATE, "a jump into the song keeps half a second ready")
+	aplay::pause_now(); check(!aplay::PON && aplay::PIPE < 0 && aplay::PPOS >= aplay::PRATE * 399, "a pause lets the reader go")
+	aplay::start_at(aplay::PRATE * 419)
+	for i 900:
+		aplay::topup(); sleep_ms(5)
+		if !aplay::PON: break
+	check(!aplay::PON && aplay::PEND, "the song ends by itself")
+	spot := copy(aplay::SRC); aplay::drain(); left byte[>..] ~= []; check(!read_file(spot[..], left) && !aplay::FLOW, "the unpacked copy is removed"); delete_file(song[..])
+	print("tape ok")
+test_history():
+	s ~= core::Srv{base: str("http://127.0.0.1:1"), uid: 7, st: core::S_LIVE, cur: str("lobby"), kdir: str("/tmp")}
+	s.ss.push(net::Sio{st: 3, poll: true})
+	feedpage(s, sheet(100, 80, "")[..]); check(s.msgs.len == 80 && s.more && s.bottom, "a full first page")
+	core::older(s); check(s.older, "older messages are asked for")
+	core::jump(s, 5); check(!s.older && s.jump == 5, "a jump cancels the older page")
+	core::older(s); check(!s.older, "no older page while a jump is waiting")
+	feedpage(s, sheet(20, 80, "")[..]); check(s.msgs.len == 80 && s.msgs[0].id == 100, "the late older page is dropped")
+	feedpage(s, sheet(200, 80, "")[..]); check(s.msgs[0].id == 100 && s.jump == 5, "a plain page cannot replace a waiting jump")
+	feedpage(s, sheet(1, 40, ",\"around\":5")[..]); check(s.msgs.len == 40 && s.msgs[0].id == 1 && s.mid && !s.bottom, "the jump page replaces the list")
+	s.jump = 0; core::newer(s); feedpage(s, sheet(41, 20, "")[..]); check(s.msgs.len == 60 && !s.mid && s.bottom, "the last newer page returns to the live end")
+	s.msgs.clear(); s.mid = false; s.older = false; s.newer = false; s.lostx = 0; core::jump(s, 7); check(s.hunt && s.jump == 7, "a jump in an empty channel waits for its first page")
+	feedpage(s, sheet(300, 80, "")[..]); check(!s.hunt && s.jump == 7, "the first page asks for the message it lacks")
+	desk := core::DESK; core::DESK = true; feedpage(s, sheet(1, 40, ",\"around\":7,\"threadReply\":{\"messageId\":7,\"parentId\":3}")[..]); check(s.jump == 3 && s.tgoal == 7, "a jump to a thread reply lands on its parent"); core::DESK = desk
+	s.jump = 0; s.tgoal = 0; core::newer(s); s.readid = 0; core::present(s); check(!s.more, "nothing older is asked for before the channel loads"); feedpage(s, sheet(100, 80, "")[..])
+	s.kdir = str("/tmp/haven-parity-", proc::pid()); make_dir(s.kdir[..]); note := str(s.kdir[..], "/tape.ogg"); write_file_atomic(note[..], "OggS")
+	core::upload_as(s, note[..], "#lobby~30"); core::up_step(s); check(s.upc[..] == "lobby" && s.upf == 30, "a voice message keeps its channel and its timer")
+	s.up.clear(); s.upq.clear(); delete_file(note[..])
+	check(frm::ispic("spoiler-img:https://a.test/2.png") && frm::ispic("e2e-img:image/png:/uploads/x") && !frm::ispic("https://a.test/page"), "hidden and sealed pictures count as pictures")
+	core::later(s, "group-dm-invite", "{}"); for i 200: core::later(s, "dm-receipt", str("{\"id\":", i, "}")[..])
+	check(s.evn.len == 177 && s.evn[0][..] == "group-dm-invite" && !s.evover, "invites outlive short-lived events")
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse("{\"title\":\"T\",\"content\":\"look https://a.test/1.PNG?w=7 nice\\nspoiler-img:https://a.test/2.png\"}", d)
+	check(frm::thumb_of(s, d, r)[..] == "https://a.test/1.PNG?w=7", "a forum card shows the picture inside a sentence")
+	check(find(frm::snippet_of(d, r)[..], "look nice") == 0, "a forum excerpt leaves the picture address out")
+	h json::Doc ~= json::Doc{}
+	hr, he := json::parse("{\"title\":\"T\",\"content\":\"spoiler-img:https://a.test/2.png\"}", h)
+	check(frm::thumb_of(s, h, hr).len == 0, "a hidden picture stays off the card")
+	check(lprev::sole("https://youtu.be/dQw4w9WgXcQ")[..] == lprev::sole("https://www.youtube.com/watch?v=dQw4w9WgXcQ")[..] && lprev::sole("https://x.com/a/status/77")[..] == lprev::sole("https://twitter.com/a/status/77?s=1")[..] && lprev::sole("https://x.com/a/status/77")[..] != lprev::sole("https://x.com/a/status/78")[..], "two addresses of one post make one card")
+	check(lprev::pictured("https://a.test/get?file=x.png") && lprev::pictured("https://a.test/x.JPG?w=1") && !lprev::pictured("https://a.test/page"), "picture addresses get no card")
+	dom::reset(); page::PAGES += 1; layout::reset(); css::reset(); style::flush()
+	body := "<span class='spoiler'>one</span><span class='spoiler'>two</span><details><summary>more</summary>text</details>"
+	page::ROOT = dom::document(str("<html><body><div id='messages'><div class='message' id='row' data-msg-id='7'>", body, "</div></div></body></html>")[..])
+	l := mvm::kin(page::el("row"), "spoiler"); check(l.len == 2, "two hidden words")
+	mvm::keepopen(l[1], "spoiler", true); mvm::keepopen(mvm::kin(page::el("row"), "details")[0], "details", true)
+	page::fill(page::el("row"), body); mvm::reopen()
+	k := mvm::kin(page::el("row"), "spoiler"); t := mvm::kin(page::el("row"), "details")
+	check(k.len == 2 && !dom::iscls(k[0], "revealed") && dom::iscls(k[1], "revealed") && dom::hasattr(t[0], "open"), "revealed words and open sections survive a redraw")
+	page::fill(page::el("row"), replace(body, "two", "new")[..]); mvm::reopen()
+	check(!dom::iscls(mvm::kin(page::el("row"), "spoiler")[1], "revealed"), "an edited hidden word is hidden again")
+	style::flush(); css::reset(); dom::reset(); layout::reset(); page::PAGES += 1; page::ROOT = 0; page::TOP = 0
+	print("history ok")

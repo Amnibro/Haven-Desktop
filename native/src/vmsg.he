@@ -333,16 +333,16 @@ tags(d json::Doc&, n int) byte[>..]:
 	o.append("</div>")
 	o
 groups(s core::Srv&, d json::Doc&, n int, m core::Msg&, p core::Msg&, plain bool = false) bool:
+	if m.uid == 0 || m.uid != p.uid || abs(m.at - p.at) >= 300 || m.user[..] != p.user[..]: return false
 	pd json::Doc ~= json::Doc{}
 	pr, perr := json::parse(p.js[..], pd)
 	if pr < 0 || n < 0: return false
 	kind := core::gs(pd, pr, "type")
-	if kind[..] == "notice" || kind[..] == "missed_call" || kind[..] == "welcome" || kind[..] == "line" || m.uid == 0: return false
+	if kind[..] == "notice" || kind[..] == "missed_call" || kind[..] == "welcome" || kind[..] == "line" : return false
 	for key ["persona_id", "persona_username", "webhook_username", "imported_from", "is_webhook"]:
 		if core::node(d, json::member(d, n, key))[..] != core::node(pd, json::member(pd, pr, key))[..]: return false
-	if m.uid != p.uid || m.user[..] != p.user[..]: return false
 	if mx::yes(d, n, "break_chain") || mx::yes(pd, pr, "break_chain") || (m.reply != 0 && !plain) || !mx::chained(s, d, n, pd, pr): return false
-	abs(m.at - p.at) < 300 && tstamp::floordiv(tstamp::localsecs(m.at), 86400) == tstamp::floordiv(tstamp::localsecs(p.at), 86400)
+	tstamp::floordiv(tstamp::localsecs(m.at), 86400) == tstamp::floordiv(tstamp::localsecs(p.at), 86400)
 body(m core::Msg&, copylabel const byte[:], spoiler const byte[:], mode int = 1) byte[>..]:
 	if m.burned: return str("<span class=\"muted-text burn-complete-label\" style=\"font-style:italic\">🔥 ", vfmt::e(lang::t("messages.burn_done"))[..], "</span>")
 	vfmt::format(m.text[..], copylabel, spoiler, mode)
@@ -397,7 +397,7 @@ message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler co
 	data := str(" data-user-id=\"", m.uid, "\" data-username=\"", vfmt::e(m.user[..])[..], "\" data-time=\"", vfmt::e(iso[..])[..], "\" data-time-short=\"", timetext(m.at)[..], "\"", alt5[..], " data-raw-content=\"", vfmt::e(m.text[..])[..], "\"", if m.pinned { " data-pinned=\"1\"" } else { "" }, if m.arch { " data-archived=\"1\"" } else { "" }, if e2e { " data-e2e=\"1\"" } else { "" }, mx::traits(d, root, m.id, compact)[..], mx::fuse(d, root, m)[..], if m.poll.len > 0 && find(m.poll[..], "\"anonymous\":true") >= 0 { " data-poll-anonymous=\"1\"" } else { "" }, mx::lit(d, root)[..], mx::cover(s, d, root, m.id)[..])
 	hides := mx::menuset(d, root)
 	fmtb := if m.burned { body(m, copylabel, spoiler) } else if hides.len > 0 { vfmt::format(mx::menutext(d, root, m.text[..])[..], copylabel, spoiler) } else { xlat::body(s, m, copylabel, spoiler) }
-	dressed := lprev::dress(s, fmtb[..]); content := if r.dm { safe::inert(s, m.uid, dressed[..]) } else { dressed }
+	dressed := lprev::dress(s, fmtb[..], !r.dm && !core::is_grp(s, core::find_chan(s, s.cur[..]))); content := if r.dm { safe::inert(s, m.uid, dressed[..]) } else { dressed }
 	xpill := xlat::pill(s, m)
 	tail := str(poll(m, w)[..], mx::menu(d, root, m.id)[..], if m.parts.len > 0 { bpart::html(s, m.id, m.parts[..]) } else { str("") }, mx::destruct(d, root)[..], reactions(m, hides[..])[..], tags(d, root)[..], thread(s, m, r)[..])
 	glow := str(if mark.len > 0 { " message-highlighted" } else { "" }, if m.burned { " message-burned" } else if mx::fused(d, root, m) { " message-burn-pending" } else { "" })
@@ -454,16 +454,19 @@ message(s core::Srv&, i int, w Me&, r Room&, copylabel const byte[:], spoiler co
 replyuid(d json::Doc&, n int) int: core::gi(d, json::member(d, n, "replyContext"), "user_id")
 called(s core::Srv&, m core::Msg&) byte[>..]: if personaof(m) != 0 { copy(m.user) } else { usr::nick(s, m.uid, m.user[..]) }
 personaof(m core::Msg&) int:
+	if find(m.js[..], "\"persona_id\"") < 0: return 0
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(m.js[..], d)
 	if root >= 0 { core::gi(d, root, "persona_id") } else { 0 }
+CUTS int[>..] ~= []
 list(s core::Srv&) byte[>..]:
 	o byte[>..] ~= []
+	CUTS.clear()
 	w ~= me(s)
 	r ~= room(s, w)
 	copylabel := tr("common.copy")
 	spoiler := tr("app.messages.spoiler")
-	if r.dm: o.append(safe::notices(s)[..])
-	for i s.msgs.len: o.append(mx::line(s, s.msgs[i].id)[..]); o.append(message(s, i, w, r, copylabel[..], spoiler[..])[..])
+	if r.dm: CUTS.push(0); o.append(safe::notices(s)[..])
+	for i s.msgs.len: CUTS.push(o.len); o.append(mx::line(s, s.msgs[i].id)[..]); o.append(message(s, i, w, r, copylabel[..], spoiler[..])[..])
 	o
 editmark(m core::Msg&, d json::Doc&, root int) byte[>..]: if m.edited { str("<span class=\"edited-tag\" title=\"", vfmt::e(page::t1("app.messages.edited_at", "date", fulltext(core::iso(core::gs(d, root, "edited_at")[..]))[..])[..]), "\">", tr("app.messages.edited"), "</span>") } else { str("") }

@@ -192,7 +192,7 @@ run(a app::App&, act const byte[:]):
 	else if act == "pic-copy": pics::snap(a, PIC[..])
 	else if act == "pic-open": pics::web(a, PIC[..])
 	else if act == "clip-play": page::playclip(dom::attrv(CLIP, "src"))
-	else if act == "clip-mute": clips::MUTED = !clips::MUTED
+	else if act == "clip-mute": clips::hush(!clips::MUTED)
 	else if act == "clip-loop": aplay::relay(CLIP)
 	else if act == "clip-copy": gfx::set_clipboard(PIC[..])
 	hin::REPAINT = true
@@ -372,9 +372,9 @@ again(a app::App&):
 step(a app::App&):
 	mount(); doubt(a)
 	hit := shell::poll()
-	if hit.len > 0: run(a, hit[..])
+	if hit.len > 0: run(a, hit[..]); SLOW = 0.0
 	again(a); ovl::step(a); mkeys::step(a)
-	if clock() - SLOW < 0.25: return
+	if clock() - SLOW < 0.7: return
 	SLOW = clock()
 	marks(a); tray(a)
 	if page::LOC.len > 0 && a.lang[..] != page::LOC[..]: a.lang = copy(page::LOC); a.vdirty = true

@@ -468,8 +468,9 @@ natural(b int) real, real:
 		h ~= attrnum(n, "height", (dim & 0xffffffff) as real)
 		return w, h
 	if tag == "video":
-		src := dom::known(dom::attrv(n, "data-hv-frame")); dim := if src >= 0 { IMAGES.get(src as i32, 0) } else { 0 }
-		if dim != 0: return (dim >> 32) as real, (dim & 0xffffffff) as real
+		for k ["data-hv-frame", "src", "poster"]:
+			src := dom::known(dom::attrv(n, k)); dim := if src >= 0 { IMAGES.get(src as i32, 0) } else { 0 }
+			if dim != 0: return (dim >> 32) as real, (dim & 0xffffffff) as real
 	if tag == "svg":
 		w ~= attrnum(n, "width", -1.0); h ~= attrnum(n, "height", -1.0)
 		vb := dom::attrv(n, "viewBox")
@@ -524,6 +525,8 @@ rigid(b int) bool:
 	if BOXES[b].kind != REPLACED: return false
 	t := dom::tagname(BOXES[b].node)
 	t != "input" && t != "textarea" && t != "select"
+filmed(n int) bool: t := dom::tagname(n); t == "img" || t == "video"
+natwide(b int, nw real, nh real) real: if nh > 0.0 && dom::tagname(BOXES[b].node) == "video" { (limith(b, nh + vpad(b), -1.0) - vpad(b)) * nw / nh + hpad(b) } else { nw + hpad(b) }
 replacedsize(b int, cbw real, cbh real, fw real, fh real):
 	let s .= st(b)
 	nw, nh := natural(b)
@@ -537,18 +540,18 @@ replacedsize(b int, cbw real, cbh real, fw real, fh real):
 	if w < 0.0 && h < 0.0:
 		w = nw + hpad(b); h = nh + vpad(b)
 		lw := limitw(b, w, cbw)
-		if lw != w && ratio > 0.0 && dom::tagname(B.node) == "img": h = (lw - hpad(b)) / ratio + vpad(b)
+		if lw != w && ratio > 0.0 && filmed(B.node): h = (lw - hpad(b)) / ratio + vpad(b)
 		w = lw
 		lh2 := limith(b, h, cbh)
-		if lh2 != h && ratio > 0.0 && dom::tagname(B.node) == "img": w = (lh2 - vpad(b)) * ratio + hpad(b)
+		if lh2 != h && ratio > 0.0 && filmed(B.node): w = limitw(b, (lh2 - vpad(b)) * ratio + hpad(b), cbw)
 		h = lh2
 	else if w < 0.0:
 		h = limith(b, h, cbh)
-		w = if ratio > 0.0 && (dom::tagname(B.node) == "img" || dom::tagname(B.node) == "svg" || s.aspect > 0.0) { if s.aspect > 0.0 && s.boxs == 1 { h * ratio } else { (h - vpad(b)) * ratio + hpad(b) } } else { nw + hpad(b) }
+		w = if ratio > 0.0 && (filmed(B.node) || dom::tagname(B.node) == "svg" || s.aspect > 0.0) { if s.aspect > 0.0 && s.boxs == 1 { h * ratio } else { (h - vpad(b)) * ratio + hpad(b) } } else { nw + hpad(b) }
 		w = limitw(b, w, cbw)
 	else if h < 0.0:
 		w = limitw(b, w, cbw)
-		h = if ratio > 0.0 && (dom::tagname(B.node) == "img" || dom::tagname(B.node) == "svg" || s.aspect > 0.0) { if s.aspect > 0.0 && s.boxs == 1 { w / ratio } else { (w - hpad(b)) / ratio + vpad(b) } } else { nh + vpad(b) }
+		h = if ratio > 0.0 && (filmed(B.node) || dom::tagname(B.node) == "svg" || s.aspect > 0.0) { if s.aspect > 0.0 && s.boxs == 1 { w / ratio } else { (w - hpad(b)) / ratio + vpad(b) } } else { nh + vpad(b) }
 		h = limith(b, h, cbh)
 	else:
 		w = limitw(b, w, cbw)
@@ -572,7 +575,7 @@ recursive minwidth(b int) real:
 	v ~= 0.0
 	if B.kind == REPLACED:
 		nw, nh := natural(b)
-		v = if value::percentish(s.w) { 0.0 } else if s.w.k == value::FIXED { borderbox(b, value::solve(s.w, 0.0), true) } else if definite(s.h, -1.0) && s.h.k != value::AUTO && nh > 0.0 && !sizedctl(b) { value::solve(s.h, 0.0) * nw / nh + hpad(b) } else { nw + hpad(b) }
+		v = if value::percentish(s.w) { 0.0 } else if s.w.k == value::FIXED { borderbox(b, value::solve(s.w, 0.0), true) } else if definite(s.h, -1.0) && s.h.k != value::AUTO && nh > 0.0 && !sizedctl(b) { value::solve(s.h, 0.0) * nw / nh + hpad(b) } else { natwide(b, nw, nh) }
 		if value::percentish(s.maxw): v = hpad(b)
 	else if s.w.k == value::FIXED && !value::percentish(s.w) && B.kind != TEXT: v = borderbox(b, value::solve(s.w, 0.0), true)
 	else: v = intrinsic(b, false) + hpad(b)
@@ -587,7 +590,7 @@ recursive maxwidth(b int) real:
 	v ~= 0.0
 	if B.kind == REPLACED:
 		nw, nh := natural(b)
-		v = if value::percentish(s.w) { if sizedctl(b) { nw + hpad(b) } else { 0.0 } } else if s.w.k == value::FIXED { borderbox(b, value::solve(s.w, 0.0), true) } else if definite(s.h, -1.0) && s.h.k != value::AUTO && nh > 0.0 && !sizedctl(b) { value::solve(s.h, 0.0) * nw / nh + hpad(b) } else { nw + hpad(b) }
+		v = if value::percentish(s.w) { if sizedctl(b) { nw + hpad(b) } else { 0.0 } } else if s.w.k == value::FIXED { borderbox(b, value::solve(s.w, 0.0), true) } else if definite(s.h, -1.0) && s.h.k != value::AUTO && nh > 0.0 && !sizedctl(b) { value::solve(s.h, 0.0) * nw / nh + hpad(b) } else { natwide(b, nw, nh) }
 	else if s.w.k == value::FIXED && !value::percentish(s.w) && B.kind != TEXT: v = borderbox(b, value::solve(s.w, 0.0), true)
 	else: v = intrinsic(b, true) + hpad(b)
 	if B.kind != TEXT: v = clampintrinsic(b, v)
@@ -2130,6 +2133,19 @@ attach_oof(n int) bool:
 	place(b, ox, oy, cx, cy, cw, ch)
 	true
 EDIT_NODE ~= 0
+reword(n int) bool:
+	b ~= boxof(n); t := if dom::valid(n) { dom::NODES[n].first as int } else { 0 }
+	if b == 0 || t == 0 || dom::NODES[t].tag != 0 || dom::NODES[t].next != 0: return false
+	while b != 0 && BOXES[b].kind == INLINE: b = BOXES[b].up as int
+	s := dom::view(dom::NODES[t].text); p ~= -1; q ~= -1; lo := BOXES[b].fa as int; to := min(lo + BOXES[b].fc as int, FR.len)
+	for k lo..to: if BOXES[FR[k].box].node as int == t: p = if p < 0 { k } else { p }; q = k + 1
+	at := if p < 0 { 0 } else { FR[p].a as int }
+	if p < 0 || FR[q - 1].b as int - at != s.len: return false
+	for k p..q: if FR[k].kind != 1 || BOXES[FR[k].box].node as int != t || FR[k].rt || st(FR[k].box as int).ttrans != 0 || (k > p && FR[k].a != FR[k - 1].b): return false
+	for i s.len: if s[i] > 126 || TXT[at + i] > 126 || (s[i] < 33) != (TXT[at + i] < 33): return false
+	for i s.len: TXT[at + i] = s[i]
+	for k p..q: if abs(measure(st(FR[k].box as int), FR[k].a as int, FR[k].b as int) - FR[k].w as real) > 0.02: return false
+	true
 EDIT_FA ~= 0
 EDIT_TA ~= 0
 EDIT_FE ~= 0

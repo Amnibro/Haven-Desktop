@@ -64,6 +64,36 @@ rowat(n int) int:
 	while a != 0 && !(dom::NODES[a].tag != 0 && isrow(a)): a = dom::NODES[a].up as int
 	if a != 0 && (dom::inside(a, page::el("messages")) || dom::inside(a, page::el("thread-messages"))) { a } else { 0 }
 inthread(row int) bool: dom::inside(row, page::el("thread-messages"))
+struct Open { id int = 0, at int = 0, kind byte[>..] = [], text byte[>..] = [] }
+OPENS Open[>..] ~= []
+kin(row int, kind const byte[:]) int[>..]:
+	o int[>..] ~= []
+	n ~= dom::step(row, row)
+	while n != 0:
+		if dom::NODES[n].tag != 0 && (dom::tagname(n) == kind || dom::iscls(n, kind)): o.push(n)
+		n = dom::step(n, row)
+	o
+keepopen(n int, kind const byte[:], on bool):
+	row := rowat(n); id := if row != 0 { idof(row) } else { 0 }
+	if id <= 0: return
+	l := kin(row, kind); body byte[>..] ~= []; dom::content(n, body); at ~= -1
+	for i l.len: if l[i] == n: at = i
+	k ~= 0
+	while k < OPENS.len: (if OPENS[k].id == id && OPENS[k].at == at && OPENS[k].kind[..] == kind { remove_at(OPENS, k) } else { k += 1 })
+	if on: OPENS.push(Open{id: id, at: at, kind: str(kind), text: body})
+	if OPENS.len > 177: remove_at(OPENS, 0)
+reopen():
+	if ON: paint()
+	if OPENS.len == 0: return
+	for id ["messages", "thread-messages"]:
+		for n rows(page::el(id)):
+			for w OPENS:
+				if w.id != idof(n): continue
+				l := kin(n, w.kind[..]); body byte[>..] ~= []
+				if w.at < 0 || w.at >= l.len: continue
+				at := l[w.at]; dom::content(at, body)
+				if w.kind[..] == "details" && !dom::hasattr(at, "open"): page::attr(at, "open", ""); dom::DIRTY = 1
+				if w.kind[..] == "spoiler" && body[..] == w.text[..] && !dom::iscls(at, "revealed"): dom::cls(at, "revealed", true); dom::DIRTY = 1
 sync(s core::Srv&):
 	bar := page::el("move-msg-toolbar"); forum := frm::active(s) && THREAD == 0
 	page::setstyle(bar, "display", if ON { "flex" } else { "none" })

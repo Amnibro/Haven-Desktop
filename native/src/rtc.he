@@ -22,6 +22,7 @@ extern "libSDL3.so.0" {
 	a_destroy(s uint) = "SDL_DestroyAudioStream";
 	a_put(s uint, data const byte[:]) bool = "SDL_PutAudioStreamData";
 	a_queued(s uint) i32 = "SDL_GetAudioStreamQueued";
+	a_gain(s uint, g f32) bool = "SDL_SetAudioStreamGain";
 	a_clear(s uint) bool = "SDL_ClearAudioStream";
 	a_avail(s uint) i32 = "SDL_GetAudioStreamAvailable";
 	a_get(s uint, buf uint, len i32) i32 = "SDL_GetAudioStreamData";
@@ -72,8 +73,12 @@ speaker(id int, ch int = 1) uint:
 	sp ~= Spec{format: 0x8120 as i32, channels: ch as i32, freq: 48000 as i32}; s := a_open(id as! u32, sp, 0 as uint, 0 as uint)
 	if s != 0: a_resume(s)
 	s
+UP ~= false
+wake() bool:
+	if !UP: UP = a_init(0x10 as! u32)
+	UP
 devs(rec bool, ids int[>..]&) byte[>..]:
-	n byte[>..] ~= []; o byte[>..] ~= []; raw byte[>..] ~= []; n.resize(4, 0); a_init(0x10 as! u32)
+	n byte[>..] ~= []; o byte[>..] ~= []; raw byte[>..] ~= []; n.resize(4, 0); wake()
 	p := if rec { a_ins(ffi::ptr(n[..])) } else { a_outs(ffi::ptr(n[..])) }; cnt := (n[0] as int) | ((n[1] as int) << 8)
 	if p == 0 || cnt <= 0: return o
 	ffi::bytes(p, cnt * 4, raw)
@@ -688,7 +693,7 @@ recall(s uint):
 	for i LENT.len: if LENT[i] == s: remove_at(LENT, i); remove_at(LENTAT, i); return
 lend(s uint) uint:
 	for i LENT.len: if LENT[i] == s && LENTAT[i] == OUT: return s
-	recall(s); a_init(0x10 as! u32); n := speaker(OUT)
+	recall(s); wake(); n := speaker(OUT)
 	if n != 0: LENT.push(n); LENTAT.push(OUT)
 	n
 hears(c Call&) bool: !(c.tone > 0.0 || c.quiet || c.listen)
@@ -712,7 +717,7 @@ route(c Call&, quiet bool) bool:
 	!c.ro || c.tip != 0
 join(c Call&, code const byte[:], now real):
 	enc, ok := codec::opus_enc_open(48000, 1, 2048)
-	c.code = str(code); c.on = true; c.next = now; c.enc.clear(); c.enc.push(enc); a_init(0x10 as! u32)
+	c.code = str(code); c.on = true; c.next = now; c.enc.clear(); c.enc.push(enc); wake()
 	reopen(c); c.talk = false
 	say(c, "voice-join", str("{\"code\":\"", c.code, "\"", if c.e2 { ",\"voiceE2ee\":true" } else { "" }, "}")[..])
 quit(c Call&, a int, b int):

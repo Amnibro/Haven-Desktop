@@ -1,11 +1,53 @@
 into t_view.he
 lang he
-use std
+use std, os
 
 ```he
 use view
 use core
+use page
+use hv_dom
+BAD ~= 0
+CUTS int[>..] ~= []
+check(name const byte[:], ok bool):
+	if !ok: BAD += 1
+	print(if ok { "PASS " } else { "FAIL " }, name)
+rows(ids const int[:], mark int) byte[>..]:
+	o byte[>..] ~= []
+	CUTS.clear()
+	for i ids: CUTS.push(o.len); o.append(str(if i == 2 { "<div class=\"line\">line</div>" } else { "" }, "<div class=\"message\" data-msg-id=\"", i, "\"><p>", if i == mark { "new" } else { "old" }, i, "</p></div>")[..])
+	o
+go(ids const int[:], mark int = 0, keep bool = true) bool: h := rows(ids, mark); view::weave(3, "messages", h[..], CUTS[..], keep)
+shown() byte[>..]:
+	o byte[>..] ~= []
+	c ~= dom::NODES[page::el("messages")].first as int
+	while c != 0:
+		dom::content(c, o); o.push(' ')
+		c = dom::NODES[c].next as int
+	o
 main():
 	s core::Srv ~= core::Srv{}
 	print(view::channels(s).len)
+	page::ROOT = dom::document("<div id=\"messages\"></div>")
+	go([3, 4, 5]); four := view::message(4); t1 := shown()
+	check("messages appear in order", t1[..] == "old3 old4 old5 " && four != 0)
+	go([1, 2, 3, 4, 5]); t2 := shown()
+	check("older messages go in front and the rest stay", t2[..] == "old1 line old2 old3 old4 old5 " && view::message(4) == four)
+	go([1, 2, 3, 4, 5, 7]); t3 := shown()
+	check("a new message goes last", t3[..] == "old1 line old2 old3 old4 old5 old7 " && view::message(4) == four)
+	five := view::message(5); one := view::message(1); go([1, 2, 3, 4, 5, 7], 4); t4 := shown()
+	check("an edit swaps one message", t4[..] == "old1 line old2 old3 new4 old5 old7 " && view::message(5) == five && view::message(1) == one)
+	go([1, 3, 4, 5, 7], 4); t5 := shown()
+	check("a deleted message takes its line along", t5[..] == "old1 old3 new4 old5 old7 " && view::message(5) == five)
+	check("the same page changes nothing", !go([1, 3, 4, 5, 7], 4))
+	go([3, 4, 5], 5, false); t6 := shown()
+	check("another channel builds a fresh page", t6[..] == "old3 old4 new5 ")
+	page::fill(page::el("messages"), "<p>x</p>"); go([3, 4, 5]); t7 := shown()
+	check("a page changed elsewhere is rebuilt", t7[..] == "old3 old4 old5 ")
+	view::redo(3); go([3, 4, 5]); t8 := shown()
+	check("a forced redraw keeps the order", t8[..] == "old3 old4 old5 ")
+	go([]); t9 := shown(); go([7]); t10 := shown()
+	check("an empty channel fills again", t9.len == 0 && t10[..] == "old7 ")
+	print(if BAD == 0 { "ALL PASS" } else { "FAILURES " }, if BAD == 0 { "" } else { str(BAD) })
+	if BAD != 0: exit(1)
 ```

@@ -241,10 +241,11 @@ apply_pin(t net::Tls&):
 	if PIN_TOFU && k >= 0: t.want = copy(PPIN[k]); return
 	t.insecure = near(t.host[..]) == 2
 	if k >= 0: t.trust = copy(PPIN[k])
+AGENT := "User-Agent: Mozilla/5.0 (X11; Linux x86_64) Haven/Native\r\n"
 http_open(method const byte[:], url const byte[:], headers const byte[:], body const byte[:]) net::Http:
 	if STRICT_HTTPS && !url_allowed(url):
 		h ~= net::Http{}; h.st = -1; h.err = str("HTTPS required for remote servers (HTTP is LAN-only)"); return h
-	h ~= net::http_start(method, url, headers, body)
+	h ~= net::http_start(method, url, (if find(headers, "User-Agent:") >= 0 { str(headers) } else { str(AGENT, headers) })[..], body)
 	apply_pin(h.c); h
 sio_open(base const byte[:], auth_json const byte[:], headers const byte[:], polling bool) net::Sio:
 	if STRICT_HTTPS && !url_allowed(base):

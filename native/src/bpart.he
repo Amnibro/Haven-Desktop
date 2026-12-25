@@ -161,7 +161,7 @@ recursive draw(s core::Srv&, d json::Doc&, w int, ws int, sealed bool) byte[>..]
 		v := core::gi(d, w, "value")
 		return str("<span class=\"bot-slider\"><input type=\"range\" class=\"bot-slider-input\" data-custom-id=\"", id[..], "\" data-default=\"", v, "\" min=\"", core::gi(d, w, "min"), "\" max=\"", core::gi(d, w, "max"), "\" step=\"", core::gi(d, w, "step"), "\" value=\"", v, "\" aria-label=\"", name[..], "\" title=\"", name[..], "\"", off, "><output class=\"bot-slider-value\">", v, "</output></span>")
 	if k[..] == "countdown":
-		ends := tstamp::parse_iso(core::gs(d, w, "ends_at")[..])
+		ends := tstamp::parse_iso(core::gs(d, w, "ends_at")[..]); FUSES = FUSES || ends > 0
 		return if ends <= 0 { str("") } else { str("<span class=\"bot-countdown\" data-ends=\"", ends, "000\"></span>") }
 	if k[..] == "progress":
 		top := if core::gi(d, w, "max") > 0 { core::gi(d, w, "max") } else { 100 }; v := min(max(core::gi(d, w, "value"), 0), top); c1 := hex(d, w, "color"); c2 := hex(d, w, "color2")
@@ -391,8 +391,10 @@ role_click(s core::Srv&, n int) bool:
 	if dom::hasattr(b, "disabled") || s.ss.len == 0: return true
 	mid := attrint(b, "data-msg-id"); rid := str(dom::attrv(b, "data-role-id")); page::attr(b, "disabled", "")
 	WAITS.push(Wait{id: net::sio_call(s.ss[0], "toggle-self-role", str("{\"messageId\":", mid, ",\"roleId\":", rid[..], ",\"held\":", if dom::iscls(b, "held") { "false" } else { "true" }, "}")[..]), mid: mid, kind: 1, cid: rid}); dom::DIRTY = 1; true
+FUSES ~= false
 countdowns():
-	l int[>..] ~= []; modal::all(page::ROOT, "bot-countdown", l); now := (time() * 1000.0) as int
+	if !FUSES: return
+	l int[>..] ~= []; modal::all(page::ROOT, "bot-countdown", l); FUSES = l.len > 0; now := (time() * 1000.0) as int
 	for i l.len: v, ok := parse_int(dom::attrv(l[i], "data-ends")); if ok: page::text(l[i], left(v as int - now)[..])
 step(s core::Srv&):
 	if s.form.len > 0: begin(s)

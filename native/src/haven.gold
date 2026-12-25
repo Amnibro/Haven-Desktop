@@ -9,6 +9,7 @@ use app
 use ctl
 use gate
 use page
+use hv_img
 use clips
 use games
 use rich
@@ -18,13 +19,9 @@ use updt
 use cap
 use ovw
 use hv_input
-use net.tls
-HELD ~= 0
 keep(a app::App&):
 	paint::settle(); img::shed()
 	f := ovw::frame(); hin::BEAT = ovw::beat()
-	HELD = if net::ROOTS.len > 0 && os_kind() != 2 { HELD + 1 } else { 0 }
-	if HELD >= 77: net::ROOTS = []; net::ROOTS_TRIED = false; HELD = 0
 	if f.z >= 800 && f.w >= 600 && (f.x as int != app::WINX || f.y as int != app::WINY || f.z as int != app::WINW || f.w as int != app::WINH): app::WINX = f.x as int; app::WINY = f.y as int; app::WINW = f.z as int; app::WINH = f.w as int; app::prefs(a, true)
 main():
 	av := args(); word byte[>..] ~= []; hid ~= false; i ~= 1
@@ -38,6 +35,7 @@ main():
 		else if cur == "--user-data-dir" && i + 1 < av.len: i += 1; app::DIR_OV = str(av[i])
 		else if word.len == 0: word = app::norm_url(cur)
 		i += 1
+	img::studio()
 	a app::App ~= app::App{}; tu := app::envs("HN_URL"); shot := app::envs("HN_SHOT"); frames := if shot.len > 0 { if app::envs("HN_CALL").len > 0 { 700 } else { 240 } } else { 0 }; n ~= 0; t0 := clock(); lt ~= 0.0; cj ~= false
 	app::prepare()
 	a.all = shot.len > 0; a.hstart = hid
@@ -45,7 +43,7 @@ main():
 	if word.len > 0: write_file_atomic(str(app::dir(), "/wake")[..], word[..])
 	if tu.len == 0: app::load(a); gate::seed(a)
 	if tu.len > 0: a.keep = false; a.srv.push(core::Srv{}); a.srv[0].kdir = app::dir(); core::sign_in(a.srv[0], tu[..], app::envs("HN_USER")[..], app::envs("HN_PASS")[..])
-	ovw::hint("SDL_JOYSTICK_LINUX_CLASSIC", "1"); ovw::hint("SDL_JOYSTICK_HIDAPI", "0")
+	ovw::hint("SDL_JOYSTICK_LINUX_CLASSIC", "1"); ovw::hint("SDL_JOYSTICK_HIDAPI", "0"); ovw::hint("SDL_AUTO_UPDATE_JOYSTICKS", "0"); ovw::hint("SDL_AUTO_UPDATE_SENSORS", "0")
 	how := (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int | dtop::boot()
 	if !gfx::open("Haven", app::WINW, app::WINH, how):
 		proc::set_env("VK_LOADER_DRIVERS_SELECT", "", true); proc::set_env("SDL_VIDEO_DRIVER", "", true)

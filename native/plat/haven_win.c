@@ -89,10 +89,14 @@ static HANDLE hv_kid(DWORD id, int drop) {
 }
 int64_t hr_win_read(int32_t fd, uint64_t b, uint64_t n) {
 	HANDLE h = hv_pipe(fd); DWORD have = 0, got = 0;
-	if (!h) return _read(fd, (void *)(uintptr_t)b, (unsigned)n);
+	char t[32768]; int r;
+	if (n > sizeof(t)) n = sizeof(t);
+	if (!h) { r = _read(fd, t, (unsigned)n); if (r > 0) memcpy((void *)(uintptr_t)b, t, (size_t)r); return r; }
 	if (!PeekNamedPipe(h, NULL, 0, NULL, &have, NULL)) return 0;
 	if (!have && hv_nb[fd]) { hv_errno = 11; return -1; }
-	return ReadFile(h, (void *)(uintptr_t)b, have && have < n ? have : (DWORD)n, &got, NULL) ? (int64_t)got : 0;
+	if (!ReadFile(h, t, have && have < n ? have : (DWORD)n, &got, NULL)) return 0;
+	memcpy((void *)(uintptr_t)b, t, got);
+	return (int64_t)got;
 }
 int64_t hr_win_write(int32_t fd, uint64_t b, uint64_t n) {
 	HANDLE h = hv_pipe(fd); DWORD put = 0;
@@ -101,6 +105,7 @@ int64_t hr_win_write(int32_t fd, uint64_t b, uint64_t n) {
 	if (!put && n) { hv_errno = 11; return -1; }
 	return (int64_t)put;
 }
+int hr_win_rename(const char *a, const char *b) { return MoveFileExA(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED) ? 0 : -1; }
 int64_t hv_read(int32_t fd, uint64_t b, uint64_t n) __asm__("read") __attribute__((alias("hr_win_read")));
 int32_t hv_close(int32_t fd) __asm__("close") __attribute__((alias("hr_win_close_or_sock")));
 int64_t hv_write(int32_t fd, uint64_t b, uint64_t n) __asm__("write") __attribute__((alias("hr_win_write")));

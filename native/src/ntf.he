@@ -45,7 +45,7 @@ cuelvl(s core::Srv&) f32: if prefs::has(s, "ctl.notif-cue-volume") { lvl("notif-
 voice() uint:
 	for i OUT.len: if rtc::a_queued(OUT[i]) <= 0: return OUT[i]
 	if OUT.len >= 7: return OUT[0]
-	rtc::a_init(0x10 as! u32); OUT.push(rtc::speaker(4294967295)); OUT[OUT.len - 1]
+	rtc::wake(); OUT.push(rtc::speaker(4294967295)); HUSH = clock(); OUT[OUT.len - 1]
 smode(s core::Srv&) byte[>..]:
 	d json::Doc ~= json::Doc{}
 	if s.pref.len == 0: return str("off")
@@ -144,7 +144,15 @@ preview(s core::Srv&):
 	if look::CHG[..] == "notif-cue-volume" || look::CHG[..] == "notif-mute-sound": tone(s, "mute_on", true)
 	if look::CHG[..] == "notif-unmute-sound": tone(s, "mute_off", true)
 	for r split(cfg(), '\n'): if look::fld(r, 1)[..] == look::CHG[..] && look::fld(r, 1).len > 0: play(s, look::fld(r, 0), false, false, false, true)
+HUSH ~= 0.0
+rested():
+	if OUT.len == 0: return
+	for i OUT.len: if rtc::a_queued(OUT[i]) > 0: HUSH = clock()
+	if clock() - HUSH < 7.0: return
+	for i OUT.len: rtc::a_destroy(OUT[i])
+	OUT.clear()
 step(s core::Srv&):
+	rested()
 	for i s.cues.len: c := copy(s.cues[i]); cue(s, c[..])
 	s.cues.clear()
 	i ~= FX.len

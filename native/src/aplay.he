@@ -15,6 +15,9 @@ use clips
 use hv_paint
 use prefs
 use look
+use app
+use hv_value
+use hv_layout
 use os
 use net.tcp
 use net.tls
@@ -23,6 +26,7 @@ use codec.wav
 use codec.flac
 PURL byte[>..] ~= []
 VSEE byte[>..] ~= []
+VGEO ~= 0
 GLANCE ~= 0
 PCM f32[>..] ~= []
 PH net::Http[>..] ~= []
@@ -33,10 +37,29 @@ PRATE ~= 48000
 PPOS ~= 0
 PON ~= false
 PMUTE ~= false
+MENU ~= 0
+MURL byte[>..] ~= []
+MROOM byte[>..] ~= []
+MFILM ~= false
+MR ~= 0.0
+MB ~= 0.0
+RUB ~= 0
+MHOT ~= 0
 PEND ~= false
 PSHOW ~= -1
 PICON ~= -1
 PVOL ~= -1
+PLAN ~= -1
+FLOW ~= false
+LAST ~= 0
+PIPE ~= -1
+FEED ~= 0
+PLEN ~= 0
+PLIM ~= 0.0
+SRC byte[>..] ~= []
+HOLD byte[>..] ~= []
+ROOM byte[>..] ~= []
+SOUNDS := "mp3,mov,aac,ogg,matroska,flac,wav,aiff,asf,caf,amr,au,w64,avi"
 vint(b const byte[:], at int, id bool, n int&) int:
 	f := b[at] as int
 	l ~= 1; m ~= 128
@@ -85,7 +108,7 @@ webm_packets(b const byte[:], pk byte[>..]&, ln int[>..]&) bool:
 		sz := vint(b, at, false, l2)
 		at += l2
 		if id == 0x18538067 || id == 0x1F43B675 || id == 0xA0 || id == 0x1654AE6B || id == 0xAE: continue
-		if sz < 0 || at + sz > b.len: break
+		if sz < 0 || at >= b.len || at + sz > b.len: break
 		if id == 0xA3 || id == 0xA1:
 			l3 ~= 0
 			tn := vint(b, at, false, l3)
@@ -93,18 +116,20 @@ webm_packets(b const byte[:], pk byte[>..]&, ln int[>..]&) bool:
 		else if id == 0x63A2: head(b[at..at + sz])
 		at += sz
 	ln.len > 0
+nest() byte[>..]:
+	hm byte[>..] ~= []; env("HOME", hm); dir := str(hm[..], "/.cache/haven-native"); make_dir(dir[..]); str(dir[..], "/aplay-", proc::pid(), ".bin")
 ff_decode(data const byte[:]) bool:
 	if data.len < 8: return false
-	hm byte[>..] ~= []
-	env("HOME", hm)
-	dir := str(hm[..], "/.cache/haven-native")
-	make_dir(dir[..])
-	tmp := str(dir[..], "/aplay-", proc::pid(), ".bin")
+	tmp := nest()
 	if !write_file_atomic(tmp[..], data): return false
-	pr := proc::capture_simple(["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", tmp[..], "-t", "300", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1"], 15000)
+	pq := proc::capture_simple(["ffprobe", "-v", "quiet", "-protocol_whitelist", "file", "-format_whitelist", SOUNDS, "-select_streams", "a:0", "-show_entries", "stream=codec_type:format=duration", "-of", "csv=p=0", tmp[..]], 7000)
+	told := str(vfmt::trim(pq.stdout[..])); nl := find(told[..], "\n"); PCH = 2; PRATE = 48000
+	if nl > 0 && starts_with(told[..], "audio"):
+		span, known := value::number(vfmt::trim(told[nl + 1..told.len]))
+		if known && span > 0.0 && span < 360000.0: SRC = str(tmp[..]); LAST = (span * 48000.0) as int; FLOW = true; return true
+	pr := proc::capture_simple(["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-format_whitelist", SOUNDS, "-i", tmp[..], "-t", "300", "-vn", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1"], 15000)
 	delete_file(tmp[..])
 	if pr.stdout.len < 4: return false
-	PCH = 2; PRATE = 48000
 	n := pr.stdout.len / 2
 	for i n:
 		v := (pr.stdout[i * 2] as int) | ((pr.stdout[i * 2 + 1] as int) << 8)
@@ -138,9 +163,18 @@ decode(data const byte[:]) bool:
 		rest f32[>..] ~= []
 		rest.append(PCM[cut..PCM.len]); PCM.clear(); PCM.append(rest[..])
 	if PCM.len > 0 { true } else { ff_decode(data) }
-total() int: PCM.len / max(PCH, 1)
+total() int: if FLOW { LAST } else { PCM.len / max(PCH, 1) }
 queued() int: if PST == 0 as uint { 0 } else { (rtc::a_queued(PST) as int) / (4 * max(PCH, 1)) }
-played() int: max(PPOS - queued(), 0)
+pace() real: clips::gait(clips::paceof(PURL[..]))
+played() int: max(PPOS - (queued() as real * pace()) as int, 0)
+level(): if PST != 0 as uint: rtc::a_gain(PST, (if PMUTE { 0.0 } else { clips::gainof(PURL[..]) }) as f32)
+pct(f real) byte[>..]: str((clamp(f, 0.0, 1.0) * 100.0 + 0.5) as int, "%")
+icon(n int, k int):
+	if n == 0 || dom::attrv(n, "data-icon") == str(k)[..]: return
+	page::fill(n, vfmt::aud_icon(k)[..]); page::attr(n, "data-icon", str(k)[..])
+speaker(n int, off bool, u const byte[:]):
+	g := if off { 0.0 } else { clips::gainof(u) }
+	icon(view::classed(n, "aud-vol"), if g <= 0.0 { 3 } else { 2 }); page::setstyle(view::classed(n, "vol-fill"), "width", pct(g)[..])
 secs(f int) int: f / max(PRATE, 1)
 nodes() int[>..]:
 	o int[>..] ~= []
@@ -155,24 +189,48 @@ refresh(force bool):
 	if !force && sc == PSHOW && state == PICON && (if PMUTE { 1 } else { 0 }) == PVOL && !PEND: return
 	PSHOW = sc; PICON = state; PVOL = if PMUTE { 1 } else { 0 }
 	for n nodes():
-		if !mine(n): continue
+		if total() <= 0 || !mine(n): continue
+		page::cls(n, "cold", false)
 		t := view::classed(n, "aud-time")
 		if t != 0: page::text(t, str(clock(sc)[..], " / ", clock(secs(total()))[..])[..])
 		f := view::classed(n, "aud-fill")
-		if f != 0: page::setstyle(f, "width", str(if total() > 0 { (fr * 100 / total()) } else { 0 }, "%")[..])
-		p := view::classed(n, "aud-play")
-		if p != 0: page::fill(p, vfmt::aud_icon(state)[..])
-		v := view::classed(n, "aud-vol")
-		if v != 0: page::fill(v, vfmt::aud_icon(if PMUTE { 3 } else { 2 })[..])
+		if f != 0: page::setstyle(f, "width", str(if total() > 0 { min(fr * 100 / total(), 100) } else { 0 }, "%")[..])
+		icon(view::classed(n, "aud-play"), state)
+		speaker(n, PMUTE, PURL[..])
 	dom::DIRTY = 1
+PQUIET ~= 0.0
+cut(): proc::close_fd(PIPE); clips::reap(FEED); PIPE = -1; FEED = 0; HOLD.clear()
+drain():
+	cut(); FLOW = false; LAST = 0; PCM = []
+	if SRC.len > 0: delete_file(SRC[..])
+	SRC.clear()
+draw():
+	cut(); heard := clips::tempo(clips::paceof(PURL[..])); ms := PPOS * 1000 / max(PRATE, 1); at := str(ms / 1000, ".", if ms % 1000 < 100 { "0" } else { "" }, if ms % 1000 < 10 { "0" } else { "" }, ms % 1000)
+	g, fd, e := proc::spawn_pipes(["ffmpeg", "-nostdin", "-v", "quiet", "-threads", "1", "-protocol_whitelist", "file,pipe", "-format_whitelist", SOUNDS, "-ss", at[..], "-i", SRC[..], "-vn", "-af", heard[..], "-ac", "2", "-ar", "48000", "-f", "f32le", "pipe:1"], "", [])
+	FEED = g; PIPE = fd; proc::close_fd(e)
+pour():
+	each := 4 * max(PCH, 1)
+	for _ 27:
+		if queued() >= PRATE / 2: break
+		if HOLD.len < 38400 && PIPE >= 0:
+			n := proc::read_fd(PIPE, HOLD)
+			if n == 0 || n < -1: proc::close_fd(PIPE); clips::reap(FEED); PIPE = -1; FEED = 0
+		k := min(HOLD.len as int / each, 4800)
+		if k == 0: break
+		rest := str(HOLD[k * each..HOLD.len])
+		rtc::a_put(PST, HOLD[0..k * each]); PPOS += (k as real * pace()) as int; HOLD.clear(); HOLD.append(rest[..])
+	if PIPE < 0 && HOLD.len < each && queued() <= 0: PON = false; PEND = true; PPOS = LAST
 topup():
+	if PON: PQUIET = clock()
+	else if PST != 0 as uint && clock() - PQUIET > 7.0: rtc::a_destroy(PST); PST = 0 as uint
 	if !PON || PST == 0 as uint: return
+	if FLOW: pour(); return
 	want := PRATE / 2
 	while queued() < want && PPOS < total():
 		n := if PPOS + 4800 < total() { 4800 } else { total() - PPOS }
 		chunk f32[>..] ~= []
 		chunk.resize(n * PCH, 0.0)
-		if !PMUTE: for i n * PCH: chunk[i] = PCM[PPOS * PCH + i]
+		for i n * PCH: chunk[i] = PCM[PPOS * PCH + i]
 		rtc::a_put(PST, bytes_of(chunk[..]))
 		PPOS += n
 	if PPOS >= total() && queued() <= 0:
@@ -181,52 +239,109 @@ pause_now():
 	if !PON: return
 	fr := played()
 	if PST != 0 as uint: rtc::a_clear(PST)
+	if FLOW: cut()
 	PPOS = fr; PON = false
-start_at(fr int):
+loosen(fr int) int:
+	tmp := nest(); rate := PRATE; all := total()
+	if all <= 0 || !write_file_atomic(tmp[..], codec::wav_encode_pcm16(PCM[..], PRATE, PCH)[..]): return fr
+	if PST != 0 as uint: rtc::a_destroy(PST); PST = 0 as uint
+	SRC = tmp; LAST = all * 48000 / rate; FLOW = true; PCM = []; PCH = 2; PRATE = 48000
+	fr * 48000 / rate
+start_at(from int):
+	fr := if !FLOW && clips::paceof(PURL[..]) != 3 { loosen(from) } else { from }
 	if PST != 0 as uint: rtc::a_clear(PST)
+	else if total() > 0 && !open_stream(): PEND = false; return
 	PPOS = if fr < 0 { 0 } else if fr >= total() { 0 } else { fr }
+	if FLOW: draw()
 	PON = true; PEND = false
 	topup()
 open_stream():
 	if PST != 0 as uint: rtc::a_destroy(PST)
-	rtc::a_init(0x10 as! u32)
+	rtc::wake()
 	sp ~= rtc::Spec{format: 0x8120 as i32, channels: PCH as i32, freq: PRATE as i32}
 	PST = rtc::a_open(4294967295 as! u32, sp, 0 as uint, 0 as uint)
-	if PST != 0 as uint: rtc::a_resume(PST)
+	if PST != 0 as uint: level(); rtc::a_resume(PST)
 	PST != 0 as uint
-fetch(s core::Srv&, url const byte[:]):
-	pu := core::up_path(url)
+settle():
+	for n nodes():
+		if total() <= 0 || !mine(n): continue
+		page::text(view::classed(n, "aud-time"), str("0:00 / ", clock(secs(total()))[..])[..])
+		page::setstyle(view::classed(n, "aud-fill"), "width", "0%")
+		icon(view::classed(n, "aud-play"), 0)
+		speaker(n, false, PURL[..])
+again(s core::Srv&): s.rev += 1; s.sidegen += 1; s.pipgen += 1
+room(s core::Srv&, n int) byte[>..]: if n != 0 && dom::upid(n, "dm-pip-panel") != 0 { copy(s.pip) } else { copy(s.cur) }
+hang():
+	if PH.len > 0 && PH[0].c.fd >= 0: net::tls_close(PH[0].c)
+	PH.clear(); busy int[>..] ~= []; modal::all(page::ROOT, "e2e-file-loading", busy)
+	for n busy: page::cls(n, "e2e-file-loading", false)
+fetch(s core::Srv&, url const byte[:], n int):
+	next := str(url); pu := core::up_path(next[..])
 	if !starts_with(pu[..], "/uploads/") || s.st != core::S_LIVE: return
+	ROOM = room(s, n)
 	if PON: pause_now()
-	PURL.clear(); PURL.append(url); PCM.clear(); PEND = false; PPOS = 0
-	PH.clear()
+	if PURL[..] != next[..]: settle(); PMUTE = false
+	hang(); drain(); PURL = next; PEND = false; PPOS = 0; PLEN = 0; PLIM = clock() + 17.0
 	PH.push(sec_vault::http_open("GET", str(s.base, pu)[..], str("Authorization: Bearer ", s.token, "\r\n")[..], ""))
 	refresh(true)
+shunned(s core::Srv&, u const byte[:]):
+	at := vfmt::among(vfmt::OPENED[..], u)
+	if at >= 0: remove_at(vfmt::OPENED, at)
+	if vfmt::among(vfmt::BROKEN[..], u) < 0: vfmt::BROKEN.push(str(u))
+	again(s)
+place(s core::Srv&):
+	vs int[>..] ~= []; modal::all(page::ROOT, "vid", vs); clips::ROOM = copy(s.cur)
+	for n vs: if dom::attrv(n, "data-src") == dom::name(clips::ACTIVE): clips::ROOM = room(s, n); return
+unlock(s core::Srv&):
+	clips::LOCKED = false
+	u := str(dom::name(clips::ACTIVE)); raw byte[>..] ~= []; plain byte[>..] ~= []
+	if read_file(clips::PATH[..], raw) && core::blob_get(s, u[..], raw[..], plain, clips::ROOM[..]) && write_file_atomic(clips::PATH[..], plain[..]): clips::launch()
+	else: clips::stop(); shunned(s, u[..])
+shown() bool:
+	for n nodes(): if mine(n): return true
+	rows int[>..] ~= []; modal::all(page::ROOT, "file-attachment", rows)
+	for n rows: if dom::attrv(n, "data-e2e-line") == PURL[..]: return true
+	false
 loaded(s core::Srv&):
-	good := PH[0].status == 200 && decode(PH[0].body[..]) && open_stream()
-	PH.clear()
+	if !shown(): hang(); drain(); PURL.clear(); return
+	sealed := core::is_sealed(PURL[..]); fresh := sealed && vfmt::among(vfmt::OPENED[..], PURL[..]) < 0
+	plain byte[>..] ~= []
+	open := PH[0].status == 200 && (!sealed || core::blob_get(s, PURL[..], PH[0].body[..], plain, ROOM[..]))
+	good := open && decode(if sealed { plain[..] } else { PH[0].body[..] }) && open_stream()
+	hang()
 	if !good:
-		if clips::mode("bad", PURL[..]) || clips::flip("bad", PURL[..]): s.rev += 1; s.sidegen += 1; s.pipgen += 1
-		PURL.clear(); PCM.clear()
+		if sealed && !open: shunned(s, PURL[..])
+		else if clips::mode("bad", PURL[..]) || clips::flip("bad", PURL[..]): again(s)
+		PURL.clear(); drain()
 		refresh(true)
 		return
-	start_at(0)
+	if fresh: vfmt::OPENED.push(str(PURL[..])); again(s)
+	if !fresh || starts_with(core::up_name(PURL[..])[..], "voice-message"): start_at(0)
 	refresh(true)
 live() bool: clips::ACTIVE >= 0 && paint::PLAYING == clips::ACTIVE
+seat(n int):
+	v ~= dom::NODES[dom::NODES[n].up].first as int
+	while v != 0 && dom::tagname(v) != "video": v = dom::NODES[v].next as int
+	if v == 0: return
+	q := modal::rectof(v); w := modal::rectof(dom::NODES[n].up as int); r := modal::rectof(n); wide := q[2] - q[0]
+	if wide <= 0.0: return
+	page::cls(n, "slim", wide < 277.0); page::cls(n, "wide", wide > 477.0)
+	if r[3] > r[1] && abs(r[3] - q[3] - 0.5) > 0.4: page::setstyle(n, "bottom", str(w[3] - q[3] - 0.5, "px")[..]); dom::DIRTY = 1
 bar():
-	on := live() && !paint::PAUSED; at := if live() { clips::now() as int } else { 0 }
-	mark := str(live(), on, at, clips::MUTED, clips::LONG as int, clips::ACTIVE, page::GEOMETRY)
-	if mark[..] == VSEE[..]: return
-	VSEE = mark; vs int[>..] ~= []; modal::all(page::ROOT, "vid", vs)
+	on := live() && !paint::PAUSED && !clips::STILL; hush := live() && clips::AUDIO < 0 && clips::PLAYED == 0; at := if live() { clips::now() as int } else { 0 }
+	mark := str(live(), on, hush, clips::OVER, MENU, at, clips::MUTED, clips::LONG as int, clips::ACTIVE); same := mark[..] == VSEE[..]
+	if same && VGEO == page::GEOMETRY: return
+	VGEO = page::GEOMETRY; VSEE = mark; vs int[>..] ~= []; modal::all(page::ROOT, "vid", vs)
 	for n vs:
+		seat(n)
 		me := live() && dom::attrv(n, "data-src") == dom::name(clips::ACTIVE)
-		if !me && !dom::iscls(n, "was"): continue
-		page::cls(n, "was", me); page::cls(n, "run", me && on)
-		told := if me { str(clock(at)[..], " / ", clock(clips::LONG as int)[..]) } else { str("0:00") }
+		if (!me || same) && dom::iscls(n, "was") == me: continue
+		page::cls(n, "was", me); page::cls(n, "run", me && on && (MENU == 0 || MURL[..] != dom::attrv(n, "data-src"))); page::cls(n, "cold", !me); page::cls(n, "mum", me && hush)
+		told := if me && dom::iscls(n, "slim") { clock(at) } else if me { str(clock(at)[..], " / ", clock(clips::LONG as int)[..]) } else { str("0:00") }
 		page::text(view::classed(n, "aud-time"), told[..])
 		page::setstyle(view::classed(n, "aud-fill"), "width", str(if me && clips::LONG > 0.0 { min(100, (clips::now() * 100.0 / clips::LONG) as int) } else { 0 }, "%")[..])
-		page::fill(view::classed(n, "aud-play"), vfmt::aud_icon(if me && on { 1 } else { 0 })[..])
-		page::fill(view::classed(n, "aud-vol"), vfmt::aud_icon(if me && clips::MUTED { 3 } else { 2 })[..])
+		icon(view::classed(n, "aud-play"), if me && on { 1 } else { 0 })
+		speaker(n, me && clips::MUTED, dom::attrv(n, "data-src"))
 		dom::DIRTY = 1
 onscreen(n int) bool:
 	r := modal::rectof(n)
@@ -238,9 +353,9 @@ rove(s core::Srv&):
 	off := prefs::get(s, "ctl.pause-offscreen-media", "1")[..] != "1"; b := view::body()
 	if b != 0 && dom::iscls(b, "pause-offscreen-off") != off: page::cls(b, "pause-offscreen-off", off); dom::DIRTY = 1
 	clips::ROAM = off || clips::FULL || (clips::ACTIVE >= 0 && clips::mode("keep", dom::name(clips::ACTIVE)))
-	if !PON || off || time() as int == GLANCE || clips::mode("keep", PURL[..]): return
-	GLANCE = time() as int
-	for n nodes(): if mine(n) && onscreen(n): return
+	if !PON || time() as int == GLANCE: return
+	GLANCE = time() as int; held := off || clips::mode("keep", PURL[..])
+	for n nodes(): if mine(n) && (held || onscreen(n)): return
 	pause_now(); refresh(true)
 full(u const byte[:]):
 	old := page::el("clip-full"); clips::FULL = old == 0 && u.len > 0
@@ -248,67 +363,179 @@ full(u const byte[:]):
 	if clips::FULL: dom::before(view::body(), view::made("div", "clip-full", "", vfmt::player(vfmt::e(u)[..])[..]), 0)
 	keep := gfx::set_fullscreen(clips::FULL); VSEE.clear(); dom::DIRTY = 1
 	clips::grow(clips::FULL || (clips::ACTIVE >= 0 && clips::mode("theater", dom::name(clips::ACTIVE))))
+owner(n int) int:
+	row := dom::up_cls(n, "file-attachment")
+	if row != 0 { row } else { dom::up_cls(n, "link-preview--rich") }
+filmof(box int) int:
+	v := view::classed(box, "file-video")
+	if v != 0 { v } else { view::classed(box, "lp-video") }
 press(b int, box int, u const byte[:], row const byte[:]):
 	k := look::fld(row, 1); on := clips::flip(k, u); t := page::tr(str(look::fld(row, 2), if on { "_on" } else { "" })[..])
 	if b != 0: page::attr(b, "aria-pressed", if on { "true" } else { "false" }); page::attr(b, "title", t[..]); page::attr(b, "aria-label", t[..])
 	if k == "theater": page::cls(box, "media-theater", on); (if live() && dom::name(clips::ACTIVE) == u { clips::grow(on) })
 	dom::DIRTY = 1
 relay(n int):
-	box := dom::up_cls(n, "file-attachment")
+	box := owner(n)
 	press(if box != 0 { view::classed(box, "media-loop") } else { 0 }, box, dom::attrv(n, "src"), "media-loop|loop|app.messages.loop")
 media(s core::Srv&, n int) bool:
+	get := dom::up_cls(n, "e2e-file-download")
+	if get != 0:
+		row := dom::up_cls(n, "file-attachment"); line := str(dom::attrv(row, "data-e2e-line")); mime := str(dom::attrv(row, "data-e2e-mime"))
+		film := starts_with(mime[..], "video/"); bad := clips::mode("bad", line[..])
+		if !bad && film: vfmt::OPENED.push(copy(line)); again(s)
+		else if !bad && starts_with(mime[..], "audio/"): (if PH.len == 0 || PURL[..] != line[..] { fetch(s, line[..], row); page::cls(row, "e2e-file-loading", true) })
+		else: rm := room(s, row); app::open_url(s, line[..], rm[..])
+		return true
 	v := dom::up_cls(n, "vid")
 	if v != 0:
 		u := str(dom::attrv(v, "data-src")); me := live() && dom::name(clips::ACTIVE) == u[..]
 		if dom::up_cls(n, "aud-play") != 0: page::playclip(u[..])
 		else if dom::up_cls(n, "vid-full") != 0: full(u[..])
-		else if me && dom::up_cls(n, "aud-vol") != 0: clips::MUTED = !clips::MUTED
-		else if me && clips::LONG > 0.0 && dom::up_cls(n, "aud-seek") != 0: clips::again(clips::LONG * part(v))
+		else if dom::up_cls(n, "aud-more") != 0: options(s, v)
+		else if me && dom::up_cls(n, "aud-vol") != 0: quiet(v)
+		else if sliding(n) != 0: land(s, sliding(n))
 		return true
-	box := dom::up_cls(n, "file-attachment"); b := dom::up_cls(n, "media-btn")
+	box := owner(n); b := dom::up_cls(n, "media-btn")
 	if box == 0 || b == 0: return false
 	if dom::iscls(b, "media-listen"):
 		if !core::in_call(s): panels::toast(page::tr("voice.music_file_join_voice")[..], "info")
 		else: core::mus_emit(s, "music-share", str(",\"url\":", core::jq(dom::attrv(b, "data-url"))[..], ",\"title\":", core::jq(dom::attrv(b, "data-title"))[..])[..])
 		return true
-	film := view::classed(box, "file-video"); w := str(if film != 0 { dom::attrv(film, "src") } else { dom::attrv(view::classed(box, "aud"), "data-src") })
+	film := filmof(box); w := str(if film != 0 { dom::attrv(film, "src") } else { dom::attrv(view::classed(box, "aud"), "data-src") })
 	if dom::iscls(b, "media-fullscreen-btn"): full(w[..]); return true
 	for row ["media-loop|loop|app.messages.loop", "media-keep|keep|app.messages.keep_playing", "media-theater-btn|theater|app.messages.embed_theater"]: if dom::iscls(b, look::fld(row, 0)): press(b, box, w[..], row)
 	true
+stale() bool:
+	want := str(clock(if total() > 0 { secs(played()) } else { 0 })[..], " / ", clock(secs(total()))[..])
+	for n nodes():
+		if !mine(n) || view::classed(n, "aud-time") == 0: continue
+		got byte[>..] ~= []; dom::content(view::classed(n, "aud-time"), got)
+		if got[..] != want[..]: return true
+	false
 step(s core::Srv&):
-	rove(s); bar()
-	if PH.len > 0 && net::http_pump(PH[0]) != net::HTTP_PENDING: loaded(s)
-	if PON: topup()
-	if PEND && !PON && total() > 0 && clips::mode("loop", PURL[..]): start_at(0); refresh(true)
+	if clips::SEALED && clips::ACTIVE >= 0 && clips::ROOM.len == 0: place(s)
+	if clips::LOCKED: unlock(s)
+	rove(s); bar(); glide(s); point()
+	if PH.len > 0:
+		if net::http_pump(PH[0]) != net::HTTP_PENDING: loaded(s)
+		else:
+			got := (PH[0].body.len + PH[0].raw.len) as int
+			if got != PLEN: PLEN = got; PLIM = clock() + 17.0
+			else if clock() > PLIM: hang(); PURL.clear(); refresh(true)
+	topup()
+	if PEND && !PON && total() > 0 && PPOS > 0 && clips::mode("loop", PURL[..]): start_at(0); refresh(true)
 	if PON || PEND: refresh(PEND)
+	else if PLAN != page::GEOMETRY:
+		PLAN = page::GEOMETRY
+		if total() > 0 && stale(): refresh(true)
 	if PEND && !PON: PEND = false
-part(aud int) real:
-	r := modal::rectof(view::classed(aud, "aud-seek"))
+part(bar int) real:
+	r := modal::rectof(bar)
 	clamp((hin::MX / hin::SC - r[0]) / max(r[2] - r[0], 1.0), 0.0, 1.0) as real
-seek(s core::Srv&, n int, aud int):
-	if view::classed(aud, "aud-seek") == 0 || total() == 0: return
-	f := (part(aud) * (total() as real)) as int
+seek(at real):
+	f := (at * (total() as real)) as int
 	if PON: start_at(f)
 	else:
 		PPOS = f
 		PEND = false
 	refresh(true)
+sliding(n int) int: t := dom::up_cls(n, "aud-seek"); if t != 0 { t } else { dom::up_cls(n, "vol-seek") }
+holder(n int) int: v := dom::up_cls(n, "vid"); if v != 0 { v } else { dom::up_cls(n, "aud") }
+ready(host int) bool:
+	u := dom::attrv(host, "data-src")
+	if dom::iscls(host, "vid") { live() && dom::name(clips::ACTIVE) == u && clips::LONG > 0.0 } else { PURL[..] == u && total() > 0 }
+sound(host int, g real, off bool):
+	clips::TUNES[clips::tune(dom::attrv(host, "data-src"))].gain = g
+	if dom::iscls(host, "vid"): clips::hush(off); VSEE.clear(); bar()
+	else: PMUTE = off; level(); refresh(true)
+quiet(host int):
+	g := clips::gainof(dom::attrv(host, "data-src")); off := g <= 0.0 || (if dom::iscls(host, "vid") { clips::MUTED } else { PMUTE })
+	sound(host, if off && g <= 0.0 { 1.0 } else { g }, !off)
+land(s core::Srv&, b int):
+	RUB = 0; h := holder(b)
+	if h == 0 || !ready(h): return
+	if dom::iscls(b, "vol-seek"): sound(h, part(b), false)
+	else if dom::iscls(h, "vid"): clips::again(clips::LONG * part(b), paint::PAUSED); VSEE.clear()
+	else: seek(part(b))
+glide(s core::Srv&):
+	held := gfx::mouse_down(1)
+	if RUB == 0 && held && hin::DOWN != 0: b := sliding(hin::DOWN); (if b != 0 && holder(b) != 0 && ready(holder(b)) { RUB = b })
+	if RUB == 0: return
+	if !dom::valid(RUB) || holder(RUB) == 0: RUB = 0; return
+	if !held: land(s, RUB); return
+	if dom::iscls(RUB, "vol-seek"): sound(holder(RUB), part(RUB), false)
+	else: page::setstyle(view::classed(RUB, "aud-fill"), "width", pct(part(RUB))[..]); dom::DIRTY = 1
+shut() bool:
+	was := MENU != 0 && page::el("media-menu") == MENU
+	if was: dom::drop(MENU); dom::DIRTY = 1
+	MENU = 0; was
+entry(act const byte[:], icon int, word const byte[:], at bool, tick bool = false) byte[>..]: str("<div class=\"pm-item", if at { " at" } else { "" }, "\" role=\"menuitem\" data-act=\"", act, "\">", if icon > 0 { vfmt::aud_icon(icon) } else { str("<i></i>") }, "<span>", word, "</span>", if tick { str("<span class=\"pm-tick\">", vfmt::aud_icon(10)[..], "</span>") } else { str("") }, "</div>")
+list(deep bool):
+	shut(); now := clips::paceof(MURL[..]); MENU = dom::element("div"); o byte[>..] ~= []
+	page::attr(MENU, "id", "media-menu"); page::attr(MENU, "role", "menu"); page::attr(MENU, "class", if deep { "deep" } else if MFILM { "film" } else { "tune" })
+	page::attr(MENU, "style", str("right:", MR, "px;bottom:", min(MB, max(layout::VH - (if deep { 250.0 } else { 92.0 }), 0.0)), "px")[..])
+	dom::before(view::body(), MENU, 0)
+	if deep:
+		o.append(entry("back", 9, "Options", false)[..])
+		for i 8: w := if i == 3 { str("Normal") } else { clips::paces(i) }; o.append(entry(str(i)[..], 0, w[..], i == now, i == now)[..])
+	else: o.append(entry("save", 7, "Download", true)[..]); o.append(entry("pace", 8, "Playback speed", false)[..])
+	page::fill(MENU, o[..]); (if deep { layout::scroll(MENU, 0.0, clamp(now as real * 48.0 - 53.0, 0.0, 182.0)) }); dom::DIRTY = 1
+options(s core::Srv&, host int):
+	u := str(dom::attrv(host, "data-src")); same := MENU != 0 && MURL[..] == u[..]
+	if same && shut(): return
+	r := modal::rectof(view::classed(host, "aud-more")); q := modal::rectof(host); MFILM = dom::iscls(host, "vid"); MURL = u; MROOM = room(s, host)
+	MR = max(layout::VW as real - r[2] + (if MFILM { 4.0 } else { 0.0 }), 0.0); MB = max(layout::VH as real - (if MFILM { r[3] } else { q[3] }) + 4.0, 0.0); list(false)
+choose(s core::Srv&, act const byte[:]):
+	if act == "pace" || act == "back": list(act == "pace"); return
+	shut()
+	if act == "save": app::open_url(s, MURL[..], MROOM[..]); return
+	k, ok := parse_int(act)
+	if !ok || k < 0 || k > 7: return
+	at := played(); clips::TUNES[clips::tune(MURL[..])].pace = k as int
+	if live() && !clips::OVER && dom::name(clips::ACTIVE) == MURL[..]: clips::again(clips::now(), paint::PAUSED); VSEE.clear()
+	if PON && PURL[..] == MURL[..]: start_at(at)
+pick(s core::Srv&, n int) bool:
+	if MENU == 0: return false
+	if n == 0 || !dom::inside(n, MENU): (if dom::up_cls(n, "aud-more") == 0 { shut() }); return false
+	it := dom::up_cls(n, "pm-item")
+	if it != 0: choose(s, str(dom::attrv(it, "data-act"))[..])
+	true
+aim(it int):
+	l int[>..] ~= []; modal::all(MENU, "pm-item", l)
+	for n l: page::cls(n, "at", n == it)
+	dom::DIRTY = 1
+point():
+	if MENU == 0: return
+	if page::el("media-menu") != MENU: MENU = 0; return
+	it := if hin::HOT != 0 { dom::up_cls(hin::HOT, "pm-item") } else { 0 }
+	if it != 0 && !dom::iscls(it, "at") && hin::HOT != MHOT: aim(it)
+	MHOT = hin::HOT
+key(s core::Srv&, kn const byte[:]) bool:
+	if MENU == 0: return false
+	if kn == "Escape" || kn == "Tab": return shut()
+	l int[>..] ~= []; modal::all(MENU, "pm-item", l); at ~= 0
+	for i l.len: if dom::iscls(l[i], "at"): at = i
+	if (kn == "Up" || kn == "Down") && l.len > 0:
+		at = (at + (if kn == "Up" { l.len as int - 1 } else { 1 })) % l.len as int; aim(l[at])
+		b := layout::boxof(MENU); x, y := layout::scrolled(b); top := at as real * 48.0
+		if l.len > 2: layout::scroll(MENU, x, if top < y { top } else if top + 48.0 > y + 250.0 { top - 202.0 } else { y })
+		return true
+	if (kn == "Return" || kn == "Space") && l.len > 0: choose(s, str(dom::attrv(l[at], "data-act"))[..]); return true
+	false
+away(): if MENU != 0 && (hin::HOT == 0 || !dom::inside(hin::HOT, MENU)): shut()
 click(s core::Srv&, n int) bool:
 	if media(s, n): return true
 	aud := dom::up_cls(n, "aud")
 	if aud == 0: return false
-	url := dom::attrv(aud, "data-src")
-	same := url == PURL[..] && PCM.len > 0
+	url := str(dom::attrv(aud, "data-src"))
+	same := url[..] == PURL[..] && total() > 0
 	if view::classed(aud, "aud-play") != 0 && dom::up_cls(n, "aud-play") != 0:
 		if same: (if PON { pause_now() } else { start_at(if PEND { 0 } else { PPOS }) }); refresh(true)
-		else if PH.len == 0: fetch(s, url)
+		else if PH.len == 0 || PURL[..] != url[..]: fetch(s, url[..], aud)
 		return true
-	if dom::up_cls(n, "aud-seek") != 0:
-		if same: seek(s, n, aud)
-		return true
+	if dom::up_cls(n, "aud-more") != 0: options(s, aud); return true
+	if sliding(n) != 0: land(s, sliding(n)); return true
 	if dom::up_cls(n, "aud-vol") != 0:
-		PMUTE = !PMUTE
-		if PON: start_at(played())
-		refresh(true)
+		if same: quiet(aud)
 		return true
 	true

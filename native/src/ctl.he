@@ -768,7 +768,13 @@ land(a app::App&):
 	if thn::WANT > 0 && a.srv[a.at].cur[..] == thn::WHERE[..] && a.srv[a.at].msgs.len > 0:
 		if a.srv[a.at].smode != 3 || a.srv[a.at].sparent != thn::WANT || thr::PCH.len == 0: thr::open(a.srv[a.at], thn::WANT, true)
 		thn::JUMP = thn::GOAL; thn::WANT = 0
-	id := a.srv[a.at].jump; top := id <= 0 && a.srv[a.at].goline
+	if a.srv[a.at].tgoal > 0 && a.srv[a.at].jump > 0: thn::WANT = a.srv[a.at].jump; thn::GOAL = a.srv[a.at].tgoal; thn::WHERE = copy(a.srv[a.at].cur)
+	a.srv[a.at].tgoal = 0; id := a.srv[a.at].jump; top := id <= 0 && a.srv[a.at].goline
+	if id > 0 && core::forumed(a.srv[a.at]):
+		if core::find_msg(a.srv[a.at], id) < 0: return
+		a.srv[a.at].jump = 0
+		if frm::index(id) >= 0 && !(a.srv[a.at].smode == 3 && a.srv[a.at].sparent == id): thr::open(a.srv[a.at], id)
+		return
 	if id <= 0 && !top: return
 	m := if top { page::el("new-messages-divider") } else { view::message(id) }
 	msgs := page::el("messages")
@@ -898,7 +904,7 @@ recursive click(a app::App&, n int):
 	if rpick::click(a.srv[a.at], n) || rtool::click(a.srv[a.at], n): FIX = 3; return
 	if safe::click(a.srv[a.at], n) || mx::click(a.srv[a.at], n): FIX = 3; return
 	if bpart::click(a.srv[a.at], n) || bpart::role_click(a.srv[a.at], n): FIX = 3; return
-	if pics::click(a, n): FIX = 3; return
+	if pics::click(a, n) || aplay::pick(a.srv[a.at], n): FIX = 3; return
 	if OVER == 0 && tagp::click(a.srv[a.at], n): FIX = 3; return
 	if panels::RCARD != 0 && upto(n, "reaction-popout") == 0: panels::rclose()
 	if qsw::click(a, n): return
@@ -1093,7 +1099,7 @@ recursive click(a app::App&, n int):
 		if mok && ook: core::vote(a.srv[a.at], mid as int, opt as int, !dom::iscls(po, "poll-voted"))
 		return
 	sp := upto(n, "spoiler")
-	if sp != 0: dom::cls(sp, "revealed", !dom::iscls(sp, "revealed")); dom::DIRTY = 1; return
+	if sp != 0: dom::cls(sp, "revealed", !dom::iscls(sp, "revealed")); mvm::keepopen(sp, "spoiler", dom::iscls(sp, "revealed")); dom::DIRTY = 1; return
 	if upto(n, "edit-save-btn") != 0: save_edit(a.srv[a.at], view::classed(editrow(EDITID), "edit-textarea")); return
 	if upto(n, "edit-cancel-btn") != 0: unedit(); return
 	if named(n, "reply-close-btn"): unreply(a); return
@@ -1119,10 +1125,11 @@ recursive click(a app::App&, n int):
 	if sm != 0 && dom::tagname(dom::NODES[sm].up as int) == "details":
 		dt := dom::NODES[sm].up as int
 		if dom::hasattr(dt, "open") { page::noattr(dt, "open") } else { page::attr(dt, "open", "") }
+		mvm::keepopen(dt, "details", dom::hasattr(dt, "open"))
 		dom::DIRTY = 1; return
 	if link != 0 && dom::tagname(link) == "a":
 		if warn::link(a.srv[a.at], link): return
-		app::open_url(a.srv[a.at], dom::attrv(link, "href")); return
+		rm := aplay::room(a.srv[a.at], link); app::open_url(a.srv[a.at], dom::attrv(link, "href"), rm[..]); return
 	voice := holding(n, "data-join-voice")
 	if voice != 0:
 		cc := dom::attrv(voice,"data-join-voice")
@@ -1169,7 +1176,7 @@ escape(a app::App&):
 keys(a app::App&, e gfx::Event) bool:
 	if e.kind != gfx::EVENT_KEY || !e.down: return false
 	kn := gfx::key_name(e.scancode as int)
-	if kn[..] == "Escape" && pics::shut(): return true
+	if (kn[..] == "Escape" && pics::shut()) || aplay::key(a.srv[a.at], kn[..]): return true
 	if crop::key(kn[..]) || lbox::key(kn[..]): return true
 	ctrl := ((e.mods as int) & ((gfx::MOD_CTRL | gfx::MOD_GUI) as int)) != 0
 	if ctrl && (kn[..] == "C" || kn[..] == "Insert" || kn[..] == "A" || kn[..] == "X") && (hin::field(hin::FOCUSED) || hin::COPIED.len > 0): return false
@@ -1282,14 +1289,18 @@ tobottom(s core::Srv&):
 	page::STUCK = true
 	hin::scrollend(page::el("messages"), 0.0)
 	hin::REPAINT = true
-scrolling(s core::Srv&):
+YWAS ~= 0.0
+scrolling(s core::Srv&, wheel bool):
 	msgs := page::el("messages")
 	if msgs == 0: return
-	page::STUCK = hin::fromend(msgs) < (if hin::MOVING == msgs { 0.5 } else { 40.0 })
+	page::STUCK = !s.mid && hin::fromend(msgs) < (if hin::MOVING == msgs { 0.5 } else { 40.0 })
 	b := layout::boxof(msgs)
 	if b == 0: return
-	x, y := layout::scrolled(b)
-	if y < 200.0 && !core::forumed(s): core::older(s)
+	x, y := layout::scrolled(b); same := y == YWAS
+	YWAS = y
+	if (same && !wheel) || core::forumed(s): return
+	if y < 1400.0: core::older(s)
+	if s.mid && s.jump <= 0 && hin::fromend(msgs) < 200.0: core::newer(s)
 reload(a app::App&):
 	if a.srv.len == 0 || a.srv[a.at].st != core::S_LIVE: return
 	cur := vfmt::cp(a.srv[a.at].cur[..])
@@ -1306,7 +1317,7 @@ pinged(a app::App&):
 	PINGED = if a.rping { 1 } else { 2 }
 open_page(a app::App&):
 	PINGED = 0
-	clearmenus(); lbox::reset(); pics::shut()
+	clearmenus(); lbox::reset(); pics::shut(); aplay::shut()
 	AFTERPASTE = -1; PASTETEXT.clear()
 	thr::reset(); dmpip::reset(); adm::reset(); gate::activate(a)
 	if gifpick::OPEN: gifpick::shut()
@@ -1337,7 +1348,7 @@ sync(a app::App&):
 	FIRSTID = first
 	if CURRENT[..] != a.srv[a.at].cur[..]:
 		change_draft(a.srv[a.at])
-		rpick::shut(); EDITID = 0; LANDED = if a.srv[a.at].cur.len > 0 { clock() + 0.05 } else { 0.0 }
+		mvm::OPENS.clear(); rpick::shut(); EDITID = 0; LANDED = if a.srv[a.at].cur.len > 0 { clock() + 0.05 } else { 0.0 }
 		panels::rclose()
 		unreply(a)
 	held := view::classed(view::message(EDITID), "edit-textarea")
@@ -1345,6 +1356,7 @@ sync(a app::App&):
 	caret := hin::CARET
 	anchor := hin::ANCHOR
 	view::sync(a.srv[a.at])
+	mvm::reopen()
 	panels::sync(a.srv[a.at])
 	if held != 0 && view::classed(view::message(EDITID), "edit-textarea") != held:
 		if editor(a.srv[a.at], EDITID, words[..]) != 0: hin::CARET = min(caret, words.len); hin::ANCHOR = min(anchor, words.len)
@@ -1384,11 +1396,11 @@ fit():
 	page::setstyle(box, "height", str(min(floor(max(B.sh as real, room) + 0.5), top) as int, "px")[..])
 QUIET ~= 0.0
 idle(calling bool):
-	if hin::MOVING != 0 && !calling && clips::VIDEO < 0: wait_event(0 as uint,clamp(((hin::BEAT * 0.9 + hin::STAMP - clock()) * 1000.0) as int + 1, 1, 34) as i32); return
+	if hin::MOVING != 0 && !calling && clips::VIDEO < 0: wait_event(0 as uint,clamp(((hin::BEAT * 0.77 + hin::STAMP - clock()) * 1000.0) as int, 1, 34) as i32); return
 	if clips::VIDEO >= 0 && clips::HALT == 0.0: wait_event(0 as uint, 2); return
 	if calling: sleep_ms(4); return
 	now := clock()
-	wait_event(0 as uint, if page::STAGE != 3 || page::PENDING > 0 { 7 } else if !gfx::focused() { 140 } else if now - QUIET < 0.7 || (anim::RUNNING && anim::FINITE) { 16 } else { clamp(((page::due() - now) * 1000.0 + 1.0) as int, 2, 70) as i32 })
+	wait_event(0 as uint, if page::STAGE != 3 || page::working() { 7 } else if !gfx::focused() { 140 } else if now - QUIET < 0.7 || (anim::RUNNING && anim::FINITE) { 16 } else { clamp(((page::due() - now) * 1000.0 + 1.0) as int, 2, 70) as i32 })
 LASTPOST ~= 0.0
 drop_panel() int:
 	if gfx::dropped_files().len == 0 || page::STAGE != 3: return 0
@@ -1398,8 +1410,9 @@ drop_panel() int:
 tick(a app::App&, g app::Art&, n int) bool:
 	core::DESK = true
 	core::LAND = false
+	app::AWAY = a.hid || ovw::tucked(); view::REST = app::AWAY
 	app::step(a, g, n, drop_panel())
-	if gate::HOLD || !app::signed(a) || a.srv[a.at].st == core::S_AUTH: return front(a, g)
+	if gate::HOLD || !app::signed(a) || a.srv[a.at].st == core::S_AUTH: vrec::quiet(); return front(a, g)
 	gate::synced(a)
 	if !switched(a) && page::STAGE == 3: view::layframe(a.srv[a.at]); sbar::step(a.srv[a.at])
 	if gate::MODE != 0: gate::MODE = 0; SERVER = -1
@@ -1447,8 +1460,9 @@ tick(a app::App&, g app::Art&, n int) bool:
 			else if ETARGET == page::el("thread-input"):
 				if thr::post_reply(a.srv[a.at], st[..]): thr::reply_clear()
 			ETARGET = 0
-		if wheeled || gfx::mouse_down(1): scrolling(a.srv[a.at])
+		if wheeled || gfx::mouse_down(1): scrolling(a.srv[a.at], wheeled)
 		if wheeled && modal::MMSG != 0: modal::menu_close()
+		if wheeled: aplay::away()
 		view::sought(a.srv[a.at])
 		chm::step(a.srv[a.at])
 		dmm::step(a.srv[a.at])

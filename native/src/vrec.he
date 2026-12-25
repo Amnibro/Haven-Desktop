@@ -5,6 +5,7 @@ use page
 use hv_dom
 use panels
 use modals
+use calls
 use ffi
 use os
 use math
@@ -71,40 +72,55 @@ bar(on bool):
 	v := page::el("voice-btn")
 	if v != 0: dom::cls(v, "recording", on)
 	dom::DIRTY = 1
+CODE byte[>..] ~= []
+BASE byte[>..] ~= []
+UID ~= 0
+LIFE ~= 0
+TAPE ~= 0
+strayed(s core::Srv&) bool: s.base[..] != BASE[..] || s.uid != UID
 begin(s core::Srv&):
 	k := core::find_chan(s, s.cur[..])
 	if k < 0: return
-	rtc::a_init(0x10 as! u32)
+	CODE = copy(s.cur); BASE = copy(s.base); UID = s.uid
+	if s.fuse && s.fuses > 0: LIFE = s.fuses
+	if s.fuse && LIFE == 0: modal::fuse_open(); modal::TAPING = -1; return
+	rtc::wake()
 	sp ~= rtc::Spec{format: 0x8120 as i32, channels: 1 as i32, freq: 48000 as i32}
-	VMIC = rtc::a_open(rtc::dev_id(true, "") as! u32, sp, 0 as uint, 0 as uint)
+	VMIC = rtc::a_open(rtc::dev_id(true, calls::get(s, "inputDevice")[..]) as! u32, sp, 0 as uint, 0 as uint)
+	if VMIC == 0 as uint: VMIC = rtc::a_open(rtc::dev_id(true, "") as! u32, sp, 0 as uint, 0 as uint)
 	enc, ok := codec::opus_enc_open(48000, 1, 2048)
 	if VMIC == 0 as uint || !ok:
 		if VMIC != 0 as uint: rtc::a_destroy(VMIC)
-		VMIC = 0 as uint
+		VMIC = 0 as uint; LIFE = 0
 		panels::toast(page::tr("voice_message.mic_denied")[..], "error")
 		return
 	VENC.clear(); VENC.push(enc); rtc::a_resume(VMIC)
 	VON = true; VT0 = time() as real; VPK.clear(); VLN.clear(); VSHOWN = -1
 	bar(true)
-finish(s core::Srv&, send bool):
+quiet():
 	if !VON: return
-	VON = false
+	VON = false; LIFE = 0
 	if VMIC != 0 as uint: rtc::a_destroy(VMIC)
 	VMIC = 0 as uint
 	if VENC.len > 0: codec::opus_enc_close(VENC[0])
-	VENC.clear()
-	secs := (((time() as real) - VT0) + 0.5) as int
-	bar(false)
-	if !send || VLN.len == 0: return
+	VENC.clear(); bar(false)
+finish(s core::Srv&, send bool):
+	if !VON: return
+	life := if s.fuse { LIFE } else { 0 }; secs := (((time() as real) - VT0) + 0.5) as int
+	quiet()
+	if !send || strayed(s) || VLN.len == 0: VPK.clear(); VLN.clear(); return
 	if secs < 1:
 		panels::toast(page::tr("voice_message.too_short")[..], "error")
 		return
-	f := ogg(VPK[..], VLN[..])
-	p := str(s.kdir[..], "/voice-message-", secs / 60, "m", if secs % 60 < 10 { "0" } else { "" }, secs % 60, "s.ogg")
-	write_file_atomic(p[..], f[..])
-	core::upload(s, p[..])
+	f := ogg(VPK[..], VLN[..]); TAPE += 1; spot := str(s.kdir[..], "/voice-", TAPE); make_dir(spot[..])
+	p := str(spot[..], "/voice-message-", secs / 60, "m", if secs % 60 < 10 { "0" } else { "" }, secs % 60, "s.ogg")
+	write_file_atomic(p[..], f[..]); s.pastefiles.push(copy(p))
+	core::upload_as(s, p[..], str("#", CODE, "~", life)[..])
+	if life > 0: s.fuse = false; s.fuses = 0; modal::fuse(s)
 	VPK.clear(); VLN.clear()
 step(s core::Srv&):
+	if VON && strayed(s): finish(s, false)
+	if modal::TAPING > 0 && !VON: LIFE = modal::TAPING; modal::TAPING = 0; (if !strayed(s) && s.cur[..] == CODE[..] { begin(s) } else { LIFE = 0 })
 	if !VON: return
 	buf f32[>..] ~= []
 	n ~= 0
@@ -122,10 +138,11 @@ step(s core::Srv&):
 		dom::DIRTY = 1
 	if secs >= 300: finish(s, true)
 click(s core::Srv&, n int) bool:
+	if VON && strayed(s): finish(s, false)
 	if modal::named(n, "voice-btn"): (if VON { finish(s, true) } else { begin(s) }); return true
 	if modal::named(n, "voice-rec-send"): finish(s, true); return true
 	if modal::named(n, "voice-rec-cancel"): finish(s, false); return true
 	false
 key(s core::Srv&, name const byte[:]) bool:
-	if VON && name == "Escape": finish(s, false); return true
+	if VON && (strayed(s) || name == "Escape"): finish(s, false); return name == "Escape"
 	false
