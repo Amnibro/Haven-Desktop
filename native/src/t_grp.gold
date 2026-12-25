@@ -26,6 +26,10 @@ has(s core::Srv&, t const byte[:]) bool:
 	k ~= false
 	for i s.msgs.len { if s.msgs[i].text[..] == t { k = true } }
 	k
+piped(s core::Srv&, t const byte[:]) bool:
+	k ~= false
+	for i s.pipm.len { if s.pipm[i].text[..] == t { k = true } }
+	k
 main():
 	testguard::check()
 	ph := envs("HN_PHASE"); url := envs("HN_URL"); ua := envs("HN_A"); ub := envs("HN_B"); pw := envs("HN_PW"); a core::Srv ~= core::Srv{}; b core::Srv ~= core::Srv{}; c core::Srv ~= core::Srv{}; c.kdir = str(envs("HN_DIR"), "/c"); a.kdir = str(envs("HN_DIR"), "/a"); b.kdir = str(envs("HN_DIR"), "/b"); d json::Doc ~= json::Doc{}
@@ -49,10 +53,20 @@ main():
 		ca := gcode(a); core::enter(a, ca[..]); one(a, 4.0)
 		print(yes(has(a, "from the web module")), " a message made by the web's own module opens here"); print(yes(has(a, "hi from B") && has(a, "hello from A")), " earlier group messages open on the fresh device")
 	if ph[..] == "3":
-		core::sign_in(a, url[..], ua[..], pw[..]); core::sign_in(b, url[..], ub[..], pw[..]); ra := ready(a, 15.0); rb := ready(b, 15.0); net::sio_emit(a.ss[0], "get-channels", ""); net::sio_emit(b.ss[0], "get-channels", ""); both(a, b, 1.5)
+		core::sign_in(a, url[..], ua[..], pw[..]); core::sign_in(b, url[..], ub[..], pw[..]); ra := ready(a, 15.0); rb := ready(b, 15.0)
+		if !ra || !rb: print("FAIL sign-in: ", a.st, " ", b.st, " ", a.kstate, " ", b.kstate, " ", a.err[..], " ", b.err[..]); return
+		net::sio_emit(a.ss[0], "get-channels", ""); net::sio_emit(b.ss[0], "get-channels", ""); both(a, b, 1.5)
 		ca := gcode(a); cb := gcode(b); core::enter(a, ca[..]); both(a, b, 3.0); core::enter(b, cb[..]); both(a, b, 7.0)
 		gb := core::gfind(b, cb[..]); kb := gb >= 0 && grp::key_at(b.gr[gb], b.gr[gb].epoch) >= 0
 		print(yes(ra && rb && kb), " a member missing the group key asks and another member shares it again: epoch ", if gb >= 0 { b.gr[gb].epoch } else { -1 }, " need ", gb >= 0 && b.gr[gb].need, " ", b.note[..])
 		sa := core::say(a, "after the share", 0); both(a, b, 3.0)
 		print(yes(sa && has(b, "after the share")), " and new messages open for them")
+	if ph[..] == "4":
+		core::sign_in(a, url[..], ua[..], pw[..]); ra := ready(a, 15.0); net::sio_emit(a.ss[0], "get-channels", ""); one(a, 1.5); code := gcode(a); tok := copy(a.token); a.pip = copy(code); core::pip_ask(a); one(a, 4.0)
+		print(yes(ra && a.cur[..] != code[..] && piped(a, "hi from B")), " a group opened only in the small window reads its messages"); f := core::kpath(a); t byte[>..] ~= []; read_file(f[..], t); w := e2e::field(t[..], "w"); half := str("{\"d\":\"", e2e::field(t[..], "d"), "\",\"seed\":\"\",\"dseed\":\"\"")
+		write_file_atomic(f[..], str(half, ",\"w\":\"", w, "\"}")[..]); b.base = copy(a.base); b.token = copy(tok); b.kdir = copy(a.kdir); core::link(b); rb := ready(b, 15.0); one(b, 1.0); t.clear(); read_file(f[..], t)
+		print(yes(rb && b.keys.pq && !b.klag && e2e::field(t[..], "seed").len > 0), " a saved key without its newer half completes itself from the backup")
+		old := core::kslot(a, 0); write_file_atomic(old[..], str(half, "}")[..]); delete_file(f[..]); c.base = copy(a.base); c.token = copy(tok); c.kdir = copy(a.kdir); core::link(c); one(c, 5.0); net::sio_emit(c.ss[0], "get-channels", ""); one(c, 1.5); c.pip = copy(code); core::pip_ask(c); one(c, 3.0); asks ~= false; for i c.kev.len: asks = asks || c.kev[i][..] == "changed"
+		print(yes(c.keys.on && !c.keys.pq && c.klag && asks && !piped(c, "hi from B")), " without a saved secret it asks for the password and keeps messages sealed"); print(yes(!file_exists(old[..]) && file_exists(f[..])), " the old key file moved to its owner")
+		c.wrap = e2e::secret(pw[..]); core::keyfetch(c, 1); one(c, 5.0); print(yes(c.kres[..] == "ok" && c.keys.pq && !c.klag && piped(c, "hi from B")), " and after the password every message opens in the small window")
 ```

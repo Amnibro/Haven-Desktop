@@ -1,0 +1,25 @@
+use testguard
+use core
+use e2e
+use os
+FAILS ~= 0
+ok(b bool, t const byte[:]): print(if b { "PASS " } else { "FAIL " }, t); if !b { FAILS += 1 }
+person(dir const byte[:], who int) core::Srv:
+	s core::Srv ~= core::Srv{base: str("http://keys.test:1"), kdir: str(dir)}
+	s.token = str("h.", e2e::b64(str("{\"id\":", who, "}")[..]), ".s"); s
+main():
+	testguard::check()
+	dir byte[>..] ~= []; env("HN_DIR", dir); make_dir(dir[..]); one ~= person(dir[..], 11); two ~= person(dir[..], 22)
+	ok(core::account(one) == 11 && core::account(two) == 22, "the account comes from the sign-in token")
+	two.uid = 11; ok(core::account(two) == 22, "a leftover account number does not win over the token")
+	ok(core::kpath(one)[..] != core::kpath(two)[..], "two accounts on one server use two files")
+	ok(e2e::fresh(one.keys) && e2e::fresh(two.keys), "both accounts have keys")
+	one.wrap = str("first"); two.wrap = str("second"); old := core::kslot(one, 0); core::kcache(one)
+	b byte[>..] ~= []; read_file(core::kpath(one)[..], b); write_file_atomic(old[..], b[..]); delete_file(core::kpath(one)[..])
+	core::kadopt(two, two.keys.pub[1..33]); ok(file_exists(old[..]) && !file_exists(core::kpath(two)[..]), "an old file stays closed to another account")
+	core::kadopt(two, ""); ok(file_exists(old[..]) && !file_exists(core::kpath(two)[..]), "an account without a key on the server takes nothing")
+	core::kadopt(one, one.keys.pub[1..33]); c byte[>..] ~= []; read_file(core::kpath(one)[..], c); ok(!file_exists(old[..]) && c[..] == b[..], "the owner takes the old file")
+	core::kcache(two); d byte[>..] ~= []; c.clear(); read_file(core::kpath(one)[..], c); read_file(core::kpath(two)[..], d)
+	ok(e2e::field(c[..], "w")[..] == "first" && e2e::field(d[..], "w")[..] == "second" && e2e::field(c[..], "d")[..] != e2e::field(d[..], "d")[..], "each file keeps its own key and backup secret")
+	gone := core::kpath(two); core::leave(two); ok(!file_exists(gone[..]) && file_exists(core::kpath(one)[..]), "signing out removes only that account's key")
+	delete_file(core::kpath(one)[..]); print(if FAILS == 0 { "ALL PASS" } else { "SOME FAILED" }); exit(FAILS)

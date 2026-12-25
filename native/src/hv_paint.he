@@ -1007,6 +1007,9 @@ grip(rx real, ry real, ctx int):
 	for k 6:
 		dot(rx - 8.0 + k, ry - 3.0 - k, ctx)
 	for k 2: dot(rx - 4.0 + k, ry - 3.0 - k, ctx)
+sizer(b int, x real, y real, ctx int):
+	let B .= layout::BOXES[b]; ex := x + B.w - B.br; ey := y + B.h - B.bb
+	if layout::st(b).rsz > 0: grip(ex, ey, ctx); hit(B.node, 11, ex - 15.0, ey - 15.0, 15.0, 15.0, ctx)
 dot(x real, y real, ctx int):
 	fill(x - 1.0, y, 1.0, 1.0, zero(), 0x99000000, ctx)
 	fill(x, y, 1.0, 1.0, zero(), 0xa6ffffff, ctx)
@@ -1049,7 +1052,7 @@ recursive flow(b int, x real, y real, ctx int):
 		c = C.next
 	scrollbar(b, x, y, ctx)
 	sidebar(b, x, y, ctx)
-	if layout::st(b).rsz > 0: grip(x + B.w - B.br, y + B.h - B.bb, ctx); hit(B.node, 11, x + B.w - B.br - 15.0, y + B.h - B.bb - 15.0, 15.0, 15.0, ctx)
+	if !stackroot(b): sizer(b, x, y, ctx)
 marker(b int, x real, y real, ctx int):
 	let B .= layout::BOXES[b]
 	if B.node == 0 || B.kind == layout::INLINE || B.kind == layout::TEXT: return
@@ -1327,6 +1330,7 @@ recursive stacking(b int, x real, y real, ctx int):
 		else:
 			decorate(L.box, L.x, L.y, L.ctx)
 			flow(L.box, L.x, L.y, L.ctx)
+	if stackroot(b): sizer(b, x, y, ctx)
 	LATER.resize(from, Later{..})
 	if g: groupend(prev, op, ctx, layout::st(b).fblur * S)
 canvas(root int) u32:

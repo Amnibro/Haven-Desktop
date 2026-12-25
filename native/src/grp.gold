@@ -24,19 +24,28 @@ lp(parts byte[>..][>..]&) byte[>..]:
 hash64(x const byte[:]) byte[>..]: e2e::b64(crypto::sha256(x)[..])
 point(d json::Doc&, n int) byte[>..]: if js(d, n, "x").len > 0 { e2e::point(js(d, n, "x")[..], js(d, n, "y")[..]) } else { js(d, n, "none") }
 xy(d json::Doc&, n int) byte[>..]: if js(d, n, "x").len > 0 { str(js(d, n, "x"), ".", js(d, n, "y")) } else { str("") }
+hybrid(ss const byte[:], ks const byte[:], ek const byte[:], voice bool) byte[>..], bool:
+	ikm byte[>..] ~= []; ikm.append(ss); ikm.append(ks); wk, ok := crypto::hkdf(crypto::SHA256, ikm[..], if voice { "haven-pq-voice-wrap-v1" } else { "haven-pq-group-wrap-v1" }, str("aes-gcm-key|", hash64(ek))[..], 32)
+	e2e::zero(ikm); return wk, ok
 open_key(k e2e::Keys&, w const byte[:], wpub const byte[:], voice bool) byte[>..], bool:
-	e byte[>..] ~= []; v := e2e::field(w, "v"); iv := e2e::unb(e2e::field(w, "iv")[..]); ct := e2e::unb(e2e::field(w, "ct")[..]); kem := e2e::unb(e2e::field(w, "kem")[..]); ikm byte[>..] ~= []
+	e byte[>..] ~= []; v := e2e::field(w, "v"); iv := e2e::unb(e2e::field(w, "iv")[..]); ct := e2e::unb(e2e::field(w, "ct")[..]); kem := e2e::unb(e2e::field(w, "kem")[..])
 	if iv.len != 12 || ct.len < 16 || !k.on || wpub.len != 65: return e, false
 	if v[..] == "2":
 		ss, ok := crypto::ecdh(crypto::P256, k.priv[..], wpub); ks, ok1 := crypto::mlkem_decaps(4, k.dk[..], kem[..])
 		if !ok || !ok1 || !k.pq: return e, false
-		ikm.append(ss[..]); ikm.append(ks[..]); wk, ok2 := crypto::hkdf(crypto::SHA256, ikm[..], if voice { "haven-pq-voice-wrap-v1" } else { "haven-pq-group-wrap-v1" }, str("aes-gcm-key|", hash64(k.ek[..]))[..], 32)
+		wk, ok2 := hybrid(ss[..], ks[..], k.ek[..], voice)
 		p, ok3 := crypto::aead_open(crypto::AES_GCM, wk[..], iv[..], if voice { "haven-voice-key-wrap-pq" } else { "haven-group-key-wrap-pq" }, ct[..]); return p, ok2 && ok3
 	pk, ok := e2e::key2(k, wpub)
 	if !ok: return e, false
 	p, ok2 := crypto::aead_open(crypto::AES_GCM, pk[..], iv[..], "haven-group-key-wrap", ct[..]); return p, ok2
-wrap_key(k e2e::Keys&, raw const byte[:], mpub const byte[:]) byte[>..], bool:
-	e byte[>..] ~= []; iv := crypto::random_bytes(12); pk, ok := e2e::key2(k, mpub)
+wrap_key(k e2e::Keys&, raw const byte[:], mpub const byte[:], mek const byte[:] = "", voice bool = false) byte[>..], bool:
+	e byte[>..] ~= []; iv := crypto::random_bytes(12)
+	if mek.len > 0 && k.pq:
+		ss, sok := crypto::ecdh(crypto::P256, k.priv[..], mpub); ks, kct, kok := crypto::mlkem_encaps(4, mek)
+		if !sok || !kok: return e, false
+		wk, wok := hybrid(ss[..], ks[..], mek, voice); hc, hok := crypto::aead_seal(crypto::AES_GCM, wk[..], iv[..], if voice { "haven-voice-key-wrap-pq" } else { "haven-group-key-wrap-pq" }, raw)
+		return str("{\"v\":2,\"kem\":\"", e2e::b64(kct[..]), "\",\"iv\":\"", e2e::b64(iv[..]), "\",\"ct\":\"", e2e::b64(hc[..]), "\"}"), wok && hok
+	pk, ok := e2e::key2(k, mpub)
 	if !ok: return e, false
 	ct, ok2 := crypto::aead_seal(crypto::AES_GCM, pk[..], iv[..], "haven-group-key-wrap", raw); return str("{\"v\":1,\"iv\":\"", e2e::b64(iv[..]), "\",\"ct\":\"", e2e::b64(ct[..]), "\"}"), ok2
 member(d json::Doc&, rn int, id int) int:

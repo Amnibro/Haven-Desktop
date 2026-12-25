@@ -1,0 +1,78 @@
+into bench.he
+lang he
+use std, os
+
+```he
+use os
+use proc
+struct Cam { fd int, pid int, w int, h int, buf byte[>..], at real[>..] }
+num(t const byte[:], key const byte[:]) int:
+	k := find(t, key); i ~= max(k, 0) + key.len; n ~= 0
+	if k < 0: return 0
+	while i < t.len && (t[i] == ' ' || t[i] == '\t'): i += 1
+	while i < t.len && t[i] >= '0' && t[i] <= '9': n = n * 10 + (t[i] - '0') as int; i += 1
+	n
+text(p const byte[:]) byte[>..]: b byte[>..] ~= []; read_file(p, b); b
+film(area const byte[:], at const byte[:], fps int, w int, h int) Cam:
+	p, o, e := proc::spawn_pipes(["ffmpeg", "-loglevel", "quiet", "-f", "x11grab", "-draw_mouse", "0", "-framerate", str(fps)[..], "-video_size", area, "-i", str(proc::get_env("DISPLAY"), "+", at)[..], "-vf", str("scale=", w, ":", h, ":flags=area,format=gray")[..], "-f", "rawvideo", "-flush_packets", "1", "-"], "", [])
+	proc::close_fd(e); Cam{fd: o, pid: p, w: w, h: h, buf: [], at: []}
+roll(c Cam&, until real, want int = 0) int:
+	while clock() < until:
+		n := proc::read_fd(c.fd, c.buf)
+		if n <= 0: sleep_ms(1); continue
+		while (c.at.len + 1) * c.w * c.h <= c.buf.len: c.at.push(clock())
+		if want > 0 && c.at.len > want: return c.at.len
+	c.at.len
+cut(c Cam&): proc::kill(c.pid, 9); proc::wait(c.pid); proc::close_fd(c.fd)
+diff(c Cam&, a int, b int, x int, y int, w int, h int, by int) int:
+	n ~= 0; s := c.w * c.h
+	for r h: for k w: n += if abs(c.buf[a * s + (y + r) * c.w + x + k] as int - c.buf[b * s + (y + r) * c.w + x + k] as int) > by { 1 } else { 0 }
+	n
+settled(c Cam&, from int, x int, y int, w int, h int) int:
+	z := c.at.len - 1
+	for i from..z: if diff(c, i, z, x, y, w, h, 14) * 100 <= w * h: return i
+	z
+still(c Cam&, i int, to const byte[:]): s := c.w * c.h; o := str("P5\n", c.w, " ", c.h, "\n255\n"); b byte[>..] ~= []; b.append(o[..]); b.append(c.buf[i * s..(i + 1) * s]); write_file(to, b[..])
+group(p int) byte[>..]: t := text(str("/proc/", p, "/cgroup")[..]); str("/sys/fs/cgroup", trim(t[3..]))
+cpu(g const byte[:]) int: num(text(str(g, "/cpu.stat")[..])[..], "usage_usec")
+weigh(g const byte[:], tag const byte[:]):
+	pss ~= 0; pte ~= 0; n ~= 0; shut ~= 0; dri ~= 0; gpu ~= 0; ids := text(str(g, "/cgroup.procs")[..])
+	for l split(ids[..], '\n' as byte):
+		p, ok := parse_int(l)
+		if !ok: continue
+		r := text(str("/proc/", p, "/smaps_rollup")[..]); n += 1; k := num(r[..], "\nPss:"); pss += k; shut += if k == 0 { 1 } else { 0 }; pte += num(text(str("/proc/", p, "/status")[..])[..], "VmPTE:")
+		fds byte[>..] ~= []; list_dir(str("/proc/", p, "/fdinfo")[..], fds)
+		for f split(fds[..], '\n' as byte): if f.len > 0 { i := text(str("/proc/", p, "/fdinfo/", f)[..]); if contains(i[..], "drm-driver") { dri += 1; gpu += num(i[..], "drm-engine-gfx:") } }
+	print(tag, "_pss_mb ", pss / 1024, " ", tag, "_tables_mb ", pte / 1024, " ", tag, "_procs ", n, " ", tag, "_unread ", shut, " ", tag, "_gpu_files ", dri, " ", tag, "_gpu_ns ", gpu, " ", tag, "_cgroup_mb ", num(str("=", text(str(g, "/memory.current")[..]))[..], "=") / 1048576)
+x(a const byte[:][:]): v const byte[:][>..] ~= ["xdotool"]; for s a { v.push(s) } proc::capture_simple(v[..], 30000)
+main():
+	a := args(); label := a[1]; out := a[2]; bar := a[3]; sx := a[4]; sy := a[5]; ty := a[6]; g0 := clock()
+	x(["mousemove", "1590", "990"]); c Cam ~= film("1280x800", "0,0", 60, 320, 200); roll(c, g0 + 1.4)
+	t0 := clock(); from := c.at.len; v const byte[:][>..] ~= []; for s a[7..] { v.push(s) } app := proc::spawn(v[..], ""); roll(c, t0 + 14.0)
+	side := settled(c, from, 0, 25, 75, 140); full := settled(c, from, 0, 0, 320, 200); lit ~= from
+	while lit < c.at.len - 1 && diff(c, lit, from, 0, 0, 320, 200, 7) * 20 < 320 * 200: lit += 1
+	print("== ", label, " frames ", c.at.len, " window_ms ", ((c.at[lit] - t0) * 1000.0) as! int, " channels_ms ", ((c.at[side] - t0) * 1000.0) as! int, " all_ms ", ((c.at[full] - t0) * 1000.0) as! int)
+	still(c, side, str(out, "-side.pgm")[..]); still(c, c.at.len - 1, str(out, "-end.pgm")[..]); cut(c); c.buf.clear()
+	g := group(app); w := proc::capture_simple(["xdotool", "search", "--onlyvisible", "--name", ""], 7000)
+	for id split(w.stdout[..], '\n' as byte): if id.len > 0 { geo := proc::capture_simple(["xdotool", "getwindowgeometry", id], 7000); if contains(geo.stdout[..], "1280x800") { x(["windowfocus", id]); print("win ", id, " ", trim(geo.stdout[..])) } }
+	while clock() < t0 + 30.0: sleep_ms(20)
+	weigh(g[..], "rest"); c0 := cpu(g[..]); r0 := clock(); sleep_ms(30000); c1 := cpu(g[..]); print("rest_cpu ", (c1 - c0) as real / 10000.0 / (clock() - r0))
+	x(["mousemove", sx, sy]); sleep_ms(700); s Cam ~= film("640x420", str(bar, ",170")[..], 120, 160, 105); roll(s, clock() + 1.0); s0 := s.at.len; c2 := cpu(g[..]); q0 := clock()
+	for b ["4", "5"]: p := proc::spawn(["xdotool", "click", "--repeat", "100", "--delay", "50", b], ""); roll(s, clock() + 5.5); proc::wait(p)
+	c3 := cpu(g[..]); q := clock() - q0; gaps int[>..] ~= []; last ~= -1; shown ~= 0
+	for i s0..s.at.len: if diff(s, i, i - 1, 0, 0, 160, 105, 3) > 0 { if last >= 0 && i - last < 60 { gaps.push(i - last) }; last = i; shown += 1 }
+	sort(gaps[..]); m := gaps.len
+	print("scroll_cpu ", (c3 - c2) as real / 10000.0 / q, " scroll_seen ", s.at.len - s0, " scroll_shown ", shown, " scroll_gap_ms median ", if m > 0 { gaps[m / 2] as real * 1000.0 / 120.0 } else { 0.0 }, " p95 ", if m > 0 { gaps[m * 95 / 100] as real * 1000.0 / 120.0 } else { 0.0 }, " worst ", if m > 0 { gaps[m - 1] as real * 1000.0 / 120.0 } else { 0.0 })
+	still(s, s.at.len - 1, str(out, "-scroll.pgm")[..]); cut(s); s.buf.clear()
+	x(["mousemove", sx, ty, "click", "1"]); sleep_ms(700); c4 := cpu(g[..]); k0 := clock(); x(["type", "--delay", "80", "the quick brown fox jumps over the lazy dog and then it runs back to the river again for one more go"]); print("type_cpu ", (cpu(g[..]) - c4) as real / 10000.0 / (clock() - k0))
+	k Cam ~= film("640x80", str(bar, ",715")[..], 120, 320, 40); roll(k, clock() + 1.0); ms int[>..] ~= []
+	for i 21:
+		at := clock(); n := k.at.len; p := proc::spawn(["xdotool", "key", (if i % 7 == 3 { "space" } else { "n" })], ""); hit ~= 0
+		while hit == 0 && clock() < at + 0.25 { j0 := k.at.len; roll(k, at + 0.25, j0); for j max(j0, n)..k.at.len { if hit == 0 && diff(k, j, n - 1, 0, 0, 320, 40, 3) > 0 { hit = j } } }
+		if hit > 0: ms.push(((k.at[hit] - at) * 1000.0) as! int)
+		roll(k, at + 0.3); proc::wait(p)
+	still(k, k.at.len - 1, str(out, "-type.pgm")[..]); cut(k); sort(ms[..]); print("key_seen ", ms.len, " key_ms median ", if ms.len > 0 { ms[ms.len / 2] } else { -1 }, " worst ", if ms.len > 0 { ms[ms.len - 1] } else { -1 })
+	x(["key", "ctrl+a", "BackSpace"]); sleep_ms(1000); weigh(g[..], "used"); proc::kill(app); sleep_ms(1500)
+	ids := text(str(g, "/cgroup.procs")[..]); for l split(ids[..], '\n' as byte): p, ok := parse_int(l); if ok { proc::kill(p, 9) }
+	proc::wait(app)
+```
