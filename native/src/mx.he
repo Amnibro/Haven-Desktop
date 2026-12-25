@@ -292,6 +292,7 @@ changed(s core::Srv&, n int) bool:
 	if dom::attrv(n, "id") != "official-mode-toggle" || s.ss.len == 0: return false
 	keep(s, dom::hasattr(n, "checked")); true
 keep(s core::Srv&, on bool): OWAS = official(s); setmode(s, on); OA = net::sio_call(s.ss[0], "set-official-mode", str("{\"enabled\":", on, "}")[..])
+calm(n int, was int): dom::DIRTY = was; hin::dirty_hover(n)
 perch():
 	n := hin::HOT; m ~= 0
 	if n != 0 && dom::valid(n) && dom::NODES[n].tag != 0:
@@ -299,7 +300,7 @@ perch():
 	bar ~= if m != 0 { view::classed(m, "msg-toolbar") } else { 0 }
 	if m != 0 && bar == 0: bar = view::classed(m, "thread-msg-toolbar")
 	if bar != BAR:
-		if BAR != 0 && dom::valid(BAR) && dom::NODES[BAR].tag != 0 && LIFT.len > 0: page::setstyle(BAR, "bottom", ""); dom::DIRTY = 1
+		if BAR != 0 && dom::valid(BAR) && dom::NODES[BAR].tag != 0 && LIFT.len > 0: was := dom::DIRTY; page::setstyle(BAR, "bottom", ""); calm(BAR, was)
 		BAR = bar; LIFT.clear()
 	if bar == 0 || layout::boxof(bar) == 0: return
 	list ~= 0
@@ -314,18 +315,18 @@ perch():
 		c = dom::NODES[c].next as int
 	past := if list != 0 { low - layout::SPOT[list * 4 + 3] } else { 0.0 }
 	want := if top < end { str(end - top + 4.0, "px") } else if past > 0.0 { str(past + 7.0, "px") } else { str("") }
-	if want[..] != LIFT[..]: LIFT = copy(want); page::setstyle(bar, "bottom", want[..]); dom::DIRTY = 1; return
+	if want[..] != LIFT[..]: was := dom::DIRTY; LIFT = copy(want); page::setstyle(bar, "bottom", want[..]); calm(bar, was); return
 	SEAT = copy(mark); wide := dom::up_cls(n, "msg-toolbar-more"); more := if wide != 0 { wide } else { dom::up_cls(n, "thread-msg-more") }; drop := if wide != 0 { view::classed(more, "msg-toolbar-overflow") } else if more != 0 { view::classed(more, "thread-msg-overflow") } else { 0 }
 	if drop != 0 && layout::SEEN[drop] != 0:
 		tall := max(layout::SPOT[drop * 4 + 3] - layout::SPOT[drop * 4 + 1], 40.0) + 8.0; above := layout::SPOT[more * 4 + 1] - (if list != 0 { layout::SPOT[list * 4 + 1] } else { 0.0 }); under := (if list != 0 { layout::SPOT[list * 4 + 3] } else { page::TALL }) - layout::SPOT[more * 4 + 3]; flip := above < tall && under > above
-		if dom::iscls(drop, "flip-below") != flip: page::cls(drop, "flip-below", flip); dom::DIRTY = 1
+		if dom::iscls(drop, "flip-below") != flip: was := dom::DIRTY; page::cls(drop, "flip-below", flip); calm(drop, was)
 	blocks int[>..] ~= []; modal::all(m, "code-block", blocks)
 	for b blocks:
 		btn := view::classed(b, "code-block-copy")
 		if btn == 0 || layout::SEEN[btn] == 0: continue
 		w := layout::SPOT[btn * 4 + 2] - layout::SPOT[btn * 4]; h := layout::SPOT[btn * 4 + 3] - layout::SPOT[btn * 4 + 1]; x := layout::SPOT[b * 4 + 2] - 8.0 - w; y := layout::SPOT[b * 4 + 1] + 4.0
 		over := x < r && x + w > l && y < layout::SPOT[bar * 4 + 3] && y + h > layout::SPOT[bar * 4 + 1]
-		if dom::iscls(b, "copy-button-shifted") != over: page::cls(b, "copy-button-shifted", over); dom::DIRTY = 1
+		if dom::iscls(b, "copy-button-shifted") != over: was := dom::DIRTY; page::cls(b, "copy-button-shifted", over); calm(b, was)
 step(s core::Srv&):
 	perch()
 	if WHERE[..] != s.cur[..]: WHERE = copy(s.cur); SHOWN.clear(); UNLABEL.clear()

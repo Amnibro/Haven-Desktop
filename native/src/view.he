@@ -177,7 +177,6 @@ channels(s core::Srv&) byte[>..]:
 				o.append(item(s, kids[x].k, true, parents[i].id, w, [], buried || closed, tag[..], cats[c][..], q.code[..])[..])
 	if tabs: o = str(chord::bar(s), if heads.len > 0 { str("<div class=\"category-tabs\">", heads[..], "</div>") } else { str("") }, o[..])
 	line := "opacity:0.5;cursor:pointer;padding:4px 12px;font-size:0.8rem;display:flex;align-items:center;gap:6px"
-	if w.admin || vmsg::has(w, "create_temp_channel"): o.append(str("<div class=\"channel-item temp-channel-create-btn\" style=\"", line, "\" title=\"", tr("channels.create_temp_channel_title")[..], "\"><span style=\"font-size:0.9rem\">➕</span><span>", tr("channels.create_temp_channel")[..], "</span></div>")[..])
 	away ~= 0
 	for i s.chans.len: if !s.chans[i].dm && s.chans[i].code[..] != s.cur[..] && core::coded(s, 1, s.chans[i].code[..]): away += 1
 	if away > 0: o.append(str("<div class=\"channel-item hidden-channels-bar\" style=\"", line, "\" title=\"", tr("channels.hidden_channels_restore_title")[..], "\"><span style=\"font-size:0.9rem\">🙈</span><span>", vfmt::e(page::t1("channels.hidden_channels_count", "count", str(away)[..])[..])[..], "</span></div>")[..])
@@ -430,7 +429,7 @@ status(s core::Srv&):
 	ver := core::gs(d, root, "version")
 	if ver.len > 0: say("status-version", str("v", ver)[..])
 names(s core::Srv&):
-	vfmt::PEOPLE.clear(); vfmt::ROLES.clear(); vfmt::ROOMS.clear(); vfmt::EMOTES.clear()
+	vfmt::PEOPLE.clear(); vfmt::ROLES.clear(); vfmt::ROOMS.clear(); vfmt::EMOTES.clear(); vfmt::EINK.clear()
 	d json::Doc ~= json::Doc{}
 	root, err := json::parse(s.info[..], d)
 	mine ~= vfmt::cp(",")
@@ -492,9 +491,9 @@ names(s core::Srv&):
 	er, ee := json::parse(s.emj[..], ed)
 	x ~= if er >= 0 { core::kids(ed, json::member(ed, er, "emojis")) } else { -1 }
 	while x >= 0:
-		vfmt::EMOTES.push(vfmt::Names{name: core::gs(ed, x, "name"), to: core::gs(ed, x, "url"), id: 0})
+		vfmt::emo(core::gs(ed, x, "name")[..], core::gs(ed, x, "url")[..], 0)
 		x = ed.nodes[x].next
-	for i pick::CN.len: vfmt::EMOTES.push(vfmt::Names{name: copy(pick::CN[i]), to: copy(pick::CU[i]), id: -7})
+	for i pick::CN.len: vfmt::emo(pick::said(pick::CN[i]), pick::said(pick::CU[i]), -7)
 htmlel() int:
 	c ~= dom::NODES[page::ROOT].first as int
 	while c != 0:
@@ -648,7 +647,6 @@ tabclick(s core::Srv&, n int) int:
 	if tb != 0 && within(tb, page::el("channel-dm-select")): tabpick(s, dom::attrv(tb, "data-channel-tab")); return -1
 	if within(n, page::el("join-create-btn")): tabmodal(true); return -1
 	if within(n, page::el("close-join-create-btn")) || n == m: tabmodal(false); return -1
-	if dom::up_cls(n, "temp-channel-create-btn") != 0 && within(n, page::el("channel-list")): tabmodal(true); return 0
 	if dom::up_cls(n, "channel-item") != 0: tabpick(s, if within(n, page::el("dm-list")) { "DMs" } else { "channels" })
 	ji := page::el("channel-code-input"); ci := page::el("new-channel-name")
 	if (within(n, page::el("join-channel-btn")) && ji != 0 && trim(hin::value(ji)[..]).len > 0) || (within(n, page::el("create-channel-btn")) && ci != 0 && trim(hin::value(ci)[..]).len > 0): tabmodal(false); tabpick(s, "channels")
@@ -708,7 +706,7 @@ chrome(s core::Srv&):
 		dom::before(tb, bd, 0)
 chromeact(s core::Srv&, act const byte[:]) int:
 	which := if act == "join" { "join" } else { "create" }
-	if act == "temp" && !LCAN: return max(classed(page::el("channel-list"), "temp-channel-create-btn"), 0) - (if classed(page::el("channel-list"), "temp-channel-create-btn") == 0 { 1 } else { 0 })
+	if act == "temp" && !LCAN: return -1
 	if dom::iscls(page::el(str(which, "-section-body")[..]), "collapsed"): section(s, which, true)
 	hin::focus(page::el(if act == "join" { "channel-code-input" } else { "new-channel-name" }), false)
 	tmp := page::el("new-channel-temporary")

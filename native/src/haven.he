@@ -15,6 +15,9 @@ use ovw
 use os
 use gfx
 use ui
+keep(a app::App&):
+	f := ovw::frame()
+	if f.z >= 800 && f.w >= 600 && (f.x as int != app::WINX || f.y as int != app::WINY || f.z as int != app::WINW || f.w as int != app::WINH): app::WINX = f.x as int; app::WINY = f.y as int; app::WINW = f.z as int; app::WINH = f.w as int; app::prefs(a, true)
 main():
 	av := args(); word byte[>..] ~= []; hid ~= false; i ~= 1
 	while i < av.len:
@@ -39,6 +42,8 @@ main():
 	if !gfx::open("Haven", app::WINW, app::WINH, how):
 		proc::set_env("VK_LOADER_DRIVERS_SELECT", "", true); proc::set_env("SDL_VIDEO_DRIVER", "", true)
 		if !gfx::open("Haven", app::WINW, app::WINH, how): print("no window: ", gfx::error()[..]); exit(1)
+	live := tu.len == 0 && shot.len == 0; sat ~= clock()
+	if live: ovw::seat(app::WINX, app::WINY, app::WINW, app::WINH)
 	g app::Art ~= app::Art{}; old := app::envs("HN_OLD").len > 0; c := app::start(a, g, old)
 	sc := app::envs("HN_SCALE"); sv, sok := parse_flt(sc[..]); ps := if sok && sv >= 1.0 && sv <= 4.0 { sv } else { 1.0 }
 	if !old: page::begin(ps)
@@ -46,9 +51,9 @@ main():
 		if old: app::tick(c, a, g, n)
 		else: ctl::tick(a, g, n)
 		n += 1
+		if live && clock() - sat >= 1.0: sat = clock(); keep(a)
 		if frames > 240 && !cj && lt > 0.0 && n > 60: core::call_join(a.srv[0], 440.0, true); cj = true
 		if frames > 0 && lt == 0.0 && a.srv.len > 0 && a.srv[0].st == core::S_LIVE && a.srv[0].msgs.len > 0: lt = clock() - t0; print("live after ms ", (lt * 1000.0) as int); flush_stdout()
 		if frames > 0 && n == frames - 2: gfx::save_png(gfx::screen(), shot[..]); app::rss("rss")
-	sz := gfx::screen_size()
-	if tu.len == 0 && shot.len == 0 && sz.x >= 640 && sz.y >= 480 && (sz.x != app::WINW || sz.y != app::WINH): app::WINW = sz.x; app::WINH = sz.y; app::prefs(a, true)
+	if live: keep(a)
 	clips::reset(); games::shut(); rich::stop(); gate::bye(); shell::drop(); gfx::close(); updt::leave()

@@ -16,9 +16,9 @@ NAMES byte[>..][>..] ~= []
 INK byte[>..] ~= []
 ITEMS dom::Sp[>..] ~= []
 FROM int[>..] ~= []
-CN byte[>..][>..] ~= []
-CU byte[>..][>..] ~= []
-BW byte[>..][>..] ~= []
+CN dom::Sp[>..] ~= []
+CU dom::Sp[>..] ~= []
+BW dom::Sp[>..] ~= []
 NK dom::Sp[>..] ~= []
 NO dom::Sp[>..] ~= []
 NX dom::Sp[>..] ~= []
@@ -31,8 +31,8 @@ SH byte[>..][>..] ~= []
 BI int[>..] ~= []
 BC byte[>..][>..] ~= []
 BD byte[>..][>..] ~= []
-TN byte[>..][>..] ~= []
-TU byte[>..][>..] ~= []
+TN dom::Sp[>..] ~= []
+TU dom::Sp[>..] ~= []
 FAIL ~= 0.0
 LOADS := 6
 WORDS json::Doc ~= json::Doc{}
@@ -42,8 +42,8 @@ GOT ~= 0
 HOST byte[>..] ~= []
 ANCHOR ~= 0
 OPEN ~= 0
-TP byte[>..][>..] ~= []
-TK byte[>..][>..] ~= []
+TP dom::Sp[>..] ~= []
+TK dom::Sp[>..] ~= []
 PN byte[>..][>..] ~= []
 PI byte[>..][>..] ~= []
 MB int[>..] ~= []
@@ -107,18 +107,18 @@ builtins(js const byte[:]):
 		if u - e < 8:
 			v := find(js[from + u + 6..js.len], "'")
 			if v < 0: return
-			CN.push(str(js[from..from + e])); CU.push(str(js[from + u + 6..from + u + 6 + v]))
+			CN.push(ink(js[from..from + e])); CU.push(ink(js[from + u + 6..from + u + 6 + v]))
 			w := from + u + 6 + v
 			f := find(js[w..js.len], "keywords: '")
 			x := find(js[w..js.len], "}")
 			z := if f >= 0 && (x < 0 || f < x) { find(js[w + f + 11..js.len], "'") } else { -1 }
-			BW.push(if z < 0 { str("") } else { low(js[w + f + 11..w + f + 11 + z]) })
+			BW.push(if z < 0 { ink("") } else { ink(low(js[w + f + 11..w + f + 11 + z])[..]) })
 		at = from + e
 ink(s const byte[:]) dom::Sp: at := INK.len; INK.append(s); dom::Sp{at as i32, s.len as i32}
 said(p dom::Sp) const byte[:]: INK[p.a..p.a + p.n]
 named_url(n const byte[:]) byte[>..]:
-	for i vfmt::EMOTES.len: if vfmt::EMOTES[i].id == 0 && vfmt::EMOTES[i].name[..] == n: return copy(vfmt::EMOTES[i].to)
-	for i CN.len: if CN[i][..] == n: return copy(CU[i])
+	for i vfmt::EMOTES.len: if vfmt::EMOTES[i].id == 0 && vfmt::ename(i) == n: return str(vfmt::eto(i))
+	for i CN.len: if said(CN[i]) == n: return str(said(CU[i]))
 	str("")
 build_data(body const byte[:], js const byte[:]):
 	d json::Doc ~= json::Doc{}
@@ -305,7 +305,7 @@ stickers(body const byte[:]):
 	while c >= 0:
 		u := core::gs(d, c, "url")
 		if u.len > 0:
-			TN.push(core::gs(d, c, "name")); TU.push(u); TP.push(core::gs(d, c, "pack_name"))
+			TN.push(ink(core::gs(d, c, "name")[..])); TU.push(ink(u[..])); TP.push(ink(core::gs(d, c, "pack_name")[..]))
 			ks byte[>..] ~= []
 			km := json::member(d, c, "keywords")
 			w ~= if km >= 0 { core::kids(d, km) } else { -1 }
@@ -315,7 +315,7 @@ stickers(body const byte[:]):
 					ks.append(low(t)[..])
 					ks.push('\t')
 				w = d.nodes[w].next
-			TK.push(ks)
+			TK.push(ink(ks[..]))
 		c = d.nodes[c].next
 	packs := if root >= 0 { json::member(d, root, "packs") } else { -1 }
 	p ~= if packs >= 0 { core::kids(d, packs) } else { -1 }
@@ -462,7 +462,7 @@ favs(s core::Srv&):
 		c = fd.nodes[c].next
 custom() byte[>..][>..]:
 	o byte[>..][>..] ~= []
-	for i vfmt::EMOTES.len: if vfmt::EMOTES[i].id == 0: o.push(str(":", vfmt::EMOTES[i].name[..], ":"))
+	for i vfmt::EMOTES.len: if vfmt::EMOTES[i].id == 0: o.push(str(":", vfmt::ename(i), ":"))
 	o
 mine() byte[>..][>..]:
 	o byte[>..][>..] ~= []
@@ -487,7 +487,7 @@ found(q const byte[:]) byte[>..][>..]:
 		if find(low(NAMES[c][..])[..], lq[..]) >= 0:
 			for i FROM[c]..FROM[c + 1]: add(o, said(ITEMS[i]))
 	for e custom(): if find(low(e[1..e.len - 1])[..], lq[..]) >= 0: add(o, e[..])
-	for i CN.len: if find(CN[i][..], lq[..]) >= 0 || find(BW[i][..], lq[..]) >= 0: add(o, str(":", CN[i][..], ":")[..])
+	for i CN.len: if find(said(CN[i]), lq[..]) >= 0 || find(said(BW[i]), lq[..]) >= 0: add(o, str(":", said(CN[i]), ":")[..])
 	o
 button(o byte[>..]&, e const byte[:]):
 	url := if e.len > 2 && e[0] == ':' { named_url(e[1..e.len - 1]) } else { str("") }
@@ -524,7 +524,7 @@ grid(raw const byte[:]) byte[>..]:
 		for i FROM[c]..FROM[c + 1]: button(o, said(ITEMS[i]))
 		o.append("</div></div>")
 	o
-grp(i int) byte[>..]: if TP[i].len == 0 { str("General") } else { copy(TP[i]) }
+grp(i int) byte[>..]: if TP[i].n == 0 { str("General") } else { str(said(TP[i])) }
 firstof(name const byte[:]) int:
 	for i TN.len: if grp(i)[..] == name: return i
 	-1
@@ -538,7 +538,7 @@ hasname(list byte[>..][>..]&, name const byte[:]) bool:
 	false
 recents(out int[>..]&):
 	for u RECENT:
-		for i TU.len: if TU[i][..] == u[..]: out.push(i)
+		for i TU.len: if said(TU[i]) == u[..]: out.push(i)
 packtabs(names byte[>..][>..]&, ico byte[>..][>..]&):
 	rec int[>..] ~= []
 	recents(rec)
@@ -547,7 +547,7 @@ packtabs(names byte[>..][>..]&, ico byte[>..][>..]&):
 		at := firstof(PN[p][..])
 		if at >= 0 && !hasname(names, PN[p][..]):
 			names.push(copy(PN[p]))
-			ico.push(if PI[p].len > 0 { copy(PI[p]) } else { copy(TU[at]) })
+			ico.push(if PI[p].len > 0 { copy(PI[p]) } else { str(said(TU[at])) })
 	rest byte[>..][>..] ~= []
 	for i TP.len:
 		g := grp(i)
@@ -561,7 +561,7 @@ packtabs(names byte[>..][>..]&, ico byte[>..][>..]&):
 			j -= 1
 	for g rest:
 		names.push(copy(g))
-		ico.push(copy(TU[firstof(g[..])]))
+		ico.push(str(said(TU[firstof(g[..])])))
 activepack(names byte[>..][>..]&) int:
 	for k names.len: if names[k][..] == PACK[..]: return k
 	PACK = if names.len > 0 { copy(names[0]) } else { str("") }
@@ -577,10 +577,10 @@ sscore(i int, nm const byte[:], w const byte[:]) int:
 	pn := str(nm)
 	for k pn.len: if pn[k] == '_': pn[k] = '-'
 	for p split(pn[..], '-'): if starts_with(p, w): return 2
-	for k split(TK[i][..], '\t'): if k.len > 0 && k == w: return 3
-	for k split(TK[i][..], '\t'): if k.len > 0 && starts_with(k, w): return 4
+	for k split(said(TK[i]), '\t'): if k.len > 0 && k == w: return 3
+	for k split(said(TK[i]), '\t'): if k.len > 0 && starts_with(k, w): return 4
 	if find(nm, w) >= 0: return 5
-	if starts_with(low(TP[i][..])[..], w): return 6
+	if starts_with(low(said(TP[i]))[..], w): return 6
 	-1
 ssearch(q const byte[:], out int[>..]&):
 	t := low(q)
@@ -590,7 +590,7 @@ ssearch(q const byte[:], out int[>..]&):
 	if words == 0: return
 	keys i64[>..] ~= []
 	for i TN.len:
-		nm := low(TN[i][..])
+		nm := low(said(TN[i]))
 		tot ~= 0
 		fit ~= true
 		for w split(t[..], ' '):
@@ -601,7 +601,7 @@ ssearch(q const byte[:], out int[>..]&):
 		if fit: keys.push((((tot as i64) << 40)) | (i as i64))
 	sort(keys[..])
 	for k keys.len: out.push((keys[k] & 1048575) as int)
-sticker(i int) byte[>..]: str("<button type=\"button\" class=\"sticker-picker-item\" title=\":", vfmt::e(TN[i][..])[..], ":\" role=\"option\" aria-selected=\"false\" aria-label=\"", vfmt::e(TN[i][..])[..], "\" data-idx=\"", i, "\"><img src=\"", vfmt::e(TU[i][..])[..], "\" alt=\"\" class=\"sticker-picker-thumb\" loading=\"lazy\" decoding=\"async\"></button>")
+sticker(i int) byte[>..]: str("<button type=\"button\" class=\"sticker-picker-item\" title=\":", vfmt::e(said(TN[i]))[..], ":\" role=\"option\" aria-selected=\"false\" aria-label=\"", vfmt::e(said(TN[i]))[..], "\" data-idx=\"", i, "\"><img src=\"", vfmt::e(said(TU[i]))[..], "\" alt=\"\" class=\"sticker-picker-thumb\" loading=\"lazy\" decoding=\"async\"></button>")
 packbtn(names byte[>..][>..]&, ico byte[>..][>..]&, k int, on bool) byte[>..]:
 	nm := if (names[k][..] == RK) { tr("emoji.sticker_recent") } else { vfmt::e(names[k][..]) }
 	str("<button type=\"button\" class=\"sticker-pack-btn", if on { " active" } else { "" }, "\" title=\"", nm[..], "\" role=\"tab\" aria-label=\"", nm[..], "\">", (if (names[k][..] == RK) { str("<span class=\"sticker-pack-glyph\" aria-hidden=\"true\">🕘</span>") } else { str("<img src=\"", vfmt::e(ico[k][..])[..], "\" alt=\"\" class=\"sticker-pack-icon\" loading=\"lazy\">") })[..], "</button>")
@@ -620,7 +620,7 @@ stick_html() byte[>..]:
 preview(i int):
 	box := view::classed(page::el("emoji-picker"), "sticker-preview")
 	if box == 0: return
-	page::fill(box, (if i < 0 { str("<span class=\"sticker-preview-hint\">", tr("emoji.sticker_preview_hint")[..], "</span>") } else { str("<img src=\"", vfmt::e(TU[i][..])[..], "\" alt=\"\" class=\"sticker-preview-img\"><span class=\"sticker-preview-text\"><span class=\"sticker-preview-name\">:", vfmt::e(TN[i][..])[..], ":</span><span class=\"sticker-preview-pack\">", (if TP[i].len > 0 { vfmt::e(TP[i][..]) } else { tr("media_runtime.sticker.general_pack") })[..], "</span></span>") })[..])
+	page::fill(box, (if i < 0 { str("<span class=\"sticker-preview-hint\">", tr("emoji.sticker_preview_hint")[..], "</span>") } else { str("<img src=\"", vfmt::e(said(TU[i]))[..], "\" alt=\"\" class=\"sticker-preview-img\"><span class=\"sticker-preview-text\"><span class=\"sticker-preview-name\">:", vfmt::e(said(TN[i]))[..], ":</span><span class=\"sticker-preview-pack\">", (if TP[i].n > 0 { vfmt::e(said(TP[i])) } else { tr("media_runtime.sticker.general_pack") })[..], "</span></span>") })[..])
 	dom::DIRTY = 1
 mark(n int):
 	if KB != 0 && KB != n: dom::cls(KB, "kb-active", false)
@@ -799,8 +799,8 @@ insert(composer int, e const byte[:]):
 	hin::splice(e)
 	dom::DIRTY = 1
 send(i int):
-	STICK = copy(TU[i])
-	remember(TU[i][..])
+	STICK = str(said(TU[i]))
+	remember(said(TU[i]))
 	close()
 take() byte[>..]:
 	o := copy(STICK)

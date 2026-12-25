@@ -31,6 +31,9 @@ extern "libSDL3.so.0" {
 	ow_drop(w uint) = "SDL_DestroyWindow";
 	ow_show(w uint) bool = "SDL_ShowWindow";
 	ow_spot(w uint, x uint, y uint) bool = "SDL_GetWindowPosition";
+	ow_size(w uint, x uint, y uint) bool = "SDL_GetWindowSize";
+	ow_state(w uint) uint = "SDL_GetWindowFlags";
+	ow_floor(w uint, x i32, y i32) bool = "SDL_SetWindowMinimumSize";
 	ow_mouse(x uint, y uint) u32 = "SDL_GetGlobalMouseState";
 	ow_place(w uint, x i32, y i32) bool = "SDL_SetWindowPosition";
 	ow_main() u32 = "SDL_GetPrimaryDisplay";
@@ -93,11 +96,21 @@ corner(k int):
 	a := area(if W != 0 as uint { ow_on(W) } else { ow_main() }); m := (24.0 * SC + 0.5) as int
 	WX = if (k & 1) == 1 { a.x as int + a.z as int - wide() - m } else { a.x as int + m }
 	WY = if k > 1 { a.y as int + a.w as int - tall() - m } else { a.y as int + m }
-home():
+onsome(x int, y int, w int, h int, part int) bool:
 	nb byte[4] ~= [0; 4]; l := ow_list(ffi::ptr(nb[..])); ids byte[>..] ~= []; ids.resize(shr::le(nb[..], 0) * 4, 0); seen ~= false
 	if l != 0: ffi::read(l, ids[..]); ow_free(l)
-	for i ids.len / 4: a := area(shr::le(ids[..], i * 4)); seen = seen || WX + 10 >= a.x as int && WY + 10 >= a.y as int && WX + 10 < a.x as int + a.z as int && WY + 10 < a.y as int + a.w as int
-	if !SET || !seen: corner(0)
+	for i ids.len / 4: a := area(shr::le(ids[..], i * 4)); seen = seen || min(x + w, a.x as int + a.z as int) - max(x, a.x as int) >= min(part, w) && min(y + h, a.y as int + a.w as int) - max(y, a.y as int) >= min(part, h)
+	seen
+home():
+	if !SET || !onsome(WX + 10, WY + 10, 1, 1, 1): corner(0)
+within() bool: ((ow_state(gfx::WIN) as int) & 1024) != 0
+frame() int4:
+	b byte[16] ~= [0; 16]; at := ffi::ptr(b[..])
+	if ((ow_state(gfx::WIN) as int) & 201) != 0 || !ow_spot(gfx::WIN, at, at + 4 as uint) || !ow_size(gfx::WIN, at + 8 as uint, at + 12 as uint): return int4{0, 0, 0, 0}
+	int4{sg(b[..], 0) as i32, sg(b[..], 4) as i32, sg(b[..], 8) as i32, sg(b[..], 12) as i32}
+seat(x int, y int, w int, h int):
+	ow_floor(gfx::WIN, 800, 600)
+	if onsome(x, y, w, h, 100): ow_place(gfx::WIN, x as i32, y as i32)
 inside(x real, y real) bool: r := modal::rectof(page::el("done")); x >= r[0] && y >= r[1] && x < r[2] && y < r[3]
 grip(w uint, p uint, u uint) i32: b byte[8] ~= [0; 8]; ffi::read(p, b[..]); (if inside(sg(b[..], 0) as real / SC, sg(b[..], 4) as real / SC) { 0 } else { 1 }) as i32
 seen(u uint, e uint) i32: b byte[4] ~= [0; 4]; ffi::read(e, b[..]); STALE = STALE || shr::le(b[..], 0) == 516; 1 as i32

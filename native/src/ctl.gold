@@ -84,6 +84,7 @@ use crop
 use gate
 use pickers
 use suggest
+use ovw
 use page
 use clips
 use core
@@ -1134,7 +1135,6 @@ recursive click(a app::App&, n int):
 	tag := upto(n, "sub-tag-label")
 	if tag != 0: fold(a, str("tag:", dom::attrv(tag, "data-parent-code"), ":", dom::attrv(tag, "data-tag-name"))[..]); return
 	if upto(n, "hidden-channels-bar") != 0: org::open_hidden(a.srv[a.at]); return
-	if upto(n, "temp-channel-create-btn") != 0: org::tempform(); return
 	arrow := upto(n, "channel-collapse-arrow")
 	if arrow != 0: fold(a, str("sub:", dom::attrv(upto(arrow, "channel-item"), "data-code"))[..]); return
 	row := upto(n, "channel-item")
@@ -1366,6 +1366,7 @@ front(a app::App&, g app::Art&) bool:
 	moved := page::loadstep()
 	if page::STAGE == 3 && view::PROBE == 0: view::scheme()
 	painted := page::render()
+	if painted: hin::LOST = true
 	if page::STAGE == 3: view::scheme(); dsk::settle()
 	if ev.len > 0: QUIET = clock()
 	if !painted && !moved && ev.len == 0: idle(false)
@@ -1410,6 +1411,10 @@ tick(a app::App&, g app::Art&, n int) bool:
 	if switched(a) || (page::STAGE < 0 && clock() >= RETRY_PAGE): open_page(a); RETRY_PAGE = clock() + 3.0
 	ev := page::events()
 	ready := page::STAGE == 3
+	seen := ovw::within()
+	if INSIDE && !seen && !hin::HELD: hin::leave()
+	INSIDE = seen
+	if ready: hin::refresh()
 	gliding := hin::advance(clock())
 	wheeled ~= gliding
 	next_text ~= 0
@@ -1529,6 +1534,7 @@ tick(a app::App&, g app::Art&, n int) bool:
 	painted
 editrow(id int) int: if view::message(id) != 0 { view::message(id) } else if dmpip::message(id) != 0 { dmpip::message(id) } else { thr::row(id) }
 OFFN ~= 0
+INSIDE ~= false
 offer(a app::App&):
 	n := hin::FOCUSED
 	if n == OFFN: return

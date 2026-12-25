@@ -103,8 +103,11 @@ cue(a App&, ev const byte[:]):
 	a.sst = rtc::lend(a.sst)
 	snd::play(a.sst, name, (a.svol as f32) / 100.0); a.slast = clock()
 DIR_OV byte[>..] ~= []
-WINW ~= 1280
+NOWHERE := -999999
+WINW ~= 1200
 WINH ~= 800
+WINX ~= NOWHERE
+WINY ~= NOWHERE
 norm_url(raw const byte[:]) byte[>..]:
 	t := trim(raw)
 	for i t.len:
@@ -122,14 +125,15 @@ norm_url(raw const byte[:]) byte[>..]:
 prefs(a App&, put bool):
 	p := str(dir(), "/settings.json"); b byte[>..] ~= []; d json::Doc ~= json::Doc{}; o byte[>..] ~= []
 	if put:
-		o.append(str("{\"skin\":", skin, ",\"hue\":", HUE, ",\"sall\":", b01(a.sall), ",\"scue\":", b01(a.scue), ",\"svol\":", a.svol, ",\"sn\":[", snl(a), "],\"lang\":\"", a.lang, "\",\"tray\":", b01(a.tray), ",\"rping\":", b01(a.rping), ",\"sat\":", SAT, ",\"val\":", VAL, ",\"quiet\":", b01(a.quiet), ",\"ptt\":", b01(a.vptt), ",\"noise\":", a.vmode, ",\"sens\":", a.vsens, ",\"vol\":", a.vout, ",\"echo\":", b01(a.vec), ",\"listen\":", b01(a.vlis), ",\"mutejoin\":", b01(a.vmj), ",\"winw\":", WINW, ",\"winh\":", WINH, ",\"key\":")[..]); json::format_string(o, a.vkey[..]); o.append(",\"mic\":"); json::format_string(o, a.vdin[..]); o.append(",\"speaker\":"); json::format_string(o, a.vdout[..]); o.append(",\"fold\":"); json::format_string(o, a.fold[0..a.fdn]); o.push('}')
+		o.append(str("{\"skin\":", skin, ",\"hue\":", HUE, ",\"sall\":", b01(a.sall), ",\"scue\":", b01(a.scue), ",\"svol\":", a.svol, ",\"sn\":[", snl(a), "],\"lang\":\"", a.lang, "\",\"tray\":", b01(a.tray), ",\"rping\":", b01(a.rping), ",\"sat\":", SAT, ",\"val\":", VAL, ",\"quiet\":", b01(a.quiet), ",\"ptt\":", b01(a.vptt), ",\"noise\":", a.vmode, ",\"sens\":", a.vsens, ",\"vol\":", a.vout, ",\"echo\":", b01(a.vec), ",\"listen\":", b01(a.vlis), ",\"mutejoin\":", b01(a.vmj), ",\"winw\":", WINW, ",\"winh\":", WINH, ",\"winx\":", WINX, ",\"winy\":", WINY, ",\"key\":")[..]); json::format_string(o, a.vkey[..]); o.append(",\"mic\":"); json::format_string(o, a.vdin[..]); o.append(",\"speaker\":"); json::format_string(o, a.vdout[..]); o.append(",\"fold\":"); json::format_string(o, a.fold[0..a.fdn]); o.push('}')
 		make_dir(dir()[..]); write_file_atomic(p[..], o[..]); return
 	if !read_file(p[..], b): return
 	root, e := json::parse(b[..], d)
 	if root < 0: return
 	skin = clamp(core::gi(d, root, "skin"), 0, SKN - 1); HUE = if json::member(d, root, "hue") >= 0 { clamp(core::gi(d, root, "hue"), 0, 359) } else { HUE }; SAT = if json::member(d, root, "sat") >= 0 { clamp(core::gi(d, root, "sat"), 0, 100) } else { SAT }; VAL = if json::member(d, root, "val") >= 0 { clamp(core::gi(d, root, "val"), 20, 100) } else { VAL }; a.quiet = core::gi(d, root, "quiet") == 1; a.vptt = core::gi(d, root, "ptt") == 1; a.vec = core::gi(d, root, "echo") == 1; a.vlis = core::gi(d, root, "listen") == 1; a.vmj = core::gi(d, root, "mutejoin") == 1
-	if json::member(d, root, "winw") >= 0: WINW = clamp(core::gi(d, root, "winw"), 640, 3840)
-	if json::member(d, root, "winh") >= 0: WINH = clamp(core::gi(d, root, "winh"), 480, 2160)
+	if json::member(d, root, "winw") >= 0: WINW = clamp(core::gi(d, root, "winw"), 800, 7680)
+	if json::member(d, root, "winh") >= 0: WINH = clamp(core::gi(d, root, "winh"), 600, 4320)
+	if json::member(d, root, "winx") >= 0 && json::member(d, root, "winy") >= 0: WINX = core::gi(d, root, "winx"); WINY = core::gi(d, root, "winy")
 	fs := core::gs(d, root, "fold"); a.fdn = min(fs.len, a.fold.len)
 	for z a.fdn { a.fold[z] = fs[z] }
 	if json::member(d, root, "noise") >= 0: a.vmode = clamp(core::gi(d, root, "noise"), 0, 2); a.vsens = clamp(core::gi(d, root, "sens"), 0, 100); a.vout = clamp(core::gi(d, root, "vol"), 0, 200)
@@ -1523,7 +1527,7 @@ prepare():
 start(a App&, g Art&, legacy bool = true) ui::Context:
 	if legacy: prepare()
 	a.url.resize(256, 0); a.user.resize(64, 0); a.pass.resize(128, 0); a.mask.resize(128, 0); a.p2.resize(128, 0); a.m2.resize(128, 0); a.p3.resize(128, 0); a.m3.resize(128, 0); a.x1.resize(128, 0); a.fold.resize(700, 0); a.x2.resize(128, 0); a.box.resize(CAP, 0); a.find.resize(200, 0); a.tbox.resize(CAP, 0); a.pq.resize(96, 0); a.out.resize(700, 0); a.quiet = a.quiet || envs("HN_QUIET").len > 0
-	sheet::load(g.sh, defs::text()[..])
+	if legacy: sheet::load(g.sh, defs::text()[..])
 	if !legacy: return ui::Context{0}
 	at := ui::create_font_atlas(); keep byte[>..][>..] ~= []; e := envs("HN_EMOJI"); h := envs("XDG_CACHE_HOME")
 	r := font(at, keep, "NotoSans-Regular.ttf", 17.0); g.f = md::Fonts{r: r, b: font(at, keep, "NotoSans-Bold.ttf", 17.0), i: font(at, keep, "NotoSans-Italic.ttf", 17.0), m: font(at, keep, "NotoSansMono-Regular.ttf", 15.0)}

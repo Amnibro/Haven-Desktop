@@ -10,13 +10,18 @@ use lang
 use page
 use clips
 struct Names { name byte[>..] = [], to byte[>..] = [], id int = 0 }
+struct Emo { a i32 = 0, n i32 = 0, b i32 = 0, m i32 = 0, id int = 0 }
 PEOPLE Names[>..] ~= []
 ROOMS Names[>..] ~= []
-EMOTES Names[>..] ~= []
+EMOTES Emo[>..] ~= []
+EINK byte[>..] ~= []
 ROLES Names[>..] ~= []
 SELF byte[>..] ~= []
 SELFID ~= 0
 STORE byte[>..][>..] ~= []
+emo(name const byte[:], to const byte[:], id int): at := EINK.len; EINK.append(name); EINK.append(to); EMOTES.push(Emo{at as i32, name.len as i32, (at + name.len) as i32, to.len as i32, id})
+ename(k int) const byte[:]: EINK[EMOTES[k].a..EMOTES[k].a + EMOTES[k].n]
+eto(k int) const byte[:]: EINK[EMOTES[k].b..EMOTES[k].b + EMOTES[k].m]
 cp(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []
 	o.append(s)
@@ -238,14 +243,14 @@ ferries(s const byte[:]) byte[>..]:
 	while i < s.len:
 		z := if s[i] == '<' { ferried(s, i, a, b) } else { 0 }
 		if z == 0: o.push(s[i]); i += 1; continue
-		label := str(":", s[a[0]..a[1]], ":"); own := emote(s[a[0]..a[1]]); path := str("/api/ferry/emote/", s[b[0]..b[1]], if s[i + 1] == 'a' { ".gif" } else { ".png" }); src := if own >= 0 { copy(EMOTES[own].to) } else { copy(path) }
+		label := str(":", s[a[0]..a[1]], ":"); own := emote(s[a[0]..a[1]]); path := str("/api/ferry/emote/", s[b[0]..b[1]], if s[i + 1] == 'a' { ".gif" } else { ".png" }); src := if own >= 0 { str(eto(own)) } else { copy(path) }
 		if own < 0 && page::failed(path[..]): o.append(label[..])
 		else: hold(str("<img src=\"", e(src[..])[..], "\" alt=\"", label, "\" title=\"", label, "\" class=\"custom-emoji", if own >= 0 { "" } else { " discord-emote" }, "\">")[..], o)
 		i = z
 	o
 emote(name const byte[:]) int:
 	l := lower(name)
-	for k EMOTES.len: if lower(EMOTES[k].name[..])[..] == l[..]: return k
+	for k EMOTES.len: if lower(ename(k))[..] == l[..]: return k
 	-1
 pairs(s const byte[:], open const byte[:], tag const byte[:], close const byte[:]) byte[>..]:
 	o byte[>..] ~= []
@@ -482,7 +487,7 @@ emotes(s const byte[:]) byte[>..]:
 			if j < s.len && s[j] == ':' && j > i + 1:
 				k := emote(s[i + 1..j])
 				if k >= 0:
-					hold(str("<img src=\"", e(EMOTES[k].to[..])[..], "\" alt=\":", s[i + 1..j], ":\" title=\":", s[i + 1..j], ":\" class=\"custom-emoji\">")[..], o)
+					hold(str("<img src=\"", e(eto(k))[..], "\" alt=\":", s[i + 1..j], ":\" title=\":", s[i + 1..j], ":\" class=\"custom-emoji\">")[..], o)
 					i = j + 1
 					continue
 		o.push(s[i]); i += 1

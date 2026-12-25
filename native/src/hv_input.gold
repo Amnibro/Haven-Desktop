@@ -194,6 +194,9 @@ MOVING ~= 0
 SIDE ~= false
 REST ~= 0.0
 STAMP ~= 0.0
+LOST ~= false
+LOOKED ~= 0.0
+AWAY ~= true
 FRACTION ~= 0.0
 brake():
 	MOVING = 0; REST = 0.0; FRACTION = 0.0
@@ -223,11 +226,11 @@ impulse(n int, side bool, delta real):
 wheel(dy real, dx real = 0.0):
 	shift := (gfx::mods() & 1) != 0
 	side := shift || abs(dx) > abs(dy)
-	n,b := scroller(HOT,side)
+	at, kind := under(MX, MY); n,b := scroller(at,side); notch := if os_kind() == 0 { 120.0 } else { 100.0 }
 	if n == 0 && !shift && side && dy != 0.0:
-		v,vb := scroller(HOT)
-		impulse(v,false,-dy * 100.0)
-	else: impulse(n,side,if side && dx != 0.0 { dx * 100.0 } else { -dy * 100.0 })
+		v,vb := scroller(at)
+		impulse(v,false,-dy * notch)
+	else: impulse(n,side,if side && dx != 0.0 { dx * notch } else { -dy * notch })
 grab(n int, kind int):
 	b := layout::boxof(n)
 	if b == 0: return
@@ -650,7 +653,8 @@ forget():
 	for k dom::RELEASED.len:
 		g := dom::RELEASED[k] as int
 		if g == FOCUSED: FOCUSED = 0
-		if g == HOT: HOT = 0
+		if g == HOT: HOT = 0; LOST = true
+		if g == RNODE: RNODE = 0; RSTART = -1
 		if g == DOWN: DOWN = 0
 		if g == DRAGNODE: DRAGNODE = 0
 		if g == SIZING: SIZING = 0
@@ -795,6 +799,8 @@ slide():
 		REPAINT = true; emit(CHANGE, SLIDE)
 COPIED byte[>..] ~= []
 RSTART ~= -1
+RNODE ~= 0
+RNTH ~= 0
 ROFF ~= 0
 unmark():
 	if paint::MARKS.len > 0: REPAINT = true
@@ -831,6 +837,9 @@ readat(x real, y real, exact bool) int, int:
 		if w < (prior + adv) * 0.5: break
 		pos = end; prior = adv
 	return best, pos
+anchor():
+	left ~= RNTH; RSTART = -1
+	for k paint::READABLE.len: if RSTART < 0 && paint::READABLE[k].node as int == RNODE: RSTART = if left == 0 { k } else { -1 }; left -= 1
 marktext(j int, off int):
 	if j < 0 || RSTART < 0 || max(j, RSTART) >= paint::READABLE.len: return
 	reverse := j < RSTART || (j == RSTART && off < ROFF)
@@ -861,7 +870,7 @@ point(x real, y real):
 	if DRAGNODE != 0: drag(); return
 	if SIZING != 0: return
 	if RSTART >= 0:
-		j, off := readat(x, y, false); marktext(j, off); return
+		anchor(); j, off := readat(x, y, false); marktext(j, off); return
 	if PAN != 0 && !SELECTING && SLIDE == 0:
 		dy := y - PANY; dx := x - PANX
 		if PANMOVED || abs(dy) > 8.0 * SC || abs(dx) > 8.0 * SC:
@@ -885,7 +894,11 @@ point(x real, y real):
 	if n != HOT:
 		states(HOT, n, dom::HOVER); HOT = n
 	shape()
+refresh():
+	if !LOST || HELD || AWAY || MOVING != 0 || panon() || clock() - LOOKED < 0.1: return
+	LOST = false; LOOKED = clock(); point(MX, MY)
 leave():
+	AWAY = true
 	if HOT != 0: states(HOT, 0, dom::HOVER); HOT = 0
 press(button int, clicks int, shift bool):
 	brake()
@@ -917,7 +930,8 @@ press(button int, clicks int, shift bool):
 		RSCOPE = readscope(n)
 		j, off := readat(MX, MY, true)
 		if j >= 0:
-			RSTART = j; ROFF = off
+			RSTART = j; ROFF = off; RNODE = paint::READABLE[j].node as int; RNTH = 0
+			for k j: if paint::READABLE[k].node as int == RNODE: RNTH += 1
 			if clicks >= 2:
 				fr := layout::FR[paint::READABLE[j].frag]
 				src := layout::TXT[fr.a..fr.b]
@@ -945,6 +959,7 @@ release(button int):
 	c := common(d, n)
 	if c != 0: click(c)
 feed(e gfx::Event, root int):
+	if e.kind == gfx::EVENT_MOUSE_MOTION || e.kind == gfx::EVENT_MOUSE_BUTTON: AWAY = false
 	mods := e.mods as int
 	ctrl := (mods & (gfx::MOD_CTRL | gfx::MOD_GUI) as int) != 0 && (mods & gfx::MOD_ALT as int) == 0
 	shift := (mods & gfx::MOD_SHIFT as int) != 0
