@@ -1395,7 +1395,13 @@ sub_check(n int) bool:
 	if n <= 0 || n >= dom::NODES.len || dom::NODES[n].tag == 0: return false
 	if STY.len < dom::NODES.len: STY.resize(dom::NODES.len, initial())
 	p := dom::NODES[n].up as int
-	if p == 0 || (p < STY.len && STY[p].display == D_NONE): return false
+	if p == 0:
+		hit ~= false; c ~= dom::NODES[n].first as int
+		while c != 0:
+			if walk_check(c, n): hit = true
+			c = dom::NODES[c].next as int
+		return hit
+	if p < STY.len && STY[p].display == D_NONE: return false
 	walk_check(n, p)
 bloated() bool: PST.len + SHADOWS.len + LAYERS.len + TRACKS.len > BASE * 3 + 4000
 ```
