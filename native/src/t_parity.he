@@ -307,6 +307,22 @@ main():
 	paint::INSTS[7].rect.y = 350.0
 	check(paint::partial(gfx::Texture{0}, 0) && paint::DAMAGE.len == 1 && paint::DAMAGE[0].y == 350.0, "an added item leaves the rest alone")
 	check(!paint::partial(gfx::Texture{0}, 7), "canvas color repaints everything")
+	big byte[>..] ~= []; small byte[>..] ~= []; big.resize(128, 255 as byte)
+	for i 32: big[i * 4] = (i % 8 * 10) as byte
+	paint::shrunk(big[..], small, 8, 4, 4, 2, 1)
+	check(small.len == 32 && small[0] == 5 && small[4] == 25 && small[1] == 255 && small[31] == 255, "a large photo shrinks to block averages")
+	pic := dom::atom("/uploads/large.jpg"); one := float4{1.0, 0.0, 0.0, 1.0}
+	paint::S = 1.0; paint::LW = 1920; paint::LH = 1080; paint::STAMP += 1
+	check(paint::fitting(pic, 4000, 3000) == 9 && paint::fitting(pic, 300, 200) == 1, "a photo is kept at the size chat shows")
+	paint::WISH.insert(pic as i32, 40 as i32); round := paint::fitting(pic, 512, 640)
+	paint::WISH.insert(pic as i32, 9999 as i32); back := paint::fitting(pic, 4000, 3000); paint::WISH.insert(pic as i32, 0 as i32)
+	check(round == 12 && back == 2, "a portrait matches its frame and a backdrop covers the window")
+	paint::IMGS.clear(); paint::SHARP.clear(); paint::IMGS.push(paint::Img{tex: gfx::Texture{0}, w: 4000, h: 3000, at: 0, dirty: false, frame: gfx::Texture{0}, animated: false, url: pic as i32, photo: true, tw: 444})
+	paint::IKEYS.insert(pic as i32, 1 as i32); paint::seen(0, 280.0, 1.0, one); calm := !paint::IMGS[0].asked && paint::shown(pic)
+	paint::seen(0, 1400.0, 1.0, one); paint::seen(0, 1400.0, 1.0, one)
+	check(calm && paint::IMGS[0].asked && paint::SHARP.len == 1 && paint::fitting(pic, 4000, 3000) == 2, "a photo opened large asks once for a sharp copy")
+	paint::drop(0); check(!paint::hasimage(pic) && paint::dropped(pic), "a released photo can be loaded again")
+	paint::IKEYS = dictionary<i32, i32>{}; paint::SHARP.clear()
 	paint::forget_scene(); paint::INSTS.clear(); paint::TAGS.clear(); paint::BATCHES.clear(); paint::IMGS.clear()
 	dom::atom("discarded-server-text"); layout::masked("secret")
 	dom::reset(); layout::reset()

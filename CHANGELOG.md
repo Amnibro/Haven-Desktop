@@ -2,6 +2,18 @@
 
 Tracks upstream [ancsemi/Haven-Desktop](https://github.com/ancsemi/Haven-Desktop). As of v3.1.0, Haven Desktop runs exclusively on the pure native Helium client across Linux x86_64, Linux ARM64, macOS Apple Silicon, and Windows x64 (replacing both Tauri and CEF). The retired Tauri 2.7.x tree is archived on branch `legacy/tauri-2.7`.
 
+## v3.2.1 (2026-12-25)
+
+- **Group chats read their messages again.** Group keys are sealed the way the web client seals them, so members no longer wait for someone to share a key that was already sent.
+- **Group chats open in the pop-out chat.** The window, header and member row match the web client.
+- **Encryption keys stay with their account.** Several accounts on one computer each keep their own keys on the same server.
+- **Window size and place are remembered** between launches.
+- **Hover follows the pointer.** Message buttons appear on the message under the pointer after scrolling. They clear when the pointer leaves the window.
+- **Scrolling keeps pace with your monitor.** Frames your screen cannot show are no longer drawn.
+- **Reopening right after closing works.** Haven starts a fresh window instead of handing over to the copy that is still closing.
+- **Voice messages and audio files** use the same player shape, spacing and icons as the web client.
+- **Less memory.** Pictures are kept at the size chat shows them and load a sharp copy when opened large. Pictures, drawing layers and certificates that are no longer in use are released. Hidden parts of the page share one style and emoji data is shared.
+
 ## v3.2.0 (2026-12-24)
 
 ### Closer to the web client

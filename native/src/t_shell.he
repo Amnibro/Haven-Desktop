@@ -1,3 +1,4 @@
+use proc
 use shell
 use os
 main():
@@ -7,3 +8,8 @@ main():
 	print(if shell::PX.len == shell::ISZ * shell::ISZ * 4 && shell::ISZ > 15 && shell::PX[(shell::ISZ * shell::ISZ - shell::ISZ * 3 - 4) * 4] > 200 { "PASS" } else { "FAIL" }, " the tray picture is drawn with an unread dot")
 	sec byte[>..] ~= []
 	if env("HN_SECOND", sec): sleep_ms(1500); w := shell::woke(d[..]); print(if w[..] == "https://example.test" { "PASS" } else { "FAIL" }, " a second copy hands its link to the first")
+	if os_kind() == 0:
+		shell::free(); q byte[>..] ~= []; lk := str(d, "/lock"); p := proc::spawn(["sh", "-c", str("exec flock '", lk, "' sleep 0.7")[..]], ""); sleep_ms(300); took := shell::only(d[..], ""); left := read_file(str(d, "/wake")[..], q)
+		print(if took && !left { "PASS" } else { "FAIL" }, " a new copy takes over from one that is closing"); proc::wait(p, true); shell::free()
+		r := proc::spawn(["sh", "-c", str("exec flock '", lk, "' sh -c 'sleep 0.7; rm \"$0\"; sleep 2' '", d, "/wake'")[..]], ""); sleep_ms(300); t0 := clock(); stay := shell::only(d[..], ""); gone := clock() - t0
+		print(if !stay && gone < 2.0 { "PASS" } else { "FAIL" }, " a new copy steps aside once the open one answers"); proc::wait(r, true)

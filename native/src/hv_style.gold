@@ -56,6 +56,10 @@ OV_HIDDEN := 1
 OV_AUTO := 2
 OV_SCROLL := 3
 STY Style[>..<] ~= []
+SLOT i32[>..<] ~= []
+of(n int) Style&: STY[SLOT[n]]
+put(n int, s Style&):
+	if SLOT[n] == 0: STY.push(s); SLOT[n] = (STY.len - 1) as i32 else: STY[SLOT[n]] = s
 PST Style[>..] ~= []
 LAYERS Layer[>..] ~= []
 STOPS Stop[>..] ~= []
@@ -1295,7 +1299,7 @@ pseudo(n int, base Style, which int) int:
 	PST.len
 recursive walk(n int, parent int):
 	if dom::NODES[n].tag == 0: return
-	s ~= compute(n, STY[parent])
+	s ~= compute(n, of(parent))
 	if s.display != D_NONE:
 		s.before = pseudo(n, s, 1)
 		s.after = pseudo(n, s, 2)
@@ -1305,7 +1309,7 @@ recursive walk(n int, parent int):
 			s.thumb = pseudo(n, s, 5)
 			s.track = pseudo(n, s, 7)
 		if dom::tagname(n) == "input": s.thumb = pseudo(n, s, 8); s.track = pseudo(n, s, if dom::attrv(n, "type") == "color" { 13 } else { 9 })
-	STY[n] = s
+	put(n, s)
 	if s.display == D_NONE: return
 	c ~= dom::NODES[n].first as int
 	while c != 0:
@@ -1316,8 +1320,8 @@ restyle(root int):
 	PST.clear(); LAYERS.clear(); STOPS.clear(); SHADOWS.clear(); XFORMS.clear(); CLIPS.clear(); QUADS.clear(); ANIMS.clear(); FRAMES.clear(); KSTYLES.clear(); TRACKS.clear(); SCOPE_UP.clear()
 	SCOPE_UP.push(0)
 	VARS = dictionary<int, dom::Sp>{}
-	STY.clear(); STY.resize(dom::NODES.len, initial())
-	STY[root].display = D_BLOCK
+	STY.clear(); STY.push(initial()); SLOT.clear(); SLOT.resize(dom::NODES.len, 0 as i32)
+	top ~= initial(); top.display = D_BLOCK; put(root, top)
 	c ~= dom::NODES[root].first as int
 	while c != 0:
 		walk(c, root)
@@ -1325,9 +1329,9 @@ restyle(root int):
 	BASE = PST.len + SHADOWS.len + LAYERS.len + TRACKS.len
 BASE ~= 0
 sub(n int):
-	if STY.len < dom::NODES.len: STY.resize(dom::NODES.len, initial())
+	if SLOT.len < dom::NODES.len: SLOT.resize(dom::NODES.len, 0 as i32)
 	p := dom::NODES[n].up as int
-	if n == 0 || (p != 0 && STY[p].display == D_NONE): return
+	if n == 0 || (p != 0 && of(p).display == D_NONE): return
 	walk(n, p)
 recursive len_eq(a value::Len, b value::Len) bool:
 	if a.k != b.k: return false
@@ -1366,8 +1370,8 @@ oof_up(i int) int: OOF_UP[i] as int
 oof_down(i int) int: OOF_DOWN[i] as int
 recursive walk_check(n int, parent int) bool:
 	if dom::NODES[n].tag == 0: return false
-	old := STY[n]
-	s ~= compute(n, STY[parent])
+	old := of(n)
+	s ~= compute(n, of(parent))
 	if s.display != D_NONE:
 		s.before = pseudo(n, s, 1)
 		s.after = pseudo(n, s, 2)
@@ -1377,7 +1381,7 @@ recursive walk_check(n int, parent int) bool:
 			s.thumb = pseudo(n, s, 5)
 			s.track = pseudo(n, s, 7)
 		if dom::tagname(n) == "input": s.thumb = pseudo(n, s, 8); s.track = pseudo(n, s, if dom::attrv(n, "type") == "color" { 13 } else { 9 })
-	STY[n] = s
+	put(n, s)
 	diff ~= false
 	oof_rebuilt ~= false
 	if layout_diff(old, s):
@@ -1393,7 +1397,7 @@ recursive walk_check(n int, parent int) bool:
 	diff
 sub_check(n int) bool:
 	if n <= 0 || n >= dom::NODES.len || dom::NODES[n].tag == 0: return false
-	if STY.len < dom::NODES.len: STY.resize(dom::NODES.len, initial())
+	if SLOT.len < dom::NODES.len: SLOT.resize(dom::NODES.len, 0 as i32)
 	p := dom::NODES[n].up as int
 	if p == 0:
 		hit ~= false; c ~= dom::NODES[n].first as int
@@ -1401,7 +1405,7 @@ sub_check(n int) bool:
 			if walk_check(c, n): hit = true
 			c = dom::NODES[c].next as int
 		return hit
-	if p < STY.len && STY[p].display == D_NONE: return false
+	if p < SLOT.len && of(p).display == D_NONE: return false
 	walk_check(n, p)
 bloated() bool: PST.len + SHADOWS.len + LAYERS.len + TRACKS.len > BASE * 3 + 4000
 ```

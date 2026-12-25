@@ -617,7 +617,7 @@ paintof(root int, v const byte[:], c u32&, g i32&):
 		g = -1
 penof(root int, n int, p Pen) Pen:
 	q ~= p
-	styled := INLINE && n < style::STY.len
+	styled := INLINE && n < style::SLOT.len
 	if !styled:
 		paintof(root, prop(n, "fill"), q.fill, q.fg)
 		paintof(root, prop(n, "stroke"), q.stroke, q.sg)
@@ -625,7 +625,7 @@ penof(root int, n int, p Pen) Pen:
 		if n != root && prop(n, "opacity").len > 0: q.op *= coord(n, "opacity", 1.0)
 		if prop(n, "display") == "none" || prop(n, "visibility") == "hidden": q.vis = false
 	else:
-		let s .= style::STY[n]
+		let s .= style::of(n)
 		q.fill = s.fill
 		q.stroke = s.stroke
 		q.sw = s.strokew
@@ -643,7 +643,7 @@ penof(root int, n int, p Pen) Pen:
 	q
 resolve(c u32, n int) u32:
 	if c != value::CURRENT: return c
-	if INLINE && n < style::STY.len: return style::STY[n].color
+	if INLINE && n < style::SLOT.len: return style::of(n).color
 	CUR
 draw(n int, tag const byte[:], m Mat, p Pen):
 	sc := sqrt(abs(m.a * m.d - m.b * m.c))
@@ -788,8 +788,8 @@ recursive fingerprint(n int, h int, depth int) int:
 		A := dom::ATTRS[k]
 		v = mix(v, A.name)
 		for c dom::view(A.val): v = mix(v, c as int)
-	if N.tag != 0 && n < style::STY.len:
-		let s .= style::STY[n]
+	if N.tag != 0 && n < style::SLOT.len:
+		let s .= style::of(n)
 		v = mix(mix(mix(v, s.fill as int), s.stroke as int), s.color as int)
 		v = mix(mix(mix(v, (s.strokew * 64.0) as int), (s.opacity * 255.0) as int), s.display + 16 * s.vis)
 	if depth < 24:

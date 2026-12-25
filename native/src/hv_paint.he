@@ -15,7 +15,7 @@ struct View { vp float4 }
 struct Batch { first i32, count i32, tex i32, target i32, fresh bool }
 struct Ctx { clip float4, rclip float4, cradii float4, m float4, ox f32, oy f32, alpha f32, bright f32, gray f32, poly f32, gx f32 = 0.0, gy f32 = 0.0, gw f32 = 1.0 }
 struct Slot { x i32, y i32, w i32, h i32, left i32, top i32, color bool }
-struct Img { tex gfx::Texture, w i32, h i32, at int, dirty bool, frame gfx::Texture, animated bool, last u32 = 0 }
+struct Img { tex gfx::Texture, w i32, h i32, at int, dirty bool, frame gfx::Texture, animated bool, last u32 = 0, url i32 = 0, photo bool = false, low gfx::Texture = gfx::Texture{0}, tw i32 = 0, lw i32 = 0, need f32 = 0.0, still i32 = 0, asked bool = false, gone bool = false }
 struct Decoration { box int = 0, base int = 0, x real = 0.0, y real = 0.0, offset int = -1, from int = 0, count int = 0 }
 MOTION Decoration[>..] ~= []
 SAMPLERS int[>..] ~= []
@@ -134,6 +134,10 @@ STOUT ~= os_kind() == 1
 HITS Hit[>..] ~= []
 LIFT f32 ~= 0.0
 NEAR i32[>..<] ~= []
+SHARP i32[>..<] ~= []
+WISH ~= dictionary<i32, i32>{}
+DEEP ~= 0
+IDLE ~= 0
 MOVIES i32[>..<] ~= []
 PLAYING ~= -1
 RUNNING ~= false
@@ -166,7 +170,8 @@ init(scale real):
 	SMP = gfx::sampler(gfx::LINEAR, gfx::CLAMP)
 clear_images():
 	forget_scene()
-	for m IMGS: gfx::release(m.tex)
+	for m IMGS: gfx::release(m.tex); gfx::release(m.low)
+	SHARP.clear(); WISH = dictionary<i32, i32>{}
 	IMGS.clear(); GATES.clear(); IKEYS = dictionary<i32, i32>{}; VKEYS = dictionary<int, i32>{}
 resetatlas():
 	forget_scene()
@@ -176,14 +181,65 @@ resetatlas():
 	AX = 1; AY = 1; ASH = 0
 	a := bytes(ASIZE * ASIZE * 4)
 	gfx::update_texture(ATLAS, a[..])
-image(url int, rgba byte[:], w int, h int, opaque bool = false):
+shrunk(rgba const byte[:], out byte[>..]&, w int, h int, nw int, nh int, step int):
+	out.resize(nw * nh * 4)
+	for y nh:
+		top := y * h / nh; low := (y + 1) * h / nh
+		for x nw:
+			left := x * w / nw; right := (x + 1) * w / nw
+			r ~= 0; g ~= 0; b ~= 0; t ~= 0; n ~= 0
+			j ~= top
+			while j < low:
+				i ~= left
+				while i < right:
+					p := (j * w + i) * 4; a := rgba[p + 3] as int
+					r += rgba[p] as int * a; g += rgba[p + 1] as int * a; b += rgba[p + 2] as int * a; t += a; n += 1
+					i += step
+				j += step
+			o := (y * nw + x) * 4
+			out[o] = (r / (n * 255)) as byte; out[o + 1] = (g / (n * 255)) as byte; out[o + 2] = (b / (n * 255)) as byte; out[o + 3] = (t / n) as byte
+held(url int) i32:
+	k := IKEYS.get(url as i32, 0 as i32)
+	if k > 0 && IMGS[k - 1].gone { 0 as i32 } else { k }
+dropped(url int) bool: IKEYS.get(url as i32, 0 as i32) > 0 && held(url) == 0
+fitting(url int, w int, h int) int:
+	k := IKEYS.get(url as i32, 0 as i32); wide := w as real; tall := h as real
+	if starts_with(dom::name(url), "sealed:"): return max(max(wide / max(LW, 2560), tall / max(LH, 1440)) as int, 1)
+	if k > 0 && IMGS[k - 1].asked: return max(min(max(wide / max(LW, 1), tall / max(LH, 1)), wide / max(IMGS[k - 1].need as real, 1.0)) as int, 1)
+	side := WISH.get(url as i32, 0 as i32) as real
+	max((if side >= 9999.0 { min(wide / max(LW, 1), tall / max(LH, 1)) } else if side > 0.0 { min(wide, tall) / side } else { max(wide / (S * 427.0), tall / (S * 320.0)) }) as int, 1)
+seen(i int, wide real, span real, m float4):
+	let p .= IMGS[i]
+	if p.photo:
+		need := (wide * sqrt((m.x * m.x + m.y * m.y) as real) / max(abs(span), 0.0001)) as f32
+		p.need = if p.at == STAMP { max(p.need, need) } else { need }
+		if !p.asked && p.tw < p.w && p.need > p.tw as f32 * 1.07: p.asked = true; SHARP.push(p.url)
+	p.at = STAMP
+drop(i int):
+	let m .= IMGS[i]
+	if m.tex.id != 0: gfx::release(m.tex)
+	if m.low.id != 0: gfx::release(m.low)
+	m.tex = gfx::Texture{0}; m.low = gfx::Texture{0}; m.lw = 0; m.asked = false; m.gone = true; m.dirty = true
+settle():
+	for i IMGS.len:
+		let m .= IMGS[i]
+		if m.low.id == 0: continue
+		m.still = if m.at != STAMP || m.need <= m.lw as f32 * 1.07 { m.still + 1 } else { 0 }
+		if m.still < 7: continue
+		gfx::release(m.tex); m.tex = m.low; m.low = gfx::Texture{0}; m.tw = m.lw; m.lw = 0; m.still = 0; m.asked = false; m.dirty = true
+	soft := !BLURRED && SCENE.id != 0
+	IDLE = if soft || LAYERTEX.len > DEEP { IDLE + 1 } else { 0 }
+	if IDLE >= 7: IDLE = 0; strip(DEEP, soft)
+image(url int, rgba byte[:], w int, h int, opaque bool = false, fit int = 0):
 	if w <= 0 || h <= 0 || rgba.len < w * h * 4: return
 	k := IKEYS.get(url as i32, 0 as i32)
-	if opaque && k > 0 && IMGS[k-1].w == w && IMGS[k-1].h == h:
+	if opaque && k > 0 && IMGS[k-1].tw == w && IMGS[k-1].h == h:
 		gfx::update_texture(IMGS[k-1].tex,rgba[..w*h*4]); IMGS[k-1].dirty = true; return
+	f := max(fit, 1); nw := max(w / f, 1); nh := max(h / f, 1)
 	px byte[>..] ~= []
-	px.append(rgba[..w * h * 4])
-	for i w * h:
+	if f > 1: shrunk(rgba, px, w, h, nw, nh, max(f / 4, 1))
+	else: px.append(rgba[..w * h * 4])
+	for i if f > 1 { 0 } else { w * h }:
 		a := px[i * 4 + 3] as int
 		if a == 255: continue
 		px[i * 4] = (px[i * 4] as int * a / 255) as byte
@@ -191,18 +247,20 @@ image(url int, rgba byte[:], w int, h int, opaque bool = false):
 		px[i * 4 + 2] = (px[i * 4 + 2] as int * a / 255) as byte
 	if k > 0:
 		let m .= IMGS[k - 1]
-		if m.w != w || m.h != h:
-			gfx::release(m.tex)
-			m.tex = gfx::texture(gfx::TextureDesc{width: w as i32, height: h as i32})
-			m.w = w as i32; m.h = h as i32
+		if m.w != w || m.h != h || m.tw != nw || m.tex.id == 0:
+			if m.asked && m.low.id == 0 && m.tex.id != 0: m.low = m.tex; m.lw = m.tw
+			else: gfx::release(m.tex)
+			m.tex = gfx::texture(gfx::TextureDesc{width: nw as i32, height: nh as i32})
+			m.w = w as i32; m.h = h as i32; m.tw = nw as i32
+		m.photo = fit > 0; m.gone = false; m.still = 0
 		gfx::update_texture(m.tex, px[..])
 		m.dirty = true
 		return
-	t := gfx::texture(gfx::TextureDesc{width: w as i32, height: h as i32})
+	t := gfx::texture(gfx::TextureDesc{width: nw as i32, height: nh as i32})
 	gfx::update_texture(t, px[..])
-	IMGS.push(Img{t, w as i32, h as i32, 0, false, gfx::Texture{0}, false})
+	IMGS.push(Img{tex: t, w: w as i32, h: h as i32, at: 0, dirty: false, frame: gfx::Texture{0}, animated: false, url: url as i32, photo: fit > 0, tw: nw as i32})
 	IKEYS.insert(url as i32, IMGS.len as i32);
-hasimage(url int) bool: IKEYS.get(url as i32, 0 as i32) > 0
+hasimage(url int) bool: held(url) > 0
 shown(url int) bool:
 	k := IKEYS.get(url as i32, 0 as i32)
 	k > 0 && IMGS[k - 1].at == STAMP
@@ -251,13 +309,15 @@ vector(node int, src int, x real, y real, w real, h real, color u32, ctx int):
 	blit(k, q, ctx)
 color4(c u32) float4: float4{value::chan(c, 0) as f32 / 255.0, value::chan(c, 1) as f32 / 255.0, value::chan(c, 2) as f32 / 255.0, value::chan(c, 3) as f32 / 255.0}
 alpha(c u32) int: value::chan(c, 3) as int
-surfaces(w int, h int):
+strip(deep int, soft bool):
 	forget_scene()
-	for t LAYERTEX: gfx::release(t)
-	LAYERTEX.clear()
-	for k 6:
-		if BLURTEX[k].id != 0: gfx::release(BLURTEX[k]); BLURTEX[k] = gfx::Texture{0}
-	if SCENE.id != 0: gfx::release(SCENE); SCENE = gfx::Texture{0}
+	while LAYERTEX.len > deep: gfx::release(LAYERTEX.pop())
+	if !soft: return
+	for k 6: gfx::release(BLURTEX[k]); BLURTEX[k] = gfx::Texture{0}
+	gfx::release(SCENE); SCENE = gfx::Texture{0}
+surfaces(w int, h int):
+	strip(0, true)
+	for i IMGS.len: IMGS[i].asked = false
 	LW = w; LH = h
 rendertex(w int, h int) gfx::Texture: gfx::texture(gfx::TextureDesc{usage: gfx::SAMPLED | gfx::COLOR_TARGET, width: max(w, 1) as i32, height: max(h, 1) as i32})
 grow(rect float4, c Ctx):
@@ -271,7 +331,7 @@ composite(src int, alpha real, area float4, ctx int):
 	push(8, 0, float4{area.x, area.y - LIFT, area.z, area.w}, zero(), float4{1.0, 1.0, 1.0, alpha as f32}, zero(), float4{0.0, 0.0, area.z, area.w}, sz, ctx, -(src + 1))
 groupbegin() int:
 	prev := CUR
-	DEPTH += 1
+	DEPTH += 1; DEEP = max(DEEP, DEPTH)
 	while LAYERTEX.len < DEPTH: LAYERTEX.push(rendertex(LW, LH))
 	while BOUNDS.len < DEPTH: BOUNDS.push(zero()); HELD.push(false)
 	HELD[DEPTH - 1] = FRESH
@@ -354,7 +414,7 @@ push(kind int, flags int, rect float4, radii float4, c0 float4, c1 float4, param
 	if c.alpha <= 0.001: return
 	if c.m.x == 1.0 && c.m.y == 0.0 && c.m.z == 0.0 && c.m.w == 1.0 && c.gx == 0.0 && c.gy == 0.0:
 		if rect.x + c.ox > c.clip.z + 2.0 || rect.y + c.oy > c.clip.w + 2.0 || rect.x + rect.z + c.ox < c.clip.x - 2.0 || rect.y + rect.w + c.oy < c.clip.y - 2.0: return
-	if tex > 0 && tex < POSTER: IMGS[tex - 1].at = STAMP
+	if tex > 0 && tex < POSTER: seen(tex - 1, rect.z as real, (uv.z - uv.x) as real, c.m)
 	far := if kind == 8 && (c.gx != 0.0 || c.gy != 0.0) { float4{c.gw, 1.0, c.gx, c.gy} } else { c1 }
 	item := Inst{rect, c.clip, c.rclip, radii, c.cradii, c0, far, param, uv, c.m, float4{c.ox, c.oy, kind as f32, flags as f32}, float4{c.bright, c.gray, c.alpha, c.poly}}
 	if REWRITE >= 0:
@@ -550,7 +610,7 @@ layers(s style::Style, x real, y real, w real, h real, bt real, br real, bb real
 			row := lutrow(L.at, L.n, rx, L.repeat == 7, period)
 			push(3, if L.repeat == 7 { 1 } else { 0 }, device(x, y, w, h), r, float4{1.0, 1.0, 1.0, 1.0}, zero(), float4{(cx * S) as f32, (cy * S) as f32, (rx * S) as f32, (ry * S) as f32}, float4{0.0, row as f32, 0.0, 0.0}, ctx, 0)
 		else if L.kind == 3:
-			k := IKEYS.get(L.url, 0 as i32)
+			k := held(L.url)
 			if k == 0 && svg::docof(L.url) > 0:
 				nw, nh := svg::extent(L.url)
 				dw ~= nw; dh ~= nh
@@ -1162,10 +1222,10 @@ replaced(b int, x real, y real, ctx int):
 		key := dom::known(url)
 		src := if key < 0 && (clip || lazy) && url.len > 0 { dom::atom(str(url)[..]) } else { key }
 		if src < 0: return
-		k := IKEYS.get(src as i32, 0 as i32)
+		k := held(src)
 		vec := k == 0 && svg::docof(src) > 0
 		if clip && PLAYING == src: MOVIE_SEEN = true
-		if lazy && k == 0 && !vec: NEAR.push(src as i32)
+		if lazy && k == 0 && !vec: NEAR.push(src as i32); WISH.insert(src as i32, ceil(max(cw, chh) as real * S) as i32)
 		if clip && k == 0:
 			MOVIES.push(src as i32)
 			playmark(cx, cy, cw, chh, ctx, false, PLAYING == src)
@@ -1338,17 +1398,17 @@ canvas(root int) u32:
 	while h != 0 && dom::tagname(h) != "html": h = dom::NODES[h].next
 	BACK = 0
 	if h == 0: return 0xff000000 as u32
-	if alpha(style::STY[h].bg) > 0: BACK = h; return style::STY[h].bg
+	if alpha(style::of(h).bg) > 0: BACK = h; return style::of(h).bg
 	c ~= dom::NODES[h].first as int
 	while c != 0 && dom::tagname(c) != "body": c = dom::NODES[c].next
-	if c != 0 && alpha(style::STY[c].bg) > 0: BACK = c; return style::STY[c].bg
+	if c != 0 && alpha(style::of(c).bg) > 0: BACK = c; return style::of(c).bg
 	0xffffffff as u32
 begin(w int, h int):
 	NEAR.clear(); MOVIES.clear(); MOVIE_SEEN = false
 	READABLE.clear()
 	WIDTH = w; HEIGHT = h; STAMP += 1; GATES.clear(); MOTION.clear(); SAMPLERS.clear(); LOOSE = false
 	INSTS.clear(); TAGS.clear(); POLYS.clear(); BATCHES.clear(); CTXS.clear(); LATER.clear(); HITS.clear()
-	CUR = 0; DEPTH = 0; FRESH = false; BLURRED = false
+	CUR = 0; DEPTH = 0; DEEP = 0; FRESH = false; BLURRED = false
 	if w != LW || h != LH: surfaces(w, h)
 	if font::GL.len > 400000: font::flush()
 	if FULL:

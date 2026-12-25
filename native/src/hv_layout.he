@@ -83,10 +83,10 @@ recursive sync_own(b int, n int, s style::Style, keep_col bool):
 			cs.deco = s.deco; cs.vis = s.vis; cs.pe = s.pe; cs.cursor = s.cursor; cs.usel = s.usel; cs.tshadows = s.tshadows; cs.ntshadows = s.ntshadows
 		c = C.next as int
 recursive sync_node(n int):
-	if n <= 0 || n >= dom::NODES.len || dom::NODES[n].tag == 0 || n >= style::STY.len: return
+	if n <= 0 || n >= dom::NODES.len || dom::NODES[n].tag == 0 || n >= style::SLOT.len: return
 	b := boxof(n)
 	if b != 0:
-		s := style::STY[n]
+		s := style::of(n)
 		BS[BOXES[b].st] = s
 		if s.xform > 0 || s.anim > 0: uncull(b)
 		t := dom::tagname(n)
@@ -314,8 +314,8 @@ recursive build(n int, parent int):
 	if d.tag == 0:
 		textbox(parent, n, d.text)
 		return
-	if n >= style::STY.len: return
-	s := style::STY[n]
+	if n >= style::SLOT.len: return
+	s := style::of(n)
 	if s.display == style::D_NONE: return
 	if s.display == style::D_CONTENTS:
 		c ~= d.first as int
@@ -2097,8 +2097,8 @@ detach_oof(n int) bool:
 	true
 span() real: b := boxof(DOCROOT); if b > 0 { VW - BOXES[b].bar } else { VW }
 attach_oof(n int) bool:
-	if n <= 0 || n >= dom::NODES.len || n >= style::STY.len || dom::NODES[n].tag == 0: return false
-	let s .= style::STY[n]
+	if n <= 0 || n >= dom::NODES.len || n >= style::SLOT.len || dom::NODES[n].tag == 0: return false
+	let s .= style::of(n)
 	if s.display == style::D_NONE || (s.position != style::P_ABS && s.position != style::P_FIXED): return false
 	if (s.left.k == value::AUTO && s.right.k == value::AUTO) || (s.top.k == value::AUTO && s.bottom.k == value::AUTO): return false
 	if !detach_oof(n): return false
@@ -2172,8 +2172,8 @@ run(root int, w real, h real):
 	while c != 0 && (dom::NODES[c].tag == 0 || dom::tagname(c) != "html"): c = dom::NODES[c].next
 	k ~= if c != 0 { dom::NODES[c].first as int } else { 0 }
 	while k != 0 && (dom::NODES[k].tag == 0 || dom::tagname(k) != "body"): k = dom::NODES[k].next
-	free := k != 0 && k < style::STY.len && style::STY[c].ovy == style::OV_VISIBLE && style::STY[k].ovy == style::OV_VISIBLE
-	if free: vs.ovy = style::OV_AUTO; vs.bar = style::STY[c].bar; vs.sthumb = style::STY[c].sthumb; vs.strack = style::STY[c].strack; vs.swidth = style::STY[c].swidth; vs.scheme = style::STY[c].scheme
+	free := k != 0 && k < style::SLOT.len && style::of(c).ovy == style::OV_VISIBLE && style::of(k).ovy == style::OV_VISIBLE
+	if free: vs.ovy = style::OV_AUTO; vs.bar = style::of(c).bar; vs.sthumb = style::of(c).sthumb; vs.strack = style::of(c).strack; vs.swidth = style::of(c).swidth; vs.scheme = style::of(c).scheme
 	r := newbox(root, vs, BLOCK, if free { SCROLLS } else { 0 })
 	c = dom::NODES[root].first as int
 	while c != 0:

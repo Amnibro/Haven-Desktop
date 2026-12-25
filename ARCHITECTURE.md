@@ -174,17 +174,25 @@ Live tests need a loopback server, a throwaway account and a disposable `HOME`. 
 
 ## Speed and memory
 
-Measured on 2026-12-24 with Haven Desktop 1.10.1, the original Electron app, and 3.2.0 on the same Linux x64 PC. Both used the same account and server, a 1280×800 window and software drawing. Memory is PSS over the whole process tree 30 seconds after start. CPU is the share of one core over the next 30 seconds.
+Measured on 2026-12-25 with Haven Desktop 1.10.1, the original Electron app, and 3.2.1 on the same Linux x64 PC. Both used the same account, server and channel, a 1280×800 window and software drawing. Figures are medians of five runs, three for the water theme. Memory is PSS plus swap over every process. CPU is the share of one core.
 
-| | Original | 3.2.0 |
-| --- | --- | --- |
-| Window ready with a saved sign-in | 0.85–1.05 s | 0.36–0.48 s |
-| Memory, plain theme | 432–445 MB | 164–183 MB |
-| Memory, water theme | 432–453 MB | 185–187 MB |
-| CPU at rest, plain theme, focused | 7.7–9.7 % | 1.6–1.8 % |
-| CPU, water theme moving, focused | 8.3–9.4 % | 18.5–20.5 % |
+| | Original | 3.2.1 | Why |
+| --- | --- | --- | --- |
+| Memory, busy channel | 597 MB | 205 MB | One program draws the page. The original runs a full browser. |
+| Memory after scrolling and typing | 703 MB | 218 MB | Pictures are kept at the size chat shows them and released when unused. |
+| Processes | 10 | 1 | The browser splits its work across helper programs. |
+| Channel list ready, saved sign-in | 3.2 s | 1.0 s | The page is built directly from saved files. |
+| Key press to letter on screen | 54 ms | 36 ms | Only the text box is drawn again. |
+| CPU while typing | 46 % | 41 % | |
+| CPU at rest, busy channel | 23 % | 22 % | Both redraw the same moving avatars and names. |
+| CPU at rest, water theme | 37 % | 28 % | Only the parts that move are drawn again. |
+| CPU while scrolling | **72 %** | 151 % | 3.2.1 draws the message area again for each frame. The original slides finished tiles. |
+| Typical time between scroll frames | 17 ms | 17 ms | |
+| Longest time between scroll frames | **67 ms** | 117 ms | Older messages are laid out as they arrive. |
+| First pixels on screen | **0.57 s** | 0.75 s | The original shows an empty window first. |
+| Kernel page tables | **7 MB** | 15–23 MB | Every growable list reserves its own address range. |
 
-Kernel page tables add about 38 MB to 3.2.0 and about 2 MB to the original. A moving theme is the one case where software drawing costs more than the original. With a graphics chip the same theme takes about 1 % of a core on an Apple silicon Mac.
+Bold marks the results the original wins. About two thirds of the scrolling cost in 3.2.1 is the processor standing in for a graphics chip. A PC with a graphics chip moves that part off the processor.
 
 ## Where to start
 

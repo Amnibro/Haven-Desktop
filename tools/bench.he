@@ -31,14 +31,14 @@ still(c Cam&, i int, to const byte[:]): s := c.w * c.h; o := str("P5\n", c.w, " 
 group(p int) byte[>..]: t := text(str("/proc/", p, "/cgroup")[..]); str("/sys/fs/cgroup", trim(t[3..]))
 cpu(g const byte[:]) int: num(text(str(g, "/cpu.stat")[..])[..], "usage_usec")
 weigh(g const byte[:], tag const byte[:]):
-	pss ~= 0; pte ~= 0; n ~= 0; shut ~= 0; dri ~= 0; gpu ~= 0; ids := text(str(g, "/cgroup.procs")[..])
+	pss ~= 0; swp ~= 0; pte ~= 0; n ~= 0; shut ~= 0; dri ~= 0; gpu ~= 0; ids := text(str(g, "/cgroup.procs")[..])
 	for l split(ids[..], '\n' as byte):
 		p, ok := parse_int(l)
 		if !ok: continue
-		r := text(str("/proc/", p, "/smaps_rollup")[..]); n += 1; k := num(r[..], "\nPss:"); pss += k; shut += if k == 0 { 1 } else { 0 }; pte += num(text(str("/proc/", p, "/status")[..])[..], "VmPTE:")
+		r := text(str("/proc/", p, "/smaps_rollup")[..]); n += 1; k := num(r[..], "\nPss:"); away := num(r[..], "\nSwapPss:"); swp += away; pss += k + away; shut += if k == 0 { 1 } else { 0 }; pte += num(text(str("/proc/", p, "/status")[..])[..], "VmPTE:")
 		fds byte[>..] ~= []; list_dir(str("/proc/", p, "/fdinfo")[..], fds)
 		for f split(fds[..], '\n' as byte): if f.len > 0 { i := text(str("/proc/", p, "/fdinfo/", f)[..]); if contains(i[..], "drm-driver") { dri += 1; gpu += num(i[..], "drm-engine-gfx:") } }
-	print(tag, "_pss_mb ", pss / 1024, " ", tag, "_tables_mb ", pte / 1024, " ", tag, "_procs ", n, " ", tag, "_unread ", shut, " ", tag, "_gpu_files ", dri, " ", tag, "_gpu_ns ", gpu, " ", tag, "_cgroup_mb ", num(str("=", text(str(g, "/memory.current")[..]))[..], "=") / 1048576)
+	print(tag, "_pss_mb ", pss / 1024, " ", tag, "_swapped_mb ", swp / 1024, " ", tag, "_tables_mb ", pte / 1024, " ", tag, "_procs ", n, " ", tag, "_unread ", shut, " ", tag, "_gpu_files ", dri, " ", tag, "_gpu_ns ", gpu, " ", tag, "_cgroup_mb ", num(str("=", text(str(g, "/memory.current")[..]))[..], "=") / 1048576)
 x(a const byte[:][:]): v const byte[:][>..] ~= ["xdotool"]; for s a { v.push(s) } proc::capture_simple(v[..], 30000)
 main():
 	a := args(); label := a[1]; out := a[2]; bar := a[3]; sx := a[4]; sy := a[5]; ty := a[6]; ox := a[7]; oy := a[8]; g0 := clock()

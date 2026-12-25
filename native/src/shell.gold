@@ -175,7 +175,12 @@ only(dir const byte[:], word const byte[:]) bool:
 	p := cz(str(dir, "/lock")[..]); make_dir(dir); fl := if os_kind() == 1 { 16777730 } else if os_kind() == 2 { 258 } else { 524354 }; fd := if os_kind() == 2 { 0 } else { c_open(ffi::ptr(p[..]), fl as i32, 384, 0, 0, 0, 0, 0, 384) as int }
 	LOCK = fd
 	if fd < 0 || c_flock(fd as i32, (2 | 4) as i32) == 0: return true
-	write_file_atomic(str(dir, "/wake")[..], if word.len > 0 { word } else { "show" }); false
+	w := str(dir, "/wake"); b byte[>..] ~= []; t0 := clock(); hit ~= 0.0; write_file_atomic(w[..], if word.len > 0 { word } else { "show" })
+	while clock() - t0 < 7.0 && (hit == 0.0 || clock() - hit < 0.5):
+		sleep_ms(50)
+		if c_flock(fd as i32, (2 | 4) as i32) == 0: delete_file(w[..]); return true
+		if hit == 0.0 && !read_file(w[..], b): hit = clock()
+	false
 woke(dir const byte[:]) byte[>..]:
 	b byte[>..] ~= []; p := str(dir, "/wake")
 	if !read_file(p[..], b): return b

@@ -79,9 +79,9 @@ turn(px byte[>..]&, w int, h int, way int) int, int:
 	return nw, nh
 decode(b const byte[:], px byte[>..]&) int, int, bool:
 	if b.len < 16: return 0, 0, false
-	if (b[0] as int) == 137: w, h, ok := codec_png::decode(b, px); return w, h, ok
-	if (b[0] as int) == 255: w, h, ok := codec_jpeg::decode(b, px); tw, th := turn(px, w, h, facing(b)); return tw, th, ok
-	if b[0] == 'R': w, h, ok := codec_webp::decode(b, px); tw, th := turn(px, w, h, facing(b)); return tw, th, ok
+	if (b[0] as int) == 137: w, h, ok := codec_png::decode(b, px); codec_png::idat = []; codec_png::raw = []; return w, h, ok
+	if (b[0] as int) == 255: w, h, ok := codec_jpeg::decode(b, px); codec_jpeg::planes = []; codec_jpeg::coefs = []; tw, th := turn(px, w, h, facing(b)); return tw, th, ok
+	if b[0] == 'R': w, h, ok := codec_webp::decode(b, px); codec_webp::src = []; codec_webp::argb = []; codec_webp::tmp2 = []; codec_webp::tr_px = []; codec_webp::scr = []; codec_webp::ent = []; codec_webp::pl = []; codec_webp::al = []; codec_webp::co = []; tw, th := turn(px, w, h, facing(b)); return tw, th, ok
 	if b[0] == 'G': w, h, ok := gif::decode(b, px); return w, h, ok
 	return 0, 0, false
 vectorish(b const byte[:]) bool:
@@ -123,7 +123,7 @@ admit(url const byte[:], data const byte[:]) bool:
 	px byte[>..] ~= []
 	w, h, ok := decode(data, px)
 	if !ok: return false
-	paint::image(a, px[..], w, h)
+	paint::image(a, px[..], w, h, false, if data[0] == 'G' { 0 } else { paint::fitting(a, w, h) })
 	layout::image(url, w, h)
 	if data[0] == 'G': animate(a, data, px[..], w, h)
 	if starts_with(url, "sealed:"): remember(a, data)
@@ -211,6 +211,19 @@ want(url const byte[:]):
 		return
 	for q WANT: if q == a: return
 	WANT.push(a as i32)
+weight(m const paint::Img&) int: if m.photo && !m.gone { m.tw as int * (m.tw as int * m.h as int / max(m.w as int, 1)) * 4 } else { 0 }
+shed():
+	total ~= 0
+	for m paint::IMGS: total += weight(m)
+	if total < 47 << 20: return
+	live ~= dictionary<i32, bool>{}
+	for n dom::NODES.len: if dom::NODES[n].tag != 0 && dom::tagname(n) == "img": live.insert(dom::known(dom::attrv(n, "src")) as i32, true)
+	for L style::LAYERS: if L.kind == 3: live.insert(L.url as i32, true)
+	for i paint::IMGS.len:
+		if total < 47 << 20: return
+		w := weight(paint::IMGS[i])
+		if w == 0 || paint::IMGS[i].at == paint::STAMP || live.get(paint::IMGS[i].url, false): continue
+		total -= w; paint::drop(i)
 needs_size(url const byte[:]) bool:
 	for i layout::BOXES.len:
 		let b .= layout::BOXES[i]
@@ -221,7 +234,7 @@ needs_size(url const byte[:]) bool:
 scan_sub(root int, from_layer int):
 	n ~= root
 	while n != 0:
-		if n < style::STY.len && dom::NODES[n].tag != 0 && style::STY[n].display == style::D_NONE: n = dom::step(n, root, false); continue
+		if n < style::SLOT.len && dom::NODES[n].tag != 0 && style::of(n).display == style::D_NONE: n = dom::step(n, root, false); continue
 		if dom::NODES[n].tag != 0 && dom::tagname(n) == "img" && !paint::lazyface(n):
 			keep byte[>..] ~= []
 			keep.append(dom::attrv(n, "src"))
@@ -232,6 +245,7 @@ scan_sub(root int, from_layer int):
 		if L.kind == 3 && L.url > 0:
 			keep byte[>..] ~= []
 			keep.append(dom::name(L.url))
+			if !known(L.url): paint::WISH.insert(L.url as i32, 9999 as i32)
 			want(keep[..])
 scan(root int):
 	scan_sub(root, 0)

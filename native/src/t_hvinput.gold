@@ -4,6 +4,7 @@ use std, gfx, os
 
 ```he
 use hv_input
+use hv_paint
 use hv_dom
 use hv_css
 use hv_style
@@ -39,13 +40,13 @@ main():
 	layout::run(root, 800.0, 600.0)
 	box := dom::byid("t")
 	gfx::KEYS.resize(512,false)
-	roll := dom::byid("roll"); rb := layout::boxof(roll); hin::HOT = dom::byid("item")
+	roll := dom::byid("roll"); rb := layout::boxof(roll); hin::HOT = dom::byid("item"); rx, ry, rw, rh := layout::rect(roll, root); hin::MX = rx + 7.0; hin::MY = ry + min(rh, 14.0) / 2.0; check("the list has a size", rw > 7.0); paint::HITS.push(paint::Hit{roll as i32, 0, float4{rx as f32, ry as f32, (rx + rw) as f32, (ry + rh) as f32}}); notch := if os_kind() == 0 { 120.0 } else { 100.0 }
 	hin::wheel(-1.0)
 	x,y := layout::scrolled(rb)
-	check("wheel responds immediately and retains distance", y > 0.0 && y < 100.0 && hin::MOVING == roll)
+	check("wheel responds immediately and retains distance", y > 0.0 && y < notch && hin::MOVING == roll)
 	for j 57: hin::advance(hin::STAMP + 0.017)
 	ax,ay := layout::scrolled(rb)
-	check("wheel settles at exact destination",ay == 100.0 && hin::MOVING == 0)
+	check("wheel settles at exact destination",ay == notch && hin::MOVING == 0)
 	hin::wheel(1.0); hin::wheel(-1.0)
 	check("reverse discards old trajectory",hin::REST > 0.0)
 	hin::wheel(0.0,1.0)
@@ -57,7 +58,7 @@ main():
 	dom::cls(roll,"reduce-motion",true)
 	hin::wheel(-1.0)
 	cx,cy := layout::scrolled(rb)
-	check("reduced motion scrolls directly",cy == by + 100.0 && hin::MOVING == 0)
+	check("reduced motion scrolls directly",cy == by + notch && hin::MOVING == 0)
 	dom::cls(roll,"reduce-motion",false); hin::HOT = 0
 	hin::PAN = roll; hin::PANMOVED = true; hin::PAN_AT = clock(); hin::PAN_V = 700.0
 	hin::release(1)

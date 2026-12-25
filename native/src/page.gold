@@ -706,6 +706,9 @@ listed(fp const byte[:]) bool:
 	for p PICKED: if p[..] == fp: return true
 	false
 allow(fp const byte[:]): if !listed(fp): PICKED.push(str(fp))
+retry(j int, url const byte[:]):
+	if JOBS[j].st != 2: return
+	JOBS[j].st = 0; JOBS[j].img = str(url); PENDING += 1
 images():
 	for u img::WANT:
 		url := copyof(dom::name(u))
@@ -717,7 +720,10 @@ images():
 			if okf && read_file(fp, b) && img::admit(url[..], b[..]): hin::RELAYOUT = true
 			continue
 		full := resolve(url[..], "/")
-		if job(full[..]) >= 0: continue
+		j := job(full[..])
+		if j >= 0:
+			if paint::dropped(u as int): retry(j, url[..])
+			continue
 		JOBS.push(Job{url: full, img: url})
 		PENDING += 1
 	img::WANT.clear()
@@ -804,6 +810,13 @@ faces():
 		url := copyof(dom::name(id))
 		img::want(url[..])
 		if img::known(id): hin::REPAINT = true
+	while paint::SHARP.len > 0:
+		url := copyof(dom::name(paint::SHARP.pop() as int))
+		if starts_with(url[..], "sealed:"): continue
+		j := job(resolve(url[..], "/")[..]); raw byte[>..] ~= []
+		if j >= 0: retry(j, url[..])
+		else if starts_with(url[..], "data:"): hin::REPAINT = img::datauri(url[..], raw) && img::admit(url[..], raw[..]) || hin::REPAINT
+		else: img::WANT.push(dom::atom(url[..]) as i32)
 	if img::WANT.len > 0: images()
 begin(scale real):
 	SCALE = scale
@@ -896,5 +909,5 @@ setstyle(n int, prop const byte[:], val const byte[:]):
 	else: hin::dirty(n)
 show(n int, display const byte[:]): setstyle(n, "display", display)
 hide(n int): setstyle(n, "display", "none")
-visible(n int) bool: n != 0 && n < style::STY.len && layout::boxof(n) != 0
+visible(n int) bool: n != 0 && n < style::SLOT.len && layout::boxof(n) != 0
 ```
